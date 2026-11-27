@@ -29,6 +29,20 @@
 | `tests/pytest/test_reseaux_sociaux_statut.py` | Défaut, choix avec et sans le module (et statut programmé existant), duplication |
 | `tests/pytest/test_event_champs_internes.py` | Nom du champ interne mis à jour |
 
+### Admin de configuration et connexion Mastodon / Configuration admin and Mastodon connection
+**Quoi / What :** une page « Configuration » (singleton, en onglets Mastodon, Instagram, Rythme, Modèles de texte) et une liste « Comptes à mentionner », dans une section « Réseaux sociaux » du domaine « Réseau », visible seulement module allumé. Le lieu colle l'adresse de son instance Mastodon et un jeton : à l'enregistrement, Lespass vérifie le jeton auprès de l'instance, puis le chiffre et enregistre le nom du compte et la limite de caractères de l'instance. Un jeton refusé n'est jamais enregistré, le reste du formulaire l'est. Le jeton n'est jamais réaffiché. Nouveau client HTTP `reseaux_sociaux/mastodon.py` (vérifier un jeton, publier un statut avec ses images), délai de 15 s par appel. / A singleton configuration page and an accounts list, shown only with the module on. A pasted Mastodon token is checked, then encrypted; a refused token is never saved and the token is never displayed. New HTTP client for Mastodon.
+**Pourquoi / Why :** connecter le compte Mastodon du lieu sans OAuth, sans jamais laisser un jeton en clair. / Connect the venue's Mastodon account without OAuth, never leaving a token in clear.
+**Changer d'instance / Changing instance :** si l'adresse de l'instance change, l'ancien jeton et le nom du compte sont effacés d'abord, même si un nouveau jeton est collé puis refusé. Sans nouveau jeton, un avertissement le dit. Un jeton ne part jamais vers un autre serveur. Une instance sans `/api/v2/instance` (404 : Mastodon avant 4.0, certains Akkoma ou Pleroma) est acceptée avec la limite de 500 caractères. / A new URL always clears the old token first; a 404 on `/api/v2/instance` keeps the 500 limit.
+**Migration :** Non.
+
+| Fichier / File | Changement / Change |
+|---|---|
+| `reseaux_sociaux/mastodon.py` | Nouveau : `ErreurMastodon`, `verifier_le_jeton`, `publier_sur_mastodon` |
+| `Administration/admin/reseaux_sociaux.py` | Nouveau : `ConfigurationReseauxSociauxAdmin` (champ `nouveau_jeton_mastodon`, `save_model` qui vérifie avant de chiffrer), `FicheReseauxSociauxAdmin` |
+| `Administration/admin_tenant.py` | `reseaux_sociaux` ajouté à l'import à effet de bord |
+| `Administration/admin/dashboard.py` | Section « Réseaux sociaux » de la sidebar ; descriptions et onglets de la page du module |
+| `tests/pytest/test_reseaux_sociaux_mastodon.py` | Client Mastodon simulé, jeton refusé ou accepté, menu, pages de l'admin |
+
 ---
 
 ## Comment tester (à la main) / Manual test
@@ -57,3 +71,19 @@
 ### Verifs DB du statut
 - Après la migration, sur un lieu : `Event.objects.values("statut_communication").annotate(n=Count("pk"))` ne contient que « N » et « F ».
 - `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_statut.py tests/pytest/test_event_champs_internes.py -q"`
+
+### Test 5 — connexion Mastodon
+1. Allumer le module « Réseaux sociaux ». Dans la sidebar, domaine « Réseau », ouvrir « Réseaux sociaux », puis « Configuration ».
+2. Onglet « Mastodon » : saisir l'adresse de l'instance et un jeton FAUX. Enregistrer.
+3. Attendu : message d'erreur « Le jeton Mastodon n'est pas enregistré… ». Le nom du compte reste vide. Le champ du jeton est vide au rechargement.
+4. Créer une application dans l'instance (Préférences → Développement → Nouvelle application, portées `read:accounts`, `write:statuses`, `write:media`), coller le vrai jeton. Enregistrer.
+5. Attendu : « Compte Mastodon connecté : @nom@instance. ». Le nom du compte et la limite de caractères s'affichent en lecture seule. Le jeton n'apparaît pas dans la page (ni dans le code source).
+6. Changer l'adresse de l'instance sans coller de jeton, enregistrer : avertissement « L'adresse de l'instance a changé… », le nom du compte disparaît.
+
+### Test 6 — comptes à mentionner
+1. « Réseaux sociaux » → « Comptes à mentionner » : ajouter une fiche (nom, compte Instagram sans « @ », compte Mastodon `nom@instance`).
+2. La recherche de la liste trouve la fiche par son nom ou par un de ses comptes.
+
+### Verifs DB de la connexion
+- `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_mastodon.py -q"`
+- Dans le shell du lieu : `ConfigurationReseauxSociaux.get_solo().mastodon_jeton` commence par `gAAAA` (chiffré), jamais par le jeton collé.

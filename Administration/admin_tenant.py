@@ -37,6 +37,7 @@ from Administration.admin import (  # noqa: F401
     prices,
     laboutik,
     inventaire,
+    reseaux_sociaux,
 )
 
 # Meme mecanisme pour l'app pages : le projet n'utilise pas l'autodiscover admin,

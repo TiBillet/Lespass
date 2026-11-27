@@ -1127,6 +1127,44 @@ def _construire_sections_modules(request):
             }
         )
 
+    # --- Réseaux sociaux : visible SEULEMENT si le module est actif ---
+    #
+    # Le module est désactivé par défaut. Tant qu'il est inactif, la section n'existe pas
+    # dans la sidebar. Comme la newsletter, c'est de la communication qui sort du lieu :
+    # le domaine (« Réseau ») est lu dans MODULE_FIELDS.
+    # / Social networks: shown ONLY when the module is active, in the domain read from
+    # MODULE_FIELDS ("Réseau").
+    if configuration.module_reseaux_sociaux:
+        navigation.append(
+            {
+                "title": MODULE_FIELDS["module_reseaux_sociaux"]["name"],
+                "_order": 5.0,  # rang dans le domaine / rank inside domain
+                "_domaine": MODULE_FIELDS["module_reseaux_sociaux"]["domaine"],
+                "_icone": MODULE_FIELDS["module_reseaux_sociaux"]["icone"],
+                "_slug": MODULE_FIELDS["module_reseaux_sociaux"]["slug"],  # identifiant de la page de module
+                "separator": True,
+                "collapsible": True,
+                "items": [
+                    {
+                        "title": _("Configuration"),
+                        "icon": "settings",
+                        "link": _safe_rev(
+                            "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+                        ),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Comptes à mentionner"),
+                        "icon": "alternate_email",
+                        "link": _safe_rev(
+                            "staff_admin:reseaux_sociaux_fichereseauxsociaux_changelist"
+                        ),
+                        "permission": admin_permission,
+                    },
+                ],
+            }
+        )
+
     # La section « Outils externes » de la sidebar a ete demontee :
     #   - Cle API + Webhook -> onglets de la page « Paramètres » (UNFOLD["TABS"]).
     #   - Formbricks -> retire du menu (le ModelAdmin reste enregistre).
@@ -1520,6 +1558,9 @@ DESCRIPTION_DES_PAGES = {
     # --- Newsletter ---
     "BaseBillet.ghostconfig": _("Votre serveur Ghost."),
     "BaseBillet.brevoconfig": _("Votre compte Brevo."),
+    # --- Reseaux sociaux ---
+    "reseaux_sociaux.configurationreseauxsociaux": _("Vos comptes, le rythme et les modèles de texte."),
+    "reseaux_sociaux.fichereseauxsociaux": _("Les comptes à mentionner : artistes, partenaires."),
 }
 
 
@@ -1593,6 +1634,9 @@ CATEGORIE_DES_PAGES = {
     # --- Newsletter ---
     "BaseBillet.ghostconfig": "configurer",
     "BaseBillet.brevoconfig": "configurer",
+    # --- Reseaux sociaux ---
+    "reseaux_sociaux.configurationreseauxsociaux": "configurer",
+    "reseaux_sociaux.fichereseauxsociaux": "gerer",
 }
 
 
