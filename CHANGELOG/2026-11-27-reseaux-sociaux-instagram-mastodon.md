@@ -83,6 +83,26 @@
 | `tests/pytest/test_reseaux_sociaux_publication.py` | Succès, mentions, échec, passage à « Faite », pas de republication, annonces dues seulement, événement archivé, Mastodon déconnecté, images (origine puis carrousel, 4 au plus), annonce qui plante sans bloquer les suivantes |
 | `tests/pytest/test_reseaux_sociaux_mastodon.py` | Image introuvable |
 
+### Connexion Instagram et renouvellement du jeton / Instagram connection and token renewal
+**Quoi / What :** l'onglet « Instagram » de la configuration des réseaux sociaux a un bouton « Connecter Instagram ». Il envoie l'admin du lieu vers la page d'autorisation d'Instagram (« Instagram API with Instagram Login », compte professionnel sans Page Facebook), avec les permissions `instagram_business_basic` et `instagram_business_content_publish` et un `state` signé (15 minutes) qui porte l'uuid du lieu. Instagram renvoie vers UNE adresse de retour commune à tous les lieux, servie par le schéma public : `/reseaux-sociaux/instagram/retour/`. Cette vue vérifie le `state`, échange le code contre un jeton court puis un jeton long (60 jours), lit l'identifiant et le nom du compte, les enregistre dans le lieu (jeton chiffré), puis renvoie vers la configuration du lieu avec un message de succès ou d'échec. Un `state` invalide ou expiré donne une page d'erreur 400 et rien n'est écrit. Sans `INSTAGRAM_APP_ID`, le bouton est désactivé avec une phrase d'explication. Une tâche Celery quotidienne (4 h UTC) renouvelle les jetons de plus de 30 jours ; un échec note la date dans `instagram_renouvellement_echoue_le` et garde l'ancien jeton. Les messages d'erreur d'Instagram ne citent jamais l'adresse avec ses paramètres (jeton, secret, code y voyagent) ; Sentry masque les variables qui les portent. Version de l'API Graph : `v25.0`, à reconfirmer dans la doc Meta. / An admin button starts the Instagram OAuth flow with a signed state; one public-schema callback stores the encrypted long-lived token in the right venue. Invalid state: 400, nothing written. Button disabled without INSTAGRAM_APP_ID. Daily renewal of tokens older than 30 days; failures are recorded. Error messages never contain the token, secret or code.
+**Pourquoi / Why :** connecter le compte Instagram du lieu sans jamais manipuler de jeton à la main, et garder le jeton valide au-delà de 60 jours. / Connect the venue's Instagram account without handling tokens by hand, and keep the token valid past 60 days.
+**Migration :** Non.
+**Déploiement / Deployment :**
+1. Ajouter au `.env` les deux variables (communes à tous les lieux) : `INSTAGRAM_APP_ID` = l'« ID d'app Instagram » du cas d'utilisation Instagram de la console Meta (PAS l'App ID Meta) ; `INSTAGRAM_APP_SECRET` = la « clé secrète de l'app Instagram » du même écran. / Add both variables to `.env`.
+2. Déclarer l'adresse de retour dans la console Meta (cas d'utilisation Instagram → « Configuration de l'API avec la connexion Instagram » → étape 4 « Configurez la connexion professionnelle Instagram »), en correspondance exacte, barre finale comprise : `https://<domaine principal du Client public>/reseaux-sociaux/instagram/retour/`. En dev, le Client public a pour domaine `tibillet.localhost`, soit `https://tibillet.localhost/reseaux-sociaux/instagram/retour/` (Meta n'appelle pas un domaine local : l'essai réel se fait en préprod). Pour lire l'adresse exacte d'un serveur : `docker exec lespass_django poetry run python manage.py shell -c "from reseaux_sociaux.instagram import adresse_de_retour; print(adresse_de_retour())"`.
+3. Redémarrer `lespass_celery` (worker et beat) : la tâche `cron_renouveler_les_jetons_instagram` n'est connue qu'après le redémarrage. Redémarrer aussi Django (nouvelle route publique, nouvelles variables). / Restart `lespass_celery` and Django.
+
+| Fichier / File | Changement / Change |
+|---|---|
+| `reseaux_sociaux/instagram.py` | Nouveau : `ErreurInstagram`, `GRAPH_API_VERSION`, `PERMISSIONS`, `adresse_de_retour`, `adresse_d_autorisation`, `lire_le_lieu_depuis_l_etat`, `echanger_le_code`, `renouveler_le_jeton` |
+| `reseaux_sociaux/views.py` | Nouveau : `RetourInstagramViewSet` (schéma public, `AllowAny`, sans authentification, protégé par le `state` signé) |
+| `TiBillet/urls_public.py` | Route `reseaux-sociaux/instagram/retour/` |
+| `TiBillet/settings.py` | `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` (vides par défaut) ; noms des variables Instagram ajoutés au masquage de Sentry |
+| `Administration/admin/reseaux_sociaux.py` | Bouton « Connecter Instagram » (désactivé sans ID d'app), route `connecter-instagram/`, message selon `?instagram=connecte` ou `?instagram=echec` |
+| `reseaux_sociaux/tasks.py` | `renouveler_les_jetons_instagram_du_lieu`, `renouveler_les_jetons_instagram` (boucle sur les lieux, module allumé) |
+| `TiBillet/celery.py` | Wrapper `cron_renouveler_les_jetons_instagram` et tâche périodique `crontab(hour=4, minute=0)` |
+| `tests/pytest/test_reseaux_sociaux_instagram_connexion.py` | Adresse d'autorisation, `state` falsifié ou expiré, échange du code, renouvellement, erreurs sans jeton, vue de retour, bouton, page de configuration |
+
 ---
 
 ## Comment tester (à la main) / Manual test
@@ -158,3 +178,16 @@ Voir le test 8 : la programmation est branchée sur l'enregistrement de la fiche
 ### Verifs DB de la publication
 - `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_publication.py -q"`
 - Dans le shell du lieu : `Publication.objects.filter(etat="publiee").values("url", "traitee_le")`.
+
+### Test 10 — connexion Instagram (en préprod)
+1. Vérifier que `INSTAGRAM_APP_ID` et `INSTAGRAM_APP_SECRET` sont dans le `.env`, que l'adresse de retour est déclarée dans la console Meta, et que le compte Instagram du lieu est testeur de l'app (mode développement : « Rôles dans l'application » → « Testeur(se) Instagram », puis accepter l'invitation dans Instagram).
+2. Module allumé. « Réseaux sociaux » → « Configuration » → onglet « Instagram » : cliquer « Connecter Instagram ».
+3. Sur Instagram, se connecter avec le compte professionnel du lieu, ne désactiver aucune autorisation, valider.
+4. Attendu : retour sur la configuration du lieu, message « Compte Instagram connecté. ». L'état dit « Connecté au compte … », le nom du compte et la date d'obtention s'affichent.
+5. Refuser l'autorisation sur Instagram (ou recommencer après 15 minutes sur la page d'Instagram) : message d'échec, ou page « Ce lien de connexion Instagram est invalide ou a expiré » si le `state` a expiré.
+6. Sans `INSTAGRAM_APP_ID` (dev) : le bouton est grisé, avec la phrase qui explique pourquoi.
+
+### Verifs DB de la connexion Instagram
+- `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_instagram_connexion.py -q"`
+- Dans le shell du lieu : `ConfigurationReseauxSociaux.get_solo().instagram_jeton` commence par `gAAAA` (chiffré) ; `instagram_jeton_obtenu_le` est rempli.
+- Renouvellement à la main : dans le shell du lieu, mettre `instagram_jeton_obtenu_le` à il y a 31 jours, puis `from reseaux_sociaux.tasks import renouveler_les_jetons_instagram_du_lieu; renouveler_les_jetons_instagram_du_lieu()` : la date d'obtention redevient aujourd'hui (ou `instagram_renouvellement_echoue_le` est rempli si Instagram refuse).

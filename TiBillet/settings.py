@@ -36,6 +36,15 @@ FERNET_KEY = os.environ.get('FERNET_KEY')
 # Empty -> the map falls back to HOT / OpenStreetMap France tiles.
 MAPTILER_KEY = os.environ.get('MAPTILER_KEY', '')
 
+# App Instagram (« Instagram API with Instagram Login »), commune a tous les lieux
+# (reseaux_sociaux/instagram.py). INSTAGRAM_APP_ID est l'« ID d'app Instagram » du cas
+# d'utilisation Instagram de la console Meta, PAS l'App ID Meta. Si vide, le bouton
+# « Connecter Instagram » de l'admin est desactive.
+# / Instagram app shared by every venue. The "Instagram app ID", not the Meta App ID.
+# Empty -> the admin's "Connecter Instagram" button is disabled.
+INSTAGRAM_APP_ID = os.environ.get("INSTAGRAM_APP_ID", "")
+INSTAGRAM_APP_SECRET = os.environ.get("INSTAGRAM_APP_SECRET", "")
+
 FEDOW = True
 
 # Autorise ou non la creation d'un asset local de categorie FED (fedow_core).
@@ -130,6 +139,30 @@ if not DEBUG and os.environ.get('SENTRY_DNS'):
         "mastodon_jeton",
         "instagram_jeton",
         "entetes",
+        # Instagram (reseaux_sociaux/instagram.py, reseaux_sociaux/views.py) : le
+        # jeton, le secret de l'app et le code voyagent dans les parametres de la
+        # requete. `erreur_reseau` est une erreur de `requests`, dont le message
+        # contient l'adresse complete avec ses parametres.
+        # Les jetons et le secret de l'app voyagent dans la query string : le fil
+        # d'Ariane (breadcrumbs `httplib`) de Sentry la garde sous la cle `http.query`.
+        # / Instagram: token, app secret and code travel in the request parameters;
+        #   a requests error message holds the full URL with them; Sentry's httplib
+        #   breadcrumbs keep the query string under the `http.query` key.
+        "access_token",
+        "client_secret",
+        "code",
+        "code_d_autorisation",
+        "parametres",
+        "contenu_de_la_reponse",
+        "reponse_du_jeton_court",
+        "reponse_du_jeton_long",
+        "reponse_du_renouvellement",
+        "jeton_court",
+        "jeton_long",
+        "compte_instagram",
+        "erreur_reseau",
+        "liste_data",
+        "http.query",
     ]
 
     sentry_sdk.init(

@@ -24,8 +24,12 @@ un import circulaire.
 """
 
 from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
+from django.db import connection
+from django.http import HttpResponseRedirect
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import format_html, format_html_join
@@ -37,6 +41,7 @@ from Administration.admin.base import ModelAdmin, SingletonAdmin
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from BaseBillet.models import Configuration
+from reseaux_sociaux.instagram import adresse_d_autorisation
 from reseaux_sociaux.mastodon import ErreurMastodon, verifier_le_jeton
 from reseaux_sociaux.models import (
     ConfigurationReseauxSociaux,
@@ -113,6 +118,7 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         "mastodon_nom_du_compte",
         "mastodon_limite_de_caracteres",
         "etat_de_la_connexion_instagram",
+        "bouton_de_connexion_instagram",
         "instagram_nom_du_compte",
         "instagram_jeton_obtenu_le",
     ]
@@ -141,6 +147,7 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                 "classes": ("tab",),
                 "fields": (
                     "etat_de_la_connexion_instagram",
+                    "bouton_de_connexion_instagram",
                     "instagram_nom_du_compte",
                     "instagram_jeton_obtenu_le",
                 ),
@@ -183,6 +190,112 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                 "nom_du_compte": configuration.instagram_nom_du_compte or "",
             }
         return _("Aucun compte Instagram n'est connecté.")
+
+    @admin.display(description=_("Connexion"))
+    def bouton_de_connexion_instagram(self, configuration):
+        """
+        Le bouton « Connecter Instagram ». Il mène à connecter_instagram (plus bas),
+        qui envoie la personne vers la page d'autorisation d'Instagram.
+        / The "Connecter Instagram" button, leading to connecter_instagram.
+
+        Sans INSTAGRAM_APP_ID (variable d'environnement), le bouton est désactivé et
+        une phrase dit pourquoi : Instagram refuserait la connexion.
+        Styles en ligne : les classes Tailwind absentes du paquet d'Unfold ne s'affichent pas.
+        / Without INSTAGRAM_APP_ID, the button is disabled with an explanation.
+        """
+        texte_du_bouton = _("Connecter Instagram")
+        style_du_bouton = (
+            "display: inline-block; padding: 6px 14px; border-radius: 6px; "
+            "background-color: var(--color-primary-600); color: white; font-weight: 600;"
+        )
+
+        if not settings.INSTAGRAM_APP_ID:
+            return format_html(
+                '<button type="button" disabled aria-disabled="true" '
+                'data-testid="reseaux-sociaux-bouton-connecter-instagram" '
+                'style="{} opacity: 0.5; cursor: not-allowed;">{}</button>'
+                '<p style="margin-top: 6px;">{}</p>',
+                style_du_bouton,
+                texte_du_bouton,
+                _(
+                    "La connexion Instagram n'est pas configurée sur ce serveur : "
+                    "la variable d'environnement INSTAGRAM_APP_ID est vide. "
+                    "Contactez l'équipe technique de TiBillet."
+                ),
+            )
+
+        return format_html(
+            '<a href="{}" data-testid="reseaux-sociaux-bouton-connecter-instagram" '
+            'style="{}">{}</a>'
+            '<p style="margin-top: 6px;">{}</p>',
+            reverse(
+                "staff_admin:reseaux_sociaux_configurationreseauxsociaux_connecter_instagram"
+            ),
+            style_du_bouton,
+            texte_du_bouton,
+            _(
+                "Le compte doit être un compte Instagram professionnel. Sur l'écran "
+                "d'Instagram, ne désactivez aucune autorisation."
+            ),
+        )
+
+    def get_urls(self):
+        """
+        Ajoute la route « connecter-instagram/ » devant celles du singleton.
+        / Adds the "connecter-instagram/" route before the singleton's.
+
+        admin_view() réserve la route aux admins du lieu (StaffAdminSite.has_permission).
+        / admin_view() restricts the route to the venue's admins.
+        """
+        routes_de_l_admin = super().get_urls()
+        routes_de_la_connexion = [
+            path(
+                "connecter-instagram/",
+                self.admin_site.admin_view(self.connecter_instagram),
+                name="reseaux_sociaux_configurationreseauxsociaux_connecter_instagram",
+            ),
+        ]
+        return routes_de_la_connexion + routes_de_l_admin
+
+    def connecter_instagram(self, request):
+        """
+        Envoie la personne vers la page d'autorisation d'Instagram, avec un `state`
+        signé qui porte l'uuid du lieu courant.
+        / Sends the person to Instagram's authorization page, with a signed state
+        carrying the current venue's uuid.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+        FLUX : bouton « Connecter Instagram » -> CETTE VUE -> instagram.com ->
+        reseaux_sociaux/views.py RetourInstagramViewSet (schéma public) ->
+        retour sur la page de configuration avec ?instagram=connecte ou ?instagram=echec.
+        """
+        uuid_du_lieu_courant = str(connection.tenant.uuid)
+        return HttpResponseRedirect(adresse_d_autorisation(uuid_du_lieu_courant))
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        """
+        Affiche le résultat de la connexion Instagram, lu dans ?instagram=.
+        / Shows the Instagram connection result, read from ?instagram=.
+
+        Seulement sur un GET : le formulaire est renvoyé à la même adresse, paramètre
+        compris, et le message ne doit pas revenir à l'enregistrement.
+        / GET only: the form posts back to the same URL, parameter included.
+        """
+        if request.method == "GET":
+            resultat_de_la_connexion = request.GET.get("instagram")
+            if resultat_de_la_connexion == "connecte":
+                messages.success(request, _("Compte Instagram connecté."))
+            elif resultat_de_la_connexion == "echec":
+                messages.error(
+                    request,
+                    _(
+                        "La connexion Instagram a échoué. Vérifiez que le compte est "
+                        "professionnel et qu'aucune autorisation n'a été retirée, "
+                        "puis réessayez."
+                    ),
+                )
+        return super().change_view(request, object_id, form_url, extra_context)
 
     def save_model(self, request, obj, form, change):
         """

@@ -162,6 +162,16 @@ def setup_periodic_tasks(sender, **kwargs):
         name="cron_publier_les_annonces",
     )
 
+    # Réseaux sociaux : chaque jour à 4 h UTC, les jetons Instagram de plus de 30 jours
+    # sont renouvelés (un jeton long dure 60 jours, reseaux_sociaux/tasks.py).
+    # / Social networks: every day at 4 UTC, Instagram tokens older than 30 days are renewed.
+    logger.info("setup_periodic_tasks cron_renouveler_les_jetons_instagram at 4 UTC")
+    sender.add_periodic_task(
+        crontab(hour=4, minute=0),
+        cron_renouveler_les_jetons_instagram.s(),
+        name="cron_renouveler_les_jetons_instagram",
+    )
+
     logger.info(f'setup_periodic_tasks DONE')
 
 
@@ -306,3 +316,21 @@ def cron_publier_les_annonces():
     logger.info("publier_les_annonces_dues START")
     publier_les_annonces_dues()
     logger.info("publier_les_annonces_dues END")
+
+
+@app.task
+def cron_renouveler_les_jetons_instagram():
+    """
+    Le renouvellement des jetons Instagram, dans tous les lieux. Wrapper @app.task
+    local, comme cron_publier_les_annonces.
+    / Instagram token renewal of every venue. Local wrapper.
+
+    FLUX : celery beat (crontab 4 h UTC) -> CETTE TACHE ->
+    reseaux_sociaux/tasks.py renouveler_les_jetons_instagram -> un passage par lieu.
+    """
+    # Import local : ce module se charge très tôt dans le démarrage de Django.
+    # / Local import: this module loads very early in Django's boot.
+    from reseaux_sociaux.tasks import renouveler_les_jetons_instagram
+    logger.info("renouveler_les_jetons_instagram START")
+    renouveler_les_jetons_instagram()
+    logger.info("renouveler_les_jetons_instagram END")
