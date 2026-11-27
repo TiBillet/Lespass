@@ -112,9 +112,29 @@ CSRF_COOKIE_SAMESITE = 'Lax'
 # Sentry
 if not DEBUG and os.environ.get('SENTRY_DNS'):
     import sentry_sdk
+    from sentry_sdk.scrubber import EventScrubber, DEFAULT_DENYLIST
+
+    # Sentry envoie les variables locales de la pile d'appels. Sa liste de noms
+    # masques ne connait que des noms exacts en anglais (`token`, `password`...).
+    # Les noms des variables qui portent un jeton des reseaux sociaux en clair
+    # (reseaux_sociaux/, Administration/admin/reseaux_sociaux.py) sont ajoutes ici :
+    # un nouveau nom de variable de jeton doit l'etre aussi. `entetes` porte
+    # l'en-tete « Authorization: Bearer <jeton> » (reseaux_sociaux/mastodon.py).
+    # / Sentry sends frame locals; its denylist only knows exact English names.
+    #   The social network token variable names are added here.
+    noms_des_variables_masquees_dans_sentry = DEFAULT_DENYLIST + [
+        "jeton",
+        "jeton_en_clair",
+        "nouveau_jeton",
+        "nouveau_jeton_mastodon",
+        "mastodon_jeton",
+        "instagram_jeton",
+        "entetes",
+    ]
 
     sentry_sdk.init(
         dsn=os.environ.get('SENTRY_DNS'),
+        event_scrubber=EventScrubber(denylist=noms_des_variables_masquees_dans_sentry),
         # Tracing DESACTIVE (0.0) : le volume festival (4000 users + taches Celery)
         # saturait le budget de spans Sentry. Les events d'erreur (issues) restent
         # captures normalement ; seul le performance monitoring (spans/transactions)

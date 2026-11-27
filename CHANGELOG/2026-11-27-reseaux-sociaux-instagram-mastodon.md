@@ -67,6 +67,22 @@
 | `Administration/admin_tenant.py` | `EventAdmin.get_inlines` (onglet si événement enregistré et module allumé), `changeform_view` (crée la préparation), `save_related` (appelle `synchroniser_les_publications`, erreurs en message) |
 | `tests/pytest/test_reseaux_sociaux_textes.py` | Variables, heure locale, mentions par réseau, longueurs, formulaire de l'onglet, case « Régénérer », création à l'ouverture, module éteint, enregistrement complet de la fiche en « Com' en attente » |
 
+### Publication des annonces Mastodon à leur date / Publishing the Mastodon announcements at their date
+**Quoi / What :** une tâche Celery `cron_publier_les_annonces`, toutes les 10 minutes, parcourt les lieux qui ont le module « Réseaux sociaux » et publie leurs `Publication` « prévues » dont la date est passée, de la plus ancienne à la plus récente. Le texte vient de la préparation de l'événement (texte Mastodon pour le post « avant », texte de relance pour le jour J), avec `{mentions}` remplacé par « @nom@instance ». Les images envoyées : le fichier d'origine de l'image de l'événement (ou de son repli : lieu, configuration), puis le carrousel dans l'ordre, 4 au plus ; sans image, le post part en texte seul. Succès : « publiée », avec le lien et l'identifiant du post. Échec : « échec », avec le message de l'erreur, et l'événement revient à « Com' en attente » ; pas de nouvel essai automatique. Un événement « Programmée » qui n'a plus d'annonce prévue passe à « Faite ». Garde-fou : un événement dépublié ou archivé hors de la fiche (action de ligne « archiver », API v2) n'est pas annoncé ; ses annonces prévues sont supprimées et il revient à « Com' en attente ». Une annonce ne part jamais deux fois : sa ligne est verrouillée pendant l'envoi (`select_for_update(skip_locked=True)`). Mastodon déconnecté entre la programmation et l'envoi, ou image absente du disque : échec lisible (« Mastodon n'est pas connecté… », « Image introuvable : … »). Une annonce qui plante sur une erreur inattendue est journalisée (Sentry), reste « prévue », et n'empêche pas les suivantes du lieu de partir. Sentry masque désormais les variables qui portent un jeton en clair (`jeton`, `entetes`…). Instagram n'est pas encore branché. / A Celery task every 10 minutes publishes the due planned Publications of venues with the module. Success stores the post link; failure stores the message and sends the event back to pending; a scheduled event with nothing left planned becomes done. An unpublished or archived event is never announced. A row lock prevents double posting. Instagram is not wired yet.
+**Pourquoi / Why :** que les annonces programmées depuis la fiche partent seules, à l'heure prévue. / So the scheduled announcements go out on their own, on time.
+**Migration :** Non.
+**Déploiement / Deployment :** redémarrer `lespass_celery` (worker et beat) : la nouvelle tâche périodique n'est connue qu'après le redémarrage. / Restart `lespass_celery`.
+
+| Fichier / File | Changement / Change |
+|---|---|
+| `reseaux_sociaux/publication.py` | Nouveau : `texte_final`, `publier_une_annonce` (verrou, garde-fou, succès, échec, passage à « Faite ») |
+| `reseaux_sociaux/tasks.py` | Nouveau : `publier_les_annonces_dues_du_lieu`, `publier_les_annonces_dues` (boucle sur les lieux) |
+| `TiBillet/celery.py` | Wrapper `cron_publier_les_annonces` et tâche périodique `crontab(minute="*/10")` |
+| `reseaux_sociaux/mastodon.py` | `publier_sur_mastodon` : une image introuvable lève `ErreurMastodon` |
+| `TiBillet/settings.py` | `EventScrubber` de Sentry : liste par défaut + noms des variables de jeton |
+| `tests/pytest/test_reseaux_sociaux_publication.py` | Succès, mentions, échec, passage à « Faite », pas de republication, annonces dues seulement, événement archivé, Mastodon déconnecté, images (origine puis carrousel, 4 au plus), annonce qui plante sans bloquer les suivantes |
+| `tests/pytest/test_reseaux_sociaux_mastodon.py` | Image introuvable |
+
 ---
 
 ## Comment tester (à la main) / Manual test
@@ -130,3 +146,15 @@ Voir le test 8 : la programmation est branchée sur l'enregistrement de la fiche
 ### Verifs DB de l'onglet
 - `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_textes.py -q"`
 - Dans le shell du lieu : `PreparationCommunication.objects.get(event=...)` existe après la première ouverture de la fiche ; `Publication.objects.filter(event=..., etat="prevue")` après l'enregistrement en « Com' en attente ».
+
+### Test 9 — publication sur Mastodon
+1. Redémarrer `lespass_celery`. Module allumé, Mastodon connecté avec un compte de test (test 5).
+2. Programmer un événement publié dans 3 jours (test 8, statut « Com' en attente » puis enregistrer) : le post « avant » est prévu tout de suite.
+3. Attendre le passage de la tâche (10 minutes au plus), ou lancer dans le shell du lieu : `from reseaux_sociaux.tasks import publier_les_annonces_dues; publier_les_annonces_dues()`.
+4. Attendu : le post apparaît sur l'instance, avec l'image de l'événement et les mentions. Dans l'onglet « Réseaux sociaux », la publication est « publiée », avec son lien.
+5. Échec : mettre un faux jeton en base (ou révoquer l'application dans l'instance), programmer un autre événement, relancer. Attendu : la publication est en « échec » avec le message (code HTTP), l'événement revient à « Com' en attente ».
+6. Archivé : programmer un événement, l'archiver depuis l'action de ligne de la liste, relancer. Attendu : rien ne part, aucune annonce prévue, statut « Com' en attente ».
+
+### Verifs DB de la publication
+- `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_publication.py -q"`
+- Dans le shell du lieu : `Publication.objects.filter(etat="publiee").values("url", "traitee_le")`.

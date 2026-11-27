@@ -151,6 +151,17 @@ def setup_periodic_tasks(sender, **kwargs):
         name="cron_refresh_observatoire",
     )
 
+    # Réseaux sociaux : toutes les 10 minutes, les annonces dont la date est passée
+    # partent sur Mastodon (reseaux_sociaux/tasks.py). Seuls les lieux qui ont le
+    # module « Réseaux sociaux » sont traités.
+    # / Social networks: every 10 minutes, the due announcements are published.
+    logger.info("setup_periodic_tasks cron_publier_les_annonces every 10 minutes")
+    sender.add_periodic_task(
+        crontab(minute="*/10"),
+        cron_publier_les_annonces.s(),
+        name="cron_publier_les_annonces",
+    )
+
     logger.info(f'setup_periodic_tasks DONE')
 
 
@@ -277,3 +288,21 @@ def cron_besoins_des_semaines_types():
     logger.info("creer_les_besoins_des_semaines_types START")
     creer_les_besoins_des_semaines_types()
     logger.info("creer_les_besoins_des_semaines_types END")
+
+
+@app.task
+def cron_publier_les_annonces():
+    """
+    Les annonces dues sur les réseaux sociaux, dans tous les lieux. Wrapper @app.task
+    local, comme cron_rappel_des_benevoles.
+    / Due social network announcements of every venue. Local wrapper.
+
+    FLUX : celery beat (crontab toutes les 10 minutes) -> CETTE TACHE ->
+    reseaux_sociaux/tasks.py publier_les_annonces_dues -> un passage par lieu.
+    """
+    # Import local : ce module se charge très tôt dans le démarrage de Django.
+    # / Local import: this module loads very early in Django's boot.
+    from reseaux_sociaux.tasks import publier_les_annonces_dues
+    logger.info("publier_les_annonces_dues START")
+    publier_les_annonces_dues()
+    logger.info("publier_les_annonces_dues END")

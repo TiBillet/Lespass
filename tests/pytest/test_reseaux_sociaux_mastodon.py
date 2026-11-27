@@ -170,6 +170,27 @@ def test_publier_sur_mastodon_envoie_les_images_puis_le_statut():
         assert appel.kwargs["timeout"] == 15
 
 
+def test_une_image_introuvable_leve_une_erreur_mastodon():
+    """
+    Un fichier image absent du disque donne une ErreurMastodon lisible, qui cite
+    le chemin. Rien n'est envoyé à l'instance.
+    / A missing image file gives a readable ErreurMastodon; nothing is sent.
+    """
+    chemin_absent = "/tmp/image-qui-n-existe-pas-reseaux-sociaux.jpg"
+    with patch("reseaux_sociaux.mastodon.requests.post") as faux_post:
+        with pytest.raises(ErreurMastodon) as erreur_levee:
+            publier_sur_mastodon(
+                URL_DE_L_INSTANCE,
+                "jeton-valide",
+                "Concert samedi !",
+                [chemin_absent],
+            )
+
+    assert "Image introuvable" in str(erreur_levee.value)
+    assert chemin_absent in str(erreur_levee.value)
+    faux_post.assert_not_called()
+
+
 # --- L'admin et le menu / The admin and the menu ---
 
 

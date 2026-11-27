@@ -208,7 +208,16 @@ def publier_sur_mastodon(url_instance, jeton, texte, chemins_des_images):
     adresse_des_medias = f"{url_nettoyee}/api/v2/media"
     identifiants_des_medias = []
     for chemin_de_l_image in chemins_des_images:
-        with open(chemin_de_l_image, "rb") as fichier_image:
+        # Un fichier absent ou illisible devient une ErreurMastodon lisible. Une
+        # OSError qui remonterait plus haut emporterait le jeton dans les variables
+        # locales de la pile d'appels (Sentry).
+        # / A missing file becomes a readable ErreurMastodon, not an OSError.
+        try:
+            fichier_image = open(chemin_de_l_image, "rb")
+        except OSError:
+            raise ErreurMastodon(f"Image introuvable : {chemin_de_l_image}")
+
+        with fichier_image:
             try:
                 reponse_du_media = requests.post(
                     adresse_des_medias,
