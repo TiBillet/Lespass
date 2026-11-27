@@ -19,6 +19,12 @@ from django.db import transaction
 from django.utils import timezone
 
 from BaseBillet.models import Event
+from reseaux_sociaux.images import (
+    TAILLE_POST,
+    TAILLE_STORY,
+    fabriquer_un_jpeg_recadre,
+)
+from reseaux_sociaux.instagram import ErreurInstagram, publier_sur_instagram
 from reseaux_sociaux.mastodon import (
     NOMBRE_MAXIMUM_D_IMAGES,
     ErreurMastodon,
@@ -26,6 +32,10 @@ from reseaux_sociaux.mastodon import (
 )
 from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication
 from reseaux_sociaux.textes import remplacer_les_mentions
+
+# Un carrousel Instagram a 10 images au plus (SPEC §5).
+# / An Instagram carousel has at most 10 images.
+NOMBRE_MAXIMUM_D_IMAGES_INSTAGRAM = 10
 
 
 def texte_final(publication):
@@ -72,7 +82,7 @@ def publier_une_annonce(publication_uuid):
     PAS DE DOUBLE PUBLICATION :
     Tout se passe dans une transaction. La ligne de la Publication est verrouillée
     (select_for_update), et une ligne déjà verrouillée par un autre worker est sautée
-    (skip_locked). On ne prend que l'état « prévue ». L'appel à Mastodon se fait
+    (skip_locked). On ne prend que l'état « prévue ». L'appel au réseau se fait
     PENDANT que le verrou est tenu : c'est le verrou qui empêche un second worker de
     prendre la même ligne. Une Publication déjà prise ou déjà traitée ne part donc pas.
     / Row lock held during the HTTP call: a second worker cannot take the same row.
@@ -86,6 +96,12 @@ def publier_une_annonce(publication_uuid):
        les images du carrousel dans l'ordre (`order`), 4 au plus. Toujours le fichier
        d'origine, jamais une variation : l'image de repli (lieu, configuration) n'a pas
        forcément les mêmes variations que celle de l'événement.
+       Instagram : l'image de remplacement du format (image_post ou image_story),
+       sinon event.get_img() ; pour un post, puis le carrousel dans l'ordre, 10 au
+       plus. Une story n'a qu'une image. Chaque image devient un JPEG recadré
+       (reseaux_sociaux/images.py), nommé « <uuid de la Publication>-<rang> ».
+       Sans aucune image, c'est un échec : Instagram ne publie pas de texte seul.
+       Une story n'a pas de permalink : son lien est la page des stories du compte.
     4. Succès -> « publiée », avec le lien et l'identifiant du post.
        Erreur du réseau -> « échec », avec le message, et l'événement revient à
        « Com' en attente ». Pas de nouvel essai automatique.
@@ -158,14 +174,80 @@ def publier_une_annonce(publication_uuid):
                     chemins_des_images=chemins_des_images,
                 )
             else:
-                # TODO : publier sur Instagram (tâche 9 du plan RESEAUX_SOCIAUX).
-                # / TODO: publish on Instagram (task 9 of the plan).
-                raise NotImplementedError(
-                    "La publication Instagram n'est pas branchée."
+                # Le compte a pu être déconnecté après la programmation.
+                # / The account may have been disconnected since scheduling.
+                if not configuration_reseaux.instagram_est_connecte():
+                    raise ErreurInstagram(
+                        "Instagram n'est pas connecté : reconnectez le compte "
+                        "puis réenregistrez l'événement."
+                    )
+
+                la_publication_est_une_story = (
+                    publication.format == Publication.FORMAT_STORY
                 )
-        except (ErreurMastodon, requests.RequestException) as erreur:
+                preparation = event.preparation_communication
+                if la_publication_est_une_story:
+                    image_de_remplacement = preparation.image_story
+                    taille_des_images = TAILLE_STORY
+                else:
+                    image_de_remplacement = preparation.image_post
+                    taille_des_images = TAILLE_POST
+
+                # L'image de remplacement du format, sinon l'image de l'événement.
+                # / The format's replacement image, else the event's image.
+                chemins_des_images = []
+                if image_de_remplacement:
+                    chemins_des_images.append(image_de_remplacement.path)
+                else:
+                    image_principale = event.get_img()
+                    if image_principale:
+                        chemins_des_images.append(image_principale.path)
+
+                # Un post ajoute le carrousel, 10 images au plus en tout.
+                # / A post adds the carousel, at most 10 images in all.
+                if not la_publication_est_une_story:
+                    for diapositive in event.carrousel.order_by("order"):
+                        if len(chemins_des_images) >= NOMBRE_MAXIMUM_D_IMAGES_INSTAGRAM:
+                            break
+                        chemins_des_images.append(diapositive.img.path)
+
+                if not chemins_des_images:
+                    raise ErreurInstagram(
+                        "Aucune image : Instagram ne publie pas sans image. "
+                        "Ajoutez une image à l'événement ou une image de "
+                        "remplacement, puis réenregistrez l'événement."
+                    )
+
+                urls_des_images = []
+                rang_de_l_image = 0
+                for chemin_de_l_image in chemins_des_images:
+                    rang_de_l_image += 1
+                    url_du_jpeg = fabriquer_un_jpeg_recadre(
+                        chemin_de_l_image,
+                        taille_des_images,
+                        f"{publication.uuid}-{rang_de_l_image}",
+                    )
+                    urls_des_images.append(url_du_jpeg)
+
+                resultat = publier_sur_instagram(
+                    identifiant_utilisateur=configuration_reseaux.instagram_identifiant_utilisateur,
+                    jeton=configuration_reseaux.get_jeton_instagram(),
+                    format=publication.format,
+                    texte=texte,
+                    urls_des_images=urls_des_images,
+                )
+
+                # Instagram ne donne pas de permalink à une story : le lien est la
+                # page des stories du compte.
+                # / No permalink for a story: link to the account's stories page.
+                if la_publication_est_une_story and not resultat["url"]:
+                    resultat["url"] = (
+                        "https://www.instagram.com/stories/"
+                        f"{configuration_reseaux.instagram_nom_du_compte}/"
+                    )
+        except (ErreurMastodon, ErreurInstagram, requests.RequestException) as erreur:
             # Le message vient de l'exception : il cite le code HTTP et la réponse,
-            # jamais le jeton (voir reseaux_sociaux/mastodon.py).
+            # jamais le jeton (voir reseaux_sociaux/mastodon.py et instagram.py).
             # / The message comes from the exception: never the token.
             publication.etat = Publication.ETAT_ECHEC
             publication.message_d_erreur = str(erreur)

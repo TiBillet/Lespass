@@ -1,6 +1,6 @@
 """
-Client de l'API d'Instagram : connexion OAuth et renouvellement du jeton.
-/ Instagram API client: OAuth connection and token renewal.
+Client de l'API d'Instagram : connexion OAuth, renouvellement du jeton, publication.
+/ Instagram API client: OAuth connection, token renewal, publishing.
 
 LOCALISATION : reseaux_sociaux/instagram.py
 
@@ -12,7 +12,8 @@ Ce module ne connaît NI les événements NI les lieux. Il sait :
 - construire l'adresse d'autorisation, avec un `state` signé qui porte l'uuid du lieu ;
 - relire ce `state` (signature et durée de vie de 15 minutes) ;
 - échanger le code reçu contre un jeton long (60 jours) et lire le compte ;
-- renouveler un jeton long.
+- renouveler un jeton long ;
+- publier un post, un carrousel ou une story, à partir d'adresses d'images.
 / This module knows NOTHING about events or venues.
 
 L'ID et le secret de l'app Instagram sont communs à tous les lieux. Ils viennent des
@@ -32,8 +33,10 @@ APPELÉ PAR :
 - Administration/admin/reseaux_sociaux.py (adresse_d_autorisation, bouton « Connecter Instagram »)
 - reseaux_sociaux/views.py (lire_le_lieu_depuis_l_etat, echanger_le_code)
 - reseaux_sociaux/tasks.py (renouveler_le_jeton)
+- reseaux_sociaux/publication.py (publier_sur_instagram)
 """
 
+import time
 from urllib.parse import urlencode
 
 import requests
@@ -76,6 +79,13 @@ ADRESSE_DU_JETON_COURT = "https://api.instagram.com/oauth/access_token"
 ADRESSE_DU_JETON_LONG = "https://graph.instagram.com/access_token"
 ADRESSE_DU_RENOUVELLEMENT = "https://graph.instagram.com/refresh_access_token"
 ADRESSE_DU_COMPTE = f"https://graph.instagram.com/{GRAPH_API_VERSION}/me"
+ADRESSE_DE_L_API_GRAPH = f"https://graph.instagram.com/{GRAPH_API_VERSION}"
+
+# L'attente d'un conteneur : 5 essais, 10 secondes entre deux essais. Au-delà,
+# c'est un échec (SPEC §7.7).
+# / Waiting for a container: 5 tries, 10 seconds apart. Past that, it fails.
+NOMBRE_D_ESSAIS_D_ATTENTE_DU_CONTENEUR = 5
+SECONDES_ENTRE_DEUX_ESSAIS = 10
 
 
 class ErreurInstagram(Exception):
@@ -324,3 +334,184 @@ def renouveler_le_jeton(jeton):
         },
     )
     return reponse_du_renouvellement["access_token"]
+
+
+def _attendre_que_le_conteneur_soit_pret(identifiant_du_conteneur, jeton):
+    """
+    Attend qu'Instagram ait fini de préparer un conteneur (`status_code` FINISHED).
+    / Waits until Instagram has finished preparing a container (FINISHED).
+
+    LOCALISATION : reseaux_sociaux/instagram.py
+
+    Instagram va chercher l'image par son adresse, puis la traite : le conteneur
+    passe par IN_PROGRESS avant FINISHED. On le relit jusqu'à 5 fois, avec
+    10 secondes d'attente entre deux lectures (pas après la dernière).
+    / Instagram fetches then processes the image. Up to 5 reads, 10 s apart.
+
+    :param identifiant_du_conteneur: l'identifiant renvoyé par POST /{id}/media
+    :param jeton: le jeton long, en clair
+    :return: None quand le conteneur est FINISHED
+    :raises ErreurInstagram: ERROR, EXPIRED, ou toujours pas prêt après 5 essais
+    """
+    adresse_du_conteneur = f"{ADRESSE_DE_L_API_GRAPH}/{identifiant_du_conteneur}"
+
+    for numero_de_l_essai in range(1, NOMBRE_D_ESSAIS_D_ATTENTE_DU_CONTENEUR + 1):
+        reponse_du_conteneur = _appeler_instagram(
+            "GET",
+            adresse_du_conteneur,
+            champs_attendus=["status_code"],
+            parametres={"fields": "status_code", "access_token": jeton},
+        )
+        statut_du_conteneur = reponse_du_conteneur["status_code"]
+
+        if statut_du_conteneur == "FINISHED":
+            return
+        if statut_du_conteneur in ("ERROR", "EXPIRED"):
+            raise ErreurInstagram(
+                f"Instagram n'a pas pu préparer l'image ({statut_du_conteneur}) : "
+                f"{adresse_du_conteneur}"
+            )
+
+        c_etait_le_dernier_essai = (
+            numero_de_l_essai == NOMBRE_D_ESSAIS_D_ATTENTE_DU_CONTENEUR
+        )
+        if not c_etait_le_dernier_essai:
+            time.sleep(SECONDES_ENTRE_DEUX_ESSAIS)
+
+    raise ErreurInstagram(
+        f"Instagram n'a pas fini de préparer l'image après "
+        f"{NOMBRE_D_ESSAIS_D_ATTENTE_DU_CONTENEUR} essais ({statut_du_conteneur}) : "
+        f"{adresse_du_conteneur}"
+    )
+
+
+def publier_sur_instagram(
+    identifiant_utilisateur: str,
+    jeton: str,
+    format: str,
+    texte: str,
+    urls_des_images: list[str],
+) -> dict:
+    """
+    Publie un post (une image), un carrousel (2 à 10 images) ou une story.
+    / Publishes a post (one image), a carousel (2 to 10 images) or a story.
+
+    LOCALISATION : reseaux_sociaux/instagram.py
+
+    Instagram publie en deux temps (SPEC §5) : on crée un conteneur, on attend
+    qu'il soit prêt, puis on le publie.
+    / Two steps: create a container, wait until it is ready, publish it.
+
+    FLUX :
+    1. Le conteneur à publier :
+       - story : POST /{id}/media (image_url, media_type=STORIES), sans légende :
+         l'API ne permet aucun texte sur une story ;
+       - post d'une image : POST /{id}/media (image_url, caption) ;
+       - post de 2 à 10 images : un conteneur par image (is_carousel_item=true),
+         chacun attendu jusqu'à FINISHED, puis POST /{id}/media (media_type=CAROUSEL,
+         children=les identifiants séparés par des virgules, caption).
+    2. Attendre que le conteneur à publier soit FINISHED.
+    3. POST /{id}/media_publish (creation_id) : le média est publié.
+    4. GET /{media}?fields=permalink : le lien du média.
+
+    Les images doivent être des JPEG, à des adresses HTTPS publiques : Instagram
+    va les chercher lui-même (voir reseaux_sociaux/images.py).
+    / Images must be JPEGs at public HTTPS URLs: Instagram fetches them.
+
+    :param identifiant_utilisateur: l'identifiant du compte professionnel (user_id)
+    :param jeton: le jeton long, en clair
+    :param format: "post" ou "story" (Publication.FORMAT_POST / FORMAT_STORY)
+    :param texte: la légende du post ; ignorée pour une story
+    :param urls_des_images: les adresses des JPEG ; une seule est lue pour une story
+    :return: {"identifiant": str, "url": str} ; "url" est vide si Instagram ne
+        donne pas de permalink (c'est le cas des stories)
+    :raises ErreurInstagram: injoignable, refus, conteneur en erreur ou jamais prêt
+    """
+    adresse_des_medias = f"{ADRESSE_DE_L_API_GRAPH}/{identifiant_utilisateur}/media"
+    adresse_de_publication = (
+        f"{ADRESSE_DE_L_API_GRAPH}/{identifiant_utilisateur}/media_publish"
+    )
+
+    # --- 1. Le conteneur à publier / The container to publish ---
+    if format == "story":
+        reponse_du_conteneur = _appeler_instagram(
+            "POST",
+            adresse_des_medias,
+            champs_attendus=["id"],
+            parametres={
+                "image_url": urls_des_images[0],
+                "media_type": "STORIES",
+                "access_token": jeton,
+            },
+        )
+    elif len(urls_des_images) == 1:
+        reponse_du_conteneur = _appeler_instagram(
+            "POST",
+            adresse_des_medias,
+            champs_attendus=["id"],
+            parametres={
+                "image_url": urls_des_images[0],
+                "caption": texte,
+                "access_token": jeton,
+            },
+        )
+    else:
+        identifiants_des_enfants = []
+        for url_de_l_image in urls_des_images:
+            reponse_de_l_enfant = _appeler_instagram(
+                "POST",
+                adresse_des_medias,
+                champs_attendus=["id"],
+                parametres={
+                    "image_url": url_de_l_image,
+                    "is_carousel_item": "true",
+                    "access_token": jeton,
+                },
+            )
+            identifiant_de_l_enfant = str(reponse_de_l_enfant["id"])
+            _attendre_que_le_conteneur_soit_pret(identifiant_de_l_enfant, jeton)
+            identifiants_des_enfants.append(identifiant_de_l_enfant)
+
+        reponse_du_conteneur = _appeler_instagram(
+            "POST",
+            adresse_des_medias,
+            champs_attendus=["id"],
+            parametres={
+                "media_type": "CAROUSEL",
+                "children": ",".join(identifiants_des_enfants),
+                "caption": texte,
+                "access_token": jeton,
+            },
+        )
+    identifiant_du_conteneur = str(reponse_du_conteneur["id"])
+
+    # --- 2. Attendre le conteneur / Wait for the container ---
+    _attendre_que_le_conteneur_soit_pret(identifiant_du_conteneur, jeton)
+
+    # --- 3. Publier / Publish ---
+    reponse_de_la_publication = _appeler_instagram(
+        "POST",
+        adresse_de_publication,
+        champs_attendus=["id"],
+        parametres={"creation_id": identifiant_du_conteneur, "access_token": jeton},
+    )
+    identifiant_du_media = str(reponse_de_la_publication["id"])
+
+    # --- 4. Le lien du média / The media link ---
+    # INDISPENSABLE : le média est déjà publié. Une erreur ici ne doit pas faire
+    # passer l'annonce en échec, sinon la reprogrammation la publierait une
+    # seconde fois. Sans lien, "url" reste vide.
+    # / REQUIRED: the media is already published. An error here must not fail the
+    # announcement, or rescheduling would publish it twice. No link: empty "url".
+    try:
+        reponse_du_media = _appeler_instagram(
+            "GET",
+            f"{ADRESSE_DE_L_API_GRAPH}/{identifiant_du_media}",
+            champs_attendus=[],
+            parametres={"fields": "permalink", "access_token": jeton},
+        )
+        lien_du_media = reponse_du_media.get("permalink", "")
+    except ErreurInstagram:
+        lien_du_media = ""
+
+    return {"identifiant": identifiant_du_media, "url": lien_du_media}

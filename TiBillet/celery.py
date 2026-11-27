@@ -152,7 +152,7 @@ def setup_periodic_tasks(sender, **kwargs):
     )
 
     # Réseaux sociaux : toutes les 10 minutes, les annonces dont la date est passée
-    # partent sur Mastodon (reseaux_sociaux/tasks.py). Seuls les lieux qui ont le
+    # partent sur Mastodon et Instagram (reseaux_sociaux/tasks.py). Seuls les lieux qui ont le
     # module « Réseaux sociaux » sont traités.
     # / Social networks: every 10 minutes, the due announcements are published.
     logger.info("setup_periodic_tasks cron_publier_les_annonces every 10 minutes")
