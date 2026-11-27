@@ -43,6 +43,16 @@
 | `Administration/admin/dashboard.py` | Section « Réseaux sociaux » de la sidebar ; descriptions et onglets de la page du module |
 | `tests/pytest/test_reseaux_sociaux_mastodon.py` | Client Mastodon simulé, jeton refusé ou accepté, menu, pages de l'admin |
 
+### Calcul des dates et programmation des annonces / Announcement dates and scheduling
+**Quoi / What :** nouveau module `reseaux_sociaux/programmation.py`, logique pure, pas encore branché sur l'admin. `calculer_les_annonces` donne les cinq annonces d'un événement (post Instagram et post Mastodon à J-`jours_avant_le_post`, story Instagram la veille et le jour J, relance Mastodon le jour J), en heure locale du lieu, et seulement pour les réseaux connectés. Un post « avant » en retard part tout de suite ; une story ou une relance en retard n'est pas créée ; aucune annonce ne part à l'heure du début de l'événement ou après (événement du matin) ; un événement commencé n'a plus d'annonce. `verifier_avant_de_programmer` liste ce qui manque (préparation jamais ouverte, événement non publié ou archivé, aucun réseau connecté, texte vide, pas d'image avec Instagram) ; il ne crée jamais la préparation. `synchroniser_les_publications` applique la machine d'états du statut de communication : « Pas besoin » ou « Faite » supprime les annonces prévues ; « En attente » vérifie puis programme et passe à « Programmée » (ou à « Faite » s'il ne reste aucune annonce à créer) ; « Programmée » dépublié ou archivé revient à « En attente » ; « Programmée » dont la date change est reprogrammé, et si la reprogrammation est refusée, ses annonces prévues sont supprimées et il revient à « En attente ». Une annonce déjà publiée n'est jamais recréée. / New pure-logic module: computes the five announcements in local venue time, checks what is missing, and runs the communication status state machine. A published announcement is never created again.
+**Pourquoi / Why :** préparer le branchement sur l'enregistrement de l'événement dans l'admin et la tâche de publication. / Groundwork for the admin hook and the publishing task.
+**Migration :** Non.
+
+| Fichier / File | Changement / Change |
+|---|---|
+| `reseaux_sociaux/programmation.py` | Nouveau : `calculer_les_annonces`, `verifier_avant_de_programmer`, `synchroniser_les_publications` |
+| `tests/pytest/test_reseaux_sociaux_programmation.py` | Dates, réseaux connectés, retards, changement d'heure, erreurs, machine d'états |
+
 ---
 
 ## Comment tester (à la main) / Manual test
@@ -87,3 +97,8 @@
 ### Verifs DB de la connexion
 - `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_mastodon.py -q"`
 - Dans le shell du lieu : `ConfigurationReseauxSociaux.get_solo().mastodon_jeton` commence par `gAAAA` (chiffré), jamais par le jeton collé.
+
+### Test 7 — calcul et programmation des annonces
+Pas encore de test à la main : le module n'est pas branché sur l'admin (il le sera avec l'onglet « Réseaux sociaux » de la fiche d'événement).
+- `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_programmation.py -q"`
+- Dans le shell du lieu, pour un événement en « Com' en attente » avec ses textes : `synchroniser_les_publications(event, la_date_a_change=False)` renvoie `[]`, crée les `Publication` « prévues » et passe le statut à « P ».
