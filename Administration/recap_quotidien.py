@@ -7,7 +7,8 @@ LOCALISATION : Administration/recap_quotidien.py
 
 Ce fichier calcule la fenêtre de « la veille » et les rubriques : demandes à
 valider, ruptures de stock, adhésions, réservations, ressources, bénévolat,
-événements, financement participatif, annulations et remboursements.
+événements, communication sur les réseaux sociaux, financement participatif,
+annulations et remboursements.
 Tout objet d'une rubrique est né (ou a changé d'état) pendant la veille.
 Il calcule aussi les compteurs sans détail des rapports de clôture H et M
 (`compteurs_de_la_periode`, appelée par comptabilite/tasks.py).
@@ -60,6 +61,7 @@ from crowds.models import (
     Vote,
 )
 from inventaire.models import MouvementStock, TypeMouvement
+from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +102,19 @@ STATUTS_NORMAUX_D_UN_BOOKING = [
 # Les lignes d'avoir : un remboursement ou un avoir écrit.
 # / Credit lines: a written refund or credit note.
 STATUTS_DES_LIGNES_D_AVOIR = [LigneArticle.REFUNDED, LigneArticle.CREDIT_NOTE]
+
+# Le message d'un échec peut être long (le corps JSON d'une réponse de Meta) : la
+# ligne du récap n'en garde que le début. Le message entier reste dans l'admin.
+# / A failure message can be long (a Meta JSON body): the line keeps its start only.
+LONGUEUR_MAXIMALE_DU_MESSAGE_D_ECHEC = 200
+
+# L'ancre qui ouvre l'onglet « Réseaux sociaux » de la fiche événement. Unfold lit le
+# fragment de l'adresse et ouvre l'onglet dont l'id est le préfixe du formset de
+# l'inline, c'est-à-dire le related_name `preparation_communication`
+# (reseaux_sociaux/models.py, PreparationCommunication.event).
+# / The anchor opening the event page's "Réseaux sociaux" tab: Unfold reads the URL
+# fragment; the inline formset prefix is the related_name.
+ANCRE_DE_L_ONGLET_RESEAUX_SOCIAUX = "#preparation_communication"
 
 
 def fenetre_de_la_veille(maintenant, fuseau_du_lieu):
@@ -673,6 +688,181 @@ def _rubrique_nouveaux_evenements(debut, fin, domaine):
     )
 
 
+def _rubrique_communication_programmee(debut, fin, domaine):
+    """
+    LOCALISATION : Administration/recap_quotidien.py
+
+    Les événements dont les annonces ont été créées dans la période (`creee_le`).
+    Une ligne par événement : « Nom — dates des annonces », en heure du lieu.
+    Chaque ligne est un lien vers la fiche de l'événement dans l'admin.
+    La rubrique n'existe que si le module réseaux sociaux est actif.
+    / Events whose announcements were created in the period. One line per event:
+    name and local dates of its announcements, linked to the event's admin page.
+    / Only when the social-network module is on.
+    """
+    configuration = Configuration.get_solo()
+    if not configuration.module_reseaux_sociaux:
+        return None
+
+    annonces_creees_dans_la_periode = (
+        Publication.objects.filter(creee_le__gte=debut, creee_le__lt=fin)
+        .select_related("event")
+        .order_by("date_prevue", "pk")
+    )
+
+    # Regroupe les annonces par événement. Le dict garde l'ordre d'arrivée : les
+    # événements viennent dans l'ordre de leur première annonce.
+    # Deux annonces au même moment (Instagram et Mastodon) ne donnent qu'une date.
+    # / Groups announcements by event, in order of their first announcement.
+    # / Two announcements at the same moment give one date only.
+    fuseau_du_lieu = configuration.get_tzinfo()
+    evenements_par_pk = {}
+    dates_des_annonces_par_evenement = {}
+    for annonce in annonces_creees_dans_la_periode:
+        evenement = annonce.event
+        if evenement.pk not in evenements_par_pk:
+            evenements_par_pk[evenement.pk] = evenement
+            dates_des_annonces_par_evenement[evenement.pk] = []
+        date_locale_de_l_annonce = date_format(
+            timezone.localtime(annonce.date_prevue, fuseau_du_lieu),
+            "SHORT_DATETIME_FORMAT",
+        )
+        dates_de_cet_evenement = dates_des_annonces_par_evenement[evenement.pk]
+        if date_locale_de_l_annonce not in dates_de_cet_evenement:
+            dates_de_cet_evenement.append(date_locale_de_l_annonce)
+
+    nombre = len(evenements_par_pk)
+    if nombre == 0:
+        return None
+
+    lignes = []
+    pk_des_evenements_montres = list(evenements_par_pk.keys())[
+        :NOMBRE_DE_LIGNES_MONTREES_PAR_RUBRIQUE
+    ]
+    for pk_de_l_evenement in pk_des_evenements_montres:
+        evenement = evenements_par_pk[pk_de_l_evenement]
+        nom_de_l_evenement = evenement.name or _("(sans nom)")
+        dates_des_annonces = ", ".join(
+            dates_des_annonces_par_evenement[pk_de_l_evenement]
+        )
+        lignes.append(
+            {
+                "texte": f"{nom_de_l_evenement} — {dates_des_annonces}",
+                "lien": f"https://{domaine}/admin/BaseBillet/event/{evenement.pk}/change/"
+                f"{ANCRE_DE_L_ONGLET_RESEAUX_SOCIAUX}",
+            }
+        )
+
+    return _dict_de_la_rubrique(
+        "communication_programmee",
+        _("Communication programmée"),
+        nombre,
+        lignes,
+        f"https://{domaine}/admin/BaseBillet/event/",
+    )
+
+
+def _rubrique_communication_publiee(debut, fin, domaine):
+    """
+    LOCALISATION : Administration/recap_quotidien.py
+
+    Les annonces traitées dans la période (`traitee_le`) : publiées ou en échec.
+    - Publiée : « Nom — Réseau Format », lien vers le post sur le réseau. Sans
+      adresse de post (permalink Instagram non lu), lien vers l'onglet « Réseaux
+      sociaux » de la fiche admin de l'événement.
+    - Échec : « Nom — Réseau Format : échec — message », lien vers ce même onglet.
+    En tête, une ligne si le jeton Instagram n'a pas pu être renouvelé pendant la
+    période : elle mène à la configuration des réseaux sociaux, pour reconnecter.
+    La rubrique n'existe que si le module réseaux sociaux est actif.
+    / Announcements processed in the period: published (linked to the post) or
+    failed (with their message, linked to the event's admin page). First, a line
+    when the Instagram token renewal failed in the period. Only when the module is on.
+    """
+    if not Configuration.get_solo().module_reseaux_sociaux:
+        return None
+
+    lien_de_la_configuration = (
+        f"https://{domaine}/admin/reseaux_sociaux/configurationreseauxsociaux/"
+    )
+
+    lignes = []
+    nombre = 0
+
+    # Le jeton Instagram non renouvelé : à reconnecter, donc en premier.
+    # / The Instagram token not renewed: to reconnect, so first.
+    renouvellement_echoue_le = (
+        ConfigurationReseauxSociaux.get_solo().instagram_renouvellement_echoue_le
+    )
+    le_renouvellement_a_echoue_dans_la_periode = (
+        renouvellement_echoue_le is not None
+        and debut <= renouvellement_echoue_le < fin
+    )
+    if le_renouvellement_a_echoue_dans_la_periode:
+        nombre += 1
+        lignes.append(
+            {
+                "texte": _(
+                    "Le jeton Instagram n'a pas pu être renouvelé : reconnectez le compte."
+                ),
+                "lien": lien_de_la_configuration,
+            }
+        )
+
+    annonces_traitees_dans_la_periode = (
+        Publication.objects.filter(
+            etat__in=[Publication.ETAT_PUBLIEE, Publication.ETAT_ECHEC],
+            traitee_le__gte=debut,
+            traitee_le__lt=fin,
+        )
+        .select_related("event")
+        .order_by("-traitee_le", "-pk")
+    )
+    nombre += annonces_traitees_dans_la_periode.count()
+    if nombre == 0:
+        return None
+
+    nombre_de_places_restantes = NOMBRE_DE_LIGNES_MONTREES_PAR_RUBRIQUE - len(lignes)
+    for annonce in annonces_traitees_dans_la_periode[:nombre_de_places_restantes]:
+        nom_de_l_evenement = annonce.event.name or _("(sans nom)")
+        texte = (
+            f"{nom_de_l_evenement} — "
+            f"{annonce.get_reseau_display()} {annonce.get_format_display()}"
+        )
+        lien_de_l_onglet_de_l_evenement = (
+            f"https://{domaine}/admin/BaseBillet/event/{annonce.event.pk}/change/"
+            f"{ANCRE_DE_L_ONGLET_RESEAUX_SOCIAUX}"
+        )
+
+        if annonce.etat == Publication.ETAT_PUBLIEE:
+            # Une ligne sans lien serait affichée comme un dict par le gabarit du mail :
+            # sans adresse de post, la ligne mène à l'événement.
+            # / A line without a link would render as a dict in the mail template.
+            lien_de_la_ligne = annonce.url or lien_de_l_onglet_de_l_evenement
+            lignes.append({"texte": texte, "lien": lien_de_la_ligne})
+            continue
+
+        message_d_erreur = annonce.message_d_erreur
+        if len(message_d_erreur) > LONGUEUR_MAXIMALE_DU_MESSAGE_D_ECHEC:
+            message_d_erreur = (
+                message_d_erreur[:LONGUEUR_MAXIMALE_DU_MESSAGE_D_ECHEC] + "…"
+            )
+        lignes.append(
+            {
+                "texte": _("%(annonce)s : échec — %(message)s")
+                % {"annonce": texte, "message": message_d_erreur},
+                "lien": lien_de_l_onglet_de_l_evenement,
+            }
+        )
+
+    return _dict_de_la_rubrique(
+        "communication_publiee",
+        _("Communication publiée"),
+        nombre,
+        lignes,
+        lien_de_la_configuration,
+    )
+
+
 def _compteurs_du_projet(compteurs_par_projet, projet):
     """
     Les compteurs d'un projet, créés à zéro au premier passage.
@@ -979,6 +1169,8 @@ def rubriques_de_la_veille(debut, fin, domaine):
         _rubrique_nouvelles_reservations_de_ressources,
         _rubrique_nouvelles_inscriptions_benevoles,
         _rubrique_nouveaux_evenements,
+        _rubrique_communication_programmee,
+        _rubrique_communication_publiee,
         _rubrique_financement_participatif,
         _rubrique_annulations_et_remboursements,
     ]

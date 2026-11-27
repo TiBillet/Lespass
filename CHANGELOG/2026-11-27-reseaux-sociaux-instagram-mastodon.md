@@ -1,4 +1,4 @@
-# Réseaux sociaux : l'app et ses modèles / Social networks: the app and its models
+# Réseaux sociaux : annonces Instagram et Mastodon / Social networks: Instagram and Mastodon announcements
 
 **Date :** 2026-11-27
 **Migration :** Oui : `BaseBillet 0241_configuration_module_reseaux_sociaux`, `BaseBillet 0242_event_statut_communication`, `reseaux_sociaux 0001_initial` et `reseaux_sociaux 0002_alter_configurationreseauxsociaux_modele_texte_instagram_and_more`. Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`
@@ -117,9 +117,26 @@
 | `TiBillet/celery.py` | Commentaire de la tâche périodique : Mastodon et Instagram |
 | `tests/pytest/test_reseaux_sociaux_instagram_publication.py` | JPEG (transparence, recadrage), post simple, carrousel, story sans légende, conteneur en erreur ou jamais prêt, annonce publiée avec son permalink, image de remplacement en premier et 10 images au plus, story sans permalink, Instagram déconnecté |
 
+### Communication programmée et publiée dans le récap quotidien / Scheduled and published communication in the daily recap
+**Quoi / What :** le récap du matin a deux nouvelles rubriques, placées après « Nouveaux événements », seulement quand le module « Réseaux sociaux » est allumé. « Communication programmée » : les événements dont les annonces ont été créées la veille (`creee_le`), une ligne par événement avec son nom et les dates de ses annonces à l'heure du lieu ; chaque ligne ouvre l'onglet « Réseaux sociaux » de la fiche admin de l'événement (ancre `#preparation_communication`). « Communication publiée » : les annonces publiées ou en échec la veille (`traitee_le`). Une annonce publiée mène au post sur le réseau, ou à l'onglet « Réseaux sociaux » de l'événement quand l'adresse du post n'a pas pu être lue ; un échec écrit son message (200 caractères au plus, le message entier reste dans l'admin) et ouvre le même onglet. Si le renouvellement du jeton Instagram a échoué la veille, une ligne en tête le dit et mène à la configuration des réseaux sociaux. / Two new recap sections, after "new events", only with the module on: events whose announcements were created yesterday (one line per event, local dates, link to the event admin), and announcements published (link to the post) or failed (message, capped at 200 characters) yesterday, plus a first line when the Instagram token renewal failed.
+**Pourquoi / Why :** que l'équipe sache chaque matin ce qui part, ce qui est parti, et ce qui a raté. / So the team knows each morning what is scheduled, what went out and what failed.
+**Migration :** Non.
+
+| Fichier / File | Changement / Change |
+|---|---|
+| `Administration/recap_quotidien.py` | `_rubrique_communication_programmee`, `_rubrique_communication_publiee`, constante `LONGUEUR_MAXIMALE_DU_MESSAGE_D_ECHEC` ; les deux rubriques ajoutées à `rubriques_de_la_veille` |
+| `tests/pytest/test_recap_quotidien.py` | Classe `TestLesRubriquesDesReseauxSociaux` : une ligne par événement, date à l'heure du lieu, lien du post publié (ou de l'onglet sans adresse de post), message de l'échec, jeton Instagram non renouvelé, module éteint |
+
 ---
 
 ## Comment tester (à la main) / Manual test
+### Mise en route / Setup
+1. Appliquer les migrations, dans cet ordre (la commande les prend dans l'ordre) : `BaseBillet 0241_configuration_module_reseaux_sociaux`, `BaseBillet 0242_event_statut_communication`, `reseaux_sociaux 0001_initial`, `reseaux_sociaux 0002_alter_configurationreseauxsociaux_modele_texte_instagram_and_more`. Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`.
+2. Ajouter au `.env` `INSTAGRAM_APP_ID` (l'« ID d'app Instagram » du cas d'utilisation Instagram de la console Meta, PAS l'App ID Meta) et `INSTAGRAM_APP_SECRET` (la « clé secrète de l'app Instagram » du même écran). Sans elles, tout marche sauf Instagram : le bouton « Connecter Instagram » est grisé.
+3. Déclarer l'adresse de retour dans la console Meta, en correspondance exacte, barre finale comprise : `https://<domaine principal du Client public>/reseaux-sociaux/instagram/retour/` (voir « Connexion Instagram » plus haut pour le chemin dans la console et la commande qui affiche l'adresse exacte).
+4. Redémarrer Django (nouvelle route publique, nouvelles variables) et `lespass_celery`, worker et beat : les tâches `cron_publier_les_annonces` (toutes les 10 minutes) et `cron_renouveler_les_jetons_instagram` (4 h UTC) ne sont connues qu'après le redémarrage.
+5. En préprod et en prod : les adresses `/media/` des lieux doivent être joignables depuis Internet en HTTPS (Instagram va y chercher les JPEG).
+
 ### Test 1 — le module est éteint par défaut
 1. Ouvrir le tableau de bord des modules de l'admin.
 2. Vérifier que la carte « Réseaux sociaux » existe dans le domaine « Réseau », éteinte, marquée bêta.
@@ -220,3 +237,21 @@ Prérequis : la connexion Instagram du test 10 avec un compte testeur, `lespass_
 ### Verifs DB de la publication Instagram
 - `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_instagram_publication.py -q"`
 - Dans le shell du lieu : `Publication.objects.filter(reseau="instagram").values("format", "etat", "url", "message_d_erreur")`.
+
+### Test 12 — le récap quotidien
+1. Module allumé. La veille (ou en changeant les dates en base) : programmer un événement (test 8), laisser partir une annonce Mastodon (test 9) et en faire échouer une autre (faux jeton).
+2. Dans le shell du lieu :
+   ```python
+   from django.utils import timezone
+   from BaseBillet.models import Configuration
+   from Administration.recap_quotidien import fenetre_de_la_veille, rubriques_de_la_veille
+   debut, fin = fenetre_de_la_veille(timezone.now(), Configuration.get_solo().get_tzinfo())
+   [r for r in rubriques_de_la_veille(debut, fin, "lespass.tibillet.localhost") if r["cle"].startswith("communication")]
+   ```
+3. Attendu : « Communication programmée » a une ligne par événement (nom — dates des annonces à l'heure du lieu), qui mène à `/admin/BaseBillet/event/<pk>/change/#preparation_communication` : la fiche s'ouvre directement sur l'onglet « Réseaux sociaux ». « Communication publiée » a une ligne par annonce : la publiée mène au post (ou à l'onglet de l'événement si l'adresse du post est vide), l'échec montre son message et ouvre l'onglet de l'événement.
+4. Jeton Instagram : mettre `instagram_renouvellement_echoue_le` à hier dans `ConfigurationReseauxSociaux`, relancer : une ligne « Le jeton Instagram n'a pas pu être renouvelé : reconnectez le compte. » apparaît en tête de « Communication publiée ».
+5. Éteindre le module, relancer : les deux rubriques disparaissent.
+6. Le récap réel part le lendemain matin, après 7 h (heure du lieu), si la case « Récap du matin » est cochée dans « Envoi des rapports » et qu'il y a au moins un destinataire.
+
+### Verifs DB du récap
+- `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_recap_quotidien.py tests/pytest/test_demo_recap_de_la_veille.py -q"`
