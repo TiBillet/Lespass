@@ -9,6 +9,10 @@ Deux admins :
   du rythme des publications et des modèles de texte ;
 - FicheReseauxSociauxAdmin : la liste des comptes à mentionner (artistes, partenaires).
 
+Un inline :
+- PreparationCommunicationInline : l'onglet « Réseaux sociaux » de la fiche événement.
+  EventAdmin (Administration/admin_tenant.py) l'ajoute par get_inlines().
+
 Ce module est importé pour son effet de bord par Administration/admin_tenant.py :
 c'est cet import qui exécute les @admin.register ci-dessous.
 / Imported for its side effect by admin_tenant.py, which runs the @admin.register calls.
@@ -21,14 +25,25 @@ un import circulaire.
 
 from django import forms
 from django.contrib import admin, messages
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext_lazy as _
+from unfold.admin import StackedInline
 from unfold.widgets import UnfoldAdminPasswordWidget
 
 from Administration.admin.base import ModelAdmin, SingletonAdmin
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
+from BaseBillet.models import Configuration
 from reseaux_sociaux.mastodon import ErreurMastodon, verifier_le_jeton
-from reseaux_sociaux.models import ConfigurationReseauxSociaux, FicheReseauxSociaux
+from reseaux_sociaux.models import (
+    ConfigurationReseauxSociaux,
+    FicheReseauxSociaux,
+    PreparationCommunication,
+)
+from reseaux_sociaux.textes import erreurs_de_longueur, textes_depuis_les_modeles
 
 
 class ConfigurationReseauxSociauxForm(forms.ModelForm):
@@ -299,3 +314,248 @@ class FicheReseauxSociauxAdmin(ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
+
+
+class PreparationCommunicationForm(forms.ModelForm):
+    """
+    Formulaire de l'onglet « Réseaux sociaux » de la fiche événement.
+    / Form of the event page's "Réseaux sociaux" tab.
+
+    LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+    Un champ hors modèle : la case « Régénérer les textes depuis le modèle ».
+    Cochée, elle remplace les trois textes par ceux des modèles du lieu, à
+    l'enregistrement. Pas de bouton ni de JavaScript.
+    / One non-model field: the "regenerate" box rewrites the three texts on save.
+
+    clean() refuse un texte trop long, compté APRÈS le remplacement des mentions.
+    / clean() refuses a text that is too long once the mentions are replaced.
+    """
+
+    regenerer_depuis_le_modele = forms.BooleanField(
+        required=False,
+        label=_("Régénérer les textes depuis le modèle"),
+        help_text=_(
+            "À l'enregistrement, les trois textes sont remplacés par les modèles "
+            "de la configuration des réseaux sociaux."
+        ),
+    )
+
+    class Meta:
+        model = PreparationCommunication
+        fields = [
+            "comptes_a_mentionner",
+            "texte_instagram",
+            "texte_mastodon",
+            "texte_relance_mastodon",
+            "image_post",
+            "image_story",
+        ]
+
+    def clean(self):
+        """
+        Vérifie la longueur des textes, mentions comprises.
+        / Checks the texts' length, mentions included.
+
+        Les valeurs viennent de cleaned_data, pas de l'instance : l'instance n'a pas
+        encore les textes saisis, et les comptes cochés ne sont écrits qu'à save_m2m().
+        Si la case « Régénérer » est cochée, ce sont les textes régénérés qui seront
+        enregistrés : ce sont eux qu'on vérifie.
+        / Values come from cleaned_data. With "regenerate" ticked, the regenerated
+        texts are the ones saved, so they are the ones checked.
+        """
+        cleaned_data = super().clean()
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+
+        if cleaned_data.get("regenerer_depuis_le_modele"):
+            textes_a_verifier = textes_depuis_les_modeles(
+                self.instance.event, configuration_reseaux
+            )
+        else:
+            textes_a_verifier = cleaned_data
+
+        # Un champ invalide n'est pas dans cleaned_data : get() avec une liste vide.
+        # / An invalid field is missing from cleaned_data.
+        comptes_coches = cleaned_data.get("comptes_a_mentionner") or []
+        erreurs = erreurs_de_longueur(
+            textes_a_verifier,
+            comptes_coches,
+            configuration_reseaux.mastodon_limite_de_caracteres,
+        )
+        if erreurs:
+            raise ValidationError(erreurs)
+        return cleaned_data
+
+    def save(self, commit=True):
+        """
+        Enregistre la préparation. Si la case « Régénérer » est cochée, les trois
+        textes sont d'abord réécrits depuis les modèles du lieu.
+        / Saves the preparation; "regenerate" ticked rewrites the three texts first.
+
+        L'admin enregistre l'événement AVANT les onglets : les textes régénérés
+        reprennent donc le nom, la date et le lieu tout juste saisis.
+        / The admin saves the event BEFORE the inlines: texts use the new values.
+        """
+        if self.cleaned_data.get("regenerer_depuis_le_modele"):
+            textes_regeneres = textes_depuis_les_modeles(
+                self.instance.event, ConfigurationReseauxSociaux.get_solo()
+            )
+            self.instance.texte_instagram = textes_regeneres["texte_instagram"]
+            self.instance.texte_mastodon = textes_regeneres["texte_mastodon"]
+            self.instance.texte_relance_mastodon = textes_regeneres[
+                "texte_relance_mastodon"
+            ]
+        return super().save(commit=commit)
+
+
+class PreparationCommunicationInline(StackedInline):
+    """
+    L'onglet « Réseaux sociaux » de la fiche événement : comptes à mentionner,
+    textes, images et publications de l'événement.
+    / The event page's "Réseaux sociaux" tab: mentions, texts, images, publications.
+
+    LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+    FLUX :
+    1. EventAdmin.changeform_view() crée la préparation à la première ouverture de
+       la fiche, textes remplis depuis les modèles du lieu ;
+    2. EventAdmin.get_inlines() n'ajoute cet onglet que sur un événement déjà
+       enregistré, et seulement si le module « Réseaux sociaux » est allumé ;
+    3. à l'enregistrement, EventAdmin.save_related() programme les annonces
+       (reseaux_sociaux/programmation.py).
+
+    Les aperçus d'image et la liste des publications sont en lecture seule.
+    Styles en ligne : les classes Tailwind absentes du paquet d'Unfold ne s'affichent pas.
+    / Previews and the publication list are read-only. Inline styles only.
+    """
+
+    model = PreparationCommunication
+    form = PreparationCommunicationForm
+    tab = True
+    max_num = 1
+    can_delete = False
+    verbose_name = _("Réseaux sociaux")
+    verbose_name_plural = _("Réseaux sociaux")
+
+    # INDISPENSABLE : FicheReseauxSociauxAdmin.search_fields (voir plus haut).
+    # / REQUIRED: FicheReseauxSociauxAdmin.search_fields (see above).
+    autocomplete_fields = ["comptes_a_mentionner"]
+
+    fields = [
+        "comptes_a_mentionner",
+        "texte_instagram",
+        "texte_mastodon",
+        "texte_relance_mastodon",
+        "regenerer_depuis_le_modele",
+        "image_post",
+        "apercu_de_l_image_du_post",
+        "image_story",
+        "apercu_de_l_image_de_la_story",
+        "publications_de_l_evenement",
+    ]
+    readonly_fields = [
+        "apercu_de_l_image_du_post",
+        "apercu_de_l_image_de_la_story",
+        "publications_de_l_evenement",
+    ]
+
+    @admin.display(description=_("Aperçu du post (4:5)"))
+    def apercu_de_l_image_du_post(self, preparation):
+        """
+        L'image du post, recadrée au centre en 4:5 par le CSS.
+        / The post image, centre-cropped to 4:5 by CSS.
+
+        L'image de remplacement si elle existe, sinon l'image de l'événement
+        (get_img() : événement, puis lieu, puis configuration).
+        / The replacement image if any, else the event's image.
+        """
+        if preparation.image_post:
+            image_affichee = preparation.image_post
+        else:
+            image_affichee = preparation.event.get_img()
+        if not image_affichee:
+            return _("Aucune image.")
+        return format_html(
+            '<img src="{}" alt="{}" data-testid="reseaux-sociaux-apercu-post" '
+            'style="aspect-ratio: 4 / 5; object-fit: cover; width: 160px">',
+            image_affichee.url,
+            _("Aperçu de l'image du post"),
+        )
+
+    @admin.display(description=_("Aperçu de la story (9:16)"))
+    def apercu_de_l_image_de_la_story(self, preparation):
+        """
+        L'image de la story, recadrée au centre en 9:16 par le CSS.
+        / The story image, centre-cropped to 9:16 by CSS.
+        """
+        if preparation.image_story:
+            image_affichee = preparation.image_story
+        else:
+            image_affichee = preparation.event.get_img()
+        if not image_affichee:
+            return _("Aucune image.")
+        return format_html(
+            '<img src="{}" alt="{}" data-testid="reseaux-sociaux-apercu-story" '
+            'style="aspect-ratio: 9 / 16; object-fit: cover; width: 160px">',
+            image_affichee.url,
+            _("Aperçu de l'image de la story"),
+        )
+
+    @admin.display(description=_("Publications"))
+    def publications_de_l_evenement(self, preparation):
+        """
+        Les publications de l'événement : date (heure du lieu), réseau, format, état, lien.
+        / The event's publications: local date, network, format, state, link.
+        """
+        publications = preparation.event.publications_reseaux_sociaux.all()
+        if not publications:
+            return _("Aucune publication programmée.")
+
+        fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+        lignes_de_la_liste = []
+        for publication in publications:
+            date_locale = date_format(
+                timezone.localtime(publication.date_prevue, fuseau_du_lieu),
+                "SHORT_DATETIME_FORMAT",
+            )
+            lien_de_la_publication = ""
+            if publication.url:
+                lien_de_la_publication = format_html(
+                    '<a href="{}" target="_blank" rel="noopener" '
+                    'style="text-decoration: underline;">{}</a>',
+                    publication.url,
+                    _("Voir"),
+                )
+            lignes_de_la_liste.append(
+                (
+                    date_locale,
+                    publication.get_reseau_display(),
+                    publication.get_format_display(),
+                    publication.get_etat_display(),
+                    lien_de_la_publication,
+                )
+            )
+
+        return format_html(
+            '<ul data-testid="reseaux-sociaux-publications" '
+            'style="margin: 0; padding-left: 1rem; list-style: disc;">{}</ul>',
+            format_html_join(
+                "",
+                "<li>{} · {} {} · {} {}</li>",
+                lignes_de_la_liste,
+            ),
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_add_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_change_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_delete_permission(self, request, obj=None):
+        # Une préparation vit et meurt avec son événement.
+        # / A preparation lives and dies with its event.
+        return False

@@ -39,6 +39,12 @@ from Administration.admin import (  # noqa: F401
     inventaire,
     reseaux_sociaux,
 )
+# L'onglet « Réseaux sociaux » de la fiche événement (EventAdmin.get_inlines).
+# / The event page's "Réseaux sociaux" tab (EventAdmin.get_inlines).
+from Administration.admin.reseaux_sociaux import PreparationCommunicationInline
+from reseaux_sociaux.models import ConfigurationReseauxSociaux, PreparationCommunication
+from reseaux_sociaux.programmation import synchroniser_les_publications
+from reseaux_sociaux.textes import textes_depuis_les_modeles
 
 # Meme mecanisme pour l'app pages : le projet n'utilise pas l'autodiscover admin,
 # il faut importer le module pour declencher les @admin.register.
@@ -64,6 +70,7 @@ from django.urls import path, reverse, NoReverseMatch
 
 from django.contrib import admin
 from django.contrib.admin.options import ModelAdmin
+from django.contrib.admin.utils import unquote
 from django.db.models import Model, F, ExpressionWrapper, FloatField
 from django.forms import ValidationError
 from django.http import HttpRequest
@@ -4593,7 +4600,38 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             )
         )
 
+    def get_inlines(self, request, obj):
+        """
+        Les onglets en plus de la fiche. L'onglet « Réseaux sociaux » n'apparaît que
+        sur un événement déjà enregistré, et si le module « Réseaux sociaux » est allumé.
+        / The "Réseaux sociaux" tab only shows on a saved event, with the module on.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        inlines_de_la_fiche = list(super().get_inlines(request, obj))
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if obj is not None and module_reseaux_sociaux_actif:
+            inlines_de_la_fiche.append(PreparationCommunicationInline)
+        return inlines_de_la_fiche
+
     def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
+        # À l'ouverture d'un événement existant, module « Réseaux sociaux » allumé :
+        # la préparation de communication est créée si elle n'existe pas, textes
+        # remplis depuis les modèles du lieu. AVANT super() : l'onglet lit cette
+        # préparation. La programmation ne la crée jamais (programmation.py).
+        # / Opening an existing event with the module on creates the preparation,
+        # texts filled from the templates. BEFORE super(): the tab reads it.
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if object_id and module_reseaux_sociaux_actif:
+            evenement_ouvert = self.get_object(request, unquote(object_id))
+            if evenement_ouvert is not None:
+                PreparationCommunication.objects.get_or_create(
+                    event=evenement_ouvert,
+                    defaults=textes_depuis_les_modeles(
+                        evenement_ouvert, ConfigurationReseauxSociaux.get_solo()
+                    ),
+                )
+
         # On enveloppe la vue d'ajout/édition pour transformer une IntegrityError
         # (contrainte unique name+datetime) en message propre plutôt qu'une 500.
         # Cas typique : double-clic sur "Enregistrer" / double soumission. La
@@ -4742,6 +4780,20 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         for product in obj.products.all():
             for price in product.prices.filter(archived=False):
                 get_or_create_price_sold(price=price, event=obj)
+
+        # Module « Réseaux sociaux » : les annonces suivent le statut de communication
+        # (programmer, reprogrammer, annuler). APRÈS super() : l'onglet « Réseaux
+        # sociaux » y a enregistré les textes et les comptes à mentionner.
+        # save_related() est aussi appelé par la colonne éditable de la liste
+        # (list_editable) : c'est l'unique point d'entrée des deux chemins.
+        # / Social networks module: announcements follow the communication status.
+        # AFTER super(): the tab's texts are saved. Also called by list_editable.
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if module_reseaux_sociaux_actif:
+            la_date_a_change = "datetime" in form.changed_data
+            erreurs_de_programmation = synchroniser_les_publications(obj, la_date_a_change)
+            for message_d_erreur in erreurs_de_programmation:
+                messages.error(request, message_d_erreur)
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)

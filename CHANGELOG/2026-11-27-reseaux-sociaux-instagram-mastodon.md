@@ -1,7 +1,7 @@
 # Réseaux sociaux : l'app et ses modèles / Social networks: the app and its models
 
 **Date :** 2026-11-27
-**Migration :** Oui : `BaseBillet 0241_configuration_module_reseaux_sociaux`, `BaseBillet 0242_event_statut_communication` et `reseaux_sociaux 0001_initial`. Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`
+**Migration :** Oui : `BaseBillet 0241_configuration_module_reseaux_sociaux`, `BaseBillet 0242_event_statut_communication`, `reseaux_sociaux 0001_initial` et `reseaux_sociaux 0002_alter_configurationreseauxsociaux_modele_texte_instagram_and_more`. Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`
 
 ## Résumé / Summary
 **Quoi / What :** nouvelle app de tenant `reseaux_sociaux` avec ses modèles (configuration des comptes Mastodon et Instagram, fiches de comptes à mentionner, préparation de communication, publications) et le drapeau de module `Configuration.module_reseaux_sociaux`, éteint par défaut. / New tenant app `reseaux_sociaux` with its models and the module flag, off by default.
@@ -53,6 +53,20 @@
 | `reseaux_sociaux/programmation.py` | Nouveau : `calculer_les_annonces`, `verifier_avant_de_programmer`, `synchroniser_les_publications` |
 | `tests/pytest/test_reseaux_sociaux_programmation.py` | Dates, réseaux connectés, retards, changement d'heure, erreurs, machine d'états |
 
+### Onglet « Réseaux sociaux » de la fiche événement / "Réseaux sociaux" tab of the event page
+**Quoi / What :** la fiche d'un événement déjà enregistré a un onglet « Réseaux sociaux » quand le module est allumé : comptes à mentionner (autocomplétion sur les fiches), texte Instagram, texte Mastodon, texte de relance Mastodon, case « Régénérer les textes depuis le modèle », images de remplacement du post et de la story avec leur aperçu recadré (4:5 et 9:16, en CSS), et la liste en lecture seule des publications de l'événement (date à l'heure du lieu, réseau, format, état, lien). À la première ouverture de la fiche, la préparation est créée avec les textes des modèles du lieu. Les variables `{nom}`, `{date}`, `{heure}`, `{lieu}`, `{lien}`, `{description_courte}` et `{description_longue}` (sans balises HTML) sont remplacées par un simple `str.replace`, date et heure à l'heure du lieu ; `{mentions}` reste tel quel et sera remplacé à l'envoi (« @nom » sur Instagram, « @nom@instance » sur Mastodon). L'enregistrement est refusé si un texte dépasse sa limite une fois les mentions remplacées : 2 200 caractères pour Instagram, la limite de l'instance pour Mastodon. À chaque enregistrement de l'événement (fiche ou colonne éditable de la liste), les annonces suivent le statut de communication : « Com' en attente » programme, et les erreurs (texte vide, réseau non connecté…) s'affichent en message. Les trois modèles de texte ont désormais une valeur par défaut. / With the module on, a saved event gets a social networks tab: mentions, three texts, a regenerate box, replacement images with cropped previews, and the read-only publication list. Texts are prefilled from the venue templates on first opening. A text over its limit (mentions included) is refused. Every save of the event syncs the announcements with the communication status. The three text templates now have defaults.
+**Pourquoi / Why :** relire et ajuster les textes de chaque événement avant que Lespass ne les publie, et programmer les annonces depuis la fiche. / Review each event's texts before publishing, and schedule the announcements from the event page.
+**Migration :** Oui : `reseaux_sociaux 0002_alter_configurationreseauxsociaux_modele_texte_instagram_and_more` (valeurs par défaut des trois modèles de texte, aucune donnée modifiée).
+
+| Fichier / File | Changement / Change |
+|---|---|
+| `reseaux_sociaux/textes.py` | Nouveau : `LIMITE_INSTAGRAM`, `remplacer_les_variables`, `textes_depuis_les_modeles`, `remplacer_les_mentions`, `erreurs_de_longueur` |
+| `reseaux_sociaux/models.py` | Valeurs par défaut des trois modèles de texte |
+| `reseaux_sociaux/migrations/0002_…` | AlterField des trois modèles de texte |
+| `Administration/admin/reseaux_sociaux.py` | `PreparationCommunicationForm` (case « Régénérer », contrôle des longueurs) et `PreparationCommunicationInline` (aperçus, publications) |
+| `Administration/admin_tenant.py` | `EventAdmin.get_inlines` (onglet si événement enregistré et module allumé), `changeform_view` (crée la préparation), `save_related` (appelle `synchroniser_les_publications`, erreurs en message) |
+| `tests/pytest/test_reseaux_sociaux_textes.py` | Variables, heure locale, mentions par réseau, longueurs, formulaire de l'onglet, case « Régénérer », création à l'ouverture, module éteint, enregistrement complet de la fiche en « Com' en attente » |
+
 ---
 
 ## Comment tester (à la main) / Manual test
@@ -99,6 +113,20 @@
 - Dans le shell du lieu : `ConfigurationReseauxSociaux.get_solo().mastodon_jeton` commence par `gAAAA` (chiffré), jamais par le jeton collé.
 
 ### Test 7 — calcul et programmation des annonces
-Pas encore de test à la main : le module n'est pas branché sur l'admin (il le sera avec l'onglet « Réseaux sociaux » de la fiche d'événement).
+Voir le test 8 : la programmation est branchée sur l'enregistrement de la fiche.
 - `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_programmation.py -q"`
 - Dans le shell du lieu, pour un événement en « Com' en attente » avec ses textes : `synchroniser_les_publications(event, la_date_a_change=False)` renvoie `[]`, crée les `Publication` « prévues » et passe le statut à « P ».
+
+### Test 8 — onglet « Réseaux sociaux » de la fiche événement
+1. Module « Réseaux sociaux » allumé, Mastodon connecté (test 5). Créer une fiche « Comptes à mentionner » avec un compte Mastodon.
+2. Ouvrir un événement publié, à venir. Un onglet « Réseaux sociaux » est là. Sur la page d'ajout d'un événement, il n'y est pas.
+3. Attendu : les trois textes sont pré-remplis (nom, date, heure à l'heure du lieu, lieu, lien), `{mentions}` reste visible. Les aperçus montrent l'image de l'événement recadrée en 4:5 et 9:16.
+4. Ajouter la fiche dans « Comptes à mentionner ». Passer le statut (bloc « Interne ») à « Com' en attente ». Enregistrer.
+5. Attendu : le statut devient « Programmée ». En rouvrant l'onglet, la liste des publications montre les annonces Mastodon prévues (date à l'heure du lieu, « prévue »).
+6. Allonger le texte Mastodon près de 500 caractères puis enregistrer : refus « Le texte Mastodon fait … caractères avec les mentions… » si la mention fait dépasser.
+7. Modifier le nom de l'événement, cocher « Régénérer les textes depuis le modèle », enregistrer : les trois textes reprennent le nouveau nom.
+8. Éteindre le module : l'onglet disparaît.
+
+### Verifs DB de l'onglet
+- `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_textes.py -q"`
+- Dans le shell du lieu : `PreparationCommunication.objects.get(event=...)` existe après la première ouverture de la fiche ; `Publication.objects.filter(event=..., etat="prevue")` après l'enregistrement en « Com' en attente ».

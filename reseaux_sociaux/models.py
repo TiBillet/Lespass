@@ -96,14 +96,28 @@ class ConfigurationReseauxSociaux(SingletonModel):
     )
 
     # --- Modèles de texte ---
+    # Variables : {nom} {date} {heure} {lieu} {lien} {mentions} {description_courte}
+    # {description_longue}. Elles sont remplacées par reseaux_sociaux/textes.py.
+    # / Variables replaced by reseaux_sociaux/textes.py.
     modele_texte_instagram = models.TextField(
-        default="", blank=True, verbose_name=_("Modèle de texte Instagram")
+        default=_(
+            "{nom}\n{date} à {heure} — {lieu}\n\n{description_courte}\n\n{mentions}"
+            "\n\nInfos et billets : lien dans la bio."
+        ),
+        blank=True,
+        verbose_name=_("Modèle de texte Instagram"),
     )
     modele_texte_mastodon = models.TextField(
-        default="", blank=True, verbose_name=_("Modèle de texte Mastodon")
+        default=_(
+            "{nom}\n{date} à {heure} — {lieu}\n\n{description_courte}\n\n{mentions}\n{lien}"
+        ),
+        blank=True,
+        verbose_name=_("Modèle de texte Mastodon"),
     )
     modele_texte_relance_mastodon = models.TextField(
-        default="", blank=True, verbose_name=_("Modèle de texte de relance Mastodon")
+        default=_("C'est aujourd'hui ! {nom}, {heure} — {lieu}\n{mentions}\n{lien}"),
+        blank=True,
+        verbose_name=_("Modèle de texte de relance Mastodon"),
     )
 
     class Meta:
