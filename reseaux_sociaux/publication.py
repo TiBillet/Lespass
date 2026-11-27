@@ -14,7 +14,8 @@ APPELÉ PAR :
 Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.7 et §7.8)
 """
 
-import requests
+import re
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -51,6 +52,15 @@ def texte_final(publication):
     - Mastodon, avant : texte_mastodon ;
     - Instagram, post : texte_instagram.
 
+    Après le remplacement des mentions, les lignes vides en trop sont retirées :
+    des mentions ou une description courte vides laissent des lignes vides. Trois
+    retours à la ligne ou plus deviennent deux (une seule ligne vide), et le texte
+    perd ses espaces et retours du début et de la fin. Le navigateur envoie les
+    retours à la ligne d'un texte saisi dans l'admin sous la forme « \\r\\n » : ils
+    deviennent d'abord « \\n », sinon ces lignes vides ne seraient pas reconnues.
+    / Extra blank lines are removed after replacing the mentions. Browser "\\r\\n"
+    line breaks become "\\n" first.
+
     :param publication: la Publication (Publication)
     :return: le texte final (str)
     """
@@ -67,9 +77,44 @@ def texte_final(publication):
     else:
         texte = preparation.texte_instagram
 
-    return remplacer_les_mentions(
+    texte_avec_les_mentions = remplacer_les_mentions(
         texte, publication.reseau, preparation.comptes_a_mentionner.all()
     )
+    texte_avec_des_retours_unix = texte_avec_les_mentions.replace("\r\n", "\n")
+    texte_sans_lignes_vides_en_trop = re.sub(
+        r"\n{3,}", "\n\n", texte_avec_des_retours_unix
+    )
+    return texte_sans_lignes_vides_en_trop.strip()
+
+
+def passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event):
+    """
+    L'événement « Programmée » qui n'a plus aucune Publication prévue passe à « Faite ».
+    / A scheduled event with no planned Publication left becomes "done".
+
+    LOCALISATION : reseaux_sociaux/publication.py
+
+    Une Publication « En cours » ne compte pas comme prévue : elle est déjà partie
+    vers le réseau, ou elle est bloquée et visible dans l'onglet de l'événement.
+    Le statut est relu EN BASE par le filtre de l'update() : l'admin a pu le changer
+    pendant l'appel au réseau, et l'objet en mémoire serait alors périmé.
+    / An "in progress" Publication is not planned. The status is re-read from the
+    database by the update() filter: the in-memory object may be stale.
+
+    :param event: l'événement (Event)
+    :return: None
+    """
+    il_reste_des_annonces_prevues = Publication.objects.filter(
+        event=event, etat=Publication.ETAT_PREVUE
+    ).exists()
+    if il_reste_des_annonces_prevues:
+        return
+
+    nombre_d_evenements_passes_a_faite = Event.objects.filter(
+        pk=event.pk, statut_communication=Event.COMMUNICATION_PROGRAMMEE
+    ).update(statut_communication=Event.COMMUNICATION_FAITE)
+    if nombre_d_evenements_passes_a_faite:
+        event.statut_communication = Event.COMMUNICATION_FAITE
 
 
 def publier_une_annonce(publication_uuid):
@@ -79,33 +124,52 @@ def publier_une_annonce(publication_uuid):
 
     LOCALISATION : reseaux_sociaux/publication.py
 
-    PAS DE DOUBLE PUBLICATION :
-    Tout se passe dans une transaction. La ligne de la Publication est verrouillée
-    (select_for_update), et une ligne déjà verrouillée par un autre worker est sautée
-    (skip_locked). On ne prend que l'état « prévue ». L'appel au réseau se fait
-    PENDANT que le verrou est tenu : c'est le verrou qui empêche un second worker de
-    prendre la même ligne. Une Publication déjà prise ou déjà traitée ne part donc pas.
-    / Row lock held during the HTTP call: a second worker cannot take the same row.
+    PAS DE DOUBLE PUBLICATION, EN TROIS TEMPS :
+    1. Une transaction courte prend l'annonce. La ligne est verrouillée
+       (select_for_update) ; une ligne déjà verrouillée par un autre worker est
+       sautée (skip_locked). On ne prend que l'état « prévue », et l'annonce passe
+       à « En cours » avant la fin de la transaction. Un autre worker ne la voit
+       donc plus jamais « prévue ».
+    2. L'appel au réseau se fait HORS de toute transaction. Il peut durer plusieurs
+       minutes (un carrousel Instagram attend chacune de ses images). Une transaction
+       ouverte pendant ce temps garderait le verrou de la ligne : l'admin qui
+       enregistre l'événement resterait bloqué. Et si le worker était arrêté (limite
+       de temps de Celery) après la publication réelle, l'annulation de la
+       transaction remettrait l'annonce à « prévue » : elle partirait une seconde fois.
+    3. Une transaction courte écrit le résultat : « publiée » ou « échec ».
+    Une annonce qui reste « En cours » (worker arrêté, erreur imprévue pendant
+    l'étape 2) n'est jamais reprise automatiquement : elle a peut-être été publiée.
+    Elle reste visible dans l'onglet de l'événement. SPEC §7.7 : pas de nouvel
+    essai automatique.
+    / Three steps: a short transaction takes the row and sets it "in progress"; the
+    network call runs OUTSIDE any transaction; a short transaction writes the result.
+    An "in progress" row is never retried automatically.
 
     FLUX :
-    1. Verrouiller la Publication « prévue ». Rien trouvé : on s'arrête.
-    2. Garde-fou : l'événement est dépublié ou archivé (action de ligne « archiver »
-       de la liste admin, API v2 : ils ne passent pas par la fiche) -> ses Publication
-       prévues sont supprimées, le statut revient à « Com' en attente », rien ne part.
-    3. Publier. Mastodon : l'image d'origine de event.get_img() si elle existe, puis
-       les images du carrousel dans l'ordre (`order`), 4 au plus. Toujours le fichier
-       d'origine, jamais une variation : l'image de repli (lieu, configuration) n'a pas
-       forcément les mêmes variations que celle de l'événement.
+    1. Prendre la Publication « prévue ». Rien trouvé : on s'arrête.
+       - Garde-fou : l'événement est dépublié ou archivé (action de ligne
+         « archiver » de la liste admin, API v2 : ils ne passent pas par la fiche)
+         -> ses Publication prévues sont supprimées, le statut revient à
+         « Com' en attente », rien ne part.
+       - L'événement a commencé -> « échec » (« Trop tard »), sans appel au réseau.
+         Le statut ne revient PAS à « Com' en attente » : relancer ne servirait à
+         rien. L'événement « Programmée » sans autre annonce prévue passe à « Faite ».
+       - Sinon, la Publication passe à « En cours ».
+    2. Publier. Mastodon : l'image du post (image_post) si elle est remplie, sinon
+       l'image d'origine de event.get_img(), puis les images du carrousel dans
+       l'ordre (`order`), 4 au plus. Toujours le fichier d'origine, jamais une
+       variation : l'image de repli (lieu, configuration) n'a pas forcément les
+       mêmes variations que celle de l'événement.
        Instagram : l'image de remplacement du format (image_post ou image_story),
        sinon event.get_img() ; pour un post, puis le carrousel dans l'ordre, 10 au
        plus. Une story n'a qu'une image. Chaque image devient un JPEG recadré
        (reseaux_sociaux/images.py), nommé « <uuid de la Publication>-<rang> ».
        Sans aucune image, c'est un échec : Instagram ne publie pas de texte seul.
        Une story n'a pas de permalink : son lien est la page des stories du compte.
-    4. Succès -> « publiée », avec le lien et l'identifiant du post.
+    3. Succès -> « publiée », avec le lien et l'identifiant du post ; l'événement
+       « Programmée » sans autre annonce prévue passe à « Faite ».
        Erreur du réseau -> « échec », avec le message, et l'événement revient à
        « Com' en attente ». Pas de nouvel essai automatique.
-    5. L'événement est « Programmée » et n'a plus de Publication prévue -> « Faite ».
 
     Le statut de l'événement est écrit avec update(), jamais avec event.save() :
     save() relancerait tout Event.save() et le signal SEO. L'objet en mémoire est
@@ -115,6 +179,8 @@ def publier_une_annonce(publication_uuid):
     :param publication_uuid: l'uuid de la Publication (UUID ou str)
     :return: None
     """
+    # --- 1. Prendre l'annonce, dans une transaction courte ---
+    # / 1. Take the announcement, in a short transaction.
     with transaction.atomic():
         publication = (
             Publication.objects.select_for_update(skip_locked=True)
@@ -127,128 +193,151 @@ def publier_une_annonce(publication_uuid):
             return
 
         event = publication.event
-        publications_prevues_de_l_evenement = Publication.objects.filter(
-            event=event, etat=Publication.ETAT_PREVUE
-        )
 
         # Garde-fou : un événement dépublié ou archivé n'est jamais annoncé.
         # / Safeguard: an unpublished or archived event is never announced.
         l_evenement_est_visible = event.published and not event.archived
         if not l_evenement_est_visible:
-            publications_prevues_de_l_evenement.delete()
+            Publication.objects.filter(
+                event=event, etat=Publication.ETAT_PREVUE
+            ).delete()
             Event.objects.filter(pk=event.pk).update(
                 statut_communication=Event.COMMUNICATION_EN_ATTENTE
             )
             event.statut_communication = Event.COMMUNICATION_EN_ATTENTE
             return
 
-        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
-        texte = texte_final(publication)
+        # Jamais d'annonce après le début de l'événement. La programmation n'en crée
+        # pas, mais une annonce peut devenir due trop tard (date de l'événement
+        # avancée par l'API, tâche arrêtée plusieurs heures).
+        # / Never an announcement after the event has started.
+        l_evenement_a_commence = event.datetime <= timezone.now()
+        if l_evenement_a_commence:
+            publication.etat = Publication.ETAT_ECHEC
+            publication.message_d_erreur = "Trop tard : l'événement a commencé."
+            publication.traitee_le = timezone.now()
+            publication.save(update_fields=["etat", "message_d_erreur", "traitee_le"])
+            passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event)
+            return
 
-        try:
-            if publication.reseau == Publication.RESEAU_MASTODON:
-                # Le compte a pu être déconnecté après la programmation : c'est un
-                # échec lisible, pas un appel avec une adresse ou un jeton vide.
-                # / The account may have been disconnected since scheduling.
-                if not configuration_reseaux.mastodon_est_connecte():
-                    raise ErreurMastodon(
-                        "Mastodon n'est pas connecté : reconnectez le compte "
-                        "puis réenregistrez l'événement."
-                    )
+        publication.etat = Publication.ETAT_EN_COURS
+        publication.save(update_fields=["etat"])
 
-                # L'image principale d'abord, puis le carrousel, 4 images au plus.
-                # / Main image first, then the carousel, at most 4 images.
-                chemins_des_images = []
+    # --- 2. Appeler le réseau, HORS transaction (voir la docstring) ---
+    # / 2. Call the network, OUTSIDE any transaction (see the docstring).
+    configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+    preparation = event.preparation_communication
+    texte = texte_final(publication)
+
+    try:
+        if publication.reseau == Publication.RESEAU_MASTODON:
+            # Le compte a pu être déconnecté après la programmation : c'est un
+            # échec lisible, pas un appel avec une adresse ou un jeton vide.
+            # / The account may have been disconnected since scheduling.
+            if not configuration_reseaux.mastodon_est_connecte():
+                raise ErreurMastodon(
+                    "Mastodon n'est pas connecté : reconnectez le compte "
+                    "puis réenregistrez l'événement."
+                )
+
+            # L'image du post, sinon l'image de l'événement, puis le carrousel,
+            # 4 images au plus.
+            # / The post image, else the event's image, then the carousel, 4 at most.
+            chemins_des_images = []
+            if preparation.image_post:
+                chemins_des_images.append(preparation.image_post.path)
+            else:
                 image_principale = event.get_img()
                 if image_principale:
                     chemins_des_images.append(image_principale.path)
+            for diapositive in event.carrousel.order_by("order"):
+                if len(chemins_des_images) >= NOMBRE_MAXIMUM_D_IMAGES:
+                    break
+                chemins_des_images.append(diapositive.img.path)
+
+            resultat = publier_sur_mastodon(
+                url_instance=configuration_reseaux.mastodon_url_instance,
+                jeton=configuration_reseaux.get_jeton_mastodon(),
+                texte=texte,
+                chemins_des_images=chemins_des_images,
+            )
+        else:
+            # Le compte a pu être déconnecté après la programmation.
+            # / The account may have been disconnected since scheduling.
+            if not configuration_reseaux.instagram_est_connecte():
+                raise ErreurInstagram(
+                    "Instagram n'est pas connecté : reconnectez le compte "
+                    "puis réenregistrez l'événement."
+                )
+
+            la_publication_est_une_story = (
+                publication.format == Publication.FORMAT_STORY
+            )
+            if la_publication_est_une_story:
+                image_de_remplacement = preparation.image_story
+                taille_des_images = TAILLE_STORY
+            else:
+                image_de_remplacement = preparation.image_post
+                taille_des_images = TAILLE_POST
+
+            # L'image de remplacement du format, sinon l'image de l'événement.
+            # / The format's replacement image, else the event's image.
+            chemins_des_images = []
+            if image_de_remplacement:
+                chemins_des_images.append(image_de_remplacement.path)
+            else:
+                image_principale = event.get_img()
+                if image_principale:
+                    chemins_des_images.append(image_principale.path)
+
+            # Un post ajoute le carrousel, 10 images au plus en tout.
+            # / A post adds the carousel, at most 10 images in all.
+            if not la_publication_est_une_story:
                 for diapositive in event.carrousel.order_by("order"):
-                    if len(chemins_des_images) >= NOMBRE_MAXIMUM_D_IMAGES:
+                    if len(chemins_des_images) >= NOMBRE_MAXIMUM_D_IMAGES_INSTAGRAM:
                         break
                     chemins_des_images.append(diapositive.img.path)
 
-                resultat = publier_sur_mastodon(
-                    url_instance=configuration_reseaux.mastodon_url_instance,
-                    jeton=configuration_reseaux.get_jeton_mastodon(),
-                    texte=texte,
-                    chemins_des_images=chemins_des_images,
-                )
-            else:
-                # Le compte a pu être déconnecté après la programmation.
-                # / The account may have been disconnected since scheduling.
-                if not configuration_reseaux.instagram_est_connecte():
-                    raise ErreurInstagram(
-                        "Instagram n'est pas connecté : reconnectez le compte "
-                        "puis réenregistrez l'événement."
-                    )
-
-                la_publication_est_une_story = (
-                    publication.format == Publication.FORMAT_STORY
-                )
-                preparation = event.preparation_communication
-                if la_publication_est_une_story:
-                    image_de_remplacement = preparation.image_story
-                    taille_des_images = TAILLE_STORY
-                else:
-                    image_de_remplacement = preparation.image_post
-                    taille_des_images = TAILLE_POST
-
-                # L'image de remplacement du format, sinon l'image de l'événement.
-                # / The format's replacement image, else the event's image.
-                chemins_des_images = []
-                if image_de_remplacement:
-                    chemins_des_images.append(image_de_remplacement.path)
-                else:
-                    image_principale = event.get_img()
-                    if image_principale:
-                        chemins_des_images.append(image_principale.path)
-
-                # Un post ajoute le carrousel, 10 images au plus en tout.
-                # / A post adds the carousel, at most 10 images in all.
-                if not la_publication_est_une_story:
-                    for diapositive in event.carrousel.order_by("order"):
-                        if len(chemins_des_images) >= NOMBRE_MAXIMUM_D_IMAGES_INSTAGRAM:
-                            break
-                        chemins_des_images.append(diapositive.img.path)
-
-                if not chemins_des_images:
-                    raise ErreurInstagram(
-                        "Aucune image : Instagram ne publie pas sans image. "
-                        "Ajoutez une image à l'événement ou une image de "
-                        "remplacement, puis réenregistrez l'événement."
-                    )
-
-                urls_des_images = []
-                rang_de_l_image = 0
-                for chemin_de_l_image in chemins_des_images:
-                    rang_de_l_image += 1
-                    url_du_jpeg = fabriquer_un_jpeg_recadre(
-                        chemin_de_l_image,
-                        taille_des_images,
-                        f"{publication.uuid}-{rang_de_l_image}",
-                    )
-                    urls_des_images.append(url_du_jpeg)
-
-                resultat = publier_sur_instagram(
-                    identifiant_utilisateur=configuration_reseaux.instagram_identifiant_utilisateur,
-                    jeton=configuration_reseaux.get_jeton_instagram(),
-                    format=publication.format,
-                    texte=texte,
-                    urls_des_images=urls_des_images,
+            if not chemins_des_images:
+                raise ErreurInstagram(
+                    "Aucune image : Instagram ne publie pas sans image. "
+                    "Ajoutez une image à l'événement ou une image de "
+                    "remplacement, puis réenregistrez l'événement."
                 )
 
-                # Instagram ne donne pas de permalink à une story : le lien est la
-                # page des stories du compte.
-                # / No permalink for a story: link to the account's stories page.
-                if la_publication_est_une_story and not resultat["url"]:
-                    resultat["url"] = (
-                        "https://www.instagram.com/stories/"
-                        f"{configuration_reseaux.instagram_nom_du_compte}/"
-                    )
-        except (ErreurMastodon, ErreurInstagram, requests.RequestException) as erreur:
-            # Le message vient de l'exception : il cite le code HTTP et la réponse,
-            # jamais le jeton (voir reseaux_sociaux/mastodon.py et instagram.py).
-            # / The message comes from the exception: never the token.
+            urls_des_images = []
+            rang_de_l_image = 0
+            for chemin_de_l_image in chemins_des_images:
+                rang_de_l_image += 1
+                url_du_jpeg = fabriquer_un_jpeg_recadre(
+                    chemin_de_l_image,
+                    taille_des_images,
+                    f"{publication.uuid}-{rang_de_l_image}",
+                )
+                urls_des_images.append(url_du_jpeg)
+
+            resultat = publier_sur_instagram(
+                identifiant_utilisateur=configuration_reseaux.instagram_identifiant_utilisateur,
+                jeton=configuration_reseaux.get_jeton_instagram(),
+                format=publication.format,
+                texte=texte,
+                urls_des_images=urls_des_images,
+            )
+
+            # Instagram ne donne pas de permalink à une story : le lien est la
+            # page des stories du compte.
+            # / No permalink for a story: link to the account's stories page.
+            if la_publication_est_une_story and not resultat["url"]:
+                resultat["url"] = (
+                    "https://www.instagram.com/stories/"
+                    f"{configuration_reseaux.instagram_nom_du_compte}/"
+                )
+    except (ErreurMastodon, ErreurInstagram) as erreur:
+        # Les deux clients convertissent toutes les erreurs de `requests` en
+        # ErreurMastodon ou ErreurInstagram. Le message cite le code HTTP et la
+        # réponse, jamais le jeton (voir reseaux_sociaux/mastodon.py et instagram.py).
+        # / Both clients convert every requests error. The message never holds the token.
+        with transaction.atomic():
             publication.etat = Publication.ETAT_ECHEC
             publication.message_d_erreur = str(erreur)
             publication.traitee_le = timezone.now()
@@ -257,9 +346,12 @@ def publier_une_annonce(publication_uuid):
             Event.objects.filter(pk=event.pk).update(
                 statut_communication=Event.COMMUNICATION_EN_ATTENTE
             )
-            event.statut_communication = Event.COMMUNICATION_EN_ATTENTE
-            return
+        event.statut_communication = Event.COMMUNICATION_EN_ATTENTE
+        return
 
+    # --- 3. Écrire le succès, dans une transaction courte ---
+    # / 3. Write the success, in a short transaction.
+    with transaction.atomic():
         publication.etat = Publication.ETAT_PUBLIEE
         publication.url = resultat["url"]
         publication.identifiant_sur_le_reseau = resultat["identifiant"]
@@ -270,12 +362,4 @@ def publier_une_annonce(publication_uuid):
 
         # Plus aucune annonce prévue : la com' de l'événement est faite.
         # / No planned announcement left: the event's communication is done.
-        l_evenement_est_programme = (
-            event.statut_communication == Event.COMMUNICATION_PROGRAMMEE
-        )
-        il_reste_des_annonces_prevues = publications_prevues_de_l_evenement.exists()
-        if l_evenement_est_programme and not il_reste_des_annonces_prevues:
-            Event.objects.filter(pk=event.pk).update(
-                statut_communication=Event.COMMUNICATION_FAITE
-            )
-            event.statut_communication = Event.COMMUNICATION_FAITE
+        passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event)

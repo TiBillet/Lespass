@@ -471,6 +471,28 @@ class TestAdminReseauxSociaux(FastTenantTestCase):
         assert "jeton-tres-secret" not in page
         assert configuration.mastodon_jeton not in page
 
+    def test_la_page_de_configuration_ne_propose_pas_de_supprimer(self):
+        """
+        La configuration est un singleton : sa page ne propose pas de la supprimer.
+        / The configuration is a singleton: its page offers no delete button.
+        """
+        self._poser_l_etat_du_module(True)
+        configuration = ConfigurationReseauxSociaux.get_solo()
+
+        client = self._client_d_un_admin_du_lieu()
+        reponse = client.get(
+            reverse(
+                "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+            )
+        )
+
+        assert reponse.status_code == 200
+        adresse_de_suppression = reverse(
+            "staff_admin:reseaux_sociaux_configurationreseauxsociaux_delete",
+            args=[configuration.pk],
+        )
+        assert adresse_de_suppression not in reponse.content.decode()
+
     def test_la_liste_des_comptes_a_mentionner_s_ouvre(self):
         """
         La liste des fiches répond 200 et propose la recherche (l'autocomplétion

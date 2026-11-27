@@ -53,10 +53,11 @@ def publier_les_annonces_dues_du_lieu():
     LOCALISATION : reseaux_sociaux/tasks.py
 
     Les Publication « prévues » dont la date est passée, de la plus ancienne à la plus
-    récente, une par une. Chacune a sa propre transaction et son propre verrou
-    (voir publier_une_annonce). Une erreur inattendue sur l'une est journalisée,
-    puis on passe à la suivante.
-    / Due planned Publications, oldest first, one at a time.
+    récente, une par une. Chacune est prise par sa propre transaction courte (voir
+    publier_une_annonce). Une Publication « En cours » n'est jamais reprise. Une
+    erreur inattendue sur l'une est journalisée, puis on passe à la suivante.
+    / Due planned Publications, oldest first, one at a time. "In progress" ones are
+    never taken again.
 
     :return: None
     """
@@ -69,11 +70,13 @@ def publier_les_annonces_dues_du_lieu():
         .values_list("uuid", flat=True)
     )
     for uuid_de_l_annonce in uuids_des_annonces_dues:
-        # Une annonce qui plante ne bloque pas les suivantes du lieu. Sa transaction
-        # est annulée : elle reste « prévue » et sera retentée au prochain passage.
+        # Une annonce qui plante ne bloque pas les suivantes du lieu. Elle reste
+        # « En cours », visible dans l'onglet de l'événement : elle n'est pas retentée,
+        # car elle a peut-être été publiée.
         # logger.exception garde la pile d'appels pour Sentry ; le message ne cite
         # que l'uuid de la Publication, jamais un jeton.
-        # / A crashing announcement does not block the next ones. It stays planned.
+        # / A crashing announcement does not block the next ones. It stays "in
+        # progress" and is not retried.
         try:
             publier_une_annonce(uuid_de_l_annonce)
         except Exception:

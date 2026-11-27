@@ -104,8 +104,10 @@ STATUTS_NORMAUX_D_UN_BOOKING = [
 STATUTS_DES_LIGNES_D_AVOIR = [LigneArticle.REFUNDED, LigneArticle.CREDIT_NOTE]
 
 # Le message d'un échec peut être long (le corps JSON d'une réponse de Meta) : la
-# ligne du récap n'en garde que le début. Le message entier reste dans l'admin.
+# ligne du récap n'en garde que le début. Le message entier se lit dans l'onglet
+# « Réseaux sociaux » de la fiche de l'événement, où mène le lien de la ligne.
 # / A failure message can be long (a Meta JSON body): the line keeps its start only.
+# The full message is in the event's "Réseaux sociaux" tab, linked from the line.
 LONGUEUR_MAXIMALE_DU_MESSAGE_D_ECHEC = 200
 
 # L'ancre qui ouvre l'onglet « Réseaux sociaux » de la fiche événement. Unfold lit le

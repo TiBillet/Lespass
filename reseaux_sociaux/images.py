@@ -68,12 +68,20 @@ def fabriquer_un_jpeg_recadre(
     :param taille: (largeur, hauteur) en pixels, TAILLE_POST ou TAILLE_STORY
     :param nom_du_fichier: le nom du JPEG, sans l'extension
     :return: "https://<domaine du lieu><MEDIA_URL>reseaux_sociaux/jpeg/<nom>.jpg"
-    :raises ErreurInstagram: l'image source n'existe pas sur le disque
+    :raises ErreurInstagram: l'image source n'existe pas, est illisible, ou le JPEG
+        ne peut pas être écrit
     """
     # --- 1. Ouvrir et tourner selon l'EXIF / Open and rotate from EXIF ---
     # Les étapes 1 à 3 se font dans le `with` : le fichier source est fermé à la
     # sortie, et convert() / Image.new() ont déjà lu ses pixels.
     # / Steps 1 to 3 run inside `with`: the source file is closed on exit.
+    # Toute erreur de fichier (OSError) devient une ErreurInstagram : l'annonce passe
+    # ainsi en échec, avec un message lisible. Cela couvre un fichier qui n'est pas
+    # une image (PIL.UnidentifiedImageError), un fichier tronqué et un disque plein.
+    # Le message ne cite que le chemin de l'image source et le type de l'erreur :
+    # jamais de jeton, jamais d'adresse avec des paramètres.
+    # / Any file error (OSError) becomes an ErreurInstagram, so the announcement
+    # fails with a readable message. Only the source path and the error type are quoted.
     try:
         with Image.open(fichier_image_source) as image_source:
             image_tournee = ImageOps.exif_transpose(image_source)
@@ -93,14 +101,19 @@ def fabriquer_un_jpeg_recadre(
 
             # --- 3. Recadrer au centre / Center crop ---
             image_recadree = ImageOps.fit(image_rgb, taille, centering=(0.5, 0.5))
+
+        # --- 4. Écrire le JPEG / Write the JPEG ---
+        dossier_des_jpeg = os.path.join(settings.MEDIA_ROOT, SOUS_DOSSIER_DES_JPEG)
+        os.makedirs(dossier_des_jpeg, exist_ok=True)
+        chemin_du_jpeg = os.path.join(dossier_des_jpeg, f"{nom_du_fichier}.jpg")
+        image_recadree.save(chemin_du_jpeg, format="JPEG", quality=QUALITE_JPEG)
     except FileNotFoundError:
         raise ErreurInstagram(f"Image introuvable : {fichier_image_source}") from None
-
-    # --- 4. Écrire le JPEG / Write the JPEG ---
-    dossier_des_jpeg = os.path.join(settings.MEDIA_ROOT, SOUS_DOSSIER_DES_JPEG)
-    os.makedirs(dossier_des_jpeg, exist_ok=True)
-    chemin_du_jpeg = os.path.join(dossier_des_jpeg, f"{nom_du_fichier}.jpg")
-    image_recadree.save(chemin_du_jpeg, format="JPEG", quality=QUALITE_JPEG)
+    except OSError as erreur_de_fichier:
+        raise ErreurInstagram(
+            f"Image illisible : {fichier_image_source} "
+            f"({type(erreur_de_fichier).__name__})"
+        ) from None
 
     # --- 5. L'adresse publique / The public URL ---
     domaine_du_lieu = connection.tenant.get_primary_domain().domain

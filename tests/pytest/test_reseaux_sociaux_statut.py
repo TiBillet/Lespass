@@ -178,3 +178,30 @@ class StatutDeCommunicationTestCase(FastTenantTestCase):
         assert evenement_duplique.pk != evenement_source.pk
         assert evenement_duplique.statut_communication == "N"
         assert evenement_source.statut_communication == "P"
+
+    def test_les_enfants_dupliques_repartent_sans_besoin_de_com(self):
+        """
+        Le doublon d'un enfant (bénévolat, catégorie ACTION) « Programmée » repart
+        lui aussi à « Pas besoin de com' ».
+        / The duplicate of a scheduled ACTION child also starts again with "no need".
+        """
+        evenement_source = Event.objects.create(
+            name="TEST_statut_com evenement parent",
+            datetime=timezone.now() + timedelta(days=10),
+        )
+        Event.objects.create(
+            name="TEST_statut_com enfant programme",
+            datetime=timezone.now() + timedelta(days=10),
+            parent=evenement_source,
+            categorie=Event.ACTION,
+            statut_communication=Event.COMMUNICATION_PROGRAMMEE,
+        )
+
+        admin_des_evenements = EventAdmin(Event, staff_admin_site)
+        evenement_duplique = admin_des_evenements._duplicate_event(
+            evenement_source, date_adjustment="week"
+        )
+
+        enfants_dupliques = Event.objects.filter(parent=evenement_duplique)
+        assert enfants_dupliques.count() == 1
+        assert enfants_dupliques.first().statut_communication == "N"

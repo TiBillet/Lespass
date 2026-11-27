@@ -510,7 +510,10 @@ def publier_sur_instagram(
             champs_attendus=[],
             parametres={"fields": "permalink", "access_token": jeton},
         )
-        lien_du_media = reponse_du_media.get("permalink", "")
+        # `or ""` : un permalink null donne une chaîne vide, jamais None
+        # (Publication.url ne s'enregistre pas à None).
+        # / A null permalink gives "", never None.
+        lien_du_media = reponse_du_media.get("permalink") or ""
     except ErreurInstagram:
         lien_du_media = ""
 

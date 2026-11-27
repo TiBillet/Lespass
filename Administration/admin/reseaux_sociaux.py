@@ -47,6 +47,7 @@ from reseaux_sociaux.models import (
     ConfigurationReseauxSociaux,
     FicheReseauxSociaux,
     PreparationCommunication,
+    Publication,
 )
 from reseaux_sociaux.textes import erreurs_de_longueur, textes_depuis_les_modeles
 
@@ -391,7 +392,9 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         return TenantAdminPermissionWithRequest(request)
 
     def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
+        # Singleton : la ligne unique ne se supprime pas depuis l'admin.
+        # / Singleton: the single row is never deleted from the admin.
+        return False
 
 
 @admin.register(FicheReseauxSociaux, site=staff_admin_site)
@@ -617,8 +620,15 @@ class PreparationCommunicationInline(StackedInline):
     @admin.display(description=_("Publications"))
     def publications_de_l_evenement(self, preparation):
         """
-        Les publications de l'événement : date (heure du lieu), réseau, format, état, lien.
-        / The event's publications: local date, network, format, state, link.
+        Les publications de l'événement : date (heure du lieu), réseau, format, état,
+        lien, et le message d'erreur d'une publication en échec.
+        / The event's publications: local date, network, format, state, link, and the
+        error message of a failed publication.
+
+        Le message d'erreur est affiché en entier : c'est ici que l'admin lit ce qu'il
+        faut corriger (le récap quotidien n'en montre que le début). format_html()
+        l'échappe : il peut contenir le corps d'une réponse du réseau.
+        / The full error message is shown here, escaped by format_html().
         """
         publications = preparation.event.publications_reseaux_sociaux.all()
         if not publications:
@@ -639,6 +649,13 @@ class PreparationCommunicationInline(StackedInline):
                     publication.url,
                     _("Voir"),
                 )
+            message_de_l_echec = ""
+            la_publication_a_un_message_d_echec = (
+                publication.etat == Publication.ETAT_ECHEC
+                and publication.message_d_erreur
+            )
+            if la_publication_a_un_message_d_echec:
+                message_de_l_echec = format_html("— {}", publication.message_d_erreur)
             lignes_de_la_liste.append(
                 (
                     date_locale,
@@ -646,6 +663,7 @@ class PreparationCommunicationInline(StackedInline):
                     publication.get_format_display(),
                     publication.get_etat_display(),
                     lien_de_la_publication,
+                    message_de_l_echec,
                 )
             )
 
@@ -654,7 +672,7 @@ class PreparationCommunicationInline(StackedInline):
             'style="margin: 0; padding-left: 1rem; list-style: disc;">{}</ul>',
             format_html_join(
                 "",
-                "<li>{} · {} {} · {} {}</li>",
+                "<li>{} · {} {} · {} {} {}</li>",
                 lignes_de_la_liste,
             ),
         )

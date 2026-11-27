@@ -1,7 +1,7 @@
 # Réseaux sociaux : annonces Instagram et Mastodon / Social networks: Instagram and Mastodon announcements
 
 **Date :** 2026-11-27
-**Migration :** Oui : `BaseBillet 0241_configuration_module_reseaux_sociaux`, `BaseBillet 0242_event_statut_communication`, `reseaux_sociaux 0001_initial` et `reseaux_sociaux 0002_alter_configurationreseauxsociaux_modele_texte_instagram_and_more`. Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`
+**Migration :** Oui : `BaseBillet 0241_configuration_module_reseaux_sociaux`, `BaseBillet 0242_event_statut_communication`, `reseaux_sociaux 0001_initial`, `reseaux_sociaux 0002_alter_configurationreseauxsociaux_modele_texte_instagram_and_more` et `reseaux_sociaux 0003_alter_publication_etat`. Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`
 
 ## Résumé / Summary
 **Quoi / What :** nouvelle app de tenant `reseaux_sociaux` avec ses modèles (configuration des comptes Mastodon et Instagram, fiches de comptes à mentionner, préparation de communication, publications) et le drapeau de module `Configuration.module_reseaux_sociaux`, éteint par défaut. / New tenant app `reseaux_sociaux` with its models and the module flag, off by default.
@@ -118,7 +118,7 @@
 | `tests/pytest/test_reseaux_sociaux_instagram_publication.py` | JPEG (transparence, recadrage), post simple, carrousel, story sans légende, conteneur en erreur ou jamais prêt, annonce publiée avec son permalink, image de remplacement en premier et 10 images au plus, story sans permalink, Instagram déconnecté |
 
 ### Communication programmée et publiée dans le récap quotidien / Scheduled and published communication in the daily recap
-**Quoi / What :** le récap du matin a deux nouvelles rubriques, placées après « Nouveaux événements », seulement quand le module « Réseaux sociaux » est allumé. « Communication programmée » : les événements dont les annonces ont été créées la veille (`creee_le`), une ligne par événement avec son nom et les dates de ses annonces à l'heure du lieu ; chaque ligne ouvre l'onglet « Réseaux sociaux » de la fiche admin de l'événement (ancre `#preparation_communication`). « Communication publiée » : les annonces publiées ou en échec la veille (`traitee_le`). Une annonce publiée mène au post sur le réseau, ou à l'onglet « Réseaux sociaux » de l'événement quand l'adresse du post n'a pas pu être lue ; un échec écrit son message (200 caractères au plus, le message entier reste dans l'admin) et ouvre le même onglet. Si le renouvellement du jeton Instagram a échoué la veille, une ligne en tête le dit et mène à la configuration des réseaux sociaux. / Two new recap sections, after "new events", only with the module on: events whose announcements were created yesterday (one line per event, local dates, link to the event admin), and announcements published (link to the post) or failed (message, capped at 200 characters) yesterday, plus a first line when the Instagram token renewal failed.
+**Quoi / What :** le récap du matin a deux nouvelles rubriques, placées après « Nouveaux événements », seulement quand le module « Réseaux sociaux » est allumé. « Communication programmée » : les événements dont les annonces ont été créées la veille (`creee_le`), une ligne par événement avec son nom et les dates de ses annonces à l'heure du lieu ; chaque ligne ouvre l'onglet « Réseaux sociaux » de la fiche admin de l'événement (ancre `#preparation_communication`). « Communication publiée » : les annonces publiées ou en échec la veille (`traitee_le`). Une annonce publiée mène au post sur le réseau, ou à l'onglet « Réseaux sociaux » de l'événement quand l'adresse du post n'a pas pu être lue ; un échec écrit son message (200 caractères au plus, le message entier se lit dans l'onglet « Réseaux sociaux » de l'événement) et ouvre le même onglet. Si le renouvellement du jeton Instagram a échoué la veille, une ligne en tête le dit et mène à la configuration des réseaux sociaux. / Two new recap sections, after "new events", only with the module on: events whose announcements were created yesterday (one line per event, local dates, link to the event admin), and announcements published (link to the post) or failed (message, capped at 200 characters) yesterday, plus a first line when the Instagram token renewal failed.
 **Pourquoi / Why :** que l'équipe sache chaque matin ce qui part, ce qui est parti, et ce qui a raté. / So the team knows each morning what is scheduled, what went out and what failed.
 **Migration :** Non.
 
@@ -127,11 +127,46 @@
 | `Administration/recap_quotidien.py` | `_rubrique_communication_programmee`, `_rubrique_communication_publiee`, constante `LONGUEUR_MAXIMALE_DU_MESSAGE_D_ECHEC` ; les deux rubriques ajoutées à `rubriques_de_la_veille` |
 | `tests/pytest/test_recap_quotidien.py` | Classe `TestLesRubriquesDesReseauxSociaux` : une ligne par événement, date à l'heure du lieu, lien du post publié (ou de l'onglet sans adresse de post), message de l'échec, jeton Instagram non renouvelé, module éteint |
 
+### Corrections après relecture finale / Fixes after the final review
+**Quoi / What :**
+- **Annonce « En cours » :** une annonce a un nouvel état « En cours ». La tâche prend l'annonce dans une transaction courte et la passe à « En cours », appelle le réseau HORS transaction, puis écrit le résultat dans une seconde transaction courte. Une annonce restée « En cours » (worker arrêté, erreur imprévue) n'est jamais reprise automatiquement et reste visible dans l'onglet ; la reprogrammation ne la supprime pas et ne recrée pas son couple (réseau, moment). / New "in progress" state: short transaction, network call outside any transaction, short transaction for the result; never retried automatically, never recreated.
+- **Trop tard :** une annonce due après le début de l'événement ne part pas. Elle passe en « échec » (« Trop tard : l'événement a commencé. »), sans appel au réseau, et l'événement ne revient pas à « Com' en attente » ; sans autre annonce prévue, il passe à « Faite ». / No announcement after the event has started.
+- **Réponse incomplète après publication :** un statut Mastodon sans `url` (ou `"url": null`) et un permalink Instagram null s'enregistrent « publiés » avec un lien vide. / A published status without url is recorded as published.
+- **Image illisible :** un fichier qui n'est pas une image, un fichier tronqué ou un disque plein donnent une erreur « Image illisible » : l'annonce Instagram passe en échec au lieu de rester bloquée. / Unreadable images fail the Instagram announcement.
+- **Message d'échec dans l'onglet :** l'onglet « Réseaux sociaux » de l'événement affiche le message entier d'une publication en échec. / The event tab shows the full failure message.
+- **Image du post sur Mastodon :** l'« Image du post » de l'onglet est aussi la première image du post Mastodon, à la place de l'image de l'événement. / The post image is also used on Mastodon.
+- **Vérification des images Instagram :** la programmation accepte un événement sans image d'événement ni de lieu si le post a son « Image du post » et la story son « Image de la story » ; il manque l'une des deux : un message dit laquelle. / Scheduling accepts replacement images.
+- **Duplication :** les enfants dupliqués (bénévolat) repartent aussi à « Pas besoin de com' ». / Duplicated children also reset their status.
+- **Variables d'environnement :** `INSTAGRAM_APP_ID` et `INSTAGRAM_APP_SECRET` ajoutées, vides, à `env_example` et `env_prod_example`. / Added to the env examples.
+- **Code mort :** `publication.py` n'attrape plus `requests.RequestException` : les deux clients convertissent déjà toutes les erreurs de `requests`. / Dead code removed.
+- **Configuration :** la page de configuration des réseaux sociaux n'a plus de bouton « Supprimer ». / No more delete button on the singleton.
+- **Lignes vides :** le texte envoyé n'a plus de lignes vides en trop (mentions ou description courte vides) : trois retours à la ligne ou plus deviennent deux, et le début et la fin sont nettoyés. Les retours « \r\n » d'un texte saisi dans l'admin sont traités comme des « \n ». / No extra blank lines in the sent text.
+
+**Pourquoi / Why :** la relecture finale a trouvé un risque de double publication (verrou tenu pendant tout l'appel HTTP, worker tué entre la publication et l'écriture), des annonces qui pouvaient partir après le début de l'événement, des erreurs qui bloquaient une annonce au lieu de l'enregistrer, et des messages d'échec invisibles dans l'admin. / The final review found a double-publication risk, late announcements, errors that blocked an announcement, and invisible failure messages.
+**Migration :** Oui : `reseaux_sociaux 0003_alter_publication_etat` (nouveau choix « En cours » du champ `etat`, aucune donnée modifiée).
+**Déploiement / Deployment :** redémarrer `lespass_celery` (nouveau code de la tâche). / Restart `lespass_celery`.
+
+| Fichier / File | Changement / Change |
+|---|---|
+| `reseaux_sociaux/models.py` | `Publication.ETAT_EN_COURS` (« En cours ») |
+| `reseaux_sociaux/migrations/0003_alter_publication_etat.py` | Nouveau : choix du champ `etat` |
+| `reseaux_sociaux/publication.py` | `publier_une_annonce` en trois temps, garde-fou « Trop tard », image du post sur Mastodon, `passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu`, `texte_final` sans lignes vides en trop, `except requests.RequestException` retiré |
+| `reseaux_sociaux/programmation.py` | Couples « En cours » jamais recréés ; images de remplacement dans `verifier_avant_de_programmer` |
+| `reseaux_sociaux/tasks.py` | Commentaires : une annonce qui plante reste « En cours » |
+| `reseaux_sociaux/mastodon.py` | `id` et `url` du statut lus avec `or ""` |
+| `reseaux_sociaux/instagram.py` | `permalink` lu avec `or ""` |
+| `reseaux_sociaux/images.py` | Toute `OSError` devient `ErreurInstagram` (« Image illisible ») |
+| `Administration/admin/reseaux_sociaux.py` | Message d'échec dans l'onglet ; `has_delete_permission` à `False` sur la configuration |
+| `Administration/admin_tenant.py` | `_duplicate_event` : statut des enfants dupliqués à « Pas besoin » |
+| `Administration/recap_quotidien.py` | Commentaire de `LONGUEUR_MAXIMALE_DU_MESSAGE_D_ECHEC` |
+| `env_example`, `env_prod_example` | `INSTAGRAM_APP_ID=` et `INSTAGRAM_APP_SECRET=` |
+| `tests/pytest/test_reseaux_sociaux_*.py` | Tests des points ci-dessus |
+
 ---
 
 ## Comment tester (à la main) / Manual test
 ### Mise en route / Setup
-1. Appliquer les migrations, dans cet ordre (la commande les prend dans l'ordre) : `BaseBillet 0241_configuration_module_reseaux_sociaux`, `BaseBillet 0242_event_statut_communication`, `reseaux_sociaux 0001_initial`, `reseaux_sociaux 0002_alter_configurationreseauxsociaux_modele_texte_instagram_and_more`. Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`.
+1. Appliquer les migrations, dans cet ordre (la commande les prend dans l'ordre) : `BaseBillet 0241_configuration_module_reseaux_sociaux`, `BaseBillet 0242_event_statut_communication`, `reseaux_sociaux 0001_initial`, `reseaux_sociaux 0002_alter_configurationreseauxsociaux_modele_texte_instagram_and_more`, `reseaux_sociaux 0003_alter_publication_etat`. Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`.
 2. Ajouter au `.env` `INSTAGRAM_APP_ID` (l'« ID d'app Instagram » du cas d'utilisation Instagram de la console Meta, PAS l'App ID Meta) et `INSTAGRAM_APP_SECRET` (la « clé secrète de l'app Instagram » du même écran). Sans elles, tout marche sauf Instagram : le bouton « Connecter Instagram » est grisé.
 3. Déclarer l'adresse de retour dans la console Meta, en correspondance exacte, barre finale comprise : `https://<domaine principal du Client public>/reseaux-sociaux/instagram/retour/` (voir « Connexion Instagram » plus haut pour le chemin dans la console et la commande qui affiche l'adresse exacte).
 4. Redémarrer Django (nouvelle route publique, nouvelles variables) et `lespass_celery`, worker et beat : les tâches `cron_publier_les_annonces` (toutes les 10 minutes) et `cron_renouveler_les_jetons_instagram` (4 h UTC) ne sont connues qu'après le redémarrage.
@@ -255,3 +290,17 @@ Prérequis : la connexion Instagram du test 10 avec un compte testeur, `lespass_
 
 ### Verifs DB du récap
 - `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_recap_quotidien.py tests/pytest/test_demo_recap_de_la_veille.py -q"`
+
+### Test 13 — corrections après relecture finale
+1. **En cours :** dans le shell du lieu, passer une annonce due à `etat="en_cours"`, puis lancer `publier_les_annonces_dues()`. Attendu : rien ne part ; l'onglet « Réseaux sociaux » de l'événement montre la ligne « En cours ». Réenregistrer l'événement en « Com' en attente » : la ligne reste, et son couple (réseau, moment) n'est pas recréé.
+2. **Trop tard :** passer la date d'un événement « Programmée » dans le passé par le shell (`Event.objects.filter(pk=...).update(datetime=...)`), avec une annonce due, puis relancer. Attendu : l'annonce est en « échec », message « Trop tard : l'événement a commencé. », rien n'est parti, l'événement est « Faite ».
+3. **Message d'échec :** faire échouer une annonce (faux jeton). Attendu : le message entier s'affiche à la suite de la ligne, dans l'onglet de l'événement.
+4. **Image du post sur Mastodon :** mettre une « Image du post » dans l'onglet, programmer : c'est elle qui part en premier sur Mastodon.
+5. **Images Instagram :** lieu sans image, événement sans image, « Image du post » et « Image de la story » remplies : la programmation passe. Sans « Image de la story » : message « Instagram demande une image pour la story… ».
+6. **Duplication :** dupliquer un événement qui a des créneaux de bénévolat : les enfants dupliqués sont « Pas besoin de com' ».
+7. **Configuration :** la page « Réseaux sociaux » → « Configuration » n'a plus de bouton « Supprimer ».
+8. **Lignes vides :** un texte avec `{mentions}` sur sa propre ligne et aucune mention : le post publié n'a pas de double ligne vide.
+
+### Verifs DB des corrections
+- `docker exec lespass_django bash -c "ulimit -v 8000000; timeout 900 poetry run pytest tests/pytest/test_reseaux_sociaux_*.py -q -p no:randomly"`
+- Dans le shell du lieu : `Publication.objects.filter(etat="en_cours").values("event__name", "reseau", "moment", "date_prevue")`.

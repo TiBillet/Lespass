@@ -250,11 +250,19 @@ class Publication(models.Model):
         (MOMENT_JOUR_J, _("Le jour J")),
     ]
 
+    # « En cours » : la tâche de publication a pris l'annonce et appelle le réseau.
+    # Une annonce restée « En cours » (worker arrêté pendant l'appel) n'est jamais
+    # reprise automatiquement : elle a peut-être été publiée (voir
+    # reseaux_sociaux/publication.py).
+    # / "In progress": the task took the announcement and is calling the network.
+    # Never retried automatically: it may already have been published.
     ETAT_PREVUE = "prevue"
+    ETAT_EN_COURS = "en_cours"
     ETAT_PUBLIEE = "publiee"
     ETAT_ECHEC = "echec"
     CHOIX_ETAT = [
         (ETAT_PREVUE, _("Prévue")),
+        (ETAT_EN_COURS, _("En cours")),
         (ETAT_PUBLIEE, _("Publiée")),
         (ETAT_ECHEC, _("Échec")),
     ]

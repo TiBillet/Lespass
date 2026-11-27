@@ -36,7 +36,7 @@ django.setup()
 import os  # noqa: E402
 from datetime import timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
-from unittest.mock import patch  # noqa: E402
+from unittest.mock import MagicMock, patch  # noqa: E402
 
 from django.db import connection  # noqa: E402
 from django.utils import timezone  # noqa: E402
@@ -50,7 +50,10 @@ from reseaux_sociaux.models import (  # noqa: E402
     PreparationCommunication,
     Publication,
 )
-from reseaux_sociaux.publication import publier_une_annonce  # noqa: E402
+from reseaux_sociaux.publication import (  # noqa: E402
+    publier_une_annonce,
+    texte_final,
+)
 from reseaux_sociaux.tasks import publier_les_annonces_dues_du_lieu  # noqa: E402
 
 # Ce que renvoie le faux Mastodon après une publication réussie.
@@ -396,6 +399,194 @@ class TestPublierUneAnnonce(PublicationTestCase):
         ]
 
 
+    def test_une_annonce_prise_n_est_pas_reprise_pendant_l_appel_au_reseau(self):
+        """
+        Pendant l'appel au réseau, l'annonce est déjà « En cours » en base. Un second
+        passage lancé à ce moment-là ne la publie pas une seconde fois.
+        / During the network call the announcement is already "in progress": a second
+        run started at that moment does not publish it again.
+        """
+        evenement = self.creer_un_evenement_programme()
+        self.creer_une_preparation_avec_une_mention(evenement)
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=1),
+        )
+        etats_vus_pendant_l_appel = []
+
+        def publier_et_relancer_un_second_passage(**arguments):
+            etats_vus_pendant_l_appel.append(
+                Publication.objects.get(uuid=publication.uuid).etat
+            )
+            publier_une_annonce(publication.uuid)
+            return REPONSE_SIMULEE_DE_MASTODON
+
+        with patch(
+            "reseaux_sociaux.publication.publier_sur_mastodon",
+            side_effect=publier_et_relancer_un_second_passage,
+        ) as faux_publier_sur_mastodon:
+            publier_une_annonce(publication.uuid)
+
+        assert faux_publier_sur_mastodon.call_count == 1
+        assert etats_vus_pendant_l_appel == [Publication.ETAT_EN_COURS]
+        publication.refresh_from_db()
+        assert publication.etat == Publication.ETAT_PUBLIEE
+
+    def test_une_annonce_en_cours_n_est_jamais_reprise(self):
+        """
+        Une annonce restée « En cours » (worker arrêté pendant l'appel) et dont la
+        date est passée ne repart jamais : elle a peut-être déjà été publiée.
+        / An announcement left "in progress" never goes again, even when due.
+        """
+        evenement = self.creer_un_evenement_programme()
+        self.creer_une_preparation_avec_une_mention(evenement)
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=30),
+        )
+        Publication.objects.filter(uuid=publication.uuid).update(
+            etat=Publication.ETAT_EN_COURS
+        )
+
+        with patch(
+            "reseaux_sociaux.publication.publier_sur_mastodon",
+            return_value=REPONSE_SIMULEE_DE_MASTODON,
+        ) as faux_publier_sur_mastodon:
+            publier_les_annonces_dues_du_lieu()
+            publier_une_annonce(publication.uuid)
+
+        faux_publier_sur_mastodon.assert_not_called()
+        publication.refresh_from_db()
+        assert publication.etat == Publication.ETAT_EN_COURS
+
+    def test_une_annonce_due_apres_le_debut_de_l_evenement_ne_part_pas(self):
+        """
+        L'événement a déjà commencé : l'annonce passe à « échec » (« Trop tard »),
+        sans appel au réseau. L'événement ne revient pas à « Com' en attente » :
+        sans autre annonce prévue, il passe à « Faite ».
+        / The event has started: the announcement fails ("too late") without any
+        network call; the event becomes "done", not "pending".
+        """
+        evenement = Event.objects.create(
+            name="TEST_publication concert commencé",
+            datetime=timezone.now() - timedelta(minutes=5),
+            published=True,
+            statut_communication=Event.COMMUNICATION_PROGRAMMEE,
+        )
+        self.creer_une_preparation_avec_une_mention(evenement)
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_JOUR_J,
+            timezone.now() - timedelta(minutes=10),
+        )
+
+        with patch(
+            "reseaux_sociaux.publication.publier_sur_mastodon",
+            return_value=REPONSE_SIMULEE_DE_MASTODON,
+        ) as faux_publier_sur_mastodon:
+            publier_une_annonce(publication.uuid)
+
+        faux_publier_sur_mastodon.assert_not_called()
+        publication.refresh_from_db()
+        assert publication.etat == Publication.ETAT_ECHEC
+        assert publication.message_d_erreur == "Trop tard : l'événement a commencé."
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_FAITE
+
+    def test_un_statut_mastodon_sans_url_est_enregistre_publie(self):
+        """
+        Mastodon publie le statut mais renvoie `"url": null` : la Publication est
+        enregistrée « publiée », avec un lien vide. Un échec ici ferait republier
+        l'annonce à la reprogrammation.
+        / Mastodon publishes but answers "url": null: the Publication is saved as
+        published with an empty link.
+        """
+        evenement = self.creer_un_evenement_programme()
+        self.creer_une_preparation_avec_une_mention(evenement)
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=1),
+        )
+        reponse_du_statut = MagicMock()
+        reponse_du_statut.status_code = 200
+        reponse_du_statut.json.return_value = {"id": "109876543210", "url": None}
+        reponse_du_statut.text = '{"id": "109876543210", "url": null}'
+
+        with patch(
+            "reseaux_sociaux.mastodon.requests.post", return_value=reponse_du_statut
+        ):
+            publier_une_annonce(publication.uuid)
+
+        publication.refresh_from_db()
+        assert publication.etat == Publication.ETAT_PUBLIEE
+        assert publication.url == ""
+        assert publication.identifiant_sur_le_reseau == "109876543210"
+
+    def test_l_image_du_post_passe_avant_l_image_de_l_evenement_sur_mastodon(self):
+        """
+        L'image du post (image_post) remplie : elle est la première image envoyée à
+        Mastodon, à la place de l'image de l'événement, puis le carrousel.
+        / A filled post image is the first image sent to Mastodon, instead of the
+        event's image, then the carousel.
+        """
+        evenement = self.creer_un_evenement_programme()
+        preparation = self.creer_une_preparation_avec_une_mention(evenement)
+        preparation.image_post = "reseaux_sociaux/remplacements/image-du-post.jpg"
+        preparation.save()
+        diapositive = Carrousel.objects.create(
+            img="images/diapo-ordre-10.jpg", order=10
+        )
+        evenement.carrousel.add(diapositive)
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=1),
+        )
+
+        image_principale_simulee = SimpleNamespace(
+            path="/DjangoFiles/www/media/images/image-principale.jpg"
+        )
+        with patch.object(Event, "get_img", return_value=image_principale_simulee):
+            with patch(
+                "reseaux_sociaux.publication.publier_sur_mastodon",
+                return_value=REPONSE_SIMULEE_DE_MASTODON,
+            ) as faux_publier_sur_mastodon:
+                publier_une_annonce(publication.uuid)
+
+        chemins_envoyes = faux_publier_sur_mastodon.call_args.kwargs[
+            "chemins_des_images"
+        ]
+        noms_des_fichiers_envoyes = []
+        for chemin in chemins_envoyes:
+            noms_des_fichiers_envoyes.append(os.path.basename(chemin))
+        assert noms_des_fichiers_envoyes == ["image-du-post.jpg", "diapo-ordre-10.jpg"]
+
+    def test_le_texte_final_n_a_pas_de_lignes_vides_en_trop(self):
+        """
+        Des mentions vides laissent des lignes vides : le texte final n'en garde
+        qu'une entre deux paragraphes, et aucune au début ni à la fin. Les retours
+        « \\r\\n » envoyés par le navigateur sont traités comme des « \\n ».
+        / Empty mentions leave blank lines: the final text keeps one between two
+        paragraphs, none at the start or the end.
+        """
+        evenement = self.creer_un_evenement_programme()
+        PreparationCommunication.objects.create(
+            event=evenement,
+            texte_instagram="",
+            texte_mastodon="\nConcert samedi\r\n\r\n{mentions}\r\n\r\nInfos et billets\n\n\n",
+            texte_relance_mastodon="",
+        )
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=1),
+        )
+
+        assert texte_final(publication) == "Concert samedi\n\nInfos et billets"
+
+
 class TestPublierLesAnnoncesDuesDuLieu(PublicationTestCase):
     """
     publier_les_annonces_dues_du_lieu() : seules les annonces dont la date est passée.
@@ -456,7 +647,8 @@ class TestPublierLesAnnoncesDuesDuLieu(PublicationTestCase):
         assert faux_publier_sur_mastodon.call_count == 2
         annonce_suivante.refresh_from_db()
         assert annonce_suivante.etat == Publication.ETAT_PUBLIEE
-        # La transaction de l'annonce qui a planté est annulée : elle reste prévue.
-        # / The crashed announcement's transaction is rolled back: it stays planned.
+        # L'annonce qui a planté reste « En cours » : elle a peut-être été publiée,
+        # elle n'est donc jamais reprise automatiquement.
+        # / The crashed announcement stays "in progress": it is never retried.
         annonce_qui_plante.refresh_from_db()
-        assert annonce_qui_plante.etat == Publication.ETAT_PREVUE
+        assert annonce_qui_plante.etat == Publication.ETAT_EN_COURS

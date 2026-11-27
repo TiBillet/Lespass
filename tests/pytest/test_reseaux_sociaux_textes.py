@@ -309,6 +309,57 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         assert preparation.texte_mastodon != ""
         assert "TEST_textes ouverture de la fiche" in preparation.texte_mastodon
 
+    def test_l_onglet_affiche_le_message_d_une_publication_en_echec(self):
+        """
+        Une publication en échec : l'onglet « Réseaux sociaux » de la fiche affiche
+        son message d'erreur, pour que l'admin sache quoi corriger.
+        / A failed publication: the event tab shows its error message.
+        """
+        evenement = self.creer_un_evenement("TEST_textes publication en echec")
+        Publication.objects.create(
+            event=evenement,
+            reseau=Publication.RESEAU_INSTAGRAM,
+            format=Publication.FORMAT_POST,
+            moment=Publication.MOMENT_AVANT,
+            date_prevue=timezone.now() - timedelta(hours=1),
+            etat=Publication.ETAT_ECHEC,
+            message_d_erreur="Instagram a refusé la requête (HTTP 400) : image trop petite",
+        )
+        client_de_l_admin = TenantClient(self.tenant)
+        client_de_l_admin.force_login(self.administrateur)
+
+        reponse = client_de_l_admin.get(
+            reverse("staff_admin:BaseBillet_event_change", args=[evenement.pk])
+        )
+
+        assert reponse.status_code == 200
+        assert "(HTTP 400) : image trop petite" in reponse.content.decode()
+
+    def test_l_onglet_affiche_une_publication_en_cours(self):
+        """
+        Une publication « En cours » (bloquée pendant l'appel au réseau) est visible
+        dans l'onglet, avec son état.
+        / An "in progress" publication is visible in the tab, with its state.
+        """
+        evenement = self.creer_un_evenement("TEST_textes publication en cours")
+        Publication.objects.create(
+            event=evenement,
+            reseau=Publication.RESEAU_MASTODON,
+            format=Publication.FORMAT_POST,
+            moment=Publication.MOMENT_AVANT,
+            date_prevue=timezone.now() - timedelta(hours=1),
+            etat=Publication.ETAT_EN_COURS,
+        )
+        client_de_l_admin = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE="fr")
+        client_de_l_admin.force_login(self.administrateur)
+
+        reponse = client_de_l_admin.get(
+            reverse("staff_admin:BaseBillet_event_change", args=[evenement.pk])
+        )
+
+        assert reponse.status_code == 200
+        assert "Mastodon Post · En cours" in reponse.content.decode()
+
     def test_sans_le_module_l_onglet_n_apparait_pas(self):
         """
         Module « Réseaux sociaux » éteint : l'onglet n'est pas dans la fiche.

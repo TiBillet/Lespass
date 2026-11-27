@@ -265,13 +265,20 @@ def publier_sur_mastodon(url_instance, jeton, texte, chemins_des_images):
     if not _la_reponse_est_un_succes(reponse_du_statut):
         raise ErreurMastodon(_message_de_refus(adresse_des_statuts, reponse_du_statut))
 
+    # INDISPENSABLE : le statut est déjà publié. Un champ absent ou vide (Mastodon
+    # peut renvoyer "url": null) donne une chaîne vide, pas une erreur ni None :
+    # un échec ici ferait republier l'annonce à la reprogrammation, et None ne
+    # s'enregistre pas dans Publication.url. Seule une réponse qui n'est pas un
+    # objet JSON reste une erreur.
+    # / REQUIRED: the status is already published. A missing or null field gives "",
+    # not an error nor None. Only a non-JSON-object answer is an error.
     try:
         statut_publie = reponse_du_statut.json()
-        identifiant_du_statut = str(statut_publie["id"])
-        adresse_du_statut = statut_publie["url"]
-    except (ValueError, KeyError, TypeError) as erreur_de_lecture:
+        identifiant_du_statut = str(statut_publie.get("id") or "")
+        adresse_du_statut = statut_publie.get("url") or ""
+    except (ValueError, AttributeError) as erreur_de_lecture:
         raise ErreurMastodon(
-            f"Réponse de Mastodon sans identifiant ou sans adresse ({erreur_de_lecture}) : "
+            f"Réponse de Mastodon illisible ({erreur_de_lecture}) : "
             f"{reponse_du_statut.text[:LONGUEUR_MAX_DU_CORPS_DANS_UN_MESSAGE]}"
         )
 

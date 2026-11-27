@@ -221,6 +221,23 @@ def test_une_affiche_paysage_est_recadree_au_centre_en_story(dossier_media_tempo
     assert rouge_a_droite > 200 and bleu_a_droite < 50
 
 
+def test_une_image_illisible_leve_une_erreur_instagram(dossier_media_temporaire):
+    """
+    Un fichier qui n'est pas une image (Pillow lève UnidentifiedImageError, une
+    OSError) devient une ErreurInstagram « Image illisible ». L'annonce passe
+    ainsi en échec, au lieu de rester bloquée.
+    / A file that is not an image becomes an ErreurInstagram "Image illisible".
+    """
+    chemin_source = os.path.join(dossier_media_temporaire, "pas-une-image.png")
+    with open(chemin_source, "wb") as fichier_casse:
+        fichier_casse.write(b"ceci n'est pas une image")
+
+    with pytest.raises(ErreurInstagram) as erreur_levee:
+        fabriquer_un_jpeg_recadre(chemin_source, TAILLE_POST, "essai-illisible")
+
+    assert "Image illisible" in str(erreur_levee.value)
+
+
 # --- Le client Instagram / The Instagram client ---
 
 

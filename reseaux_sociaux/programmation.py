@@ -181,7 +181,8 @@ def verifier_avant_de_programmer(event, configuration_reseaux):
     - l'événement est publié et n'est pas archivé ;
     - au moins un réseau est connecté ;
     - les textes des réseaux connectés ne sont pas vides ;
-    - avec Instagram, l'événement a une image (get_img()).
+    - avec Instagram, le post et la story ont chacun une image : l'image de
+      remplacement du format, sinon get_img().
 
     La préparation n'est JAMAIS créée ici. Elle est créée quand l'admin ouvre la
     fiche de l'événement. La créer ici programmerait des textes que personne n'a relus.
@@ -227,12 +228,40 @@ def verifier_avant_de_programmer(event, configuration_reseaux):
         if mastodon_est_connecte and not preparation.texte_relance_mastodon.strip():
             erreurs.append(_("Le texte de relance Mastodon est vide."))
 
-    if instagram_est_connecte and event.get_img() is None:
-        erreurs.append(
-            _(
-                "Instagram demande une image : ajoutez une image à l'événement ou au lieu."
+    # Instagram ne publie rien sans image. Le post prend l'image du post (image_post),
+    # sinon get_img() ; la story prend l'image de la story (image_story), sinon get_img().
+    # / Instagram needs an image: the post takes image_post, else get_img(); the
+    # story takes image_story, else get_img().
+    if instagram_est_connecte:
+        image_de_l_evenement = event.get_img()
+        image_du_post = None
+        image_de_la_story = None
+        if preparation is not None:
+            image_du_post = preparation.image_post
+            image_de_la_story = preparation.image_story
+        le_post_a_une_image = bool(image_du_post or image_de_l_evenement)
+        la_story_a_une_image = bool(image_de_la_story or image_de_l_evenement)
+
+        if not le_post_a_une_image and not la_story_a_une_image:
+            erreurs.append(
+                _(
+                    "Instagram demande une image : ajoutez une image à l'événement ou au lieu."
+                )
             )
-        )
+        elif not le_post_a_une_image:
+            erreurs.append(
+                _(
+                    "Instagram demande une image pour le post : ajoutez une image à "
+                    "l'événement, au lieu, ou une image du post."
+                )
+            )
+        elif not la_story_a_une_image:
+            erreurs.append(
+                _(
+                    "Instagram demande une image pour la story : ajoutez une image à "
+                    "l'événement, au lieu, ou une image de la story."
+                )
+            )
 
     return erreurs
 
@@ -260,11 +289,13 @@ def synchroniser_les_publications(event, la_date_a_change):
        Publication prévues sont supprimées et le statut revient à « En attente » ;
     2. on supprime les Publication prévues ;
     3. on crée une Publication par annonce de calculer_les_annonces(), sauf si le couple
-       (réseau, moment) a déjà une Publication publiée : une annonce ne part jamais deux fois ;
+       (réseau, moment) a déjà une Publication publiée ou « En cours » : une annonce
+       ne part jamais deux fois ;
     4. le statut passe à « Programmée » si au moins une Publication est créée, sinon
        à « Faite ».
 
-    Une Publication publiée ou en échec n'est jamais supprimée : elle reste pour l'historique.
+    Une Publication publiée, en cours ou en échec n'est jamais supprimée : elle reste
+    pour l'historique.
 
     Le statut est écrit avec update(), jamais avec event.save() : save() relancerait
     tout Event.save() et le signal SEO. L'objet en mémoire est mis à jour aussi.
@@ -326,14 +357,19 @@ def synchroniser_les_publications(event, la_date_a_change):
     with transaction.atomic():
         publications_prevues_de_l_evenement.delete()
 
-        # Les couples (réseau, moment) déjà publiés ne sont jamais recréés.
+        # Les couples (réseau, moment) déjà publiés ou « En cours » ne sont jamais
+        # recréés. Une annonce « En cours » est partie vers le réseau, ou y est
+        # peut-être partie (worker arrêté pendant l'appel) : la recréer risquerait
+        # une double publication.
         # On les lit ICI, après le delete() : si la tâche de publication vient de
-        # publier une annonce pendant que le delete() attendait le verrou de sa
-        # ligne, cette annonce est vue comme publiée, et n'est pas recréée.
-        # / Already published pairs are read AFTER the delete(), inside the transaction.
+        # prendre une annonce pendant que le delete() attendait le verrou de sa
+        # ligne, cette annonce est déjà « En cours », et n'est pas recréée.
+        # / Published or "in progress" pairs are never recreated. They are read AFTER
+        # the delete(), inside the transaction.
         couples_deja_publies = set()
         publications_deja_publiees = Publication.objects.filter(
-            event=event, etat=Publication.ETAT_PUBLIEE
+            event=event,
+            etat__in=[Publication.ETAT_PUBLIEE, Publication.ETAT_EN_COURS],
         )
         for publication_publiee in publications_deja_publiees:
             couples_deja_publies.add(

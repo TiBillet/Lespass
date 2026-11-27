@@ -5107,6 +5107,10 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             # Child events should be published
             child_duplicate.published = True
 
+            # Le doublon d'un enfant repart lui aussi à « Pas besoin de com' ».
+            # / The child's duplicate also resets its communication status.
+            child_duplicate.statut_communication = Event.COMMUNICATION_PAS_BESOIN
+
             # Adjust the date based on the date_adjustment parameter
             if date_adjustment == "day":
                 # Add 1 day to the date

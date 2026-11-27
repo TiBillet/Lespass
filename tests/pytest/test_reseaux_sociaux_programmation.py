@@ -449,6 +449,83 @@ class TestLaProgrammation(ProgrammationTestCase):
         assert len(erreurs) == 1
         assert Publication.objects.filter(event=evenement).count() == 0
 
+    def test_programmer_instagram_avec_les_images_de_remplacement_sans_affiche(self):
+        """
+        Aucune image d'événement ni de lieu, mais une image du post et une image de
+        la story : aucune erreur d'image, les annonces sont programmées.
+        / No event or venue image, but a post image and a story image: no image
+        error, the announcements are scheduled.
+        """
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+        )
+        preparation = self.creer_une_preparation_complete(evenement)
+        preparation.image_post = "reseaux_sociaux/remplacements/image-du-post.jpg"
+        preparation.image_story = "reseaux_sociaux/remplacements/image-de-la-story.jpg"
+        preparation.save()
+
+        with patch.object(Event, "get_img", return_value=None):
+            erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert erreurs == []
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_PROGRAMMEE
+
+    def test_programmer_instagram_sans_image_de_story_renvoie_une_erreur(self):
+        """
+        Aucune image d'événement ni de lieu, une image du post seulement : la story
+        n'aurait aucune image. Une erreur, qui parle de la story.
+        / No event or venue image, a post image only: one error about the story.
+        """
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+        )
+        preparation = self.creer_une_preparation_complete(evenement)
+        preparation.image_post = "reseaux_sociaux/remplacements/image-du-post.jpg"
+        preparation.save()
+
+        with patch.object(Event, "get_img", return_value=None):
+            erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert len(erreurs) == 1
+        assert "story" in str(erreurs[0])
+        assert Publication.objects.filter(event=evenement).count() == 0
+
+    def test_la_reprogrammation_ne_recree_pas_une_annonce_en_cours(self):
+        """
+        Le post Mastodon « avant » est « En cours » (il a peut-être été publié) :
+        la reprogrammation ne le supprime pas et ne le recrée pas.
+        / The Mastodon "before" post is "in progress": rescheduling neither deletes
+        nor recreates it.
+        """
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+        )
+        self.creer_une_preparation_complete(evenement)
+        annonce_en_cours = Publication.objects.create(
+            event=evenement,
+            reseau=Publication.RESEAU_MASTODON,
+            format=Publication.FORMAT_POST,
+            moment=Publication.MOMENT_AVANT,
+            date_prevue=timezone.now() - timedelta(days=1),
+            etat=Publication.ETAT_EN_COURS,
+        )
+
+        erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert erreurs == []
+        posts_mastodon_avant = Publication.objects.filter(
+            event=evenement,
+            reseau=Publication.RESEAU_MASTODON,
+            moment=Publication.MOMENT_AVANT,
+        )
+        assert list(posts_mastodon_avant) == [annonce_en_cours]
+        annonce_en_cours.refresh_from_db()
+        assert annonce_en_cours.etat == Publication.ETAT_EN_COURS
+        publications_prevues = Publication.objects.filter(
+            event=evenement, etat=Publication.ETAT_PREVUE
+        )
+        assert publications_prevues.count() == 4
+
     def test_reprogrammer_ne_recree_pas_une_annonce_deja_publiee(self):
         """
         Le post Mastodon « avant » est déjà publié : la reprogrammation ne le recrée pas.

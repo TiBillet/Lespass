@@ -76,6 +76,12 @@ DEFAULT_FROM_EMAIL="noreply@tibillet.localhost"   # adresse d'expedition
 # adresse vide : aucun e-mail ne part.
 # EMAIL_TIMEOUT="30"                              # delai max d'un echange SMTP, en secondes
 
+# App Instagram commune a tous les lieux (module « Reseaux sociaux »). Vide : le bouton
+# « Connecter Instagram » de l'admin est desactive. Voir TiBillet/settings.py.
+# / Instagram app shared by every venue. Empty: the "Connecter Instagram" button is off.
+INSTAGRAM_APP_ID=
+INSTAGRAM_APP_SECRET=
+
 # Usefull for dev/test
 # Auto login for admin, no https cert' verification, demonstration data, auto database flush, etc ...
 # don't set 1 to production !
