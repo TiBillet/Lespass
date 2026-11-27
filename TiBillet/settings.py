@@ -304,6 +304,9 @@ TENANT_APPS = (
     # Newsletter : pilote une instance Ghost auto-hebergee depuis TiBillet.
     # / Newsletter: drives a self-hosted Ghost instance from TiBillet.
     'newsletter',
+    # Réseaux sociaux : annonce les événements sur Instagram et Mastodon.
+    # / Social networks: announces events on Instagram and Mastodon.
+    'reseaux_sociaux',
 )
 
 INSTALLED_APPS = list(SHARED_APPS) + [app for app in TENANT_APPS if app not in SHARED_APPS]

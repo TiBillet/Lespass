@@ -734,6 +734,14 @@ class Configuration(SingletonModel):
         verbose_name=_("Newsletter module"),
     )
 
+    # Réseaux sociaux : annonce les événements sur Instagram et Mastodon.
+    # Éteint par défaut, activable depuis le tableau de bord des modules.
+    # / Social networks: announces events on Instagram and Mastodon. Off by default.
+    module_reseaux_sociaux = models.BooleanField(
+        default=False,
+        verbose_name=_("Module réseaux sociaux"),
+    )
+
     # NOTE : tout l'agenda participatif (activation + propositions anonymes +
     # tag automatique) vit desormais sur FederationConfiguration. Il s'active
     # dans l'admin "Options de federation", plus dans le dashboard des modules.

@@ -2467,6 +2467,17 @@ MODULE_FIELDS = {
         "icone": "mail",
         "slug": "newsletter",  # module correspondant dans la sidebar
     },
+    # Réseaux sociaux : annonce des événements sur Instagram et Mastodon, domaine « Réseau », en BETA.
+    # / Social networks: event announcements on Instagram and Mastodon, "Réseau" domain, beta.
+    "module_reseaux_sociaux": {
+        "name": _("Réseaux sociaux"),
+        "description": _("Annoncer vos événements sur Instagram et Mastodon, au bon moment"),
+        "testid": "dashboard-card-reseaux-sociaux",
+        "beta": True,
+        "domaine": "lerezo",  # groupe du tableau de bord / dashboard group
+        "icone": "campaign",
+        "slug": "reseaux_sociaux",  # module correspondant dans la sidebar
+    },
 }
 
 
