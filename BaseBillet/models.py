@@ -2368,19 +2368,41 @@ class Event(models.Model):
 
     # Champs INTERNES : affichés seulement dans l'admin, jamais publiés.
     # Les serializers d'API et l'export CSV listent leurs champs un par un :
-    # ne pas ajouter ces deux champs à ces listes.
+    # ne pas ajouter commentaire_interne ni statut_communication à ces listes.
     # / INTERNAL fields: admin only, never published. API serializers and the
-    # CSV export list their fields explicitly: do not add these two there.
+    # CSV export list their fields explicitly: do not add commentaire_interne
+    # or statut_communication there.
     commentaire_interne = models.TextField(
         blank=True,
         default="",
         verbose_name=_("Commentaire interne"),
         help_text=_("Notes pour l'équipe. Jamais publiées : visibles seulement dans l'administration."),
     )
-    communication_envoyee = models.BooleanField(
-        default=False,
-        verbose_name=_("Comm' envoyée"),
-        help_text=_("Cocher quand la communication de l'événement est partie."),
+
+    # Le statut de la communication de l'événement sur les réseaux sociaux.
+    # N : pas besoin de com' (valeur par défaut).
+    # A : com' en attente. L'admin le pose quand les textes sont prêts.
+    # P : programmée. Lespass le pose quand les publications sont créées.
+    # F : faite.
+    # Sans le module « Réseaux sociaux », l'admin ne propose que N et F :
+    # voir EventAdmin.formfield_for_choice_field (Administration/admin_tenant.py).
+    # / Communication status on social networks. Without the social networks
+    # module, the admin only offers N and F.
+    COMMUNICATION_PAS_BESOIN = "N"
+    COMMUNICATION_EN_ATTENTE = "A"
+    COMMUNICATION_PROGRAMMEE = "P"
+    COMMUNICATION_FAITE = "F"
+    CHOIX_DU_STATUT_DE_COMMUNICATION = [
+        (COMMUNICATION_PAS_BESOIN, _("Pas besoin de com'")),
+        (COMMUNICATION_EN_ATTENTE, _("Com' en attente")),
+        (COMMUNICATION_PROGRAMMEE, _("Programmée")),
+        (COMMUNICATION_FAITE, _("Faite")),
+    ]
+    statut_communication = models.CharField(
+        max_length=1,
+        choices=CHOIX_DU_STATUT_DE_COMMUNICATION,
+        default=COMMUNICATION_PAS_BESOIN,
+        verbose_name=_("Statut de la com'"),
     )
 
     # Ressource du module réservation occupée par l'événement (ex : la salle de

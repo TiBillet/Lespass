@@ -4493,7 +4493,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         (_('Interne (non publié)'), {
             'fields': (
                 'commentaire_interne',
-                'communication_envoyee',
+                'statut_communication',
                 'ressource_bloquee',
             ),
         }),
@@ -4506,12 +4506,12 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         'display_valid_tickets_percentage',
         'display_datetime_with_weekday',
         'published',
-        'communication_envoyee',
+        'statut_communication',
         'display_ressource_utilisee',
         'event_detail_page_button',
     ]
 
-    list_editable = ['published', 'communication_envoyee', ]
+    list_editable = ['published', 'statut_communication', ]
     readonly_fields = (
         'display_valid_tickets_count',
         'event_detail_page_button',
@@ -4802,6 +4802,46 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 colonnes_sans_ressource.append(nom_de_la_colonne)
         return colonnes_sans_ressource
 
+    def formfield_for_choice_field(self, db_field, request, **kwargs):
+        """
+        Restreint les choix du « Statut de la com' » quand le module
+        « Réseaux sociaux » est éteint : seulement « Pas besoin » et « Faite ».
+        Le champ se comporte alors comme une simple case « com' faite ».
+        Avec le module, les quatre statuts sont proposés.
+        / Without the social networks module, only "No need" and "Done" are
+        offered for the communication status.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Cette méthode sert à la fiche ET à la colonne éditable de la liste
+        (list_editable) : Django construit les deux formulaires avec elle.
+        / Used by both the change form and the list_editable column.
+        """
+        champ_est_le_statut_de_communication = db_field.name == "statut_communication"
+        if champ_est_le_statut_de_communication:
+            module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+
+            # Si un événement du lieu est déjà « en attente » ou « programmée », les
+            # quatre choix restent proposés. Sinon son menu n'aurait pas sa valeur :
+            # le navigateur enverrait « N » et l'enregistrement effacerait le statut
+            # sans prévenir.
+            # / If an event is already pending or scheduled, keep the four choices:
+            # otherwise saving would silently reset its status to "N".
+            un_evenement_est_en_attente_ou_programme = Event.objects.filter(
+                statut_communication__in=[
+                    Event.COMMUNICATION_EN_ATTENTE,
+                    Event.COMMUNICATION_PROGRAMMEE,
+                ]
+            ).exists()
+
+            if not module_reseaux_sociaux_actif and not un_evenement_est_en_attente_ou_programme:
+                choix_sans_le_module = []
+                for valeur_du_choix, libelle_du_choix in Event.CHOIX_DU_STATUT_DE_COMMUNICATION:
+                    if valeur_du_choix in (Event.COMMUNICATION_PAS_BESOIN, Event.COMMUNICATION_FAITE):
+                        choix_sans_le_module.append((valeur_du_choix, libelle_du_choix))
+                kwargs["choices"] = choix_sans_le_module
+        return super().formfield_for_choice_field(db_field, request, **kwargs)
+
     def get_fieldsets(self, request, obj=None):
         """
         Les blocs de la fiche événement. Sans le module réservation, le champ
@@ -4964,6 +5004,11 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
 
         # Set published to False
         duplicate.published = False
+
+        # Le doublon n'a encore aucune publication : il repart à « Pas besoin de
+        # com' ». Sinon il hériterait d'un statut « Programmée » sans rien derrière.
+        # / The duplicate has no publication yet: reset its communication status.
+        duplicate.statut_communication = Event.COMMUNICATION_PAS_BESOIN
 
         # Adjust the date based on the date_adjustment parameter
         if date_adjustment == "day":
