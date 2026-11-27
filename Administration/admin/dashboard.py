@@ -120,7 +120,7 @@ DOMAINES = {
     "lespass": {
         "titre": _("Espace en ligne"),
         "icone": "calendar_month",  # maquette : ti-calendar-star
-        "sous_titre": _("Ce que votre public retrouve sur votre site : billetterie, adhésions, réservations, newsletter."),
+        "sous_titre": _("Ce que votre public retrouve sur votre site : billetterie, adhésions et réservations."),
     },
     "laboutik": {
         "titre": _("Laboutik"),
@@ -130,7 +130,7 @@ DOMAINES = {
     "lerezo": {
         "titre": _("Réseau"),
         "icone": "hub",  # maquette : ti-affiliate
-        "sous_titre": _("Relier votre lieu au réseau et faire circuler les monnaies."),
+        "sous_titre": _("Relier votre lieu au réseau, faire circuler les monnaies et annoncer vos événements."),
     },
     "lekontrib": {
         "titre": _("Contributions"),
@@ -2455,15 +2455,15 @@ MODULE_FIELDS = {
         "icone": "sports_bar",
         "slug": "tireuses",  # module correspondant dans la sidebar
     },
-    # Newsletter : hors grille principale, affichee dans la section « Outils externes ».
+    # Newsletter : affichee dans le domaine « Reseau » (« lerezo ») du tableau de bord.
     # Pilotee par un serveur Ghost ou Brevo. En acces anticipe (BETA).
-    # / Newsletter: outside the main grid, shown in the "External tools" section.
+    # / Newsletter: shown in the "Réseau" ("lerezo") dashboard domain, beta, driven by Ghost or Brevo.
     "module_newsletter": {
         "name": _("Newsletter"),
         "description": _("Envoyer à votre public les événements de l'agenda et les rappels d'adhésion"),
         "testid": "dashboard-card-newsletter",
         "beta": True,
-        "domaine": "lespass",  # groupe du tableau de bord / dashboard group
+        "domaine": "lerezo",  # groupe du tableau de bord / dashboard group
         "icone": "mail",
         "slug": "newsletter",  # module correspondant dans la sidebar
     },
@@ -3115,11 +3115,11 @@ def dashboard_callback(request, context):
             # Les cartes de module, rangees par domaine — c'est la structure de
             # la maquette : un bloc par domaine, avec son compteur.
             # La section « Outils externes » a disparu : la newsletter et les
-            # reseaux sociaux sont de la communication publique, ils vivent
-            # donc dans le domaine Lespass comme le reste.
-            # / Module cards grouped by domain, as in the mockup. The "external
-            #   tools" section is gone: newsletter and social networks are public
-            #   communication, so they live in the Lespass domain.
+            # reseaux sociaux sont de la communication qui sort du lieu, ils
+            # vivent donc dans le domaine Reseau (« lerezo »).
+            # / The "external tools" section is gone: newsletter and social
+            #   networks are outgoing communication, so they live in the
+            #   Network domain ("lerezo").
             "groupes_de_domaines": groupes_de_domaines,
             # Combien de modules restent eteints : c'est la pastille de la ligne
             # « Decouvrir plus de modules ».
