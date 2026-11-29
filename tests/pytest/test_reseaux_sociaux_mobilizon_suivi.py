@@ -7,10 +7,13 @@ LOCALISATION : tests/pytest/test_reseaux_sociaux_mobilizon_suivi.py
 
 Code testé :
 - reseaux_sociaux/signals.py : les signaux post_save et pre_delete de l'Event ;
-- reseaux_sociaux/tasks.py : synchroniser_la_copie_mobilizon, annuler_l_evenement_mobilizon ;
+- reseaux_sociaux/tasks.py : synchroniser_la_copie_mobilizon, annuler_l_evenement_mobilizon,
+  renouveler_les_jetons_mobilizon_du_lieu ;
 - reseaux_sociaux/copie_mobilizon.py : synchroniser_la_copie() ;
 - reseaux_sociaux/programmation.py : synchroniser_les_publications() ne supprime jamais
-  une Publication Mobilizon.
+  une Publication Mobilizon ;
+- Administration/admin/reseaux_sociaux.py : la liste des publications de l'onglet
+  « Réseaux sociaux » et l'état affiché par PublicationAdmin.
 
 Le test tourne dans une transaction : `transaction.on_commit` ne part jamais seul. On
 l'exécute avec self.captureOnCommitCallbacks(execute=True). Le `.delay` des tâches est
@@ -43,12 +46,22 @@ from django.db import connection  # noqa: E402
 from django.utils import timezone  # noqa: E402
 from django_tenants.test.cases import FastTenantTestCase  # noqa: E402
 
+from Administration.admin.reseaux_sociaux import (  # noqa: E402
+    PreparationCommunicationInline,
+    PublicationAdmin,
+)
+from Administration.admin.site import staff_admin_site  # noqa: E402
 from BaseBillet.models import Configuration, Event  # noqa: E402
 from reseaux_sociaux.mobilizon import ErreurMobilizon  # noqa: E402
-from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication  # noqa: E402
+from reseaux_sociaux.models import (  # noqa: E402
+    ConfigurationReseauxSociaux,
+    PreparationCommunication,
+    Publication,
+)
 from reseaux_sociaux.programmation import synchroniser_les_publications  # noqa: E402
 from reseaux_sociaux.tasks import (  # noqa: E402
     annuler_l_evenement_mobilizon,
+    renouveler_les_jetons_mobilizon_du_lieu,
     synchroniser_la_copie_mobilizon,
 )
 
@@ -546,3 +559,88 @@ class TestSuiviDeLaCopieMobilizon(FastTenantTestCase):
         assert not Publication.objects.filter(
             reseau=Publication.RESEAU_MOBILIZON
         ).exists()
+
+    def test_le_renouvellement_quotidien_renouvelle_meme_un_jeton_valide(self):
+        """
+        Le jeton est encore valide une heure. Le renouvellement quotidien le renouvelle
+        quand même, et enregistre les nouveaux jetons.
+        / The token is still valid for one hour: the daily renewal renews it anyway.
+        """
+        nouvelle_expiration = timezone.now() + timedelta(hours=2)
+        with patch(
+            "reseaux_sociaux.copie_mobilizon.renouveler_le_jeton",
+            return_value={
+                "jeton": "nouveau-jeton-de-test",
+                "jeton_de_renouvellement": "nouveau-jeton-de-renouvellement-de-test",
+                "expire_le": nouvelle_expiration,
+            },
+        ) as faux_renouvellement:
+            renouveler_les_jetons_mobilizon_du_lieu()
+
+        faux_renouvellement.assert_called_once()
+        configuration_en_base = ConfigurationReseauxSociaux.objects.get(
+            pk=ConfigurationReseauxSociaux.singleton_instance_id
+        )
+        assert configuration_en_base.get_jeton_mobilizon() == "nouveau-jeton-de-test"
+        assert (
+            configuration_en_base.get_jeton_de_renouvellement_mobilizon()
+            == "nouveau-jeton-de-renouvellement-de-test"
+        )
+        assert configuration_en_base.mobilizon_jeton_expire_le == nouvelle_expiration
+
+    def test_un_lieu_deconnecte_n_est_pas_renouvele(self):
+        """
+        Mobilizon sans groupe choisi : le lieu n'est pas connecté, rien n'est renouvelé.
+        / Mobilizon with no chosen group: not connected, nothing is renewed.
+        """
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        configuration_reseaux.mobilizon_groupe_choisi = None
+        configuration_reseaux.save()
+
+        with patch(
+            "reseaux_sociaux.copie_mobilizon.renouveler_le_jeton"
+        ) as faux_renouvellement:
+            renouveler_les_jetons_mobilizon_du_lieu()
+
+        faux_renouvellement.assert_not_called()
+
+    def test_l_onglet_affiche_l_erreur_d_une_copie_publiee(self):
+        """
+        La mise à jour de la copie a échoué : la copie reste « publiée », et l'onglet
+        « Réseaux sociaux » affiche le message d'erreur.
+        / A failed update: the copy stays published, and the tab shows the message.
+        """
+        evenement = self.creer_un_evenement_avec_sa_copie_publiee()
+        Publication.objects.filter(event=evenement).update(
+            message_d_erreur="Mobilizon a refusé la requête (HTTP 403)"
+        )
+        preparation = PreparationCommunication.objects.create(event=evenement)
+        onglet = PreparationCommunicationInline(
+            PreparationCommunication, staff_admin_site
+        )
+
+        liste_des_publications = str(onglet.publications_de_l_evenement(preparation))
+
+        assert "Mobilizon a refusé la requête (HTTP 403)" in liste_des_publications
+
+    def test_l_onglet_dit_annulee_sur_mobilizon(self):
+        """
+        La copie a été annulée sur Mobilizon : l'onglet et la liste des publications
+        le disent.
+        / The copy was cancelled on Mobilizon: the tab and the list say so.
+        """
+        evenement = self.creer_un_evenement_avec_sa_copie_publiee()
+        Publication.objects.filter(event=evenement).update(annulee_sur_le_reseau=True)
+        preparation = PreparationCommunication.objects.create(event=evenement)
+        onglet = PreparationCommunicationInline(
+            PreparationCommunication, staff_admin_site
+        )
+
+        liste_des_publications = str(onglet.publications_de_l_evenement(preparation))
+
+        assert "Annulée sur Mobilizon" in liste_des_publications
+        liste_de_l_admin = PublicationAdmin(Publication, staff_admin_site)
+        etat_affiche = liste_de_l_admin.etat_de_la_publication(
+            self.lire_la_copie(evenement)
+        )
+        assert etat_affiche == (Publication.ETAT_PUBLIEE, "Annulée sur Mobilizon")

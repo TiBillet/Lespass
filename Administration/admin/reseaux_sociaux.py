@@ -907,7 +907,13 @@ class PublicationAdmin(ModelAdmin):
         },
     )
     def etat_de_la_publication(self, publication):
-        """L'état, en pastille de couleur. / The state, as a coloured label."""
+        """
+        L'état, en pastille de couleur. Une copie Mobilizon annulée reste « publiée »
+        (elle existe toujours sur Mobilizon) : la pastille dit qu'elle est annulée.
+        / The state, as a coloured label; a cancelled Mobilizon copy says so.
+        """
+        if publication.annulee_sur_le_reseau:
+            return publication.etat, _("Annulée sur Mobilizon")
         return publication.etat, publication.get_etat_display()
 
     @display(description=_("Lien"))
@@ -1198,9 +1204,12 @@ class PreparationCommunicationInline(StackedInline):
     def publications_de_l_evenement(self, preparation):
         """
         Les publications de l'événement : date (heure du lieu), réseau, format, état,
-        lien, et le message d'erreur d'une publication en échec.
+        lien, et le message d'erreur. Une copie Mobilizon « publiée » peut aussi avoir
+        un message : celui de sa dernière mise à jour ratée. Une copie annulée sur
+        Mobilizon affiche « Annulée sur Mobilizon » à la place de son état.
         / The event's publications: local date, network, format, state, link, and the
-        error message of a failed publication.
+        error message (a published Mobilizon copy may hold a failed update's message).
+        A cancelled Mobilizon copy shows "Annulée sur Mobilizon" as its state.
 
         Le message d'erreur est affiché en entier : c'est ici que l'admin lit ce qu'il
         faut corriger (le récap quotidien n'en montre que le début). format_html()
@@ -1226,19 +1235,26 @@ class PreparationCommunicationInline(StackedInline):
                     publication.url,
                     _("Voir"),
                 )
+            # Une copie repassée en « prévue » garde le message de son échec : il n'est
+            # montré que sur une publication en échec ou publiée.
+            # / A copy planned again keeps its old message: shown only when failed
+            # or published.
             message_de_l_echec = ""
             la_publication_a_un_message_d_echec = (
-                publication.etat == Publication.ETAT_ECHEC
+                publication.etat in [Publication.ETAT_ECHEC, Publication.ETAT_PUBLIEE]
                 and publication.message_d_erreur
             )
             if la_publication_a_un_message_d_echec:
                 message_de_l_echec = format_html("— {}", publication.message_d_erreur)
+            etat_affiche = publication.get_etat_display()
+            if publication.annulee_sur_le_reseau:
+                etat_affiche = _("Annulée sur Mobilizon")
             lignes_de_la_liste.append(
                 (
                     date_locale,
                     publication.get_reseau_display(),
                     publication.get_format_display(),
-                    publication.get_etat_display(),
+                    etat_affiche,
                     lien_de_la_publication,
                     message_de_l_echec,
                 )

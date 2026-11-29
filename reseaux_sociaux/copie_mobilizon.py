@@ -60,7 +60,7 @@ from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication
 MARGE_AVANT_EXPIRATION = timedelta(minutes=5)
 
 
-def jeton_mobilizon_valide():
+def jeton_mobilizon_valide(forcer: bool = False):
     """
     Le jeton d'accès Mobilizon du lieu, renouvelé s'il expire bientôt.
     / The venue's Mobilizon access token, renewed if it expires soon.
@@ -79,6 +79,7 @@ def jeton_mobilizon_valide():
        Une autre tâche qui appelle cette fonction attend ici la fin de la transaction.
     3. Revérifie l'expiration APRÈS le verrou : si une autre tâche vient de renouveler,
        le jeton lu est déjà neuf et on le renvoie sans appeler Mobilizon.
+       Avec `forcer`, on renouvelle même un jeton encore valide.
     4. Sinon, renouvelle le jeton et enregistre les nouvelles valeurs.
     5. Un refus : note la date de l'échec, puis lève ErreurMobilizon.
     / Transaction, locked re-read, re-check after the lock, renew, store; on refusal,
@@ -92,6 +93,8 @@ def jeton_mobilizon_valide():
     / CONSTRAINT: call outside any enclosing transaction; otherwise an outer rollback
     would lose the new refresh token, the old one being already spent on Mobilizon.
 
+    :param forcer: True pour renouveler même un jeton encore valide (le renouvellement
+        quotidien de reseaux_sociaux/tasks.py)
     :return: le jeton d'accès, en clair
     :raises ErreurMobilizon: Mobilizon a refusé le renouvellement, ou est injoignable
     """
@@ -114,7 +117,7 @@ def jeton_mobilizon_valide():
             date_d_expiration is not None
             and date_d_expiration > maintenant + MARGE_AVANT_EXPIRATION
         )
-        if le_jeton_est_encore_valide:
+        if le_jeton_est_encore_valide and not forcer:
             return configuration_reseaux.get_jeton_mobilizon()
 
         client_secret = configuration_reseaux.get_client_secret_mobilizon()

@@ -1,8 +1,8 @@
 """
 Les tâches périodiques des réseaux sociaux, dans tous les lieux : publier les annonces
-dues, et renouveler les jetons Instagram.
+dues, et renouveler les jetons Instagram et Mobilizon.
 / The social networks periodic tasks, in every venue: publish the due announcements,
-and renew the Instagram tokens.
+and renew the Instagram and Mobilizon tokens.
 
 LOCALISATION : reseaux_sociaux/tasks.py
 
@@ -15,6 +15,11 @@ FLUX DU RENOUVELLEMENT : celery beat (chaque jour à 4 h UTC) -> TiBillet/celery
 cron_renouveler_les_jetons_instagram -> renouveler_les_jetons_instagram() -> un passage
 par lieu (renouveler_les_jetons_instagram_du_lieu) -> reseaux_sociaux/instagram.py
 renouveler_le_jeton().
+
+FLUX DU RENOUVELLEMENT MOBILIZON : celery beat (chaque jour à 4 h 15 UTC) ->
+TiBillet/celery.py cron_renouveler_les_jetons_mobilizon -> renouveler_les_jetons_mobilizon()
+-> un passage par lieu (renouveler_les_jetons_mobilizon_du_lieu) ->
+reseaux_sociaux/copie_mobilizon.py jeton_mobilizon_valide(forcer=True).
 
 FLUX DE LA COPIE MOBILIZON : signal post_save / pre_delete de l'Event
 (reseaux_sociaux/signals.py) -> transaction.on_commit -> synchroniser_la_copie_mobilizon
@@ -226,6 +231,74 @@ def renouveler_les_jetons_instagram():
             # / logger.exception keeps the traceback for Sentry. Never a token in it.
             logger.exception(
                 f"renouveler_les_jetons_instagram : lieu {lieu.schema_name} en erreur"
+            )
+
+
+def renouveler_les_jetons_mobilizon_du_lieu():
+    """
+    Renouvelle le jeton Mobilizon du lieu courant, même s'il est encore valide
+    (dans un tenant_context).
+    / Renews the current venue's Mobilizon token, even if still valid
+    (call inside a tenant_context).
+
+    LOCALISATION : reseaux_sociaux/tasks.py
+
+    Un jeton de renouvellement inutilisé expire au bout de 3 mois. Un lieu qui ne
+    publie rien pendant 3 mois serait donc déconnecté : on le renouvelle chaque jour.
+    / An unused refresh token expires after 3 months: it is renewed every day.
+
+    - Mobilizon non connecté : rien.
+    - Le renouvellement passe par jeton_mobilizon_valide(), le seul point de
+      renouvellement (reseaux_sociaux/copie_mobilizon.py). Un refus y note la date de
+      l'échec (le récap quotidien la signale), puis lève ErreurMobilizon.
+    / Not connected: nothing. Renewal goes through jeton_mobilizon_valide(), which
+    stores the failure date and raises ErreurMobilizon on refusal.
+
+    :return: None
+    :raises ErreurMobilizon: Mobilizon a refusé le renouvellement, ou est injoignable
+    """
+    configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+    if not configuration_reseaux.mobilizon_est_connecte():
+        return
+
+    jeton_mobilizon_valide(forcer=True)
+
+
+def renouveler_les_jetons_mobilizon():
+    """
+    Renouvelle les jetons Mobilizon de tous les lieux qui ont le module
+    « Réseaux sociaux ».
+    / Renews the Mobilizon tokens of every venue with the social networks module.
+
+    LOCALISATION : reseaux_sociaux/tasks.py
+    Programmée dans TiBillet/celery.py (cron_renouveler_les_jetons_mobilizon, chaque
+    jour à 4 h 15 UTC).
+
+    Même boucle que renouveler_les_jetons_instagram : on saute `public` et les
+    emplacements vides (WAITING_CONFIG). Un lieu en erreur est journalisé et n'empêche
+    pas les suivants.
+    / Same loop as renouveler_les_jetons_instagram.
+
+    :return: None
+    """
+    lieux = (
+        get_tenant_model()
+        .objects.exclude(schema_name="public")
+        .exclude(categorie=Client.WAITING_CONFIG)
+    )
+    for lieu in lieux:
+        try:
+            with tenant_context(lieu):
+                le_module_est_actif = Configuration.get_solo().module_reseaux_sociaux
+                if not le_module_est_actif:
+                    continue
+                renouveler_les_jetons_mobilizon_du_lieu()
+        except Exception:
+            # logger.exception garde la pile d'appels : Sentry la reçoit. Le message
+            # d'ErreurMobilizon ne contient jamais un jeton.
+            # / logger.exception keeps the traceback for Sentry. Never a token in it.
+            logger.exception(
+                f"renouveler_les_jetons_mobilizon : lieu {lieu.schema_name} en erreur"
             )
 
 

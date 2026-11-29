@@ -773,12 +773,14 @@ def _rubrique_communication_publiee(debut, fin, domaine):
       adresse de post (permalink Instagram non lu), lien vers l'onglet « Réseaux
       sociaux » de la fiche admin de l'événement.
     - Échec : « Nom — Réseau Format : échec — message », lien vers ce même onglet.
-    En tête, une ligne si le jeton Instagram n'a pas pu être renouvelé pendant la
-    période : elle mène à la configuration des réseaux sociaux, pour reconnecter.
+    En tête, une ligne si le jeton Instagram, puis une si le jeton Mobilizon, n'a pas pu
+    être renouvelé pendant la période : elle mène à la configuration des réseaux
+    sociaux, pour reconnecter.
     La rubrique n'existe que si le module réseaux sociaux est actif.
     / Announcements processed in the period: published (linked to the post) or
     failed (with their message, linked to the event's admin page). First, a line
-    when the Instagram token renewal failed in the period. Only when the module is on.
+    when the Instagram, then the Mobilizon token renewal failed in the period. Only
+    when the module is on.
     """
     if not Configuration.get_solo().module_reseaux_sociaux:
         return None
@@ -790,11 +792,11 @@ def _rubrique_communication_publiee(debut, fin, domaine):
     lignes = []
     nombre = 0
 
+    configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+
     # Le jeton Instagram non renouvelé : à reconnecter, donc en premier.
     # / The Instagram token not renewed: to reconnect, so first.
-    renouvellement_echoue_le = (
-        ConfigurationReseauxSociaux.get_solo().instagram_renouvellement_echoue_le
-    )
+    renouvellement_echoue_le = configuration_reseaux.instagram_renouvellement_echoue_le
     le_renouvellement_a_echoue_dans_la_periode = (
         renouvellement_echoue_le is not None
         and debut <= renouvellement_echoue_le < fin
@@ -805,6 +807,27 @@ def _rubrique_communication_publiee(debut, fin, domaine):
             {
                 "texte": _(
                     "Le jeton Instagram n'a pas pu être renouvelé : reconnectez le compte."
+                ),
+                "lien": lien_de_la_configuration,
+            }
+        )
+
+    # Le jeton Mobilizon non renouvelé : à reconnecter aussi, donc en tête,
+    # après Instagram.
+    # / The Mobilizon token not renewed: to reconnect too, so first, after Instagram.
+    renouvellement_mobilizon_echoue_le = (
+        configuration_reseaux.mobilizon_renouvellement_echoue_le
+    )
+    le_renouvellement_mobilizon_a_echoue_dans_la_periode = (
+        renouvellement_mobilizon_echoue_le is not None
+        and debut <= renouvellement_mobilizon_echoue_le < fin
+    )
+    if le_renouvellement_mobilizon_a_echoue_dans_la_periode:
+        nombre += 1
+        lignes.append(
+            {
+                "texte": _(
+                    "Le jeton Mobilizon n'a pas pu être renouvelé : reconnectez Mobilizon."
                 ),
                 "lien": lien_de_la_configuration,
             }

@@ -172,6 +172,17 @@ def setup_periodic_tasks(sender, **kwargs):
         name="cron_renouveler_les_jetons_instagram",
     )
 
+    # Réseaux sociaux : chaque jour à 4 h 15 UTC, les jetons Mobilizon des lieux connectés
+    # sont renouvelés (un jeton de renouvellement inutilisé expire au bout de 3 mois,
+    # reseaux_sociaux/tasks.py).
+    # / Social networks: every day at 4:15 UTC, Mobilizon tokens are renewed.
+    logger.info("setup_periodic_tasks cron_renouveler_les_jetons_mobilizon at 4:15 UTC")
+    sender.add_periodic_task(
+        crontab(hour=4, minute=15),
+        cron_renouveler_les_jetons_mobilizon.s(),
+        name="cron_renouveler_les_jetons_mobilizon",
+    )
+
     logger.info(f'setup_periodic_tasks DONE')
 
 
@@ -334,3 +345,21 @@ def cron_renouveler_les_jetons_instagram():
     logger.info("renouveler_les_jetons_instagram START")
     renouveler_les_jetons_instagram()
     logger.info("renouveler_les_jetons_instagram END")
+
+
+@app.task
+def cron_renouveler_les_jetons_mobilizon():
+    """
+    Le renouvellement des jetons Mobilizon, dans tous les lieux. Wrapper @app.task
+    local, comme cron_renouveler_les_jetons_instagram.
+    / Mobilizon token renewal of every venue. Local wrapper.
+
+    FLUX : celery beat (crontab 4 h 15 UTC) -> CETTE TACHE ->
+    reseaux_sociaux/tasks.py renouveler_les_jetons_mobilizon -> un passage par lieu.
+    """
+    # Import local : ce module se charge très tôt dans le démarrage de Django.
+    # / Local import: this module loads very early in Django's boot.
+    from reseaux_sociaux.tasks import renouveler_les_jetons_mobilizon
+    logger.info("renouveler_les_jetons_mobilizon START")
+    renouveler_les_jetons_mobilizon()
+    logger.info("renouveler_les_jetons_mobilizon END")

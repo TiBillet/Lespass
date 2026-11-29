@@ -153,7 +153,16 @@ class RecapQuotidienTestCase(FastTenantTestCase):
         configuration.heure_de_fermeture = time(2, 0)
         configuration.language = "fr"
         configuration.email = "lieu@example.org"
+        configuration.module_reseaux_sociaux = False
         configuration.save()
+
+        # Les dates d'échec des jetons sont lues par la rubrique « Communication
+        # publiée » : on les remet à vide.
+        # / The token failure dates are read by the published communication section.
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        configuration_reseaux.instagram_renouvellement_echoue_le = None
+        configuration_reseaux.mobilizon_renouvellement_echoue_le = None
+        configuration_reseaux.save()
 
         # Les réglages des envois : tout coché, aucun destinataire. Les cases sont
         # réécrites ici, leur cache survit au rollback (comme celui de la configuration).
@@ -2356,6 +2365,7 @@ class TestLesRubriquesDesReseauxSociaux(RecapQuotidienTestCase):
         # / The singleton cache survives the rollback: the failure date is reset.
         configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
         configuration_reseaux.instagram_renouvellement_echoue_le = None
+        configuration_reseaux.mobilizon_renouvellement_echoue_le = None
         configuration_reseaux.save()
 
         # La veille de référence : lundi 12 octobre 2026, heure de Paris.
@@ -2515,6 +2525,22 @@ class TestLesRubriquesDesReseauxSociaux(RecapQuotidienTestCase):
         assert rubrique["nombre"] == 1
         ligne = rubrique["lignes"][0]
         assert "Le jeton Instagram n'a pas pu être renouvelé" in ligne["texte"]
+        assert ligne["lien"] == (
+            f"https://{self.DOMAINE}/admin/reseaux_sociaux/configurationreseauxsociaux/"
+        )
+
+    def test_le_recap_signale_le_renouvellement_mobilizon_rate(self):
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        configuration_reseaux.mobilizon_renouvellement_echoue_le = self.hier
+        configuration_reseaux.save()
+
+        rubrique = _rubrique_communication_publiee(self.debut, self.fin, self.DOMAINE)
+
+        assert rubrique["nombre"] == 1
+        ligne = rubrique["lignes"][0]
+        assert ligne["texte"] == (
+            "Le jeton Mobilizon n'a pas pu être renouvelé : reconnectez Mobilizon."
+        )
         assert ligne["lien"] == (
             f"https://{self.DOMAINE}/admin/reseaux_sociaux/configurationreseauxsociaux/"
         )
