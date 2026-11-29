@@ -706,8 +706,15 @@ def _rubrique_communication_programmee(debut, fin, domaine):
     if not configuration.module_reseaux_sociaux:
         return None
 
+    # Seules les annonces Instagram et Mastodon comptent : une copie Mobilizon
+    # n'est pas de la com'.
+    # / Only Instagram and Mastodon announcements count: a Mobilizon copy does not.
     annonces_creees_dans_la_periode = (
-        Publication.objects.filter(creee_le__gte=debut, creee_le__lt=fin)
+        Publication.objects.filter(
+            creee_le__gte=debut,
+            creee_le__lt=fin,
+            reseau__in=[Publication.RESEAU_INSTAGRAM, Publication.RESEAU_MASTODON],
+        )
         .select_related("event")
         .order_by("date_prevue", "pk")
     )

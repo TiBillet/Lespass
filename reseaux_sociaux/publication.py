@@ -28,7 +28,10 @@ from django.utils.translation import gettext as _
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration, Event
 from BaseBillet.tasks import send_email_generique
-from reseaux_sociaux.copie_mobilizon import publier_la_copie_mobilizon
+from reseaux_sociaux.copie_mobilizon import (
+    l_evenement_est_copiable,
+    publier_la_copie_mobilizon,
+)
 from reseaux_sociaux.images import (
     TAILLE_POST,
     TAILLE_STORY,
@@ -267,8 +270,10 @@ def publier_une_annonce(publication_uuid):
        - Garde-fou : l'événement est dépublié ou archivé (action de ligne
          « archiver » de la liste admin, API v2 : ils ne passent pas par la fiche)
          -> ses annonces prévues (Instagram, Mastodon) sont supprimées, le statut
-         revient à « Com' à faire », rien ne part. Une copie Mobilizon passe en
-         « échec » (« L'événement n'est plus publié »), sans toucher au statut.
+         revient à « Com' à faire », rien ne part.
+       - Copie Mobilizon : l'événement n'est plus copiable (dépublié, archivé,
+         privé, commencé, sous-événement ou externe : l_evenement_est_copiable)
+         -> « échec », sans appel au réseau ni e-mail, sans toucher au statut.
        - L'événement a commencé -> « échec » (« Trop tard »), sans appel au réseau.
          Le statut ne revient PAS à « Com' à faire » : relancer ne servirait à
          rien. L'événement « Programmée » sans autre annonce prévue passe à « Faite »
@@ -320,18 +325,29 @@ def publier_une_annonce(publication_uuid):
 
         c_est_la_copie_mobilizon = publication.reseau == Publication.RESEAU_MOBILIZON
 
-        # Garde-fou : un événement dépublié ou archivé n'est jamais annoncé.
-        # / Safeguard: an unpublished or archived event is never announced.
-        l_evenement_est_visible = event.published and not event.archived
-        if not l_evenement_est_visible and c_est_la_copie_mobilizon:
-            # La copie ne touche jamais le statut de com', ni les annonces : elle
-            # passe seulement en échec, visible dans l'onglet de l'événement.
-            # / The copy never touches the status nor the announcements: it fails.
+        # Garde-fou de la copie Mobilizon : l'événement doit être encore copiable
+        # (publié, pas archivé, pas commencé, fédérable, ni sous-événement ni externe).
+        # Il a pu devenir privé dans les minutes avant la tâche : sans ce test, il
+        # serait copié en public sur le fédiverse.
+        # La copie ne touche jamais le statut de com', ni les annonces : elle
+        # passe seulement en échec, visible dans l'onglet de l'événement.
+        # / Mobilizon copy safeguard: the event must still be copiable; on failure
+        # the copy only fails, the status and the announcements are untouched.
+        if c_est_la_copie_mobilizon and not l_evenement_est_copiable(
+            event, timezone.now()
+        ):
             publication.etat = Publication.ETAT_ECHEC
-            publication.message_d_erreur = "L'événement n'est plus publié."
+            publication.message_d_erreur = (
+                "L'événement n'est plus copiable "
+                "(dépublié, archivé, privé ou commencé)."
+            )
             publication.traitee_le = timezone.now()
             publication.save(update_fields=["etat", "message_d_erreur", "traitee_le"])
             return
+
+        # Garde-fou : un événement dépublié ou archivé n'est jamais annoncé.
+        # / Safeguard: an unpublished or archived event is never announced.
+        l_evenement_est_visible = event.published and not event.archived
         if not l_evenement_est_visible:
             # Seules les annonces prévues sont supprimées : la copie Mobilizon suit
             # sa propre règle, juste au-dessus.

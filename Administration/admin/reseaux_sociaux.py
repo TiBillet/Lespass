@@ -162,7 +162,9 @@ class ConfigurationReseauxSociauxForm(forms.ModelForm):
             "mobilizon_url_instance": _(
                 "L'adresse de votre instance Mobilizon, par exemple "
                 "https://mobilizon.fr. Enregistrez, puis cliquez sur « Connecter "
-                "Mobilizon ». Changer d'adresse efface la connexion."
+                "Mobilizon ». Changer d'adresse efface la connexion. Changer "
+                "d'instance ne recopie pas les événements déjà copiés : "
+                "enregistrez-les à nouveau."
             ),
         }
 
@@ -174,10 +176,6 @@ class ConfigurationReseauxSociauxForm(forms.ModelForm):
         LOCALISATION : Administration/admin/reseaux_sociaux.py
         """
         super().__init__(*args, **kwargs)
-        # Le champ peut être absent si l'admin ne l'affiche pas.
-        # / The field may be missing if the admin does not show it.
-        if "mobilizon_groupe_choisi" not in self.fields:
-            return
         choix_des_groupes = [("", _("— Aucun groupe choisi —"))]
         for groupe in self.instance.mobilizon_groupes:
             libelle_du_groupe = f"{groupe['nom']} (@{groupe['nom_d_utilisateur']})"

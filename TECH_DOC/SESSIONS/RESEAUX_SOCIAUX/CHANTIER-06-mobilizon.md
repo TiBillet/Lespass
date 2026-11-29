@@ -45,7 +45,8 @@ posts à J-7 et le jour J : on y tient une **copie de l'événement**, à jour.
 - Importer dans Lespass les événements créés sur Mobilizon.
 - Les inscriptions ou participations gérées par Mobilizon (elles passent par Lespass).
 - Les commentaires, les discussions et les ressources des groupes Mobilizon.
-- Créer le groupe Mobilizon depuis Lespass : le lieu le crée sur son instance.
+- Créer le compte ou le profil Mobilizon depuis Lespass : la personne les crée sur son instance
+  (le groupe, lui, peut être créé depuis Lespass : §5.2 bis).
 
 ## 4. L'API de Mobilizon (vérifiée)
 
@@ -112,7 +113,7 @@ Mobilizon à l'autre : on vise la 5.x.
   `externalParticipationUrl` ; puis `updateEvent(eventId, status: CANCELLED)`. [essayé]
 - Champs utiles : `endsOn`, `attributedToId`, `visibility` (`PUBLIC`), `status` (`CONFIRMED`,
   `CANCELLED`), `joinOptions` (`EXTERNAL`), `externalParticipationUrl`, `tags`, `picture`
-  (`MediaInput` : `{mediaId}`), `physicalAddress` (`AddressInput` : `street`, `locality`,
+  (`MediaInput` : `{media_uuid}`), `physicalAddress` (`AddressInput` : `street`, `locality`,
   `postalCode`, `country`, `description`, `geom` au format `"longitude;latitude"`), `draft`
   (`false`), `language`.
 - `description` est du HTML.
@@ -122,7 +123,7 @@ Mobilizon à l'autre : on vise la 5.x.
 
 **L'image :**
 - `uploadMedia(file: Upload!, name: String!, alt: String) { id }`, puis
-  `picture: {mediaId: <id>}` dans `createEvent` / `updateEvent`.
+  `picture: {media_uuid: <uuid>}` dans `createEvent` / `updateEvent`.
 - L'envoi est un multipart **propre à Mobilizon** (pas la norme « graphql multipart request ») :
   trois parties `query` (texte brut), `variables` (JSON, le champ fichier vaut un nom de partie,
   par exemple `"file": "image1"`), et `image1` (les octets, avec `filename` et `Content-Type`).
@@ -155,6 +156,14 @@ sont présents.
 
 **Changer d'instance** efface l'app, les jetons, les groupes et le groupe choisi : un jeton ne
 part jamais vers une autre instance (même règle que Mastodon).
+
+**Limites connues (rares, laissées sans code) :**
+- changer d'instance ne recopie pas les événements déjà copiés sur l'ancienne : il faut les
+  enregistrer à nouveau (l'aide du champ « Adresse de l'instance » le dit) ;
+- changer de groupe sur la même instance : les anciennes copies reçoivent le nouveau groupe à
+  leur prochaine mise à jour, et Mobilizon peut la refuser (message dans l'onglet) ;
+- une adresse d'instance saisie avec un alias (`www.`) qui ne correspond pas à l'hôte des copies
+  fait ignorer leurs mises à jour.
 
 ### 5.2 Connecter Mobilizon
 

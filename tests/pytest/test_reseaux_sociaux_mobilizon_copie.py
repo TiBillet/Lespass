@@ -722,23 +722,49 @@ class TestPublierLaCopieMobilizon(CopieMobilizonTestCase):
         faux_chercher.assert_not_called()
         publication.refresh_from_db()
         assert publication.etat == Publication.ETAT_ECHEC
-        assert publication.message_d_erreur == "L'événement n'est plus publié."
+        assert publication.message_d_erreur == (
+            "L'événement n'est plus copiable (dépublié, archivé, privé ou commencé)."
+        )
         assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_PROGRAMMEE
         self.faux_envoi_d_email.assert_not_called()
 
+    def test_un_evenement_devenu_prive_passe_la_copie_en_echec_sans_appel(self):
+        """
+        L'événement est devenu privé (« non fédérable ») avant le passage de la
+        tâche : la copie passe en échec et rien ne part sur le fédiverse.
+        / The event became private: the copy fails, nothing goes to the fediverse.
+        """
+        evenement = self.creer_un_evenement_programme()
+        publication = self.creer_une_publication_mobilizon(evenement)
+        # update() et pas save() : aucun signal ne supprime la copie prévue.
+        # / update(), not save(): no signal removes the planned copy.
+        Event.objects.filter(pk=evenement.pk).update(private=True)
+
+        with (
+            patch(
+                "reseaux_sociaux.copie_mobilizon.chercher_la_copie", return_value=None
+            ),
+            patch("reseaux_sociaux.copie_mobilizon.creer_l_evenement") as faux_creer,
+            patch("reseaux_sociaux.copie_mobilizon.envoyer_une_image") as faux_image,
+        ):
+            publier_une_annonce(publication.uuid)
+
+        faux_creer.assert_not_called()
+        faux_image.assert_not_called()
+        publication.refresh_from_db()
+        assert publication.etat == Publication.ETAT_ECHEC
+        assert publication.message_d_erreur == (
+            "L'événement n'est plus copiable (dépublié, archivé, privé ou commencé)."
+        )
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_PROGRAMMEE
+
     def test_trop_tard_la_copie_echoue_sans_toucher_le_statut(self):
         """
-        L'événement a commencé : échec « Trop tard », sans appel à Mobilizon. Le statut
-        de com' « Programmée » ne passe pas à « Faite ».
-        / The event has started: "too late", no call, status not set to "done".
+        L'événement a commencé : il n'est plus copiable. Échec, sans appel à
+        Mobilizon ni e-mail. Le statut de com' « Programmée » ne passe pas à « Faite ».
+        / The event has started: no longer copiable. Failure, no call, no email,
+        status not set to "done".
         """
-        # Un admin du lieu, pour que l'e-mail d'alerte ait un destinataire.
-        # / A venue admin, so the alert email has a recipient.
-        administrateur = TibilletUser.objects.create(
-            email="admin-alerte-mobilizon-trop-tard@example.org",
-            username="admin-alerte-mobilizon-trop-tard@example.org",
-        )
-        administrateur.client_admin.add(self.tenant)
         evenement = self.creer_un_evenement_programme()
         publication = self.creer_une_publication_mobilizon(evenement)
         Event.objects.filter(pk=evenement.pk).update(
@@ -751,9 +777,11 @@ class TestPublierLaCopieMobilizon(CopieMobilizonTestCase):
         faux_chercher.assert_not_called()
         publication.refresh_from_db()
         assert publication.etat == Publication.ETAT_ECHEC
-        assert "Trop tard" in publication.message_d_erreur
+        assert publication.message_d_erreur == (
+            "L'événement n'est plus copiable (dépublié, archivé, privé ou commencé)."
+        )
         assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_PROGRAMMEE
-        self.faux_envoi_d_email.assert_called_once()
+        self.faux_envoi_d_email.assert_not_called()
 
     def test_une_copie_prevue_n_empeche_pas_la_com_de_passer_a_faite(self):
         """

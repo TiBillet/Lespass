@@ -2465,6 +2465,18 @@ class TestLesRubriquesDesReseauxSociaux(RecapQuotidienTestCase):
         assert "18:00" in texte
         assert "16:00" not in texte
 
+    def test_une_copie_mobilizon_programmee_hier_n_est_pas_listee(self):
+        # Une copie Mobilizon n'est pas une annonce de com' : la rubrique l'ignore.
+        # / A Mobilizon copy is not an announcement: the section ignores it.
+        evenement = self._evenement()
+        self._publication(evenement, self.hier, reseau=Publication.RESEAU_MOBILIZON)
+
+        rubrique = _rubrique_communication_programmee(
+            self.debut, self.fin, self.DOMAINE
+        )
+
+        assert rubrique is None
+
     # --- Communication publiée / Published communication ---
 
     def test_une_annonce_publiee_hier_renvoie_vers_le_reseau(self):

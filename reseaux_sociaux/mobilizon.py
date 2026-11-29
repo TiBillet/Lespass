@@ -110,12 +110,12 @@ NOMBRE_MAX_DE_GROUPES_LUS = 100
 # / How many group events are read per page when looking for a copy.
 NOMBRE_D_EVENEMENTS_PAR_PAGE = 50
 
-# Le type GraphQL de chaque champ accepté par createEvent et updateEvent (lu dans le
-# schéma de Mobilizon 5.3.0). Les types obligatoires de createEvent (`!`) sont gardés
-# pour updateEvent : une variable obligatoire est acceptée là où le champ est facultatif,
-# l'inverse est refusé par GraphQL.
-# / GraphQL type of each createEvent / updateEvent field. createEvent's required types
-# are kept for updateEvent: a non-null variable fits a nullable argument.
+# Le type GraphQL de chaque champ que Lespass envoie à createEvent et updateEvent
+# (lu dans le schéma de Mobilizon 5.3.0). Les types obligatoires de createEvent (`!`)
+# sont gardés pour updateEvent : une variable obligatoire est acceptée là où le champ
+# est facultatif, l'inverse est refusé par GraphQL.
+# / GraphQL type of each createEvent / updateEvent field sent by Lespass. createEvent's
+# required types are kept for updateEvent: a non-null variable fits a nullable argument.
 TYPES_GRAPHQL_DES_CHAMPS_DE_L_EVENEMENT = {
     "eventId": "ID!",
     "organizerActorId": "ID!",
@@ -129,13 +129,10 @@ TYPES_GRAPHQL_DES_CHAMPS_DE_L_EVENEMENT = {
     "draft": "Boolean",
     "joinOptions": "EventJoinOptions",
     "externalParticipationUrl": "String",
-    "onlineAddress": "String",
     "physicalAddress": "AddressInput",
     "tags": "[String]",
     "picture": "MediaInput",
     "metadata": "[EventMetadataInput]",
-    "language": "String",
-    "category": "EventCategory",
 }
 
 
