@@ -1,6 +1,6 @@
 # CHANTIER 06 — Mobilizon
 
-**Statut :** validée le 2026-11-29 (relecture Fable intégrée, API vérifiée sur une instance locale 5.3.0).
+**Statut :** validée et codée le 2026-11-29 (relecture Fable intégrée, API vérifiée sur une instance locale 5.3.0, essai de bout en bout passé).
 **Date :** 2026-11-29
 **Dépend de :** chantiers 02 (socle) et 03 (connexion OAuth, comme modèle).
 **Hub :** [INDEX.md](INDEX.md) · **Spec mère :** [SPEC.md](SPEC.md)
@@ -58,6 +58,9 @@ par ces essais est marqué **[essayé]**.
 **Ce que les essais ont corrigé dans la doc :**
 - `MediaInput` attend `media_uuid` (l'`uuid` renvoyé par `uploadMedia`), pas `mediaId`. [essayé]
 - `uploadMedia` renvoie `uuid` et `url` ; le type `Media` n'a pas d'`id`. [essayé]
+- Un tag doit faire 2 à 40 caractères, sinon TOUTE la mutation est refusée ; une `metadata`
+  renvoyée à chaque `updateEvent` est remplacée, pas doublée ; `createGroup` avec `summary: null`
+  répond HTTP 500 (envoyer `""`). [essayé]
 - Une erreur GraphQL (refus, droit manquant, argument inconnu) arrive en **HTTP 200**, avec un
   champ `errors` et `data` à `null` pour le champ concerné. Le client doit donc traiter
   « `errors` présent » comme un échec, pas seulement un code HTTP. [essayé]
