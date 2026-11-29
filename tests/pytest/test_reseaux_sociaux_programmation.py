@@ -346,7 +346,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Pending status, texts filled: five planned announcements, status scheduled.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
 
@@ -366,7 +366,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Empty Mastodon text: one error, no Publication, status still pending.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         preparation = self.creer_une_preparation_complete(evenement)
         preparation.texte_mastodon = ""
@@ -376,7 +376,7 @@ class TestLaProgrammation(ProgrammationTestCase):
 
         assert len(erreurs) == 1
         assert Publication.objects.filter(event=evenement).count() == 0
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ATTENTE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
 
     def test_programmer_sans_preparation_renvoie_une_erreur(self):
         """
@@ -385,7 +385,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Set to pending from the list, never opened: one error, nothing created.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
 
         erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -394,7 +394,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         assert "Ouvrez la fiche de l'événement et validez les textes." in erreurs[0]
         assert Publication.objects.filter(event=evenement).count() == 0
         assert PreparationCommunication.objects.filter(event=evenement).count() == 0
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ATTENTE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
 
     def test_programmer_un_evenement_non_publie_renvoie_une_erreur(self):
         """
@@ -402,7 +402,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Unpublished event: one error, no Publication.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
         Event.objects.filter(pk=evenement.pk).update(published=False)
@@ -424,7 +424,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         self.configuration_reseaux.instagram_jeton = None
         self.configuration_reseaux.save()
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
 
@@ -439,7 +439,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Instagram connected, no image: one error, no Publication.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
 
@@ -457,7 +457,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         error, the announcements are scheduled.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         preparation = self.creer_une_preparation_complete(evenement)
         preparation.image_post = "reseaux_sociaux/remplacements/image-du-post.jpg"
@@ -477,7 +477,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / No event or venue image, a post image only: one error about the story.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         preparation = self.creer_une_preparation_complete(evenement)
         preparation.image_post = "reseaux_sociaux/remplacements/image-du-post.jpg"
@@ -498,7 +498,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         nor recreates it.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
         annonce_en_cours = Publication.objects.create(
@@ -532,7 +532,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / The Mastodon "before" post is already published: it is not created again.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
         Publication.objects.create(
@@ -566,7 +566,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Scheduled then "no need": planned announcements go, the published one stays.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -602,7 +602,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / A scheduled event unpublished: no planned announcement, status pending.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -618,8 +618,8 @@ class TestLaProgrammation(ProgrammationTestCase):
             ).count()
             == 0
         )
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ATTENTE
-        assert evenement.statut_communication == Event.COMMUNICATION_EN_ATTENTE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+        assert evenement.statut_communication == Event.COMMUNICATION_A_FAIRE
 
     def test_changer_la_date_d_un_evenement_programme_recalcule_les_annonces(self):
         """
@@ -628,7 +628,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / A scheduled event postponed by 10 days: planned announcements follow.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -679,7 +679,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / All five announcements already published: nothing created, status done.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
         couples_deja_publies = [
@@ -740,7 +740,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         are removed and the status goes back to pending.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         preparation = self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -759,8 +759,8 @@ class TestLaProgrammation(ProgrammationTestCase):
             ).count()
             == 0
         )
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ATTENTE
-        assert evenement.statut_communication == Event.COMMUNICATION_EN_ATTENTE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+        assert evenement.statut_communication == Event.COMMUNICATION_A_FAIRE
 
     def test_archiver_un_evenement_programme_le_remet_en_attente(self):
         """
@@ -768,7 +768,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / A scheduled event archived: no planned announcement, status pending.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_EN_ATTENTE
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
         )
         self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -784,5 +784,5 @@ class TestLaProgrammation(ProgrammationTestCase):
             ).count()
             == 0
         )
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ATTENTE
-        assert evenement.statut_communication == Event.COMMUNICATION_EN_ATTENTE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+        assert evenement.statut_communication == Event.COMMUNICATION_A_FAIRE

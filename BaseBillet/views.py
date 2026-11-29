@@ -17,7 +17,9 @@ from django.contrib.auth import logout, login
 from django.contrib.messages import MessageFailure
 from django.core import signing
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.paginator import Paginator
+from django.core.validators import validate_email
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection, IntegrityError, transaction as db_transaction
 from django.db.models import Count, Q, Sum, Prefetch
@@ -97,6 +99,8 @@ from fedow_connect.utils import dround
 from fedow_connect.validators import TransactionSimpleValidator
 from laboutik.views import _taux_tva_de_la_ligne_de_caisse
 from pages.models import ConfigurationSite
+from reseaux_sociaux.models import ConfigurationReseauxSociaux, PreparationCommunication
+from reseaux_sociaux.textes import textes_depuis_les_modeles
 from root_billet.models import RootConfiguration
 from django.utils.dateparse import parse_datetime
 
@@ -6790,6 +6794,23 @@ def _creer_event_depuis_brouillon(draft, postal_address, user, est_staff):
         if free_res:
             event.products.add(free_res)
 
+    # Comptes à mentionner saisis : l'évènement reçoit tout de suite sa préparation de
+    # com' (onglet « Réseaux sociaux » de l'admin), textes tirés des modèles du lieu.
+    # Sans mention, rien n'est créé : la fiche la créera à sa première ouverture.
+    # / Typed mentions: the event gets its social networks preparation right away.
+    mentions_instagram = draft.get("mentions_instagram") or ""
+    mentions_mastodon = draft.get("mentions_mastodon") or ""
+    if mentions_instagram or mentions_mastodon:
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        PreparationCommunication.objects.create(
+            event=event,
+            mentions_instagram=mentions_instagram,
+            mentions_mastodon=mentions_mastodon,
+            mode_image_post=configuration_reseaux.mode_des_images,
+            mode_image_story=configuration_reseaux.mode_des_images,
+            **textes_depuis_les_modeles(event, configuration_reseaux),
+        )
+
     return event
 
 
@@ -6837,6 +6858,10 @@ class EventWizard(viewsets.ViewSet):
         return None
 
     def _postal_address_ou_redirect(self, request):
+        # Lieu imposé : toujours l'adresse du lieu, même si la session en garde une autre.
+        # / Imposed place: always the venue's address, whatever the session holds.
+        if self._le_lieu_est_impose():
+            return Configuration.get_solo().postal_address, None
         pk = request.session.get(self._session_key("postal_address_pk"))
         if not pk:
             return None, redirect("event-wizard-place")
@@ -6848,6 +6873,8 @@ class EventWizard(viewsets.ViewSet):
 
     def _inner_context_events(self, request, postal_address):
         est_staff = self._est_staff(request)
+        module_reseaux_sociaux_allume = Configuration.get_solo().module_reseaux_sociaux
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
         return {
             "add_url": reverse("event-wizard-events-add"),
             "remove_url_name": "event-wizard-events-remove",
@@ -6857,7 +6884,56 @@ class EventWizard(viewsets.ViewSet):
             # / Existing tags: free for staff, selection-only for public.
             "all_tags": Tag.objects.all().order_by("name"),
             "postal_address": postal_address,
+            # Un champ de mentions par réseau CONNECTÉ, module « Réseaux sociaux » allumé.
+            # / One mentions field per CONNECTED network, social networks module on.
+            "demander_la_mention_instagram": (
+                module_reseaux_sociaux_allume and configuration_reseaux.instagram_est_connecte()
+            ),
+            "demander_la_mention_mastodon": (
+                module_reseaux_sociaux_allume and configuration_reseaux.mastodon_est_connecte()
+            ),
         }
+
+    def _le_lieu_est_impose(self):
+        """
+        Vrai si les évènements prennent l'adresse du lieu, sans choix possible : le
+        lieu a une adresse et FederationConfiguration.autoriser_un_autre_lieu est
+        décoché. Même règle pour le staff et le public.
+        / True if events get the venue's address with no choice: same for everyone.
+        """
+        lieu_avec_adresse = Configuration.get_solo().postal_address is not None
+        autre_lieu_autorise = FederationConfiguration.get_solo().autoriser_un_autre_lieu
+        return lieu_avec_adresse and not autre_lieu_autorise
+
+    def _sauter_l_etape_lieu(self, request):
+        """
+        Vrai si l'étape « Lieu » passe directement à l'étape « Évènements », avec
+        l'adresse du lieu (Configuration.postal_address).
+        - Lieu sans adresse : jamais, il faut en choisir ou en créer une.
+        - Lieu imposé : toujours, même pour un POST du formulaire de lieu.
+        - Autre lieu autorisé : sauf si la personne vient du lien « Modifier »
+          (?modifier=1) ou envoie le formulaire de lieu (POST).
+        / True if the place step jumps to the events step with the venue's address.
+        """
+        if Configuration.get_solo().postal_address is None:
+            return False
+        if self._le_lieu_est_impose():
+            return True
+        if request.method == "POST":
+            return False
+        return request.GET.get("modifier") != "1"
+
+    def _adresse_pour_modifier_le_lieu(self):
+        """
+        Le lien « Modifier » / « Précédent » vers le formulaire de lieu, ou None si le
+        lieu est imposé.
+        / The link to the place form, or None when the place is imposed.
+        """
+        if self._le_lieu_est_impose():
+            return None
+        if Configuration.get_solo().postal_address is None:
+            return reverse("event-wizard-place")
+        return f"{reverse('event-wizard-place')}?modifier=1"
 
     def _build_draft(self, validated, image_path):
         # tags + jauge_max stockes dans le brouillon ; le filtrage par role
@@ -6869,6 +6945,8 @@ class EventWizard(viewsets.ViewSet):
             "long_description": validated.get("long_description") or "",
             "tags": validated.get("tags", ""),
             "jauge_max": validated.get("jauge_max"),
+            "mentions_instagram": (validated.get("mentions_instagram") or "").strip(),
+            "mentions_mastodon": (validated.get("mentions_mastodon") or "").strip(),
         }
         if image_path:
             draft["image"] = image_path
@@ -6879,6 +6957,15 @@ class EventWizard(viewsets.ViewSet):
         garde = self._garde_acces(request)
         if garde:
             return garde
+
+        # Lieu gardé : les évènements prennent l'adresse du lieu, et on passe
+        # directement à l'étape « Évènements » (voir _sauter_l_etape_lieu).
+        # / Place kept: events get the venue's address; go straight to the events step.
+        if self._sauter_l_etape_lieu(request):
+            adresse_du_lieu = Configuration.get_solo().postal_address
+            request.session[self._session_key("postal_address_pk")] = adresse_du_lieu.pk
+            return redirect("event-wizard-event")
+
         est_staff = self._est_staff(request)
         contexte_commun = {
             "wizard_title": _("Ajouter un évènement") if est_staff else _("Proposer un évènement"),
@@ -6900,13 +6987,22 @@ class EventWizard(viewsets.ViewSet):
         garde = self._garde_acces(request)
         if garde:
             return garde
+        # Lieu imposé : pas de création de lieu. L'étape « Lieu » pose l'adresse du lieu.
+        # / Imposed place: no place creation; the place step sets the venue's address.
+        if self._le_lieu_est_impose():
+            return redirect("event-wizard-place")
         est_staff = self._est_staff(request)
         contexte_commun = {
             "wizard_title": _("Ajouter un évènement") if est_staff else _("Proposer un évènement"),
             "wizard_step_label": _("Localiser le nouveau lieu"),
             "form_action_url": reverse("event-wizard-map"),
             "next_step_label": _("Continuer"),
-            "wizard_back_url": reverse("event-wizard-place"),
+            # Retour par « ?modifier=1 », sinon l'étape « Lieu » renverrait aussitôt
+            # à l'adresse du lieu.
+            # / Back with "?modifier=1", otherwise the place step would skip.
+            "wizard_back_url": (
+                self._adresse_pour_modifier_le_lieu() or reverse("event-wizard-place")
+            ),
         }
         return _wizard_etape_carte_lieu(
             request,
@@ -6934,7 +7030,16 @@ class EventWizard(viewsets.ViewSet):
                 "wizard_step_label": _("Évènements"),
                 "finalize_url": reverse("event-wizard-event"),
                 "finalize_label": _("Créer les évènements") if est_staff else _("Envoyer ma proposition"),
-                "back_url": reverse("event-wizard-place"),
+                # Lien « Modifier » / « Précédent » vers le formulaire de lieu, ou None.
+                # / Link to the place form, or None.
+                "back_url": self._adresse_pour_modifier_le_lieu(),
+                # E-mail d'une personne non connectée : demandé ici s'il ne l'a pas été
+                # à l'étape « Lieu » (étape sautée).
+                # / Anonymous proposer's email: asked here when the place step was skipped.
+                "demander_email": (
+                    not request.user.is_authenticated
+                    and not request.session.get(self._session_key("email_proposeur"))
+                ),
                 "est_staff": est_staff,
                 "events": _wizard_get_drafts(request, self.SESSION_PREFIX),
                 "errors": {}, "initial": {},
@@ -6964,6 +7069,17 @@ class EventWizard(viewsets.ViewSet):
         user_pour_creation = request.user
         if not est_staff and not request.user.is_authenticated:
             email_proposeur = request.session.get(self._session_key("email_proposeur"))
+
+            # Étape « Lieu » sautée : l'e-mail arrive avec le formulaire d'envoi.
+            # / Place step skipped: the email comes with the finalize form.
+            if not email_proposeur:
+                email_saisi = (request.POST.get("email_proposeur") or "").strip()
+                try:
+                    validate_email(email_saisi)
+                    email_proposeur = email_saisi
+                except DjangoValidationError:
+                    email_proposeur = None
+
             if not email_proposeur:
                 # Email perdu (session expiree, acces direct) : retour etape 1.
                 # / Email lost (expired session, direct access): back to step 1.
@@ -7177,6 +7293,9 @@ class EventWizard(viewsets.ViewSet):
         garde = self._garde_acces(request)
         if garde:
             return garde
+        # Lieu imposé : pas de création de lieu. / Imposed place: no place creation.
+        if self._le_lieu_est_impose():
+            return redirect("event-wizard-place")
 
         # Email du proposeur (visiteur anonyme) : le bouton « Utiliser ce lieu »
         # est un formulaire DISTINCT du form principal de l'etape 1, donc l'email

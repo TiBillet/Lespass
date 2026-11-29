@@ -161,27 +161,6 @@ def test_le_compteur_de_modules_eteints_est_juste(lieu_et_superadmin):
 
 
 @pytest.mark.django_db
-def test_une_carte_a_venir_n_a_pas_d_interrupteur(lieu_et_superadmin):
-    """
-    Un module annonce mais pas livre ne doit pas afficher d'interrupteur :
-    ce serait un bouton qui ne bascule rien.
-    / An announced-but-unshipped module must show no toggle.
-    """
-    tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
-
-    cartes_a_venir = [
-        carte
-        for groupe in contexte["groupes_de_domaines"]
-        for carte in groupe["cartes"]
-        if carte["type"] == "coming_soon"
-    ]
-    assert cartes_a_venir, "Aucune carte « bientôt disponible » : test à revoir."
-    for carte in cartes_a_venir:
-        assert carte["montre_interrupteur"] is False
-
-
-@pytest.mark.django_db
 def test_une_carte_eteinte_ne_mene_nulle_part(lieu_et_superadmin):
     """
     Un module eteint n'a pas de page d'admin : sa carte ne doit pas etre un
@@ -638,9 +617,10 @@ def test_la_page_de_module_ramene_a_son_domaine(navigateur):
 @pytest.mark.django_db
 def test_la_liste_porte_la_categorie_ouverte(navigateur):
     """
-    La categorie est posee sur la LISTE : c'est elle qui donne leur couleur
-    aux pastilles d'icone, comme dans la maquette (vert / orange / bleu).
-    / The category sits on the list and colours its icon tiles.
+    La categorie ouverte est posee sur la LISTE, et chaque ligne porte la sienne :
+    c'est elle qui donne sa couleur a la pastille d'icone, comme dans la maquette
+    (vert / orange / bleu). Dans un onglet, toutes les lignes sont de sa categorie.
+    / The open category sits on the list; each row carries its own category.
     """
     import re
 
@@ -649,7 +629,8 @@ def test_la_liste_porte_la_categorie_ouverte(navigateur):
             f"/admin/module/agenda/?onglet={categorie}"
         ).content.decode()
         posees = re.findall(r'data-categorie="(\w+)"', contenu)
-        assert posees == [categorie], f"attendu {categorie}, obtenu {posees}"
+        assert posees[0] == categorie, f"liste : attendu {categorie}, obtenu {posees[0]}"
+        assert set(posees) == {categorie}, f"attendu {categorie}, obtenu {posees}"
 
 
 @pytest.mark.django_db

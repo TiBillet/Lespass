@@ -1513,6 +1513,12 @@ class HumanUserAdmin(ModelAdmin):
                     })
                 extra_context['adhesions_en_cours'] = adhesions_en_cours
                 extra_context['adhesions_passees'] = adhesions_passees
+            except ValidationError:
+                # object_id n'est pas un UUID (ex : /humanuser/export/, cet admin n'a
+                # pas de page d'export). Django affiche « n'existe pas » et redirige :
+                # il n'y a aucun encart à préparer, et ce n'est pas une erreur.
+                # / object_id is not a UUID: Django redirects, nothing to prepare.
+                pass
             except Exception as erreur_encarts:
                 logger.error(
                     f"HumanUserAdmin : encarts évènements/adhésions indisponibles "
@@ -4625,11 +4631,17 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         if object_id and module_reseaux_sociaux_actif:
             evenement_ouvert = self.get_object(request, unquote(object_id))
             if evenement_ouvert is not None:
+                configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+                valeurs_de_depart = textes_depuis_les_modeles(
+                    evenement_ouvert, configuration_reseaux
+                )
+                # La mise en forme des images part du choix par défaut du lieu.
+                # / The image layout starts from the venue's default.
+                valeurs_de_depart["mode_image_post"] = configuration_reseaux.mode_des_images
+                valeurs_de_depart["mode_image_story"] = configuration_reseaux.mode_des_images
                 PreparationCommunication.objects.get_or_create(
                     event=evenement_ouvert,
-                    defaults=textes_depuis_les_modeles(
-                        evenement_ouvert, ConfigurationReseauxSociaux.get_solo()
-                    ),
+                    defaults=valeurs_de_depart,
                 )
 
         # On enveloppe la vue d'ajout/édition pour transformer une IntegrityError
@@ -4858,11 +4870,11 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
     def formfield_for_choice_field(self, db_field, request, **kwargs):
         """
         Restreint les choix du « Statut de la com' » quand le module
-        « Réseaux sociaux » est éteint : seulement « Pas besoin » et « Faite ».
-        Le champ se comporte alors comme une simple case « com' faite ».
+        « Réseaux sociaux » est éteint : « Pas besoin », « À faire » et « Faite ».
+        « Programmée » n'a pas de sens sans le module : rien ne publie.
         Avec le module, les quatre statuts sont proposés.
-        / Without the social networks module, only "No need" and "Done" are
-        offered for the communication status.
+        / Without the social networks module, "No need", "To do" and "Done" are
+        offered: "Scheduled" means nothing without the module.
 
         LOCALISATION : Administration/admin_tenant.py
 
@@ -4874,23 +4886,19 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         if champ_est_le_statut_de_communication:
             module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
 
-            # Si un événement du lieu est déjà « en attente » ou « programmée », les
-            # quatre choix restent proposés. Sinon son menu n'aurait pas sa valeur :
-            # le navigateur enverrait « N » et l'enregistrement effacerait le statut
-            # sans prévenir.
-            # / If an event is already pending or scheduled, keep the four choices:
-            # otherwise saving would silently reset its status to "N".
-            un_evenement_est_en_attente_ou_programme = Event.objects.filter(
-                statut_communication__in=[
-                    Event.COMMUNICATION_EN_ATTENTE,
-                    Event.COMMUNICATION_PROGRAMMEE,
-                ]
+            # Si un événement du lieu est déjà « Programmée », « Programmée » reste
+            # proposé. Sinon son menu n'aurait pas sa valeur : le navigateur enverrait
+            # le premier choix et l'enregistrement effacerait le statut sans prévenir.
+            # / If an event is already scheduled, keep "Scheduled": otherwise saving
+            # would silently reset its status.
+            un_evenement_est_programme = Event.objects.filter(
+                statut_communication=Event.COMMUNICATION_PROGRAMMEE
             ).exists()
 
-            if not module_reseaux_sociaux_actif and not un_evenement_est_en_attente_ou_programme:
+            if not module_reseaux_sociaux_actif and not un_evenement_est_programme:
                 choix_sans_le_module = []
                 for valeur_du_choix, libelle_du_choix in Event.CHOIX_DU_STATUT_DE_COMMUNICATION:
-                    if valeur_du_choix in (Event.COMMUNICATION_PAS_BESOIN, Event.COMMUNICATION_FAITE):
+                    if valeur_du_choix != Event.COMMUNICATION_PROGRAMMEE:
                         choix_sans_le_module.append((valeur_du_choix, libelle_du_choix))
                 kwargs["choices"] = choix_sans_le_module
         return super().formfield_for_choice_field(db_field, request, **kwargs)
@@ -5095,6 +5103,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         # duplicate.options_radio.set(obj.options_radio.all())
         # duplicate.options_checkbox.set(obj.options_checkbox.all())
         duplicate.carrousel.set(obj.carrousel.all())
+        self._dupliquer_la_preparation_de_communication(obj, duplicate)
 
         # Duplicate child events of type ACTION
         for child in obj.children.filter(categorie=Event.ACTION):
@@ -5142,8 +5151,46 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             # child_duplicate.options_radio.set(child.options_radio.all())
             # child_duplicate.options_checkbox.set(child.options_checkbox.all())
             child_duplicate.carrousel.set(child.carrousel.all())
+            self._dupliquer_la_preparation_de_communication(child, child_duplicate)
 
         return duplicate
+
+    def _dupliquer_la_preparation_de_communication(self, evenement_original, evenement_doublon):
+        """
+        Donne au doublon la préparation de com' de l'original (onglet « Réseaux sociaux »).
+        / Gives the duplicate the original's social networks preparation.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Sont recopiés : les comptes à mentionner, la mise en forme des images et les images de remplacement (le
+        doublon pointe vers les mêmes fichiers). Les textes sont régénérés depuis les
+        modèles du lieu : ils reprennent la date du doublon. Les publications ne sont
+        jamais recopiées : elles appartiennent à l'original.
+        Sans préparation sur l'original, rien n'est créé : la fiche du doublon la
+        créera à sa première ouverture (EventAdmin.changeform_view).
+        / Mentions and images are copied, texts regenerated, publications never copied.
+        """
+        preparation_originale = PreparationCommunication.objects.filter(
+            event=evenement_original
+        ).first()
+        if preparation_originale is None:
+            return
+
+        textes_du_doublon = textes_depuis_les_modeles(
+            evenement_doublon, ConfigurationReseauxSociaux.get_solo()
+        )
+        PreparationCommunication.objects.create(
+            event=evenement_doublon,
+            texte_instagram=textes_du_doublon["texte_instagram"],
+            texte_mastodon=textes_du_doublon["texte_mastodon"],
+            texte_relance_mastodon=textes_du_doublon["texte_relance_mastodon"],
+            mentions_instagram=preparation_originale.mentions_instagram,
+            mentions_mastodon=preparation_originale.mentions_mastodon,
+            image_post=preparation_originale.image_post,
+            image_story=preparation_originale.image_story,
+            mode_image_post=preparation_originale.mode_image_post,
+            mode_image_story=preparation_originale.mode_image_story,
+        )
 
     @action(
         description=_("Approuver et publier la proposition"),
@@ -6734,6 +6781,7 @@ class FederationConfigurationAdmin(SingletonAdmin):
         (_("Agenda participatif"), {"fields": (
             "module_agenda_participatif",
             "proposition_anonyme_autorisee",
+            "autoriser_un_autre_lieu",
             "tag_auto_proposition",
         )}),
     )

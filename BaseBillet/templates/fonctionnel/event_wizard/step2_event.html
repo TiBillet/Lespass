@@ -25,10 +25,14 @@ form de finalisation.
         <i class="bi bi-geo-alt-fill text-success me-1" aria-hidden="true"></i>
         {% translate "Lieu :" %} <strong>{{ postal_address.name|default:postal_address.address_locality }}</strong>
     </span>
+    {# Sans étape « Lieu » (lieu non demandé), le lieu ne se modifie pas. #}
+    {# / Without the "Place" step, the place cannot be changed.           #}
+    {% if back_url %}
     <a href="{{ back_url }}" class="small text-decoration-none"
        data-testid="wizard-events-change-place">
         <i class="bi bi-pencil" aria-hidden="true"></i> {% translate "Modifier" %}
     </a>
+    {% endif %}
 </div>
 {% endif %}
 
@@ -50,10 +54,35 @@ form de finalisation.
 <form method="post" action="{{ finalize_url }}" class="mt-2"
       id="wizard-finalize-form" data-testid="wizard-events-finalize-form">
     {% csrf_token %}
+
+    {# E-mail d'une personne non connectée, quand l'étape « Lieu » ne l'a pas demandé. #}
+    {# / Anonymous proposer's email, when the "Place" step did not ask for it.       #}
+    {% if demander_email %}
+    <div class="mb-2" data-testid="wizard-events-email-block">
+        <label for="email_proposeur" class="form-label">
+            {% translate "Votre adresse e-mail" %} <span class="text-danger">*</span>
+        </label>
+        <input type="email" id="email_proposeur" name="email_proposeur"
+               class="form-control"
+               required autocomplete="email"
+               placeholder="{% translate 'vous@exemple.org' %}"
+               aria-describedby="email_proposeur_help"
+               data-testid="wizard-events-email">
+        <div id="email_proposeur_help" class="form-text">
+            <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+            {% translate "Nécessaire pour suivre votre proposition. Vous pourrez confirmer votre compte plus tard." %}
+        </div>
+    </div>
+    {% endif %}
+
     <div class="d-flex justify-content-between pt-2">
+        {% if back_url %}
         <a href="{{ back_url }}" class="btn btn-link" data-testid="wizard-events-prev">
             <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> {% translate "Précédent" %}
         </a>
+        {% else %}
+        <span></span>
+        {% endif %}
         <button type="submit" class="btn btn-primary btn-lg"
                 data-testid="wizard-events-finalize">
             {{ finalize_label }}

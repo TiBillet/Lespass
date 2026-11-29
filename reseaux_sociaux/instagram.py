@@ -16,9 +16,9 @@ Ce module ne connaît NI les événements NI les lieux. Il sait :
 - publier un post, un carrousel ou une story, à partir d'adresses d'images.
 / This module knows NOTHING about events or venues.
 
-L'ID et le secret de l'app Instagram sont communs à tous les lieux. Ils viennent des
-variables d'environnement INSTAGRAM_APP_ID et INSTAGRAM_APP_SECRET (TiBillet/settings.py).
-/ The app id and secret are shared by all venues, read from the environment.
+Chaque lieu a sa propre app Instagram. Son ID et sa clé secrète sont rangés dans la
+ConfigurationReseauxSociaux du lieu, et passés en paramètre aux fonctions de ce module.
+/ Each venue has its own Instagram app; its id and secret are passed as parameters.
 
 RÈGLE : chez Instagram, le jeton, le secret de l'app et le code voyagent dans les
 paramètres de l'adresse ou dans le corps du formulaire. Un message d'erreur ne cite
@@ -40,10 +40,9 @@ import time
 from urllib.parse import urlencode
 
 import requests
-from django.conf import settings
 from django.core import signing
+from django.db import connection
 
-from Customers.models import Client
 
 # Version de l'API Graph d'Instagram. C'est la version utilisée par Postiz sur sa
 # branche main au 2026-11-27 (facebook.provider.ts:27). À reconfirmer dans la doc
@@ -178,19 +177,21 @@ def adresse_de_retour():
     L'adresse où Instagram renvoie la personne après l'autorisation.
     / The URL Instagram sends the person back to after authorization.
 
-    Une seule adresse pour tous les lieux, servie par le schéma public
-    (TiBillet/urls_public.py). Elle doit être déclarée À L'IDENTIQUE dans la console
-    Meta, et envoyée à l'identique à l'autorisation et à l'échange du code.
-    / One URL for all venues, served by the public schema; declared identically in
-    the Meta console, and sent identically at authorization and code exchange.
+    L'adresse est sur le domaine PRINCIPAL du lieu courant (Domain.is_primary), et la
+    route est dans TiBillet/urls_tenants.py. Le lieu la déclare À L'IDENTIQUE dans la
+    console Meta de son app. Elle est envoyée à l'identique à l'autorisation et à
+    l'échange du code : les deux appels se font dans le schéma du lieu.
+    Si le domaine principal du lieu change, l'adresse est à redéclarer chez Meta.
+    / On the current venue's PRIMARY domain; declared identically in the venue app's
+    Meta console. Must be re-declared if the primary domain changes.
 
-    :return: "https://<domaine du Client public>/reseaux-sociaux/instagram/retour/"
+    :return: "https://<domaine principal du lieu>/reseaux-sociaux/instagram/retour/"
     """
-    domaine_public = Client.objects.get(schema_name="public").get_primary_domain()
-    return f"https://{domaine_public.domain}/reseaux-sociaux/instagram/retour/"
+    domaine_principal_du_lieu = connection.tenant.get_primary_domain()
+    return f"https://{domaine_principal_du_lieu.domain}/reseaux-sociaux/instagram/retour/"
 
 
-def adresse_d_autorisation(uuid_du_lieu):
+def adresse_d_autorisation(uuid_du_lieu, id_de_l_app):
     """
     L'adresse de la page d'autorisation d'Instagram, pour un lieu.
     / The Instagram authorization page URL, for a venue.
@@ -202,12 +203,13 @@ def adresse_d_autorisation(uuid_du_lieu):
     the signature prevents forging it.
 
     :param uuid_du_lieu: l'uuid du Client du lieu (str)
+    :param id_de_l_app: l'ID de l'app Instagram du lieu (str)
     :return: l'adresse complète, à ouvrir dans le navigateur
     """
     etat_signe = signing.dumps(uuid_du_lieu, salt=SEL_DE_SIGNATURE)
     parametres_de_l_autorisation = {
         "enable_fb_login": "0",
-        "client_id": settings.INSTAGRAM_APP_ID,
+        "client_id": id_de_l_app,
         "redirect_uri": adresse_de_retour(),
         "response_type": "code",
         "scope": PERMISSIONS,
@@ -233,7 +235,7 @@ def lire_le_lieu_depuis_l_etat(state):
     )
 
 
-def echanger_le_code(code):
+def echanger_le_code(code, id_de_l_app, cle_secrete_de_l_app):
     """
     Échange le code reçu contre un jeton long, puis lit le compte Instagram.
     / Exchanges the received code for a long-lived token, then reads the account.
@@ -248,6 +250,8 @@ def echanger_le_code(code):
     3. GET graph.instagram.com/{version}/me : l'identifiant et le nom du compte.
 
     :param code: le code d'autorisation reçu dans l'adresse de retour
+    :param id_de_l_app: l'ID de l'app Instagram du lieu (str)
+    :param cle_secrete_de_l_app: la clé secrète de l'app Instagram du lieu, en clair (str)
     :return: {"jeton": str, "identifiant_utilisateur": str, "nom_du_compte": str}
     :raises ErreurInstagram: injoignable, refus ou réponse incomplète
     """
@@ -259,8 +263,8 @@ def echanger_le_code(code):
         ADRESSE_DU_JETON_COURT,
         champs_attendus=[],
         parametres={
-            "client_id": settings.INSTAGRAM_APP_ID,
-            "client_secret": settings.INSTAGRAM_APP_SECRET,
+            "client_id": id_de_l_app,
+            "client_secret": cle_secrete_de_l_app,
             "grant_type": "authorization_code",
             "redirect_uri": adresse_de_retour(),
             "code": code,
@@ -285,7 +289,7 @@ def echanger_le_code(code):
         champs_attendus=["access_token"],
         parametres={
             "grant_type": "ig_exchange_token",
-            "client_secret": settings.INSTAGRAM_APP_SECRET,
+            "client_secret": cle_secrete_de_l_app,
             "access_token": jeton_court,
         },
     )

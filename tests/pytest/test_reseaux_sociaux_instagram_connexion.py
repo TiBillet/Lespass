@@ -38,7 +38,7 @@ import pytest  # noqa: E402
 import requests  # noqa: E402
 from django.core import signing  # noqa: E402
 from django.db import connection  # noqa: E402
-from django.test import RequestFactory, override_settings  # noqa: E402
+from django.test import RequestFactory  # noqa: E402
 from django.urls import resolve  # noqa: E402
 from django.utils import timezone  # noqa: E402
 from django_tenants.test.cases import FastTenantTestCase  # noqa: E402
@@ -59,6 +59,26 @@ from reseaux_sociaux.tasks import renouveler_les_jetons_instagram_du_lieu  # noq
 from reseaux_sociaux.views import RetourInstagramViewSet  # noqa: E402
 
 UUID_D_UN_LIEU = "0b6f1a2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+
+# Un ID d'app Instagram de lieu, inventé. / A made-up venue Instagram app id.
+ID_D_UNE_APP = "1002853442802118"
+
+# Hors d'un lieu (tests sans schéma), adresse_de_retour() n'a pas de domaine principal à
+# lire : ces tests la remplacent par cette adresse.
+# / Outside a venue, adresse_de_retour() has no primary domain: these tests patch it.
+ADRESSE_DE_RETOUR_DE_TEST = "https://lieu.example/reseaux-sociaux/instagram/retour/"
+
+
+def _adresse_de_retour_de_test():
+    """Remplace adresse_de_retour() hors d'un lieu. / Stands in for adresse_de_retour()."""
+    return ADRESSE_DE_RETOUR_DE_TEST
+
+
+# `new=` : le décorateur ne passe aucun argument au test.
+# / `new=`: the decorator passes no argument to the test.
+REMPLACER_L_ADRESSE_DE_RETOUR = patch(
+    "reseaux_sociaux.instagram.adresse_de_retour", new=_adresse_de_retour_de_test
+)
 
 
 def fausse_reponse(code_http, contenu_json):
@@ -84,7 +104,7 @@ def etat_extrait_de_l_adresse(adresse):
 # --- Le client HTTP Instagram / The Instagram HTTP client ---
 
 
-@override_settings(INSTAGRAM_APP_ID="1002853442802118")
+@REMPLACER_L_ADRESSE_DE_RETOUR
 def test_l_adresse_d_autorisation_porte_un_etat_signe_du_lieu():
     """
     L'adresse d'autorisation vise Instagram, avec l'ID d'app, l'adresse de retour,
@@ -92,14 +112,14 @@ def test_l_adresse_d_autorisation_porte_un_etat_signe_du_lieu():
     / The authorization URL carries the app id, the callback, the scopes and a
     signed state that gives back the venue's uuid.
     """
-    adresse = adresse_d_autorisation(UUID_D_UN_LIEU)
+    adresse = adresse_d_autorisation(UUID_D_UN_LIEU, ID_D_UNE_APP)
 
     adresse_decoupee = urlparse(adresse)
     parametres_de_l_adresse = parse_qs(adresse_decoupee.query)
     assert adresse_decoupee.netloc == "www.instagram.com"
     assert adresse_decoupee.path == "/oauth/authorize"
     assert parametres_de_l_adresse["client_id"] == ["1002853442802118"]
-    assert parametres_de_l_adresse["redirect_uri"] == [adresse_de_retour()]
+    assert parametres_de_l_adresse["redirect_uri"] == [ADRESSE_DE_RETOUR_DE_TEST]
     assert parametres_de_l_adresse["response_type"] == ["code"]
     assert parametres_de_l_adresse["scope"] == [
         "instagram_business_basic,instagram_business_content_publish"
@@ -108,25 +128,6 @@ def test_l_adresse_d_autorisation_porte_un_etat_signe_du_lieu():
 
     etat_signe = etat_extrait_de_l_adresse(adresse)
     assert lire_le_lieu_depuis_l_etat(etat_signe) == UUID_D_UN_LIEU
-
-
-def test_l_adresse_de_retour_est_celle_du_schema_public():
-    """
-    L'adresse de retour est servie par le domaine principal du Client « public »,
-    et la route existe dans urls_public.py.
-    / The callback is served by the public Client's primary domain, and the route exists.
-    """
-    from Customers.models import Client
-
-    domaine_public = Client.objects.get(schema_name="public").get_primary_domain()
-    assert adresse_de_retour() == (
-        f"https://{domaine_public.domain}/reseaux-sociaux/instagram/retour/"
-    )
-
-    route_trouvee = resolve(
-        "/reseaux-sociaux/instagram/retour/", urlconf="TiBillet.urls_public"
-    )
-    assert route_trouvee.func.cls is RetourInstagramViewSet
 
 
 def test_un_etat_falsifie_est_refuse():
@@ -138,12 +139,13 @@ def test_un_etat_falsifie_est_refuse():
         lire_le_lieu_depuis_l_etat("faux")
 
 
+@REMPLACER_L_ADRESSE_DE_RETOUR
 def test_un_etat_de_plus_de_quinze_minutes_est_refuse():
     """
     Un `state` signé il y a plus de 15 minutes (901 s) est refusé.
     / A state signed more than 15 minutes ago is refused.
     """
-    etat_signe = etat_extrait_de_l_adresse(adresse_d_autorisation(UUID_D_UN_LIEU))
+    etat_signe = etat_extrait_de_l_adresse(adresse_d_autorisation(UUID_D_UN_LIEU, ID_D_UNE_APP))
 
     moment_dans_901_secondes = time.time() + 901
     with patch("django.core.signing.time.time", return_value=moment_dans_901_secondes):
@@ -151,9 +153,7 @@ def test_un_etat_de_plus_de_quinze_minutes_est_refuse():
             lire_le_lieu_depuis_l_etat(etat_signe)
 
 
-@override_settings(
-    INSTAGRAM_APP_ID="1002853442802118", INSTAGRAM_APP_SECRET="secret-de-l-app"
-)
+@REMPLACER_L_ADRESSE_DE_RETOUR
 def test_echanger_le_code_renvoie_un_jeton_long_et_le_compte():
     """
     Trois appels : le code contre un jeton court, le jeton court contre un jeton
@@ -187,7 +187,7 @@ def test_echanger_le_code_renvoie_un_jeton_long_et_le_compte():
             "reseaux_sociaux.instagram.requests.get", side_effect=reponses_des_get
         ) as faux_get,
     ):
-        compte_instagram = echanger_le_code("code-d-autorisation")
+        compte_instagram = echanger_le_code("code-d-autorisation", ID_D_UNE_APP, "secret-de-l-app")
 
     assert compte_instagram == {
         "jeton": "jeton-long",
@@ -203,7 +203,7 @@ def test_echanger_le_code_renvoie_un_jeton_long_et_le_compte():
     assert donnees_envoyees["grant_type"] == "authorization_code"
     assert donnees_envoyees["client_id"] == "1002853442802118"
     assert donnees_envoyees["client_secret"] == "secret-de-l-app"
-    assert donnees_envoyees["redirect_uri"] == adresse_de_retour()
+    assert donnees_envoyees["redirect_uri"] == ADRESSE_DE_RETOUR_DE_TEST
 
     # Le jeton long s'obtient avec le jeton COURT, le compte se lit avec le jeton LONG.
     # / The long token is obtained with the SHORT one; the account is read with the LONG one.
@@ -221,6 +221,7 @@ def test_echanger_le_code_renvoie_un_jeton_long_et_le_compte():
         assert appel.kwargs["timeout"] == 15
 
 
+@REMPLACER_L_ADRESSE_DE_RETOUR
 def test_echanger_le_code_accepte_la_reponse_dans_data():
     """
     La doc de Meta montre la réponse du jeton court dans une liste `data` :
@@ -255,7 +256,7 @@ def test_echanger_le_code_accepte_la_reponse_dans_data():
             "reseaux_sociaux.instagram.requests.get", side_effect=reponses_des_get
         ) as faux_get,
     ):
-        compte_instagram = echanger_le_code("code-d-autorisation")
+        compte_instagram = echanger_le_code("code-d-autorisation", ID_D_UNE_APP, "secret-de-l-app")
 
     assert compte_instagram["jeton"] == "jeton-long"
     appel_du_jeton_long = faux_get.call_args_list[0]
@@ -272,7 +273,7 @@ def test_echanger_le_code_accepte_la_reponse_dans_data():
         "reseaux_sociaux.instagram.requests.post", return_value=reponse_sans_jeton
     ):
         with pytest.raises(ErreurInstagram) as erreur:
-            echanger_le_code("code-d-autorisation")
+            echanger_le_code("code-d-autorisation", ID_D_UNE_APP, "secret-de-l-app")
 
     assert "access_token" in str(erreur.value)
     assert "permissions, user_id" in str(erreur.value)
@@ -412,6 +413,8 @@ class TestConnexionInstagramDuLieu(FastTenantTestCase):
         configuration.instagram_jeton = None
         configuration.instagram_jeton_obtenu_le = None
         configuration.instagram_renouvellement_echoue_le = None
+        configuration.instagram_id_de_l_app = ID_D_UNE_APP
+        configuration.set_cle_secrete_de_l_app_instagram("secret-de-l-app")
         configuration.save()
 
     def _appeler_la_vue_de_retour(self, parametres_de_l_adresse):
@@ -449,7 +452,7 @@ class TestConnexionInstagramDuLieu(FastTenantTestCase):
         then the person goes back to the venue's admin.
         """
         etat_signe = etat_extrait_de_l_adresse(
-            adresse_d_autorisation(str(self.tenant.uuid))
+            adresse_d_autorisation(str(self.tenant.uuid), ID_D_UNE_APP)
         )
         compte_simule = {
             "jeton": "jeton-long",
@@ -463,10 +466,11 @@ class TestConnexionInstagramDuLieu(FastTenantTestCase):
                 {"code": "code-d-autorisation", "state": etat_signe}
             )
 
-        faux_echange.assert_called_once_with("code-d-autorisation")
+        faux_echange.assert_called_once_with(
+            "code-d-autorisation", ID_D_UNE_APP, "secret-de-l-app"
+        )
         assert reponse.status_code == 302
         assert reponse["Location"] == (
-            "https://test-reseaux-sociaux-instagram-connexion.tibillet.localhost"
             "/admin/reseaux_sociaux/configurationreseauxsociaux/?instagram=connecte"
         )
 
@@ -478,6 +482,39 @@ class TestConnexionInstagramDuLieu(FastTenantTestCase):
         assert configuration.instagram_nom_du_compte == "lieu_de_test"
         assert configuration.instagram_jeton_obtenu_le is not None
         assert configuration.instagram_renouvellement_echoue_le is None
+
+    def test_l_adresse_de_retour_est_sur_le_domaine_principal_du_lieu(self):
+        """
+        L'adresse de retour est sur le domaine principal du lieu, et la route existe
+        dans les URL des lieux.
+        / The callback is on the venue's primary domain, and the route exists.
+        """
+        domaine_principal = self.tenant.get_primary_domain().domain
+        assert adresse_de_retour() == (
+            f"https://{domaine_principal}/reseaux-sociaux/instagram/retour/"
+        )
+
+        route_trouvee = resolve(
+            "/reseaux-sociaux/instagram/retour/", urlconf="TiBillet.urls_tenants"
+        )
+        assert route_trouvee.func.cls is RetourInstagramViewSet
+
+    def test_le_retour_avec_le_state_d_un_autre_lieu_est_refuse(self):
+        """
+        Un `state` valide mais signé pour un autre lieu : page d'erreur 400, aucun
+        appel à Instagram.
+        / A valid state signed for another venue: error 400, no call to Instagram.
+        """
+        etat_d_un_autre_lieu = etat_extrait_de_l_adresse(
+            adresse_d_autorisation(UUID_D_UN_LIEU, ID_D_UNE_APP)
+        )
+        with patch("reseaux_sociaux.views.echanger_le_code") as faux_echange:
+            reponse = self._appeler_la_vue_de_retour(
+                {"code": "code-d-autorisation", "state": etat_d_un_autre_lieu}
+            )
+
+        assert reponse.status_code == 400
+        faux_echange.assert_not_called()
 
     def test_le_retour_avec_un_etat_falsifie_n_ecrit_rien(self):
         """
@@ -504,7 +541,7 @@ class TestConnexionInstagramDuLieu(FastTenantTestCase):
         / Instagram refuses the code: back to the venue's admin with ?instagram=echec.
         """
         etat_signe = etat_extrait_de_l_adresse(
-            adresse_d_autorisation(str(self.tenant.uuid))
+            adresse_d_autorisation(str(self.tenant.uuid), ID_D_UNE_APP)
         )
         with patch(
             "reseaux_sociaux.views.echanger_le_code",
@@ -613,30 +650,32 @@ class TestConnexionInstagramDuLieu(FastTenantTestCase):
             )
         )
 
-    @override_settings(INSTAGRAM_APP_ID="")
-    def test_le_bouton_est_desactive_sans_id_d_app_instagram(self):
+    def test_le_bouton_est_desactive_sans_cle_secrete_de_l_app(self):
         """
-        Sans INSTAGRAM_APP_ID, le bouton est désactivé et une phrase dit pourquoi.
-        / Without INSTAGRAM_APP_ID, the button is disabled with an explanation.
+        Sans la clé secrète de l'app Instagram du lieu, le bouton est désactivé et
+        une phrase dit pourquoi.
+        / Without the venue's app secret, the button is disabled with an explanation.
         """
+        configuration = ConfigurationReseauxSociaux.get_solo()
+        configuration.instagram_cle_secrete_de_l_app = None
+        configuration.save()
+
         bouton = self._bouton_de_l_admin()
 
         assert "disabled" in bouton
         assert "connecter-instagram/" not in bouton
-        assert "INSTAGRAM_APP_ID" in bouton
+        assert "Renseignez d&#x27;abord l&#x27;ID et la clé secrète" in bouton
 
-    @override_settings(INSTAGRAM_APP_ID="1002853442802118")
-    def test_le_bouton_mene_a_la_connexion_avec_un_id_d_app_instagram(self):
+    def test_le_bouton_mene_a_la_connexion_avec_l_app_du_lieu(self):
         """
-        Avec INSTAGRAM_APP_ID, le bouton est un lien vers la connexion.
-        / With INSTAGRAM_APP_ID, the button links to the connection.
+        Avec l'ID et la clé secrète de l'app du lieu, le bouton est un lien vers la connexion.
+        / With the venue's app id and secret, the button links to the connection.
         """
         bouton = self._bouton_de_l_admin()
 
         assert "disabled" not in bouton
         assert "connecter-instagram/" in bouton
 
-    @override_settings(INSTAGRAM_APP_ID="1002853442802118")
     def test_connecter_instagram_redirige_vers_instagram_avec_l_uuid_du_lieu(self):
         """
         Un admin du lieu ouvre « connecter-instagram/ » : il part vers Instagram, avec
@@ -664,8 +703,9 @@ class TestConnexionInstagramDuLieu(FastTenantTestCase):
         )
         etat_signe = etat_extrait_de_l_adresse(reponse["Location"])
         assert lire_le_lieu_depuis_l_etat(etat_signe) == str(self.tenant.uuid)
+        parametres = parse_qs(urlparse(reponse["Location"]).query)
+        assert parametres["client_id"] == [ID_D_UNE_APP]
 
-    @override_settings(INSTAGRAM_APP_ID="1002853442802118")
     def test_la_page_de_configuration_affiche_le_resultat_de_la_connexion(self):
         """
         Au retour d'Instagram, la page de configuration affiche le résultat lu dans

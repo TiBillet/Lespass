@@ -37,19 +37,24 @@ Mastodon n'a pas de story : la relance y est un post normal, le jour J.
 
 1. **Pas de Postiz.** On écrit une app Django « Réseaux sociaux » qui parle directement aux API
    d'Instagram et de Mastodon (§4).
-2. **Deux réseaux seulement : Instagram et Mastodon.**
+2. **Deux réseaux à annonces : Instagram et Mastodon.** Mobilizon s'ajoute, mais ce n'est pas un
+   réseau à annonces : il reçoit une copie de l'événement, tenue à jour (révisé le 2026-11-29, chantier 06 : [CHANTIER-06-mobilizon.md](CHANTIER-06-mobilizon.md)).
    - **X** est sorti : son API est payante depuis février 2026 (environ 0,20 $ par post avec lien).
    - **Facebook** est sorti : le lieu repartage à la main depuis Instagram.
    - **TikTok** est reporté : sans audit, une app ne publie que sur des comptes privés.
-3. **L'app Meta reste en mode développement.** C'est l'app existante `tibillet-postiz`. Chaque
-   compte Instagram de lieu y est ajouté comme **testeur Instagram**, à la main, par Code Commun.
-   Aucune App Review.
+3. **Une app Meta par lieu, en mode développement** (révisé le 2026-11-29). Chaque lieu crée son
+   app dans la console Meta et colle son ID et sa clé secrète dans la configuration. Une app unique
+   partagerait le quota d'appels de plus de 500 lieux, et Meta pourrait la fermer. Le compte
+   Instagram du lieu a un rôle dans sa propre app : aucune App Review. L'adresse de retour OAuth
+   est sur le domaine principal du lieu (route dans `urls_tenants.py`), plus dans le schéma
+   public : le point 2 de la connexion Instagram (§7) et la ligne « Retour central » du §6 sont dépassés. Un tuto pour
+   les lieux reste à écrire.
 4. **Uniquement les événements.** Pas de post libre, pas de calendrier éditorial.
 5. **Le booléen `communication_envoyee` devient un statut à choix** (§7.3).
 6. **Les textes sont pré-remplis depuis un modèle**, puis relus et validés par l'admin dans un
    onglet « Réseaux sociaux » du formulaire d'événement, **avant** de changer le statut.
-7. **Les comptes à mentionner sont des fiches séparées** de l'événement, réutilisables d'un
-   événement à l'autre (§7.2).
+7. **Les comptes à mentionner sont tapés dans l'onglet de l'événement** (révisé le 2026-11-29) :
+   deux champs texte, un par réseau. Les fiches réutilisables prévues au §7.2 sont abandonnées.
 8. **Mastodon multi-instance** : chaque lieu peut être sur une instance différente.
 9. **Le menu :** l'app Newsletter passe dans la section « Réseau » de la barre latérale. La
    nouvelle app « Réseaux sociaux » y va aussi (§8, chantier 01).
@@ -67,7 +72,8 @@ Mastodon n'a pas de story : la relance y est un post normal, le jour J.
 
 **Anti-objectifs** (le projet échoue, même si tout marche techniquement) :
 - **Un post part sans que l'admin ait validé ses textes.** Le passage à « Com' en attente »
-  est le seul déclencheur.
+  est le seul déclencheur des annonces Instagram et Mastodon. Exception : la copie Mobilizon
+  suit la visibilité de l'événement (sa page publique), sans relecture des textes (révisé le 2026-11-29, chantier 06 : [CHANTIER-06-mobilizon.md](CHANTIER-06-mobilizon.md)).
 - **La migration programme des annonces en masse** pour les événements existants (§7.3).
 - **Un jeton d'accès apparaît en clair** en base ou dans les logs.
 - **Un nouveau service à héberger** (pas de Temporal, pas de file à part). Celery suffit.
@@ -236,8 +242,8 @@ reste interne : jamais dans l'API ni dans l'export CSV.
 Le statut reste **éditable dans la liste** (`list_editable`), comme le booléen aujourd'hui.
 
 **Les choix proposés à l'admin :**
-- **Module éteint** (la plupart des lieux) : seulement « Pas besoin » et « Faite ». Le champ se
-  comporte comme l'ancienne case à cocher.
+- **Module éteint** (la plupart des lieux) : « Pas besoin », « Com' à faire » et « Faite »
+  (révisé le 2026-11-29). « Programmée » n'est pas proposé : sans le module, rien ne publie.
 - **Module actif** : les quatre choix. « Programmée » est normalement posé par Lespass. Le
   choisir à la main ne programme rien, et ce n'est pas bloqué : c'est sans danger.
 - Poser « Faite » ou « Pas besoin » à la main sur un événement « Programmée » supprime ses
@@ -358,7 +364,8 @@ Pour chaque `Publication` `prevue` dont la date est passée :
 - elle fabrique le texte final (remplacement de `{mentions}`) ;
 - elle publie sur le réseau (§5) ;
 - en cas de succès : `etat=publiee`, `url`, `identifiant_sur_le_reseau`, `traitee_le` ;
-- en cas d'échec : `etat=echec`, `message_d_erreur` et `traitee_le`. **Pas de nouvel essai automatique.**
+- en cas d'échec : `etat=echec`, `message_d_erreur` et `traitee_le`. **Pas de nouvel essai automatique.** (Exception : la mise à jour
+  d'une copie Mobilizon, `updateEvent`, est réessayée 3 fois au plus ; jamais sa création.)
   Le statut de l'événement revient à « Com' en attente », et l'échec apparaît dans le récap.
 
 **Relancer après un échec :** l'admin corrige la cause (texte, jeton, image), puis enregistre
@@ -384,14 +391,17 @@ Si un événement est **« Programmée »** :
   `prevue`, et le statut revient à « Com' en attente » ;
 - l'admin remet le statut à **« Pas besoin »** : on supprime ses `Publication` `prevue`.
 
-Une publication déjà `publiee` n'est jamais supprimée, ni sur le réseau, ni en base.
+Une publication déjà `publiee` n'est jamais supprimée, ni sur le réseau, ni en base. La copie
+Mobilizon n'est jamais supprimée non plus : elle est mise à jour, ou annulée (révisé le 2026-11-29, chantier 06 : [CHANTIER-06-mobilizon.md](CHANTIER-06-mobilizon.md)).
 
 **Garde-fou au moment de publier :** l'archivage par l'action de ligne de la liste, et les
 modifications faites par l'API, ne passent pas par la fiche admin. La tâche de publication
 revérifie donc l'événement : s'il est dépublié ou archivé, elle supprime ses annonces prévues,
 remet le statut à « Com' en attente », et ne publie rien.
 
-Tout est local : il n'y a rien à annuler chez un service tiers.
+Pour Instagram et Mastodon, tout est local : il n'y a rien à annuler chez un service tiers.
+Mobilizon est l'exception : un événement dépublié, archivé ou supprimé avant son début y est
+annulé (`status: CANCELLED`) (révisé le 2026-11-29, chantier 06 : [CHANTIER-06-mobilizon.md](CHANTIER-06-mobilizon.md)).
 
 ### 7.9 Le récap quotidien
 
@@ -424,6 +434,7 @@ Deux rubriques ajoutées dans `rubriques_de_la_veille()`, visibles si le module 
 | **03 — Instagram** | Connexion OAuth avec retour central, renouvellement du jeton, fabrication des JPEG recadrés, publication post / carrousel / story. Test réel en préprod. | 02 |
 | **04 — Récap** | Les deux rubriques du récap. | 02 |
 | **05 — Mentions du co-organisateur** | Ajouter aux mentions les comptes connectés du lieu co-organisateur. | 02 et [CO_ORGANISATION](../CO_ORGANISATION/INDEX.md) |
+| **06 — Mobilizon** | Une copie de chaque événement sur le groupe Mobilizon du lieu, tenue à jour, annulée quand l'événement disparaît. Spec : [CHANTIER-06-mobilizon.md](CHANTIER-06-mobilizon.md). | 02, 03 |
 
 ---
 

@@ -49,7 +49,6 @@ from AuthBillet.models import TibilletUser  # noqa: E402
 from BaseBillet.models import Configuration, Event  # noqa: E402
 from reseaux_sociaux.models import (  # noqa: E402
     ConfigurationReseauxSociaux,
-    FicheReseauxSociaux,
     PreparationCommunication,
     Publication,
 )
@@ -173,39 +172,24 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
 
         assert remplacer_les_variables("{heure}", evenement) == "20:00"
 
-    def test_les_mentions_dependent_du_reseau(self):
+    def test_les_mentions_prennent_un_seul_arobase(self):
         """
-        La même fiche donne « @nom » sur Instagram, « @nom@instance » sur Mastodon.
-        / The same card gives "@name" on Instagram, "@name@instance" on Mastodon.
+        Les comptes tapés avec ou sans « @ », séparés par des espaces ou des virgules,
+        ressortent avec un seul « @ », séparés par une espace.
+        / Accounts typed with or without "@" come out with exactly one "@".
         """
-        fiche = FicheReseauxSociaux(
-            nom="Artiste X",
-            instagram="artiste_x",
-            mastodon="artiste@pouet.example",
-        )
-
-        assert (
-            remplacer_les_mentions("{mentions}", "instagram", [fiche]) == "@artiste_x"
-        )
-        assert (
-            remplacer_les_mentions("{mentions}", "mastodon", [fiche])
-            == "@artiste@pouet.example"
-        )
-
-    def test_une_fiche_sans_compte_mastodon_n_est_pas_mentionnee_sur_mastodon(self):
-        """
-        Une fiche sans compte Mastodon ne donne aucune mention sur Mastodon.
-        / A card without a Mastodon account gives no mention on Mastodon.
-        """
-        fiche_instagram_seulement = FicheReseauxSociaux(
-            nom="Artiste Y", instagram="artiste_y", mastodon=""
-        )
-
         texte = remplacer_les_mentions(
-            "{mentions}", "mastodon", [fiche_instagram_seulement]
+            "{mentions}", "artiste_x, @@partenaire  @artiste@pouet.example"
         )
 
-        assert texte == ""
+        assert texte == "@artiste_x @partenaire @artiste@pouet.example"
+
+    def test_sans_mention_la_variable_disparait(self):
+        """
+        Sans compte tapé, {mentions} est remplacé par rien.
+        / With no account typed, {mentions} is replaced by nothing.
+        """
+        assert remplacer_les_mentions("Concert {mentions}", "") == "Concert "
 
     def test_les_mentions_comptent_dans_la_limite_de_caracteres(self):
         """
@@ -215,9 +199,6 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         """
         # « @ » + 24 caractères = une mention de 25 caractères.
         # / "@" + 24 characters = a 25-character mention.
-        fiche = FicheReseauxSociaux(
-            nom="Artiste long", mastodon="artiste_un@pouet.example"
-        )
         texte_mastodon = "{mentions}" + "a" * 480
         assert len(texte_mastodon) == 490
         textes = {
@@ -226,7 +207,7 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             "texte_relance_mastodon": "",
         }
 
-        erreurs = erreurs_de_longueur(textes, [fiche], 500)
+        erreurs = erreurs_de_longueur(textes, "", "artiste_un@pouet.example", 500)
 
         assert len(erreurs) == 1
 
@@ -235,19 +216,17 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
     def test_le_formulaire_de_l_onglet_refuse_une_mention_qui_fait_depasser(self):
         """
         Le formulaire de l'onglet refuse un texte Mastodon qui dépasse la limite
-        une fois la mention cochée remplacée.
+        une fois la mention tapée remplacée.
         / The tab form refuses a Mastodon text that exceeds the limit with the mention.
         """
         evenement = self.creer_un_evenement("TEST_textes formulaire de l'onglet")
         preparation = PreparationCommunication.objects.create(event=evenement)
-        fiche = FicheReseauxSociaux.objects.create(
-            nom="Artiste long", mastodon="artiste_un@pouet.example"
-        )
         donnees_postees = {
             "texte_instagram": "",
             "texte_mastodon": "{mentions}" + "a" * 480,
             "texte_relance_mastodon": "",
-            "comptes_a_mentionner": [str(fiche.pk)],
+            "mentions_instagram": "",
+            "mentions_mastodon": "artiste_un@pouet.example",
         }
 
         formulaire_de_l_onglet = PreparationCommunicationInline.form(
@@ -276,6 +255,8 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             "texte_instagram": preparation.texte_instagram,
             "texte_mastodon": preparation.texte_mastodon,
             "texte_relance_mastodon": preparation.texte_relance_mastodon,
+            "mode_image_post": preparation.mode_image_post,
+            "mode_image_story": preparation.mode_image_story,
             "regenerer_depuis_le_modele": "on",
         }
 
@@ -410,7 +391,7 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             "jauge_max": 50,
             "refund_deadline": 7,
             "published": "on",
-            "statut_communication": Event.COMMUNICATION_EN_ATTENTE,
+            "statut_communication": Event.COMMUNICATION_A_FAIRE,
             # Le formulaire de l'onglet (un formset de Django).
             # / The tab's form (a Django formset).
             "preparation_communication-TOTAL_FORMS": "1",
@@ -424,6 +405,8 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             "preparation_communication-0-texte_relance_mastodon": (
                 preparation.texte_relance_mastodon
             ),
+            "preparation_communication-0-mode_image_post": preparation.mode_image_post,
+            "preparation_communication-0-mode_image_story": preparation.mode_image_story,
         }
 
         reponse = client_de_l_admin.post(adresse_de_la_fiche, donnees_postees)

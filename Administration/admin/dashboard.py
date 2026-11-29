@@ -1154,10 +1154,10 @@ def _construire_sections_modules(request):
                         "permission": admin_permission,
                     },
                     {
-                        "title": _("Comptes à mentionner"),
-                        "icon": "alternate_email",
+                        "title": _("Publications"),
+                        "icon": "history",
                         "link": _safe_rev(
-                            "staff_admin:reseaux_sociaux_fichereseauxsociaux_changelist"
+                            "staff_admin:reseaux_sociaux_publication_changelist"
                         ),
                         "permission": admin_permission,
                     },
@@ -1560,7 +1560,7 @@ DESCRIPTION_DES_PAGES = {
     "BaseBillet.brevoconfig": _("Votre compte Brevo."),
     # --- Reseaux sociaux ---
     "reseaux_sociaux.configurationreseauxsociaux": _("Vos comptes, le rythme et les modèles de texte."),
-    "reseaux_sociaux.fichereseauxsociaux": _("Les comptes à mentionner : artistes, partenaires."),
+    "reseaux_sociaux.publication": _("Ce qui est prévu, publié ou en échec, avec les liens."),
 }
 
 
@@ -1636,7 +1636,7 @@ CATEGORIE_DES_PAGES = {
     "BaseBillet.brevoconfig": "configurer",
     # --- Reseaux sociaux ---
     "reseaux_sociaux.configurationreseauxsociaux": "configurer",
-    "reseaux_sociaux.fichereseauxsociaux": "gerer",
+    "reseaux_sociaux.publication": "analyser",
 }
 
 
@@ -1653,6 +1653,12 @@ def _sections_par_slug(request):
         for section in _construire_sections_modules(request)
         if section.get("_slug")
     }
+
+
+# Jusqu'a ce nombre de pages, un module n'a pas d'onglets Gerer / Configurer /
+# Analyser : une seule liste suffit. Lu par page_de_module() et get_tabs().
+# / Up to this many pages, a module has no category tabs.
+NOMBRE_DE_PAGES_SANS_ONGLETS = 2
 
 
 def page_de_module(request, slug):
@@ -1693,22 +1699,35 @@ def page_de_module(request, slug):
     pages = section.get("items") or []
     par_categorie = _categoriser_les_pages(pages, _carte_des_liens_vers_modeles())
 
-    # L'onglet demande, s'il existe et s'il contient quelque chose.
-    # / The requested tab, if it exists and holds anything.
-    onglet_demande = request.GET.get("onglet")
-    if onglet_demande not in par_categorie:
-        onglet_demande = next(iter(par_categorie), None)
+    # Un module d'au plus NOMBRE_DE_PAGES_SANS_ONGLETS pages n'a pas d'onglets :
+    # toutes ses pages sont dans une seule liste, chaque ligne gardant la couleur
+    # de sa categorie.
+    # / A module with at most NOMBRE_DE_PAGES_SANS_ONGLETS pages has no tabs: one
+    #   list, each row keeps its category colour.
+    if len(pages) <= NOMBRE_DE_PAGES_SANS_ONGLETS:
+        onglet_demande = None
+        onglets = []
+        pages_affichees = []
+        for pages_de_la_categorie in par_categorie.values():
+            pages_affichees.extend(pages_de_la_categorie)
+    else:
+        # L'onglet demande, s'il existe et s'il contient quelque chose.
+        # / The requested tab, if it exists and holds anything.
+        onglet_demande = request.GET.get("onglet")
+        if onglet_demande not in par_categorie:
+            onglet_demande = next(iter(par_categorie), None)
 
-    onglets = [
-        {
-            "cle": cle,
-            "titre": CATEGORIES[cle],
-            "lien": f"{request.path}?onglet={cle}",
-            "actif": cle == onglet_demande,
-            "nombre": len(pages_de_la_categorie),
-        }
-        for cle, pages_de_la_categorie in par_categorie.items()
-    ]
+        onglets = [
+            {
+                "cle": cle,
+                "titre": CATEGORIES[cle],
+                "lien": f"{request.path}?onglet={cle}",
+                "actif": cle == onglet_demande,
+                "nombre": len(pages_de_la_categorie),
+            }
+            for cle, pages_de_la_categorie in par_categorie.items()
+        ]
+        pages_affichees = par_categorie.get(onglet_demande, [])
 
     domaine = DOMAINES.get(section.get("_domaine")) or {}
 
@@ -1739,7 +1758,7 @@ def page_de_module(request, slug):
         # les pastilles, comme la maquette (vert / orange / bleu).
         # / The open category, used to colour the list's icon tiles.
         "categorie_ouverte": onglet_demande,
-        "pages_de_l_onglet": par_categorie.get(onglet_demande, []),
+        "pages_de_l_onglet": pages_affichees,
     }
     return render(request, "admin/module_page.html", contexte)
 
@@ -2075,6 +2094,9 @@ def _categoriser_les_pages(pages, lien_vers_modele):
         # pas de texte pour combler.
         # / A page with no description shows none: we invent nothing.
         page["description"] = DESCRIPTION_DES_PAGES.get(cle_de_recherche)
+        # La categorie colore la pastille de la ligne (static/css/tibillet-admin.css).
+        # / The category colours the row's icon tile.
+        page["categorie"] = categorie
         par_categorie[categorie].append(page)
 
     # On retire les categories vides : un module sans reglages n'a pas
@@ -2145,8 +2167,10 @@ def get_tabs(request):
         if not section.get("_domaine") or not section.get("_slug"):
             continue
 
+        # Pas de barre d'onglets pour un module sans onglets (voir page_de_module).
+        # / No tab bar for a module without tabs (see page_de_module).
         pages = section.get("items") or []
-        if len(pages) < 2:
+        if len(pages) <= NOMBRE_DE_PAGES_SANS_ONGLETS:
             continue
 
         # Les modeles sur lesquels la barre doit apparaitre : les SINGLETONS
@@ -2859,7 +2883,6 @@ def _build_modules_context(configuration):
             }
         )
 
-    cartes.extend(_build_cartes_a_venir())
     return cartes
 
 
@@ -2914,36 +2937,6 @@ def _poser_le_lien_d_ouverture(carte, info):
         carte["libelle_externe"] = None
         carte["testid_externe"] = None
         carte["externe_nouvel_onglet"] = False
-
-
-def _build_cartes_a_venir():
-    """
-    Les modules annonces mais pas encore livres.
-    / Modules announced but not shipped yet.
-
-    LOCALISATION : Administration/admin/dashboard.py
-
-    Ils n'ont pas de champ dans la Configuration : pas d'interrupteur, juste
-    une carte grisee qui dit que ca arrive.
-    / No Configuration field, hence no toggle: just a greyed-out card.
-
-    :return: liste de cartes (dicts)
-    """
-    return [
-        {
-            # Postiz : integration reseaux sociaux, pas encore livree.
-            # / Postiz: social-network integration, not shipped yet.
-            "type": "coming_soon",
-            "name": _("Réseaux sociaux"),
-            "description": _("Postiz"),
-            "testid": "dashboard-card-postiz",
-            "domaine": "lespass",
-            "icone": "share",
-            "montre_interrupteur": False,
-            "allume": False,
-            "coming_soon_label": _("En cours de développement"),
-        },
-    ]
 
 
 def _build_pos_card_context(configuration):

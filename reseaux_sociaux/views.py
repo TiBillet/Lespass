@@ -1,15 +1,15 @@
 """
-La vue de retour de la connexion Instagram, servie par le schéma public.
-/ The Instagram connection callback view, served by the public schema.
+La vue de retour de la connexion Instagram, servie dans le schéma du lieu.
+/ The Instagram connection callback view, served in the venue's schema.
 
 LOCALISATION : reseaux_sociaux/views.py
 
 Instagram ne renvoie que vers des adresses déclarées à l'avance dans la console Meta.
-Pour ne pas déclarer une adresse par lieu, tous les lieux partagent UNE adresse de
-retour sur le domaine public (route dans TiBillet/urls_public.py). Le lieu est
-retrouvé grâce au `state` signé.
-/ Instagram only redirects to URLs declared in advance. All venues share ONE callback
-URL on the public domain; the venue is found through the signed state.
+Chaque lieu a sa propre app, et y déclare l'adresse de retour de son domaine
+principal (route dans TiBillet/urls_tenants.py, adresse dans
+reseaux_sociaux/instagram.py, adresse_de_retour).
+/ Instagram only redirects to URLs declared in advance. Each venue declares, in its
+own app, the callback URL on its primary domain.
 
 FLUX :
 1. Admin du lieu : bouton « Connecter Instagram »
@@ -20,15 +20,13 @@ FLUX :
 
 import logging
 
-from django.http import HttpResponseBadRequest, HttpResponseRedirect
-from django.shortcuts import get_object_or_404
 from django.core import signing
+from django.db import connection
+from django.http import HttpResponseBadRequest, HttpResponseRedirect
 from django.utils import timezone
 from django.utils.translation import gettext as _
-from django_tenants.utils import tenant_context
 from rest_framework import permissions, viewsets
 
-from Customers.models import Client
 from reseaux_sociaux.instagram import (
     ErreurInstagram,
     echanger_le_code,
@@ -47,17 +45,18 @@ CHEMIN_DE_LA_CONFIGURATION_DANS_L_ADMIN = (
 
 class RetourInstagramViewSet(viewsets.ViewSet):
     """
-    Reçoit la personne qui revient d'Instagram, enregistre le jeton dans son lieu,
-    puis la renvoie vers l'admin de ce lieu.
-    / Receives the person coming back from Instagram, stores the token in their
-    venue, then sends them back to that venue's admin.
+    Reçoit la personne qui revient d'Instagram, enregistre le jeton dans le lieu,
+    puis la renvoie vers l'admin du lieu.
+    / Receives the person coming back from Instagram, stores the token in the
+    venue, then sends them back to the venue's admin.
 
     LOCALISATION : reseaux_sociaux/views.py
 
     INDISPENSABLE : `authentication_classes = []` et `AllowAny`. Les réglages DRF du
     projet (TiBillet/settings.py, REST_FRAMEWORK) exigent une session ET une clé
-    d'API. La personne n'a ni l'une ni l'autre sur le domaine public. C'est la
-    signature du `state` qui protège cette vue : sans state valide, rien n'est écrit.
+    d'API. Le domaine principal du lieu n'est pas forcément celui où la personne est
+    connectée. C'est la signature du `state` qui protège cette vue : sans state
+    valide, rien n'est écrit.
     / The project's DRF defaults require a session AND an API key, which the person
     does not have on the public domain. The signed state protects this view.
     """
@@ -72,25 +71,32 @@ class RetourInstagramViewSet(viewsets.ViewSet):
         FLUX :
         1. Le `state` est vérifié (signature, 15 minutes au plus). Invalide ou
            expiré : page d'erreur 400, rien n'est écrit.
-        2. Le lieu est retrouvé par l'uuid signé. Seul cet uuid est lu dans le state.
-        3. Le code est échangé contre un jeton long (reseaux_sociaux/instagram.py).
+        2. L'uuid signé doit être celui du lieu courant : un `state` d'un autre lieu
+           donne aussi la page d'erreur 400.
+        3. Le code est échangé contre un jeton long (reseaux_sociaux/instagram.py),
+           avec l'ID et la clé secrète de l'app Instagram du lieu.
            Erreur d'Instagram, ou pas de code (la personne a refusé) :
-           retour à l'admin du lieu avec ?instagram=echec.
-        4. Dans le schéma du lieu : jeton chiffré, identifiant et nom du compte,
-           date d'obtention ; l'échec de renouvellement précédent est effacé.
-        5. Retour à l'admin du lieu avec ?instagram=connecte.
+           retour à la configuration avec ?instagram=echec.
+        4. Jeton chiffré, identifiant et nom du compte, date d'obtention ;
+           l'échec de renouvellement précédent est effacé.
+        5. Retour à la configuration avec ?instagram=connecte.
 
-        La redirection vise TOUJOURS le domaine principal du lieu retrouvé, jamais
-        une adresse lue dans la requête.
-        / The redirect ALWAYS targets the found venue's primary domain, never a URL
-        read from the request.
+        La redirection est un chemin fixe, sur le domaine courant : jamais une
+        adresse lue dans la requête.
+        / The redirect is a fixed path on the current domain, never read from the request.
         """
+        lieu_courant = connection.tenant
+
         state_recu = request.GET.get("state", "")
         try:
-            uuid_du_lieu = lire_le_lieu_depuis_l_etat(state_recu)
+            uuid_du_lieu_signe = lire_le_lieu_depuis_l_etat(state_recu)
         except signing.BadSignature:
             # SignatureExpired est une sous-classe de BadSignature.
             # / SignatureExpired is a subclass of BadSignature.
+            uuid_du_lieu_signe = None
+
+        le_state_est_celui_de_ce_lieu = uuid_du_lieu_signe == str(lieu_courant.uuid)
+        if not le_state_est_celui_de_ce_lieu:
             return HttpResponseBadRequest(
                 _(
                     "Ce lien de connexion Instagram est invalide ou a expiré. "
@@ -98,49 +104,44 @@ class RetourInstagramViewSet(viewsets.ViewSet):
                 )
             )
 
-        lieu = get_object_or_404(Client, uuid=uuid_du_lieu)
-        adresse_de_la_configuration_du_lieu = (
-            f"https://{lieu.get_primary_domain().domain}"
-            f"{CHEMIN_DE_LA_CONFIGURATION_DANS_L_ADMIN}"
-        )
-
         # Sans code, Instagram renvoie `error` : la personne a refusé l'autorisation.
         # / Without a code, Instagram sends `error`: the person declined.
         code_d_autorisation = request.GET.get("code")
         if not code_d_autorisation:
             logger.warning(
-                f"RetourInstagram : lieu {lieu.schema_name}, pas de code "
+                f"RetourInstagram : lieu {lieu_courant.schema_name}, pas de code "
                 f"(error={request.GET.get('error', '')})"
             )
             return HttpResponseRedirect(
-                f"{adresse_de_la_configuration_du_lieu}?instagram=echec"
+                f"{CHEMIN_DE_LA_CONFIGURATION_DANS_L_ADMIN}?instagram=echec"
             )
 
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
         try:
-            compte_instagram = echanger_le_code(code_d_autorisation)
+            compte_instagram = echanger_le_code(
+                code_d_autorisation,
+                configuration_reseaux.instagram_id_de_l_app,
+                configuration_reseaux.get_cle_secrete_de_l_app_instagram(),
+            )
         except ErreurInstagram as erreur_instagram:
             # Le message d'ErreurInstagram ne contient ni jeton, ni secret, ni code.
             # / ErreurInstagram's message holds no token, secret or code.
             logger.warning(
-                f"RetourInstagram : lieu {lieu.schema_name}, échec : {erreur_instagram}"
+                f"RetourInstagram : lieu {lieu_courant.schema_name}, échec : {erreur_instagram}"
             )
             return HttpResponseRedirect(
-                f"{adresse_de_la_configuration_du_lieu}?instagram=echec"
+                f"{CHEMIN_DE_LA_CONFIGURATION_DANS_L_ADMIN}?instagram=echec"
             )
 
-        with tenant_context(lieu):
-            configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
-            configuration_reseaux.set_jeton_instagram(compte_instagram["jeton"])
-            configuration_reseaux.instagram_identifiant_utilisateur = compte_instagram[
-                "identifiant_utilisateur"
-            ]
-            configuration_reseaux.instagram_nom_du_compte = compte_instagram[
-                "nom_du_compte"
-            ]
-            configuration_reseaux.instagram_jeton_obtenu_le = timezone.now()
-            configuration_reseaux.instagram_renouvellement_echoue_le = None
-            configuration_reseaux.save()
+        configuration_reseaux.set_jeton_instagram(compte_instagram["jeton"])
+        configuration_reseaux.instagram_identifiant_utilisateur = compte_instagram[
+            "identifiant_utilisateur"
+        ]
+        configuration_reseaux.instagram_nom_du_compte = compte_instagram["nom_du_compte"]
+        configuration_reseaux.instagram_jeton_obtenu_le = timezone.now()
+        configuration_reseaux.instagram_renouvellement_echoue_le = None
+        configuration_reseaux.save()
 
         return HttpResponseRedirect(
-            f"{adresse_de_la_configuration_du_lieu}?instagram=connecte"
+            f"{CHEMIN_DE_LA_CONFIGURATION_DANS_L_ADMIN}?instagram=connecte"
         )

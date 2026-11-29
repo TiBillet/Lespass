@@ -42,11 +42,11 @@ from django.db import connection  # noqa: E402
 from django.utils import timezone  # noqa: E402
 from django_tenants.test.cases import FastTenantTestCase  # noqa: E402
 
+from AuthBillet.models import TibilletUser  # noqa: E402
 from BaseBillet.models import Carrousel, Configuration, Event  # noqa: E402
 from reseaux_sociaux.mastodon import ErreurMastodon  # noqa: E402
 from reseaux_sociaux.models import (  # noqa: E402
     ConfigurationReseauxSociaux,
-    FicheReseauxSociaux,
     PreparationCommunication,
     Publication,
 )
@@ -111,6 +111,15 @@ class PublicationTestCase(FastTenantTestCase):
         remplacement_de_l_image.start()
         self.addCleanup(remplacement_de_l_image.stop)
 
+        # Aucun e-mail ne part pendant les tests : l'envoi est remplacé, et les tests
+        # de l'alerte lisent ses appels dans self.faux_envoi_d_email.
+        # / No email is sent during tests; alert tests read self.faux_envoi_d_email.
+        remplacement_de_l_email = patch(
+            "reseaux_sociaux.publication.send_email_generique"
+        )
+        self.faux_envoi_d_email = remplacement_de_l_email.start()
+        self.addCleanup(remplacement_de_l_email.stop)
+
     def creer_un_evenement_programme(self):
         """
         Un événement publié, dans dix jours, au statut « Programmée ».
@@ -133,11 +142,8 @@ class PublicationTestCase(FastTenantTestCase):
             texte_instagram="Concert samedi ! {mentions}",
             texte_mastodon="Concert samedi avec {mentions}",
             texte_relance_mastodon="C'est ce soir ! {mentions}",
+            mentions_mastodon="artiste@pouet.example",
         )
-        fiche_de_l_artiste = FicheReseauxSociaux.objects.create(
-            nom="L'artiste", mastodon="artiste@pouet.example"
-        )
-        preparation.comptes_a_mentionner.add(fiche_de_l_artiste)
         return preparation
 
     def creer_une_publication_mastodon(self, evenement, moment, date_prevue):
@@ -219,7 +225,7 @@ class TestPublierUneAnnonce(PublicationTestCase):
     def test_un_echec_remet_l_evenement_en_attente(self):
         """
         Mastodon refuse le post : la Publication passe à « échec » avec le message,
-        et l'événement revient à « Com' en attente ».
+        et l'événement revient à « Com' à faire ».
         / Mastodon refuses: the Publication fails with its message, the event goes back to pending.
         """
         evenement = self.creer_un_evenement_programme()
@@ -240,7 +246,109 @@ class TestPublierUneAnnonce(PublicationTestCase):
         assert publication.etat == Publication.ETAT_ECHEC
         assert "401" in publication.message_d_erreur
         assert publication.traitee_le is not None
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ATTENTE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+
+    def test_l_echec_du_post_d_annonce_previent_les_admins_par_email(self):
+        """
+        Le post « avant l'événement » échoue : un e-mail part vers les admins du lieu,
+        avec le nom de l'événement, l'erreur et le lien vers son onglet.
+        / The "before" post fails: an email goes to the venue admins.
+        """
+        administrateur = TibilletUser.objects.create(
+            email="admin-alerte-publication@example.org",
+            username="admin-alerte-publication@example.org",
+        )
+        administrateur.client_admin.add(self.tenant)
+        evenement = self.creer_un_evenement_programme()
+        self.creer_une_preparation_avec_une_mention(evenement)
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=1),
+        )
+
+        with patch(
+            "reseaux_sociaux.publication.publier_sur_mastodon",
+            side_effect=ErreurMastodon("Le jeton est refusé (HTTP 401)"),
+        ):
+            publier_une_annonce(publication.uuid)
+
+        self.faux_envoi_d_email.assert_called_once()
+        appel = self.faux_envoi_d_email.call_args.kwargs
+        assert "admin-alerte-publication@example.org" in appel["email"]
+        valeurs_du_tableau = list(appel["context"]["table_info"].values())
+        assert "TEST_publication concert" in valeurs_du_tableau
+        assert "Le jeton est refusé (HTTP 401)" in valeurs_du_tableau
+        assert appel["context"]["button"]["url"].endswith(
+            f"/admin/BaseBillet/event/{evenement.pk}/change/#preparation_communication"
+        )
+
+    def test_trop_tard_pour_le_post_d_annonce_previent_aussi_les_admins(self):
+        """
+        Le post « avant l'événement » devient dû après le début de l'événement : il
+        passe en échec « Trop tard », et les admins sont prévenus.
+        / A too-late "before" post fails and warns the admins too.
+        """
+        administrateur = TibilletUser.objects.create(
+            email="admin-alerte-trop-tard@example.org",
+            username="admin-alerte-trop-tard@example.org",
+        )
+        administrateur.client_admin.add(self.tenant)
+        evenement = self.creer_un_evenement_programme()
+        Event.objects.filter(pk=evenement.pk).update(
+            datetime=timezone.now() - timedelta(hours=1)
+        )
+        self.creer_une_preparation_avec_une_mention(evenement)
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=1),
+        )
+
+        with patch("reseaux_sociaux.publication.publier_sur_mastodon") as faux_publier:
+            publier_une_annonce(publication.uuid)
+
+        faux_publier.assert_not_called()
+        self.faux_envoi_d_email.assert_called_once()
+
+    def test_ni_la_relance_ni_un_succes_n_envoient_d_email(self):
+        """
+        L'échec de la relance du jour J n'envoie pas d'e-mail, ni une publication
+        réussie : seul le post d'annonce prévient les admins.
+        / Neither a failed J-day reminder nor a success sends an email.
+        """
+        # Un admin existe : sans lui, aucun e-mail ne partirait de toute façon.
+        # / An admin exists: without one, no email could go anyway.
+        administrateur = TibilletUser.objects.create(
+            email="admin-sans-alerte@example.org",
+            username="admin-sans-alerte@example.org",
+        )
+        administrateur.client_admin.add(self.tenant)
+        evenement = self.creer_un_evenement_programme()
+        self.creer_une_preparation_avec_une_mention(evenement)
+        relance = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_JOUR_J,
+            timezone.now() - timedelta(minutes=1),
+        )
+        annonce = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=2),
+        )
+
+        with patch(
+            "reseaux_sociaux.publication.publier_sur_mastodon",
+            side_effect=ErreurMastodon("500"),
+        ):
+            publier_une_annonce(relance.uuid)
+        with patch(
+            "reseaux_sociaux.publication.publier_sur_mastodon",
+            return_value=REPONSE_SIMULEE_DE_MASTODON,
+        ):
+            publier_une_annonce(annonce.uuid)
+
+        self.faux_envoi_d_email.assert_not_called()
 
     def test_la_derniere_annonce_publiee_passe_l_evenement_a_faite(self):
         """
@@ -291,7 +399,7 @@ class TestPublierUneAnnonce(PublicationTestCase):
     def test_un_evenement_archive_n_est_pas_annonce(self):
         """
         L'événement a été archivé sans passer par la fiche admin (update()) : rien
-        ne part, ses annonces prévues sont supprimées, il revient à « Com' en attente ».
+        ne part, ses annonces prévues sont supprimées, il revient à « Com' à faire ».
         / The event was archived outside the admin page: nothing goes, planned
         announcements are deleted, back to pending.
         """
@@ -315,13 +423,13 @@ class TestPublierUneAnnonce(PublicationTestCase):
             event=evenement, etat=Publication.ETAT_PREVUE
         ).count()
         assert nombre_d_annonces_prevues == 0
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ATTENTE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
 
     def test_mastodon_deconnecte_met_l_annonce_en_echec(self):
         """
         Le compte Mastodon a été déconnecté après la programmation : rien ne part,
         la Publication passe à « échec » avec un message lisible, et l'événement
-        revient à « Com' en attente ».
+        revient à « Com' à faire ».
         / Mastodon disconnected after scheduling: nothing goes, the Publication fails
         with a readable message, the event goes back to pending.
         """
@@ -347,7 +455,7 @@ class TestPublierUneAnnonce(PublicationTestCase):
         publication.refresh_from_db()
         assert publication.etat == Publication.ETAT_ECHEC
         assert "Mastodon n'est pas connecté" in publication.message_d_erreur
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ATTENTE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
 
     def test_les_images_sont_le_fichier_d_origine_puis_le_carrousel_dans_l_ordre_4_au_plus(
         self,
@@ -464,7 +572,7 @@ class TestPublierUneAnnonce(PublicationTestCase):
     def test_une_annonce_due_apres_le_debut_de_l_evenement_ne_part_pas(self):
         """
         L'événement a déjà commencé : l'annonce passe à « échec » (« Trop tard »),
-        sans appel au réseau. L'événement ne revient pas à « Com' en attente » :
+        sans appel au réseau. L'événement ne revient pas à « Com' à faire » :
         sans autre annonce prévue, il passe à « Faite ».
         / The event has started: the announcement fails ("too late") without any
         network call; the event becomes "done", not "pending".

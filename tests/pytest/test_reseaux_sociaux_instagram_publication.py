@@ -6,7 +6,7 @@ La publication sur Instagram : JPEG recadrés, post, carrousel, story.
 LOCALISATION : tests/pytest/test_reseaux_sociaux_instagram_publication.py
 
 Code testé :
-- reseaux_sociaux/images.py : fabriquer_un_jpeg_recadre() (JPEG, taille, fond blanc) ;
+- reseaux_sociaux/images.py : fabriquer_un_jpeg() (JPEG, taille, fond blanc, recadrage ou fond flouté) ;
 - reseaux_sociaux/instagram.py : publier_sur_instagram() (requêtes HTTP simulées) ;
 - reseaux_sociaux/publication.py : publier_une_annonce(), branche Instagram.
 
@@ -52,7 +52,9 @@ from BaseBillet.models import Carrousel, Configuration, Event  # noqa: E402
 from reseaux_sociaux.images import (  # noqa: E402
     TAILLE_POST,
     TAILLE_STORY,
-    fabriquer_un_jpeg_recadre,
+    MODE_FLOU,
+    MODE_RECADRER,
+    fabriquer_un_jpeg,
 )
 from reseaux_sociaux.instagram import ErreurInstagram, publier_sur_instagram  # noqa: E402
 from reseaux_sociaux.models import (  # noqa: E402
@@ -163,7 +165,7 @@ def ecrire_une_image(dossier, nom_du_fichier, mode, taille, couleur):
 
 
 def chemin_du_jpeg_fabrique(dossier, nom_du_fichier):
-    """Où fabriquer_un_jpeg_recadre écrit le JPEG. / Where the JPEG is written."""
+    """Où fabriquer_un_jpeg écrit le JPEG. / Where the JPEG is written."""
     return os.path.join(dossier, "reseaux_sociaux", "jpeg", f"{nom_du_fichier}.jpg")
 
 
@@ -180,7 +182,7 @@ def test_un_png_transparent_devient_un_jpeg(dossier_media_temporaire):
     faux_tenant = MagicMock()
     faux_tenant.get_primary_domain.return_value.domain = "lieu.example"
     with patch.object(connection, "tenant", faux_tenant):
-        adresse = fabriquer_un_jpeg_recadre(chemin_source, TAILLE_POST, "essai-1")
+        adresse = fabriquer_un_jpeg(chemin_source, TAILLE_POST, "essai-1")
 
     assert adresse == "https://lieu.example/media/reseaux_sociaux/jpeg/essai-1.jpg"
     image_fabriquee = Image.open(
@@ -207,7 +209,7 @@ def test_une_affiche_paysage_est_recadree_au_centre_en_story(dossier_media_tempo
     faux_tenant = MagicMock()
     faux_tenant.get_primary_domain.return_value.domain = "lieu.example"
     with patch.object(connection, "tenant", faux_tenant):
-        fabriquer_un_jpeg_recadre(chemin_source, TAILLE_STORY, "essai-story")
+        fabriquer_un_jpeg(chemin_source, TAILLE_STORY, "essai-story")
 
     image_fabriquee = Image.open(
         chemin_du_jpeg_fabrique(dossier_media_temporaire, "essai-story")
@@ -219,6 +221,68 @@ def test_une_affiche_paysage_est_recadree_au_centre_en_story(dossier_media_tempo
     rouge_a_droite, _vert_a_droite, bleu_a_droite = image_fabriquee.getpixel((980, 960))
     assert bleu_a_gauche > 200 and rouge_a_gauche < 50
     assert rouge_a_droite > 200 and bleu_a_droite < 50
+
+
+def _fabriquer_depuis_une_affiche_paysage(dossier, nom_du_fichier, mode):
+    """
+    Fabrique un post 4:5 depuis une image paysage de 3000×1000 : un tiers rouge à
+    gauche, un tiers vert au milieu, un tiers bleu à droite. Renvoie le JPEG ouvert.
+    / Builds a 4:5 post from a red / green / blue landscape image.
+    """
+    chemin_source = os.path.join(dossier, f"{nom_du_fichier}-source.png")
+    image_paysage = Image.new("RGB", (3000, 1000), (0, 255, 0))
+    image_paysage.paste((255, 0, 0), (0, 0, 1000, 1000))
+    image_paysage.paste((0, 0, 255), (2000, 0, 3000, 1000))
+    image_paysage.save(chemin_source)
+
+    faux_tenant = MagicMock()
+    faux_tenant.get_primary_domain.return_value.domain = "lieu.example"
+    with patch.object(connection, "tenant", faux_tenant):
+        fabriquer_un_jpeg(chemin_source, TAILLE_POST, nom_du_fichier, mode=mode)
+    return Image.open(chemin_du_jpeg_fabrique(dossier, nom_du_fichier))
+
+
+def test_en_mode_recadrer_les_bords_d_une_image_paysage_sont_coupes(
+    dossier_media_temporaire,
+):
+    """
+    Mode « recadrer » : le post 4:5 ne garde que le milieu de l'image paysage. Le bord
+    gauche du post est vert : le rouge a été coupé.
+    / Crop mode: only the middle is kept; the red left third is cut.
+    """
+    image_fabriquee = _fabriquer_depuis_une_affiche_paysage(
+        dossier_media_temporaire, "essai-recadrer", MODE_RECADRER
+    )
+
+    assert image_fabriquee.size == (1080, 1350)
+    rouge, vert, bleu = image_fabriquee.getpixel((20, 675))
+    assert vert > 200 and rouge < 50
+
+
+def test_en_mode_flou_l_image_paysage_reste_entiere_sur_un_fond_floute(
+    dossier_media_temporaire,
+):
+    """
+    Mode « flou » : l'image paysage tient entière dans le post 4:5, centrée. Le bord
+    gauche de sa bande est rouge, le bord droit bleu. Le haut du post est le fond
+    flouté et assombri : ni blanc, ni noir.
+    / Blur mode: the whole landscape image is kept, centred on a blurred background.
+    """
+    image_fabriquee = _fabriquer_depuis_une_affiche_paysage(
+        dossier_media_temporaire, "essai-flou", MODE_FLOU
+    )
+
+    assert image_fabriquee.size == (1080, 1350)
+    # L'image entière fait 1080×360, centrée : sa bande va de y=495 à y=855.
+    # / The whole image is 1080×360, centred: its band spans y=495 to y=855.
+    rouge_a_gauche, vert_a_gauche, _bleu_a_gauche = image_fabriquee.getpixel((20, 675))
+    _rouge_a_droite, vert_a_droite, bleu_a_droite = image_fabriquee.getpixel((1060, 675))
+    assert rouge_a_gauche > 200 and vert_a_gauche < 50
+    assert bleu_a_droite > 200 and vert_a_droite < 50
+
+    couleur_du_fond = image_fabriquee.getpixel((540, 100))
+    assert max(couleur_du_fond) < 240, "Le fond ne doit pas être blanc."
+    assert max(couleur_du_fond) > 40, "Le fond ne doit pas être noir."
 
 
 def test_une_image_illisible_leve_une_erreur_instagram(dossier_media_temporaire):
@@ -233,7 +297,7 @@ def test_une_image_illisible_leve_une_erreur_instagram(dossier_media_temporaire)
         fichier_casse.write(b"ceci n'est pas une image")
 
     with pytest.raises(ErreurInstagram) as erreur_levee:
-        fabriquer_un_jpeg_recadre(chemin_source, TAILLE_POST, "essai-illisible")
+        fabriquer_un_jpeg(chemin_source, TAILLE_POST, "essai-illisible")
 
     assert "Image illisible" in str(erreur_levee.value)
 
@@ -443,6 +507,7 @@ class PublicationInstagramTestCase(FastTenantTestCase):
         )
         configuration_reseaux.instagram_nom_du_compte = "lieu_de_test"
         configuration_reseaux.set_jeton_instagram(JETON_DE_TEST)
+        configuration_reseaux.mode_des_images = ConfigurationReseauxSociaux.MODE_RECADRER
         configuration_reseaux.save()
 
         self.dossier_media = tempfile.mkdtemp()
@@ -601,6 +666,98 @@ class TestPublierUneAnnonceInstagram(PublicationInstagramTestCase):
         rouge, vert, bleu = premier_jpeg.getpixel((540, 675))
         assert rouge > 200 and vert < 50 and bleu < 50
 
+    def test_chaque_image_part_avec_la_mise_en_forme_choisie_pour_l_evenement(self):
+        """
+        L'événement a choisi « fond flouté » pour le post et « recadrer » pour la
+        story : chaque JPEG envoyé à Instagram est fabriqué avec son choix.
+        / Each JPEG is built with the layout chosen for the event and the format.
+        """
+        publication_du_post = self.creer_une_publication_instagram(
+            Publication.FORMAT_POST, Publication.MOMENT_AVANT
+        )
+        PreparationCommunication.objects.filter(event=publication_du_post.event).update(
+            mode_image_post=MODE_FLOU, mode_image_story=MODE_RECADRER
+        )
+        publication_de_la_story = Publication.objects.create(
+            event=publication_du_post.event,
+            reseau=Publication.RESEAU_INSTAGRAM,
+            format=Publication.FORMAT_STORY,
+            moment=Publication.MOMENT_VEILLE,
+            date_prevue=timezone.now() - timedelta(minutes=1),
+        )
+
+        modes_utilises = {}
+        for publication in [publication_du_post, publication_de_la_story]:
+            with (
+                patch(
+                    "reseaux_sociaux.publication.fabriquer_un_jpeg", wraps=fabriquer_un_jpeg
+                ) as faux_fabriquer_un_jpeg,
+                patch(
+                    "reseaux_sociaux.publication.publier_sur_instagram",
+                    return_value={
+                        "identifiant": IDENTIFIANT_DU_MEDIA_PUBLIE,
+                        "url": PERMALINK_DE_TEST,
+                    },
+                ),
+            ):
+                publier_une_annonce(publication.uuid)
+            modes_utilises[publication.format] = faux_fabriquer_un_jpeg.call_args.kwargs["mode"]
+
+        assert modes_utilises == {
+            Publication.FORMAT_POST: MODE_FLOU,
+            Publication.FORMAT_STORY: MODE_RECADRER,
+        }
+
+    def test_les_apercus_sont_les_deux_vrais_jpeg_et_le_save_garde_le_choisi(self):
+        """
+        L'onglet montre, pour le post, les deux vrais JPEG (recadré et flouté).
+        À l'enregistrement de l'onglet, le JPEG de la mise en forme non choisie est
+        supprimé ; le JPEG choisi et l'image d'origine restent.
+        / The tab shows both real JPEGs; saving deletes the one not chosen.
+        """
+        from Administration.admin.reseaux_sociaux import (
+            PreparationCommunicationInline,
+            nom_de_l_apercu,
+        )
+        from Administration.admin.site import staff_admin_site
+
+        publication = self.creer_une_publication_instagram(
+            Publication.FORMAT_POST, Publication.MOMENT_AVANT
+        )
+        preparation = publication.event.preparation_communication
+        onglet = PreparationCommunicationInline(PreparationCommunication, staff_admin_site)
+
+        apercus_du_post = str(onglet.apercu_de_l_image_du_post(preparation))
+
+        assert 'data-testid="reseaux-sociaux-apercu-post-recadrer"' in apercus_du_post
+        assert 'data-testid="reseaux-sociaux-apercu-post-flou"' in apercus_du_post
+        chemin_recadre = chemin_du_jpeg_fabrique(
+            self.dossier_media, nom_de_l_apercu(preparation, "post", MODE_RECADRER)
+        )
+        chemin_floute = chemin_du_jpeg_fabrique(
+            self.dossier_media, nom_de_l_apercu(preparation, "post", MODE_FLOU)
+        )
+        assert os.path.exists(chemin_recadre)
+        assert os.path.exists(chemin_floute)
+
+        donnees_postees = {
+            "texte_instagram": preparation.texte_instagram,
+            "texte_mastodon": preparation.texte_mastodon,
+            "texte_relance_mastodon": preparation.texte_relance_mastodon,
+            "mode_image_post": MODE_RECADRER,
+            "mode_image_story": MODE_FLOU,
+        }
+        formulaire_de_l_onglet = PreparationCommunicationInline.form(
+            data=donnees_postees, instance=preparation
+        )
+        assert formulaire_de_l_onglet.is_valid(), formulaire_de_l_onglet.errors
+        formulaire_de_l_onglet.save()
+
+        assert os.path.exists(chemin_recadre)
+        assert not os.path.exists(chemin_floute)
+        image_d_origine = Event.get_img(publication.event)
+        assert os.path.exists(image_d_origine.path)
+
     def test_une_story_sans_permalink_prend_le_lien_des_stories_du_compte(self):
         """
         Instagram ne donne pas de permalink pour la story : le lien enregistré est
@@ -626,7 +783,7 @@ class TestPublierUneAnnonceInstagram(PublicationInstagramTestCase):
         """
         Le compte Instagram a été déconnecté après la programmation : rien ne part,
         la Publication passe à « échec » avec un message lisible, et l'événement
-        revient à « Com' en attente ».
+        revient à « Com' à faire ».
         / Instagram disconnected after scheduling: nothing goes, the Publication
         fails with a readable message, the event goes back to pending.
         """
@@ -653,5 +810,5 @@ class TestPublierUneAnnonceInstagram(PublicationInstagramTestCase):
         assert "Instagram n'est pas connecté" in publication.message_d_erreur
         assert (
             self.lire_le_statut_en_base(publication.event)
-            == Event.COMMUNICATION_EN_ATTENTE
+            == Event.COMMUNICATION_A_FAIRE
         )

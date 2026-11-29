@@ -324,12 +324,12 @@ def synchroniser_les_publications(event, la_date_a_change):
         with transaction.atomic():
             publications_prevues_de_l_evenement.delete()
             Event.objects.filter(pk=event.pk).update(
-                statut_communication=Event.COMMUNICATION_EN_ATTENTE
+                statut_communication=Event.COMMUNICATION_A_FAIRE
             )
-        event.statut_communication = Event.COMMUNICATION_EN_ATTENTE
+        event.statut_communication = Event.COMMUNICATION_A_FAIRE
         return []
 
-    il_faut_programmer = statut == Event.COMMUNICATION_EN_ATTENTE or (
+    il_faut_programmer = statut == Event.COMMUNICATION_A_FAIRE or (
         statut == Event.COMMUNICATION_PROGRAMMEE and la_date_a_change
     )
     if not il_faut_programmer:
@@ -347,9 +347,9 @@ def synchroniser_les_publications(event, la_date_a_change):
             with transaction.atomic():
                 publications_prevues_de_l_evenement.delete()
                 Event.objects.filter(pk=event.pk).update(
-                    statut_communication=Event.COMMUNICATION_EN_ATTENTE
+                    statut_communication=Event.COMMUNICATION_A_FAIRE
                 )
-            event.statut_communication = Event.COMMUNICATION_EN_ATTENTE
+            event.statut_communication = Event.COMMUNICATION_A_FAIRE
         return erreurs
 
     annonces = calculer_les_annonces(event, configuration_reseaux, timezone.now())

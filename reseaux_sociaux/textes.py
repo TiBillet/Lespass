@@ -7,7 +7,7 @@ LOCALISATION : reseaux_sociaux/textes.py
 Quatre fonctions :
 - remplacer_les_variables() : remplace {nom}, {date}, {heure}... par les valeurs de l'événement ;
 - textes_depuis_les_modeles() : les trois textes d'un événement, depuis les modèles du lieu ;
-- remplacer_les_mentions() : remplace {mentions} par les comptes à mentionner, selon le réseau ;
+- remplacer_les_mentions() : remplace {mentions} par les comptes à mentionner du réseau ;
 - erreurs_de_longueur() : les textes trop longs, mentions comprises.
 
 Le remplacement est un simple str.replace : pas de moteur de template.
@@ -25,7 +25,6 @@ from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
 from BaseBillet.models import Configuration
-from reseaux_sociaux.models import Publication
 
 # La limite de caractères d'une légende Instagram.
 # / The character limit of an Instagram caption.
@@ -111,43 +110,37 @@ def textes_depuis_les_modeles(event, configuration_reseaux):
     }
 
 
-def remplacer_les_mentions(texte, reseau, fiches):
+def remplacer_les_mentions(texte, mentions):
     """
-    Remplace {mentions} par les comptes des fiches, sous la forme du réseau.
-    / Replaces {mentions} with the cards' accounts, in the network's form.
+    Remplace {mentions} par les comptes tapés dans l'onglet de l'événement.
+    / Replaces {mentions} with the accounts typed in the event tab.
 
     LOCALISATION : reseaux_sociaux/textes.py
 
-    - Instagram : « @nom » ;
-    - Mastodon : « @nom@instance ».
-    Les mentions sont séparées par une espace. Une fiche sans compte sur ce réseau
-    est ignorée. Sans aucune mention, {mentions} est remplacé par rien.
-    / Instagram "@name", Mastodon "@name@instance", space separated.
+    `mentions` est le champ du réseau (mentions_instagram ou mentions_mastodon) :
+    des comptes séparés par des espaces ou des virgules. Chaque compte ressort avec
+    un seul « @ » de tête, qu'il ait été tapé avec ou sans : « artiste » et
+    « @artiste » donnent « @artiste », jamais « @@artiste ». Les comptes sont
+    séparés par une espace. Sans aucun compte, {mentions} est remplacé par rien.
+    / Accounts separated by spaces or commas; each gets exactly one leading "@".
 
     :param texte: le texte qui contient {mentions} (str)
-    :param reseau: Publication.RESEAU_INSTAGRAM ou Publication.RESEAU_MASTODON
-    :param fiches: un itérable de FicheReseauxSociaux
+    :param mentions: les comptes à mentionner, tels que tapés (str)
     :return: le texte avec les mentions (str)
     """
-    mentions = []
-    for fiche in fiches:
-        if reseau == Publication.RESEAU_INSTAGRAM:
-            compte = fiche.instagram
-        else:
-            compte = fiche.mastodon
+    comptes_tapes = (mentions or "").replace(",", " ").split()
 
-        # Le compte s'enregistre sans « @ » de tête. On le retire quand même s'il a
-        # été tapé, sinon la mention partirait en « @@nom ».
-        # / Accounts are stored without a leading "@"; strip it if typed anyway.
-        compte = compte.strip().lstrip("@")
-        if not compte:
+    mentions_propres = []
+    for compte in comptes_tapes:
+        compte_sans_arobase = compte.lstrip("@")
+        if not compte_sans_arobase:
             continue
-        mentions.append("@" + compte)
+        mentions_propres.append("@" + compte_sans_arobase)
 
-    return texte.replace("{mentions}", " ".join(mentions))
+    return texte.replace("{mentions}", " ".join(mentions_propres))
 
 
-def erreurs_de_longueur(textes, fiches, limite_mastodon):
+def erreurs_de_longueur(textes, mentions_instagram, mentions_mastodon, limite_mastodon):
     """
     Les textes trop longs, comptés APRÈS le remplacement des mentions.
     / The texts that are too long, counted AFTER replacing the mentions.
@@ -158,47 +151,43 @@ def erreurs_de_longueur(textes, fiches, limite_mastodon):
     textes Mastodon.
 
     Cette fonction prend des VALEURS, pas la PreparationCommunication : dans le
-    clean() d'un ModelForm, l'instance n'a pas encore les nouveaux textes, et les
-    comptes cochés (un ManyToMany) ne sont écrits qu'à save_m2m().
+    clean() d'un ModelForm, l'instance n'a pas encore les valeurs saisies.
     / Takes VALUES, not the instance: in a ModelForm clean() the instance does not
-    hold the new texts yet, and the M2M is only written by save_m2m().
+    hold the typed values yet.
 
     :param textes: un dict avec les clés de textes_depuis_les_modeles()
-    :param fiches: un itérable de FicheReseauxSociaux (les comptes à mentionner)
+    :param mentions_instagram: les comptes Instagram à mentionner (str)
+    :param mentions_mastodon: les comptes Mastodon à mentionner (str)
     :param limite_mastodon: la limite de caractères de l'instance Mastodon (int)
     :return: la liste des messages d'erreur traduits ; vide si tout tient
     """
-    # La liste est parcourue trois fois : on la lit une seule fois en base.
-    # / The cards are read three times: load them once.
-    fiches = list(fiches)
-
-    # Chaque ligne : (clé du texte, réseau, limite, nom du texte pour le message).
-    # / Each row: (text key, network, limit, text name for the message).
+    # Chaque ligne : (clé du texte, mentions du réseau, limite, nom du texte pour le message).
+    # / Each row: (text key, network mentions, limit, text name for the message).
     textes_a_verifier = [
         (
             "texte_instagram",
-            Publication.RESEAU_INSTAGRAM,
+            mentions_instagram,
             LIMITE_INSTAGRAM,
             _("Le texte Instagram"),
         ),
         (
             "texte_mastodon",
-            Publication.RESEAU_MASTODON,
+            mentions_mastodon,
             limite_mastodon,
             _("Le texte Mastodon"),
         ),
         (
             "texte_relance_mastodon",
-            Publication.RESEAU_MASTODON,
+            mentions_mastodon,
             limite_mastodon,
             _("Le texte de relance Mastodon"),
         ),
     ]
 
     erreurs = []
-    for cle_du_texte, reseau, limite, nom_du_texte in textes_a_verifier:
+    for cle_du_texte, mentions_du_reseau, limite, nom_du_texte in textes_a_verifier:
         texte_avec_les_mentions = remplacer_les_mentions(
-            textes.get(cle_du_texte) or "", reseau, fiches
+            textes.get(cle_du_texte) or "", mentions_du_reseau
         )
         longueur = len(texte_avec_les_mentions)
         if longueur > limite:

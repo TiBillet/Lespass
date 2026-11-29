@@ -4,10 +4,10 @@ Modèles de l'app reseaux_sociaux.
 
 LOCALISATION : reseaux_sociaux/models.py
 
-Quatre modèles :
+Trois modèles :
 - ConfigurationReseauxSociaux : les comptes connectés et le rythme des publications (un par lieu) ;
-- FicheReseauxSociaux : un compte à mentionner dans un texte (un artiste, un partenaire) ;
-- PreparationCommunication : les textes et images préparés pour un événement ;
+- PreparationCommunication : les textes, les comptes à mentionner et les images préparés
+  pour un événement ;
 - Publication : une publication prévue, faite ou en échec.
 """
 
@@ -26,9 +26,12 @@ class ConfigurationReseauxSociaux(SingletonModel):
     Comptes Mastodon et Instagram du lieu, et rythme des publications.
     / The venue's Mastodon and Instagram accounts, and the publishing schedule.
 
-    Les jetons sont chiffrés avec Fernet, comme GhostConfig. On ne lit et n'écrit
-    jamais `mastodon_jeton` ou `instagram_jeton` directement : on passe par les
-    méthodes get_jeton_* et set_jeton_*.
+    Les jetons et la clé secrète de l'app Instagram sont chiffrés avec Fernet, comme
+    GhostConfig. On ne lit et n'écrit jamais `mastodon_jeton`, `instagram_jeton` ou
+    `instagram_cle_secrete_de_l_app` directement : on passe par les méthodes get_* et set_*.
+
+    Chaque lieu crée sa propre app Instagram chez Meta : une app partagée par tous les
+    lieux partagerait aussi son quota d'appels, et Meta pourrait la fermer.
     Les heures sont des heures locales du lieu.
     """
 
@@ -52,6 +55,22 @@ class ConfigurationReseauxSociaux(SingletonModel):
     )
 
     # --- Instagram ---
+    # L'app Instagram du lieu, créée dans la console Meta. C'est l'« ID de l'app
+    # Instagram » du cas d'utilisation Instagram, PAS l'ID de l'app Meta.
+    # / The venue's own Instagram app: the "Instagram app ID", not the Meta App ID.
+    instagram_id_de_l_app = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        verbose_name=_("ID de l'app Instagram"),
+    )
+    # Clé secrète chiffrée. / Encrypted secret.
+    instagram_cle_secrete_de_l_app = models.CharField(
+        max_length=500,
+        blank=True,
+        null=True,
+        verbose_name=_("Clé secrète de l'app Instagram (chiffrée)"),
+    )
     instagram_identifiant_utilisateur = models.CharField(
         max_length=100,
         blank=True,
@@ -76,6 +95,33 @@ class ConfigurationReseauxSociaux(SingletonModel):
         blank=True,
         null=True,
         verbose_name=_("Dernier renouvellement Instagram échoué le"),
+    )
+
+    # --- Images envoyées à Instagram (reseaux_sociaux/images.py) ---
+    # Recadrer : l'image remplit le cadre, ses bords sont coupés.
+    # Flou : l'image tient entière dans le cadre ; les bandes vides montrent la même
+    # image, agrandie et floutée, comme la galerie de la page événement.
+    # / Crop: fills the frame, edges cut. Blur: whole image on a blurred copy of itself.
+    # Mêmes valeurs que reseaux_sociaux/images.py (MODE_RECADRER, MODE_FLOU).
+    # / Same values as reseaux_sociaux/images.py.
+    MODE_RECADRER = "recadrer"
+    MODE_FLOU = "flou"
+    CHOIX_DU_MODE_DES_IMAGES = [
+        (MODE_RECADRER, _("Recadrer l'image pour remplir le cadre")),
+        (MODE_FLOU, _("Garder l'image entière, sur un fond flouté")),
+    ]
+    mode_des_images = models.CharField(
+        max_length=10,
+        choices=CHOIX_DU_MODE_DES_IMAGES,
+        default=MODE_FLOU,
+        verbose_name=_("Mise en forme des images par défaut"),
+        help_text=_(
+            "Pour les posts (4:5) et les stories (9:16) Instagram. « Recadrer » coupe "
+            "les bords d'une image trop large ou trop haute. « Fond flouté » garde "
+            "l'image entière, portrait comme paysage, et remplit les bandes vides "
+            "avec la même image floutée. C'est le choix de départ de chaque nouvel "
+            "évènement : il se change dans l'onglet « Réseaux sociaux » de l'évènement."
+        ),
     )
 
     # --- Rythme (heure locale du lieu) ---
@@ -146,6 +192,20 @@ class ConfigurationReseauxSociaux(SingletonModel):
         """Chiffre le jeton. Ne sauvegarde PAS. / Encrypts the token. Does NOT save."""
         self.instagram_jeton = fernet_encrypt(jeton_en_clair)
 
+    def get_cle_secrete_de_l_app_instagram(self):
+        """Clé secrète de l'app Instagram en clair, ou None. / Plain app secret, or None."""
+        if not self.instagram_cle_secrete_de_l_app:
+            return None
+        return fernet_decrypt(self.instagram_cle_secrete_de_l_app)
+
+    def set_cle_secrete_de_l_app_instagram(self, cle_secrete_en_clair):
+        """Chiffre la clé secrète. Ne sauvegarde PAS. / Encrypts the secret. Does NOT save."""
+        self.instagram_cle_secrete_de_l_app = fernet_encrypt(cle_secrete_en_clair)
+
+    def app_instagram_est_renseignee(self):
+        """Vrai si l'ID et la clé secrète de l'app sont présents. / True if app id and secret are set."""
+        return bool(self.instagram_id_de_l_app and self.instagram_cle_secrete_de_l_app)
+
     def mastodon_est_connecte(self):
         """Vrai si l'adresse de l'instance et le jeton sont présents. / True if URL and token are set."""
         return bool(self.mastodon_url_instance and self.mastodon_jeton)
@@ -153,31 +213,6 @@ class ConfigurationReseauxSociaux(SingletonModel):
     def instagram_est_connecte(self):
         """Vrai si l'identifiant et le jeton sont présents. / True if user id and token are set."""
         return bool(self.instagram_identifiant_utilisateur and self.instagram_jeton)
-
-
-class FicheReseauxSociaux(models.Model):
-    """
-    Un compte à mentionner dans les textes (artiste, partenaire).
-    / An account to mention in texts (artist, partner).
-    """
-
-    nom = models.CharField(max_length=200, verbose_name=_("Nom"))
-    # Sans "@". / Without "@".
-    instagram = models.CharField(
-        max_length=200, blank=True, verbose_name=_("Compte Instagram")
-    )
-    # Forme "nom@instance", sans "@" de tête. / Form "name@instance", no leading "@".
-    mastodon = models.CharField(
-        max_length=300, blank=True, verbose_name=_("Compte Mastodon")
-    )
-
-    class Meta:
-        ordering = ["nom"]
-        verbose_name = _("Fiche réseaux sociaux")
-        verbose_name_plural = _("Fiches réseaux sociaux")
-
-    def __str__(self):
-        return self.nom
 
 
 class PreparationCommunication(models.Model):
@@ -197,8 +232,38 @@ class PreparationCommunication(models.Model):
     texte_relance_mastodon = models.TextField(
         blank=True, verbose_name=_("Texte de relance Mastodon")
     )
-    comptes_a_mentionner = models.ManyToManyField(
-        FicheReseauxSociaux, blank=True, verbose_name=_("Comptes à mentionner")
+    # Les comptes à mentionner, tapés à la main, séparés par des espaces. Ils
+    # remplacent la variable {mentions} des textes du réseau.
+    # / Accounts to mention, typed by hand, space separated; they replace {mentions}.
+    mentions_instagram = models.CharField(
+        max_length=500,
+        blank=True,
+        verbose_name=_("Comptes Instagram à mentionner"),
+        help_text=_("Séparés par des espaces. Exemple : @artiste @partenaire"),
+    )
+    mentions_mastodon = models.CharField(
+        max_length=500,
+        blank=True,
+        verbose_name=_("Comptes Mastodon à mentionner"),
+        help_text=_(
+            "Séparés par des espaces, avec leur instance. "
+            "Exemple : @artiste@mastodon.social"
+        ),
+    )
+    # La mise en forme de chaque image, choisie sous son aperçu dans l'onglet de
+    # l'évènement. Valeur de départ : ConfigurationReseauxSociaux.mode_des_images.
+    # / Each image's layout, chosen under its preview; starts from the venue's default.
+    mode_image_post = models.CharField(
+        max_length=10,
+        choices=ConfigurationReseauxSociaux.CHOIX_DU_MODE_DES_IMAGES,
+        default=ConfigurationReseauxSociaux.MODE_FLOU,
+        verbose_name=_("Mise en forme du post"),
+    )
+    mode_image_story = models.CharField(
+        max_length=10,
+        choices=ConfigurationReseauxSociaux.CHOIX_DU_MODE_DES_IMAGES,
+        default=ConfigurationReseauxSociaux.MODE_FLOU,
+        verbose_name=_("Mise en forme de la story"),
     )
     image_post = models.ImageField(
         upload_to="reseaux_sociaux/remplacements/",

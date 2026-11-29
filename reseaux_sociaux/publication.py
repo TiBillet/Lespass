@@ -16,14 +16,19 @@ Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.7 et §7.8)
 
 import re
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
+from django.utils import translation
+from django.utils.formats import date_format
+from django.utils.translation import gettext as _
 
-from BaseBillet.models import Event
+from AuthBillet.models import TibilletUser
+from BaseBillet.models import Configuration, Event
+from BaseBillet.tasks import send_email_generique
 from reseaux_sociaux.images import (
     TAILLE_POST,
     TAILLE_STORY,
-    fabriquer_un_jpeg_recadre,
+    fabriquer_un_jpeg,
 )
 from reseaux_sociaux.instagram import ErreurInstagram, publier_sur_instagram
 from reseaux_sociaux.mastodon import (
@@ -74,17 +79,96 @@ def texte_final(publication):
             texte = preparation.texte_relance_mastodon
         else:
             texte = preparation.texte_mastodon
+        mentions_du_reseau = preparation.mentions_mastodon
     else:
         texte = preparation.texte_instagram
+        mentions_du_reseau = preparation.mentions_instagram
 
-    texte_avec_les_mentions = remplacer_les_mentions(
-        texte, publication.reseau, preparation.comptes_a_mentionner.all()
-    )
+    texte_avec_les_mentions = remplacer_les_mentions(texte, mentions_du_reseau)
     texte_avec_des_retours_unix = texte_avec_les_mentions.replace("\r\n", "\n")
     texte_sans_lignes_vides_en_trop = re.sub(
         r"\n{3,}", "\n\n", texte_avec_des_retours_unix
     )
     return texte_sans_lignes_vides_en_trop.strip()
+
+
+def prevenir_les_admins_si_le_post_d_annonce_echoue(publication):
+    """
+    Envoie un e-mail aux admins du lieu quand le post « avant l'événement » (J-7 par
+    défaut) a échoué, sur Instagram ou Mastodon. Les stories et la relance du jour J
+    n'envoient pas d'e-mail : leur échec se lit dans l'onglet de l'événement, la
+    liste des publications et le récap du matin.
+    / Emails the venue admins when the "before the event" post failed.
+
+    LOCALISATION : reseaux_sociaux/publication.py
+
+    Appelée par publier_une_annonce(), APRÈS l'écriture de l'échec en base : un e-mail
+    qui ne part pas (SMTP) ne doit pas effacer l'échec. On est déjà dans le worker
+    Celery, dans le schéma du lieu : l'e-mail part directement.
+    Destinataires : les admins du lieu, sinon l'adresse du lieu (Configuration.email),
+    comme booking/tasks.py (send_booking_request_admin).
+    / Called after the failure is written. Recipients: venue admins, else Configuration.email.
+
+    :param publication: la Publication en échec, déjà écrite en base (Publication)
+    :return: None
+    """
+    # Appelée seulement sur un échec : il reste à savoir si c'est le post d'annonce.
+    # / Only called on a failure: check it is the announcement post.
+    c_est_le_post_d_annonce = (
+        publication.moment == Publication.MOMENT_AVANT
+        and publication.format == Publication.FORMAT_POST
+    )
+    if not c_est_le_post_d_annonce:
+        return
+
+    configuration_du_lieu = Configuration.get_solo()
+    adresses_des_admins = list(
+        TibilletUser.objects.filter(client_admin=connection.tenant).values_list(
+            "email", flat=True
+        )
+    )
+    if not adresses_des_admins and configuration_du_lieu.email:
+        adresses_des_admins = [configuration_du_lieu.email]
+    if not adresses_des_admins:
+        return
+
+    event = publication.event
+    domaine_du_lieu = connection.tenant.get_primary_domain().domain
+    date_de_l_evenement = date_format(
+        timezone.localtime(event.datetime, configuration_du_lieu.get_tzinfo()),
+        "SHORT_DATETIME_FORMAT",
+    )
+
+    # Le worker n'a pas de langue active : on prend celle du lieu.
+    # / The worker has no active language: use the venue's.
+    with translation.override(configuration_du_lieu.language):
+        contexte_de_l_email = {
+            "username": _("Administrateur"),
+            "title": f"{configuration_du_lieu.organisation} : "
+            + _("l'annonce d'un événement n'est pas partie"),
+            "sub_title": _("Réseaux sociaux"),
+            "main_text": _(
+                "Le post d'annonce sur %(reseau)s a échoué. Il ne sera pas renvoyé "
+                "automatiquement : corrigez le problème, puis réenregistrez l'événement."
+            )
+            % {"reseau": publication.get_reseau_display()},
+            "table_info": {
+                _("Événement"): event.name,
+                _("Date de l'événement"): date_de_l_evenement,
+                _("Réseau"): publication.get_reseau_display(),
+                _("Erreur"): publication.message_d_erreur,
+            },
+            "button": {
+                "text": _("Ouvrir l'événement"),
+                "url": (
+                    f"https://{domaine_du_lieu}/admin/BaseBillet/event/{event.pk}/change/"
+                    "#preparation_communication"
+                ),
+            },
+            "end_text": _("Merci"),
+            "signature": _("Marvin, le TiBillet robot"),
+        }
+    send_email_generique(context=contexte_de_l_email, email=adresses_des_admins)
 
 
 def passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event):
@@ -150,9 +234,9 @@ def publier_une_annonce(publication_uuid):
        - Garde-fou : l'événement est dépublié ou archivé (action de ligne
          « archiver » de la liste admin, API v2 : ils ne passent pas par la fiche)
          -> ses Publication prévues sont supprimées, le statut revient à
-         « Com' en attente », rien ne part.
+         « Com' à faire », rien ne part.
        - L'événement a commencé -> « échec » (« Trop tard »), sans appel au réseau.
-         Le statut ne revient PAS à « Com' en attente » : relancer ne servirait à
+         Le statut ne revient PAS à « Com' à faire » : relancer ne servirait à
          rien. L'événement « Programmée » sans autre annonce prévue passe à « Faite ».
        - Sinon, la Publication passe à « En cours ».
     2. Publier. Mastodon : l'image du post (image_post) si elle est remplie, sinon
@@ -162,14 +246,17 @@ def publier_une_annonce(publication_uuid):
        mêmes variations que celle de l'événement.
        Instagram : l'image de remplacement du format (image_post ou image_story),
        sinon event.get_img() ; pour un post, puis le carrousel dans l'ordre, 10 au
-       plus. Une story n'a qu'une image. Chaque image devient un JPEG recadré
+       plus. Une story n'a qu'une image. Chaque image devient un JPEG aux dimensions du format, recadré ou sur un fond
+       flouté selon le choix de l'événement (mode_image_post, mode_image_story)
        (reseaux_sociaux/images.py), nommé « <uuid de la Publication>-<rang> ».
        Sans aucune image, c'est un échec : Instagram ne publie pas de texte seul.
        Une story n'a pas de permalink : son lien est la page des stories du compte.
     3. Succès -> « publiée », avec le lien et l'identifiant du post ; l'événement
        « Programmée » sans autre annonce prévue passe à « Faite ».
        Erreur du réseau -> « échec », avec le message, et l'événement revient à
-       « Com' en attente ». Pas de nouvel essai automatique.
+       « Com' à faire ». Pas de nouvel essai automatique.
+       Un post « avant l'événement » en échec (erreur du réseau ou « Trop tard »)
+       envoie un e-mail aux admins du lieu (prevenir_les_admins_si_le_post_d_annonce_echoue).
 
     Le statut de l'événement est écrit avec update(), jamais avec event.save() :
     save() relancerait tout Event.save() et le signal SEO. L'objet en mémoire est
@@ -202,9 +289,9 @@ def publier_une_annonce(publication_uuid):
                 event=event, etat=Publication.ETAT_PREVUE
             ).delete()
             Event.objects.filter(pk=event.pk).update(
-                statut_communication=Event.COMMUNICATION_EN_ATTENTE
+                statut_communication=Event.COMMUNICATION_A_FAIRE
             )
-            event.statut_communication = Event.COMMUNICATION_EN_ATTENTE
+            event.statut_communication = Event.COMMUNICATION_A_FAIRE
             return
 
         # Jamais d'annonce après le début de l'événement. La programmation n'en crée
@@ -218,10 +305,15 @@ def publier_une_annonce(publication_uuid):
             publication.traitee_le = timezone.now()
             publication.save(update_fields=["etat", "message_d_erreur", "traitee_le"])
             passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event)
-            return
+        else:
+            publication.etat = Publication.ETAT_EN_COURS
+            publication.save(update_fields=["etat"])
 
-        publication.etat = Publication.ETAT_EN_COURS
-        publication.save(update_fields=["etat"])
+    # Trop tard : l'échec est écrit (transaction terminée), on prévient puis on s'arrête.
+    # / Too late: the failure is committed; warn the admins, then stop.
+    if l_evenement_a_commence:
+        prevenir_les_admins_si_le_post_d_annonce_echoue(publication)
+        return
 
     # --- 2. Appeler le réseau, HORS transaction (voir la docstring) ---
     # / 2. Call the network, OUTSIDE any transaction (see the docstring).
@@ -273,12 +365,17 @@ def publier_une_annonce(publication_uuid):
             la_publication_est_une_story = (
                 publication.format == Publication.FORMAT_STORY
             )
+            # Chaque format a son image de remplacement, sa taille et sa mise en forme
+            # (choisie sous son aperçu, dans l'onglet de l'événement).
+            # / Each format has its replacement image, size and layout.
             if la_publication_est_une_story:
                 image_de_remplacement = preparation.image_story
                 taille_des_images = TAILLE_STORY
+                mode_des_images = preparation.mode_image_story
             else:
                 image_de_remplacement = preparation.image_post
                 taille_des_images = TAILLE_POST
+                mode_des_images = preparation.mode_image_post
 
             # L'image de remplacement du format, sinon l'image de l'événement.
             # / The format's replacement image, else the event's image.
@@ -309,10 +406,11 @@ def publier_une_annonce(publication_uuid):
             rang_de_l_image = 0
             for chemin_de_l_image in chemins_des_images:
                 rang_de_l_image += 1
-                url_du_jpeg = fabriquer_un_jpeg_recadre(
+                url_du_jpeg = fabriquer_un_jpeg(
                     chemin_de_l_image,
                     taille_des_images,
                     f"{publication.uuid}-{rang_de_l_image}",
+                    mode=mode_des_images,
                 )
                 urls_des_images.append(url_du_jpeg)
 
@@ -344,9 +442,10 @@ def publier_une_annonce(publication_uuid):
             publication.save(update_fields=["etat", "message_d_erreur", "traitee_le"])
 
             Event.objects.filter(pk=event.pk).update(
-                statut_communication=Event.COMMUNICATION_EN_ATTENTE
+                statut_communication=Event.COMMUNICATION_A_FAIRE
             )
-        event.statut_communication = Event.COMMUNICATION_EN_ATTENTE
+        event.statut_communication = Event.COMMUNICATION_A_FAIRE
+        prevenir_les_admins_si_le_post_d_annonce_echoue(publication)
         return
 
     # --- 3. Écrire le succès, dans une transaction courte ---

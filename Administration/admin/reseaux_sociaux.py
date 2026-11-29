@@ -1,13 +1,13 @@
 """
-Admin des réseaux sociaux : la configuration du lieu et les comptes à mentionner.
-/ Social networks admin: the venue's configuration and the accounts to mention.
+Admin des réseaux sociaux : la configuration du lieu et l'onglet de l'événement.
+/ Social networks admin: the venue's configuration and the event tab.
 
 LOCALISATION : Administration/admin/reseaux_sociaux.py
 
 Deux admins :
 - ConfigurationReseauxSociauxAdmin : la page unique (singleton) des comptes connectés,
-  du rythme des publications et des modèles de texte ;
-- FicheReseauxSociauxAdmin : la liste des comptes à mentionner (artistes, partenaires).
+  de l'app Instagram du lieu, du rythme des publications et des modèles de texte ;
+- PublicationAdmin : la liste, en lecture seule, de toutes les publications du lieu.
 
 Un inline :
 - PreparationCommunicationInline : l'onglet « Réseaux sociaux » de la fiche événement.
@@ -23,8 +23,9 @@ un import circulaire.
 / Never import from admin_tenant.py: it imports this module (circular import).
 """
 
+import os
+
 from django import forms
-from django.conf import settings
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.db import connection
@@ -35,17 +36,30 @@ from django.utils.formats import date_format
 from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import StackedInline
-from unfold.widgets import UnfoldAdminPasswordWidget
+from unfold.decorators import display
+from unfold.widgets import UnfoldAdminPasswordWidget, UnfoldAdminRadioSelectWidget
 
 from Administration.admin.base import ModelAdmin, SingletonAdmin
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from BaseBillet.models import Configuration
-from reseaux_sociaux.instagram import adresse_d_autorisation
+from reseaux_sociaux.images import (
+    MODE_FLOU,
+    MODE_RECADRER,
+    TAILLE_POST,
+    TAILLE_STORY,
+    chemin_du_jpeg,
+    fabriquer_un_apercu,
+    supprimer_un_jpeg,
+)
+from reseaux_sociaux.instagram import (
+    ErreurInstagram,
+    adresse_d_autorisation,
+    adresse_de_retour,
+)
 from reseaux_sociaux.mastodon import ErreurMastodon, verifier_le_jeton
 from reseaux_sociaux.models import (
     ConfigurationReseauxSociaux,
-    FicheReseauxSociaux,
     PreparationCommunication,
     Publication,
 )
@@ -77,15 +91,31 @@ class ConfigurationReseauxSociauxForm(forms.ModelForm):
         ),
     )
 
+    # Même règle que pour le jeton Mastodon : la clé chiffrée ne va jamais dans la page.
+    # / Same rule as the Mastodon token: the encrypted secret never reaches the page.
+    nouvelle_cle_secrete_instagram = forms.CharField(
+        required=False,
+        strip=True,
+        widget=UnfoldAdminPasswordWidget(render_value=False),
+        label=_("Nouvelle clé secrète de l'app Instagram"),
+        help_text=_(
+            "Dans la console Meta de votre app : Cas d'utilisation, Instagram, "
+            "Configuration de l'API avec connexion Instagram. Collez la « Clé secrète "
+            "de l'app Instagram ». Laissez vide pour garder la clé actuelle."
+        ),
+    )
+
     class Meta:
         model = ConfigurationReseauxSociaux
         fields = [
             "mastodon_url_instance",
+            "instagram_id_de_l_app",
             "jours_avant_le_post",
             "heure_du_post",
             "heure_story_veille",
             "heure_story_jour_j",
             "heure_relance_mastodon",
+            "mode_des_images",
             "modele_texte_instagram",
             "modele_texte_mastodon",
             "modele_texte_relance_mastodon",
@@ -118,6 +148,8 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
     readonly_fields = [
         "mastodon_nom_du_compte",
         "mastodon_limite_de_caracteres",
+        "adresse_de_retour_a_declarer_chez_meta",
+        "cle_secrete_instagram_enregistree",
         "etat_de_la_connexion_instagram",
         "bouton_de_connexion_instagram",
         "instagram_nom_du_compte",
@@ -125,8 +157,8 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
     ]
 
     # INDISPENSABLE : ce sont les fieldsets qui décident des champs du formulaire
-    # (pas Meta.fields). Ne jamais y ajouter `mastodon_jeton` ni `instagram_jeton` :
-    # le champ renverrait le jeton chiffré dans la page.
+    # (pas Meta.fields). Ne jamais y ajouter `mastodon_jeton`, `instagram_jeton` ni
+    # `instagram_cle_secrete_de_l_app` : le champ renverrait le secret chiffré dans la page.
     # / The fieldsets decide the form's fields (not Meta.fields). Never add the
     # encrypted token fields here: the page would carry the encrypted token.
     fieldsets = (
@@ -147,6 +179,10 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             {
                 "classes": ("tab",),
                 "fields": (
+                    "instagram_id_de_l_app",
+                    "nouvelle_cle_secrete_instagram",
+                    "cle_secrete_instagram_enregistree",
+                    "adresse_de_retour_a_declarer_chez_meta",
                     "etat_de_la_connexion_instagram",
                     "bouton_de_connexion_instagram",
                     "instagram_nom_du_compte",
@@ -168,6 +204,13 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             },
         ),
         (
+            _("Images"),
+            {
+                "classes": ("tab",),
+                "fields": ("mode_des_images",),
+            },
+        ),
+        (
             _("Modèles de texte"),
             {
                 "classes": ("tab",),
@@ -179,6 +222,20 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             },
         ),
     )
+
+    @admin.display(description=_("Adresse de retour à déclarer chez Meta"))
+    def adresse_de_retour_a_declarer_chez_meta(self, configuration):
+        """
+        L'adresse à copier dans la console Meta de l'app du lieu (« URI de redirection »).
+        Elle est sur le domaine principal du lieu : à redéclarer si ce domaine change.
+        / The URL to copy into the venue app's Meta console, on the venue's primary domain.
+        """
+        return adresse_de_retour()
+
+    @admin.display(description=_("Clé secrète enregistrée"), boolean=True)
+    def cle_secrete_instagram_enregistree(self, configuration):
+        """Vrai si une clé secrète est en base. / True if a secret is stored."""
+        return bool(configuration.instagram_cle_secrete_de_l_app)
 
     @admin.display(description=_("État de la connexion"))
     def etat_de_la_connexion_instagram(self, configuration):
@@ -199,10 +256,10 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         qui envoie la personne vers la page d'autorisation d'Instagram.
         / The "Connecter Instagram" button, leading to connecter_instagram.
 
-        Sans INSTAGRAM_APP_ID (variable d'environnement), le bouton est désactivé et
-        une phrase dit pourquoi : Instagram refuserait la connexion.
+        Sans l'ID ou la clé secrète de l'app Instagram du lieu, le bouton est désactivé
+        et une phrase dit pourquoi : Instagram refuserait la connexion.
         Styles en ligne : les classes Tailwind absentes du paquet d'Unfold ne s'affichent pas.
-        / Without INSTAGRAM_APP_ID, the button is disabled with an explanation.
+        / Without the venue's app id or secret, the button is disabled with an explanation.
         """
         texte_du_bouton = _("Connecter Instagram")
         style_du_bouton = (
@@ -210,7 +267,7 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             "background-color: var(--color-primary-600); color: white; font-weight: 600;"
         )
 
-        if not settings.INSTAGRAM_APP_ID:
+        if not configuration.app_instagram_est_renseignee():
             return format_html(
                 '<button type="button" disabled aria-disabled="true" '
                 'data-testid="reseaux-sociaux-bouton-connecter-instagram" '
@@ -219,9 +276,8 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                 style_du_bouton,
                 texte_du_bouton,
                 _(
-                    "La connexion Instagram n'est pas configurée sur ce serveur : "
-                    "la variable d'environnement INSTAGRAM_APP_ID est vide. "
-                    "Contactez l'équipe technique de TiBillet."
+                    "Renseignez d'abord l'ID et la clé secrète de l'app Instagram "
+                    "de votre lieu, puis enregistrez."
                 ),
             )
 
@@ -268,11 +324,28 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         LOCALISATION : Administration/admin/reseaux_sociaux.py
 
         FLUX : bouton « Connecter Instagram » -> CETTE VUE -> instagram.com ->
-        reseaux_sociaux/views.py RetourInstagramViewSet (schéma public) ->
+        reseaux_sociaux/views.py RetourInstagramViewSet (domaine principal du lieu) ->
         retour sur la page de configuration avec ?instagram=connecte ou ?instagram=echec.
         """
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        if not configuration_reseaux.app_instagram_est_renseignee():
+            messages.error(
+                request,
+                _(
+                    "Renseignez d'abord l'ID et la clé secrète de l'app Instagram "
+                    "de votre lieu, puis enregistrez."
+                ),
+            )
+            return HttpResponseRedirect(
+                reverse("staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist")
+            )
+
         uuid_du_lieu_courant = str(connection.tenant.uuid)
-        return HttpResponseRedirect(adresse_d_autorisation(uuid_du_lieu_courant))
+        return HttpResponseRedirect(
+            adresse_d_autorisation(
+                uuid_du_lieu_courant, configuration_reseaux.instagram_id_de_l_app
+            )
+        )
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
         """
@@ -301,8 +374,10 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
     def save_model(self, request, obj, form, change):
         """
         Enregistre la configuration. Si un nouveau jeton Mastodon est collé,
-        il est d'abord vérifié auprès de l'instance.
-        / Saves the configuration. A newly pasted Mastodon token is checked first.
+        il est d'abord vérifié auprès de l'instance. Une nouvelle clé secrète Instagram
+        est chiffrée telle quelle : Instagram ne la vérifie qu'à la connexion.
+        / Saves the configuration. A newly pasted Mastodon token is checked first; a
+        new Instagram app secret is encrypted as is.
 
         LOCALISATION : Administration/admin/reseaux_sociaux.py
 
@@ -325,6 +400,15 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         turn "&" into "&amp;" in the posts.
         """
         nouveau_jeton = form.cleaned_data.get("nouveau_jeton_mastodon")
+
+        # La clé secrète va avec son app : quand l'ID de l'app change, l'ancienne
+        # clé est effacée, puis remplacée par la nouvelle si elle est collée.
+        # / The secret belongs to its app: a new app id clears the old secret.
+        nouvelle_cle_secrete = form.cleaned_data.get("nouvelle_cle_secrete_instagram")
+        if "instagram_id_de_l_app" in form.changed_data:
+            obj.instagram_cle_secrete_de_l_app = None
+        if nouvelle_cle_secrete:
+            obj.set_cle_secrete_de_l_app_instagram(nouvelle_cle_secrete)
 
         # Le jeton d'une instance ne part jamais vers une autre. Quand l'adresse
         # change, l'ancien jeton et le nom du compte sont effacés D'ABORD, quelle que
@@ -397,39 +481,100 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         return False
 
 
-@admin.register(FicheReseauxSociaux, site=staff_admin_site)
-class FicheReseauxSociauxAdmin(ModelAdmin):
+@admin.register(Publication, site=staff_admin_site)
+class PublicationAdmin(ModelAdmin):
     """
-    Les comptes à mentionner dans les textes : un artiste, un partenaire.
-    / The accounts to mention in texts: an artist, a partner.
+    Toutes les publications du lieu : prévues, en cours, publiées ou en échec.
+    / All the venue's publications: planned, in progress, published or failed.
 
     LOCALISATION : Administration/admin/reseaux_sociaux.py
 
-    INDISPENSABLE : search_fields. L'onglet « Réseaux sociaux » de l'événement choisit
-    ces fiches par autocomplétion, et l'autocomplétion de Django exige un search_fields
-    sur l'admin du modèle ciblé (sinon : erreur admin.E040 au démarrage).
-    / REQUIRED: autocomplete_fields on the event tab need search_fields here (admin.E040).
+    Lecture seule : les publications sont créées par la programmation
+    (reseaux_sociaux/programmation.py) et mises à jour par l'envoi
+    (reseaux_sociaux/publication.py). Rien ne se saisit à la main.
+    reseaux_sociaux est une app de tenant : la table est dans le schéma du lieu, la
+    liste ne montre donc que les publications de ce lieu.
+    / Read-only. Tenant app: the table lives in the venue's schema.
     """
 
-    compressed_fields = True
-    warn_unsaved_form = True
+    list_display = [
+        "date_prevue_a_l_heure_du_lieu",
+        "evenement_annonce",
+        "reseau",
+        "format",
+        "moment",
+        "etat_de_la_publication",
+        "lien_de_la_publication",
+        "message_d_erreur",
+    ]
+    list_filter = ["etat", "reseau", "format", "moment"]
+    search_fields = ["event__name"]
+    ordering = ["-date_prevue"]
+    list_select_related = ["event"]
 
-    list_display = ["nom", "instagram", "mastodon"]
-    search_fields = ["nom", "instagram", "mastodon"]
+    @display(description=_("Date prévue"), ordering="date_prevue")
+    def date_prevue_a_l_heure_du_lieu(self, publication):
+        """La date prévue, à l'heure du lieu. / The planned date, in the venue's time."""
+        fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+        return date_format(
+            timezone.localtime(publication.date_prevue, fuseau_du_lieu),
+            "SHORT_DATETIME_FORMAT",
+        )
 
-    fields = ["nom", "instagram", "mastodon"]
+    @display(description=_("Événement"), ordering="event__name")
+    def evenement_annonce(self, publication):
+        """
+        Le nom de l'événement, en lien vers son onglet « Réseaux sociaux ».
+        / The event name, linking to its "Réseaux sociaux" tab.
+        """
+        adresse_de_l_onglet = (
+            reverse("staff_admin:BaseBillet_event_change", args=[publication.event.pk])
+            + "#preparation_communication"
+        )
+        return format_html('<a href="{}">{}</a>', adresse_de_l_onglet, publication.event.name)
+
+    @display(
+        description=_("État"),
+        ordering="etat",
+        label={
+            Publication.ETAT_PREVUE: "info",
+            Publication.ETAT_EN_COURS: "warning",
+            Publication.ETAT_PUBLIEE: "success",
+            Publication.ETAT_ECHEC: "danger",
+        },
+    )
+    def etat_de_la_publication(self, publication):
+        """L'état, en pastille de couleur. / The state, as a coloured label."""
+        return publication.etat, publication.get_etat_display()
+
+    @display(description=_("Lien"))
+    def lien_de_la_publication(self, publication):
+        """
+        Le lien du post publié, dans un nouvel onglet. Une story renvoie à la page des
+        stories du compte, visible 24 h seulement.
+        / The published post's link; a story links to the account's stories page.
+        """
+        if not publication.url:
+            return "—"
+        return format_html(
+            '<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>',
+            publication.url,
+            _("Voir"),
+        )
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 
-    def has_add_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
+    def has_add_permission(self, request):
+        # Les publications sont créées par la programmation, jamais à la main.
+        # / Publications are created by the scheduling, never by hand.
+        return False
 
     def has_change_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
+        return False
 
     def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
+        return False
 
 
 class PreparationCommunicationForm(forms.ModelForm):
@@ -460,13 +605,22 @@ class PreparationCommunicationForm(forms.ModelForm):
     class Meta:
         model = PreparationCommunication
         fields = [
-            "comptes_a_mentionner",
+            "mentions_instagram",
+            "mentions_mastodon",
             "texte_instagram",
             "texte_mastodon",
             "texte_relance_mastodon",
             "image_post",
+            "mode_image_post",
             "image_story",
+            "mode_image_story",
         ]
+        # Les deux choix sous chaque aperçu : des boutons radio, pas un menu.
+        # / The two choices under each preview: radio buttons, not a menu.
+        widgets = {
+            "mode_image_post": UnfoldAdminRadioSelectWidget(),
+            "mode_image_story": UnfoldAdminRadioSelectWidget(),
+        }
 
     def clean(self):
         """
@@ -474,7 +628,7 @@ class PreparationCommunicationForm(forms.ModelForm):
         / Checks the texts' length, mentions included.
 
         Les valeurs viennent de cleaned_data, pas de l'instance : l'instance n'a pas
-        encore les textes saisis, et les comptes cochés ne sont écrits qu'à save_m2m().
+        encore les textes et les comptes saisis.
         Si la case « Régénérer » est cochée, ce sont les textes régénérés qui seront
         enregistrés : ce sont eux qu'on vérifie.
         / Values come from cleaned_data. With "regenerate" ticked, the regenerated
@@ -490,12 +644,12 @@ class PreparationCommunicationForm(forms.ModelForm):
         else:
             textes_a_verifier = cleaned_data
 
-        # Un champ invalide n'est pas dans cleaned_data : get() avec une liste vide.
+        # Un champ invalide n'est pas dans cleaned_data : get() avec un texte vide.
         # / An invalid field is missing from cleaned_data.
-        comptes_coches = cleaned_data.get("comptes_a_mentionner") or []
         erreurs = erreurs_de_longueur(
             textes_a_verifier,
-            comptes_coches,
+            cleaned_data.get("mentions_instagram") or "",
+            cleaned_data.get("mentions_mastodon") or "",
             configuration_reseaux.mastodon_limite_de_caracteres,
         )
         if erreurs:
@@ -521,7 +675,35 @@ class PreparationCommunicationForm(forms.ModelForm):
             self.instance.texte_relance_mastodon = textes_regeneres[
                 "texte_relance_mastodon"
             ]
-        return super().save(commit=commit)
+        preparation_enregistree = super().save(commit=commit)
+
+        # Les aperçus de la mise en forme NON choisie ne servent plus : on supprime
+        # leurs JPEG. L'aperçu choisi et les images d'origine restent.
+        # / The previews of the layout NOT chosen are deleted; the chosen one and the
+        # original images stay.
+        supprimer_un_jpeg(nom_de_l_apercu(
+            preparation_enregistree, "post", autre_mode(preparation_enregistree.mode_image_post)
+        ))
+        supprimer_un_jpeg(nom_de_l_apercu(
+            preparation_enregistree, "story", autre_mode(preparation_enregistree.mode_image_story)
+        ))
+        return preparation_enregistree
+
+
+def nom_de_l_apercu(preparation, format_de_l_image, mode):
+    """
+    Le nom du JPEG d'aperçu d'une préparation, pour un format et une mise en forme.
+    Exemple : « apercu-12-post-flou ».
+    / The preview JPEG's name for a preparation, a format and a layout.
+    """
+    return f"apercu-{preparation.pk}-{format_de_l_image}-{mode}"
+
+
+def autre_mode(mode):
+    """L'autre mise en forme. / The other layout."""
+    if mode == MODE_FLOU:
+        return MODE_RECADRER
+    return MODE_FLOU
 
 
 class PreparationCommunicationInline(StackedInline):
@@ -553,20 +735,19 @@ class PreparationCommunicationInline(StackedInline):
     verbose_name = _("Réseaux sociaux")
     verbose_name_plural = _("Réseaux sociaux")
 
-    # INDISPENSABLE : FicheReseauxSociauxAdmin.search_fields (voir plus haut).
-    # / REQUIRED: FicheReseauxSociauxAdmin.search_fields (see above).
-    autocomplete_fields = ["comptes_a_mentionner"]
-
     fields = [
-        "comptes_a_mentionner",
+        "mentions_instagram",
+        "mentions_mastodon",
         "texte_instagram",
         "texte_mastodon",
         "texte_relance_mastodon",
         "regenerer_depuis_le_modele",
         "image_post",
         "apercu_de_l_image_du_post",
+        "mode_image_post",
         "image_story",
         "apercu_de_l_image_de_la_story",
+        "mode_image_story",
         "publications_de_l_evenement",
     ]
     readonly_fields = [
@@ -575,47 +756,80 @@ class PreparationCommunicationInline(StackedInline):
         "publications_de_l_evenement",
     ]
 
-    @admin.display(description=_("Aperçu du post (4:5)"))
+    def _apercus_d_une_image(self, preparation, image_source, format_de_l_image, taille):
+        """
+        Les deux vrais JPEG d'une image, côte à côte : recadré et sur fond flouté,
+        exactement comme ils partiraient à Instagram (reseaux_sociaux/images.py). Le
+        choix se fait avec les boutons placés juste dessous (mode_image_post ou
+        mode_image_story). Un JPEG n'est refabriqué que si l'image source a changé.
+        Styles en ligne : les classes Tailwind absentes du paquet d'Unfold ne s'affichent pas.
+        / Both real JPEGs side by side; the radio buttons below choose one.
+
+        :param preparation: la PreparationCommunication
+        :param image_source: le fichier image d'origine (ImageFieldFile), ou None
+        :param format_de_l_image: "post" ou "story"
+        :param taille: TAILLE_POST ou TAILLE_STORY
+        :return: le HTML des deux aperçus, ou un texte
+        """
+        if not image_source:
+            return _("Aucune image.")
+
+        libelles_des_modes = [
+            (MODE_RECADRER, _("Recadrée")),
+            (MODE_FLOU, _("Fond flouté")),
+        ]
+        vignettes = []
+        try:
+            for mode, libelle_du_mode in libelles_des_modes:
+                nom_du_jpeg = nom_de_l_apercu(preparation, format_de_l_image, mode)
+                adresse_de_l_apercu = fabriquer_un_apercu(
+                    image_source.path, taille, nom_du_jpeg, mode
+                )
+                # La date de fabrication dans l'adresse : un JPEG refabriqué (image
+                # source changée) n'est pas resservi depuis le cache du navigateur.
+                # / The build time in the URL busts the browser cache.
+                date_de_fabrication = int(os.path.getmtime(chemin_du_jpeg(nom_du_jpeg)))
+                adresse_de_l_apercu = f"{adresse_de_l_apercu}?v={date_de_fabrication}"
+                vignettes.append((adresse_de_l_apercu, libelle_du_mode, format_de_l_image, mode))
+        except ErreurInstagram as erreur_d_image:
+            # Image illisible ou introuvable : on le dit, sans casser l'onglet.
+            # / Unreadable or missing image: say so without breaking the tab.
+            return str(erreur_d_image)
+
+        return format_html(
+            '<div style="display: flex; gap: 12px; flex-wrap: wrap">{}</div>',
+            format_html_join(
+                "",
+                '<figure style="margin: 0; width: 140px" '
+                'data-testid="reseaux-sociaux-apercu-{}-{}">'
+                '<img src="{}" alt="" style="width: 100%; border-radius: 4px">'
+                '<figcaption style="text-align: center; font-size: 12px">{}</figcaption>'
+                "</figure>",
+                (
+                    (format_vignette, mode_vignette, adresse, libelle)
+                    for adresse, libelle, format_vignette, mode_vignette in vignettes
+                ),
+            ),
+        )
+
+    @admin.display(description=_("Aperçus du post (4:5)"))
     def apercu_de_l_image_du_post(self, preparation):
         """
-        L'image du post, recadrée au centre en 4:5 par le CSS.
-        / The post image, centre-cropped to 4:5 by CSS.
-
-        L'image de remplacement si elle existe, sinon l'image de l'événement
-        (get_img() : événement, puis lieu, puis configuration).
-        / The replacement image if any, else the event's image.
+        Les deux mises en forme du post. L'image de remplacement si elle existe, sinon
+        l'image de l'événement (get_img() : événement, puis lieu, puis configuration).
+        / The post's two layouts, from the replacement image or the event's image.
         """
-        if preparation.image_post:
-            image_affichee = preparation.image_post
-        else:
-            image_affichee = preparation.event.get_img()
-        if not image_affichee:
-            return _("Aucune image.")
-        return format_html(
-            '<img src="{}" alt="{}" data-testid="reseaux-sociaux-apercu-post" '
-            'style="aspect-ratio: 4 / 5; object-fit: cover; width: 160px">',
-            image_affichee.url,
-            _("Aperçu de l'image du post"),
-        )
+        image_source = preparation.image_post or preparation.event.get_img()
+        return self._apercus_d_une_image(preparation, image_source, "post", TAILLE_POST)
 
-    @admin.display(description=_("Aperçu de la story (9:16)"))
+    @admin.display(description=_("Aperçus de la story (9:16)"))
     def apercu_de_l_image_de_la_story(self, preparation):
         """
-        L'image de la story, recadrée au centre en 9:16 par le CSS.
-        / The story image, centre-cropped to 9:16 by CSS.
+        Les deux mises en forme de la story.
+        / The story's two layouts.
         """
-        if preparation.image_story:
-            image_affichee = preparation.image_story
-        else:
-            image_affichee = preparation.event.get_img()
-        if not image_affichee:
-            return _("Aucune image.")
-        return format_html(
-            '<img src="{}" alt="{}" data-testid="reseaux-sociaux-apercu-story" '
-            'style="aspect-ratio: 9 / 16; object-fit: cover; width: 160px">',
-            image_affichee.url,
-            _("Aperçu de l'image de la story"),
-        )
+        image_source = preparation.image_story or preparation.event.get_img()
+        return self._apercus_d_une_image(preparation, image_source, "story", TAILLE_STORY)
 
     @admin.display(description=_("Publications"))
     def publications_de_l_evenement(self, preparation):

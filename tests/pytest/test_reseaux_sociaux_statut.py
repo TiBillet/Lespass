@@ -37,6 +37,7 @@ from django_tenants.test.cases import FastTenantTestCase  # noqa: E402
 from Administration.admin_tenant import EventAdmin, staff_admin_site  # noqa: E402
 from AuthBillet.models import TibilletUser  # noqa: E402
 from BaseBillet.models import Configuration, Event  # noqa: E402
+from reseaux_sociaux.models import PreparationCommunication  # noqa: E402
 
 
 class StatutDeCommunicationTestCase(FastTenantTestCase):
@@ -113,25 +114,23 @@ class StatutDeCommunicationTestCase(FastTenantTestCase):
         assert evenement.statut_communication == "N"
         assert evenement.statut_communication == Event.COMMUNICATION_PAS_BESOIN
 
-    def test_sans_le_module_seuls_pas_besoin_et_faite_sont_proposes(self):
+    def test_sans_le_module_pas_besoin_a_faire_et_faite_sont_proposes(self):
         """
-        Module éteint : le statut se comporte comme l'ancienne case à cocher.
-        / Module off: the status behaves like the old checkbox.
+        Module éteint : « Pas besoin », « À faire » et « Faite ». « Programmée »
+        n'est pas proposé : sans le module, rien ne publie.
+        / Module off: "No need", "To do" and "Done"; not "Scheduled".
         """
         self.regler_le_module_reseaux_sociaux(False)
 
-        # Précondition : aucun événement « en attente » ou « programmée » dans le
-        # lieu. Sinon les quatre choix restent proposés (test suivant).
-        # / Precondition: no pending or scheduled event in the venue.
-        aucun_evenement_en_attente_ou_programme = not Event.objects.filter(
-            statut_communication__in=[
-                Event.COMMUNICATION_EN_ATTENTE,
-                Event.COMMUNICATION_PROGRAMMEE,
-            ]
+        # Précondition : aucun événement « Programmée » dans le lieu. Sinon les
+        # quatre choix restent proposés (test suivant).
+        # / Precondition: no scheduled event in the venue.
+        aucun_evenement_programme = not Event.objects.filter(
+            statut_communication=Event.COMMUNICATION_PROGRAMMEE
         ).exists()
-        assert aucun_evenement_en_attente_ou_programme
+        assert aucun_evenement_programme
 
-        assert self.valeurs_proposees_pour_le_statut() == ["N", "F"]
+        assert self.valeurs_proposees_pour_le_statut() == ["N", "A", "F"]
 
     def test_sans_le_module_un_statut_programme_existant_reste_propose(self):
         """
@@ -205,3 +204,34 @@ class StatutDeCommunicationTestCase(FastTenantTestCase):
         enfants_dupliques = Event.objects.filter(parent=evenement_duplique)
         assert enfants_dupliques.count() == 1
         assert enfants_dupliques.first().statut_communication == "N"
+
+    def test_le_doublon_garde_les_mentions_et_regenere_les_textes(self):
+        """
+        Le doublon reprend les comptes à mentionner de l'original. Ses textes sont
+        régénérés depuis les modèles : le texte modifié à la main de l'original ne
+        le suit pas. Les publications de l'original ne sont pas recopiées.
+        / The duplicate keeps the mentions; its texts are regenerated from templates.
+        """
+        evenement_source = Event.objects.create(
+            name="TEST_statut_com evenement avec mentions",
+            datetime=timezone.now() + timedelta(days=10),
+        )
+        PreparationCommunication.objects.create(
+            event=evenement_source,
+            texte_mastodon="Texte retouché à la main",
+            mentions_instagram="@artiste",
+            mentions_mastodon="@artiste@pouet.example",
+        )
+
+        admin_des_evenements = EventAdmin(Event, staff_admin_site)
+        evenement_duplique = admin_des_evenements._duplicate_event(
+            evenement_source, date_adjustment="week"
+        )
+
+        preparation_du_doublon = PreparationCommunication.objects.get(
+            event=evenement_duplique
+        )
+        assert preparation_du_doublon.mentions_instagram == "@artiste"
+        assert preparation_du_doublon.mentions_mastodon == "@artiste@pouet.example"
+        assert preparation_du_doublon.texte_mastodon != "Texte retouché à la main"
+        assert evenement_duplique.publications_reseaux_sociaux.count() == 0

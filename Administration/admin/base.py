@@ -201,9 +201,11 @@ class SingletonAdmin(SingletonModelAdmin, ModelAdmin):
     - `response_change` : celle de solo renvoie au tableau de bord (« ../../ »)
       avec un message en anglais (solo n'a pas de traduction française) ;
     - `change_view` : on cache le bouton « Enregistrer et continuer » (`_continue`).
-      Il ferait la même chose que « Enregistrer ».
+      Il ferait la même chose que « Enregistrer ». On cache aussi « Enregistrer et
+      ajouter un nouveau » (`_addanother`) : Django l'affiche dès que la page donne
+      le droit d'ajout, mais un singleton n'a jamais de deuxième ligne.
     / Replaces solo's response_change (redirects to the dashboard, English message)
-    and hides the now redundant "_continue" button.
+    and hides the now redundant "_continue" and "_addanother" buttons.
 
     L'ordre des parents compte : SingletonModelAdmin AVANT ModelAdmin. Le
     `change_view` de solo crée la ligne si elle manque (`get_or_create`).
@@ -211,12 +213,13 @@ class SingletonAdmin(SingletonModelAdmin, ModelAdmin):
     """
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
-        # `show_save_and_continue` est lu par le gabarit des boutons
-        # (`submit_row` de Django, puis admin/submit_line.html).
+        # `show_save_and_continue` et `show_save_and_add_another` sont lus par le
+        # gabarit des boutons (`submit_row` de Django, puis admin/submit_line.html).
         # / Read by Django's submit_row, then admin/submit_line.html.
         if extra_context is None:
             extra_context = {}
         extra_context["show_save_and_continue"] = False
+        extra_context["show_save_and_add_another"] = False
         return super().change_view(request, object_id, form_url, extra_context)
 
     def response_change(self, request, obj):

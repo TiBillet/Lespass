@@ -9,6 +9,7 @@ from ApiBillet.views import Webhook_stripe
 from BaseBillet.sitemap import EventSitemap, StaticViewSitemap
 from pages.sitemap import PageSitemap
 from booking.sitemap import PlanningSitemap, RessourceSitemap
+from reseaux_sociaux.views import RetourInstagramViewSet
 
 urlpatterns = [
     # path('jet/', include('jet.urls', 'jet')),  # Django JET URLS
@@ -117,6 +118,15 @@ urlpatterns = [
     # Tireuses connectées (controlvanne) — API Pi + kiosk + calibration
     # / Connected beer taps (controlvanne) — Pi API + kiosk + calibration
     path('controlvanne/', include('controlvanne.urls')),
+
+    # Retour de la connexion Instagram (OAuth), sur le domaine principal du lieu.
+    # Le lieu déclare cette adresse dans la console Meta de son app. La vue est
+    # protégée par le `state` signé (reseaux_sociaux/views.py).
+    # / Instagram OAuth callback on the venue's primary domain, declared in its Meta app.
+    path(
+        "reseaux-sociaux/instagram/retour/",
+        RetourInstagramViewSet.as_view({"get": "list"}),
+    ),
 
 
     path('', include('BaseBillet.urls')),

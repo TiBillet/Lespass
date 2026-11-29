@@ -2381,20 +2381,20 @@ class Event(models.Model):
 
     # Le statut de la communication de l'événement sur les réseaux sociaux.
     # N : pas besoin de com' (valeur par défaut).
-    # A : com' en attente. L'admin le pose quand les textes sont prêts.
+    # A : com' à faire. L'admin le pose quand les textes sont prêts.
     # P : programmée. Lespass le pose quand les publications sont créées.
     # F : faite.
-    # Sans le module « Réseaux sociaux », l'admin ne propose que N et F :
+    # Sans le module « Réseaux sociaux », l'admin propose N, A et F (pas P) :
     # voir EventAdmin.formfield_for_choice_field (Administration/admin_tenant.py).
     # / Communication status on social networks. Without the social networks
-    # module, the admin only offers N and F.
+    # module, the admin offers N, A and F (not P).
     COMMUNICATION_PAS_BESOIN = "N"
-    COMMUNICATION_EN_ATTENTE = "A"
+    COMMUNICATION_A_FAIRE = "A"
     COMMUNICATION_PROGRAMMEE = "P"
     COMMUNICATION_FAITE = "F"
     CHOIX_DU_STATUT_DE_COMMUNICATION = [
         (COMMUNICATION_PAS_BESOIN, _("Pas besoin de com'")),
-        (COMMUNICATION_EN_ATTENTE, _("Com' en attente")),
+        (COMMUNICATION_A_FAIRE, _("Com' à faire")),
         (COMMUNICATION_PROGRAMMEE, _("Programmée")),
         (COMMUNICATION_FAITE, _("Faite")),
     ]
@@ -5684,6 +5684,22 @@ class FederationConfiguration(SingletonModel):
         verbose_name=_("Autoriser les propositions anonymes"),
         help_text=_("Si activé, les visiteurs non connectés peuvent proposer des évènements "
                     "(nécessite l'agenda participatif)."),
+    )
+    # Formulaire d'evenement (wizard) : les evenements prennent l'adresse du lieu
+    # (Configuration.postal_address). Coche : le lien « Modifier » ouvre le formulaire
+    # de selection ou de creation d'un autre lieu. Decoche : l'adresse du lieu est
+    # imposee. Meme regle pour le staff et le public (BaseBillet/views.py, EventWizard).
+    # / Event form: events get the venue's address. Checked: "Modifier" opens the
+    # select/create place form. Unchecked: the venue's address is imposed. Same rule
+    # for staff and public.
+    autoriser_un_autre_lieu = models.BooleanField(
+        default=False,
+        verbose_name=_("Permettre de choisir ou de créer un autre lieu"),
+        help_text=_(
+            "Si coché, le formulaire d'évènement permet de choisir une autre adresse ou "
+            "de créer un nouveau lieu. Si décoché, les évènements prennent l'adresse "
+            "de votre lieu."
+        ),
     )
     # Tag ajoute automatiquement aux evenements PROPOSES (is_proposal=True).
     # / Tag automatically added to PROPOSED events.

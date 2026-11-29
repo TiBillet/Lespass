@@ -20,6 +20,9 @@ Contexte attendu :
   - remove_url_name (str)   : nom d'URL de l'action HTMX de retrait (param idx)
   - show_admin_fields (bool): pilote le comportement des TAGS (staff = création libre ;
                               public = sélection parmi l'existant). La jauge est affichée pour tous.
+  - demander_la_mention_instagram (bool) : affiche le champ des comptes Instagram à mentionner
+  - demander_la_mention_mastodon (bool)  : idem pour Mastodon
+                              (module « Réseaux sociaux » allumé ET réseau connecté).
   - errors (dict), initial (dict) : apres une 422
 {% endcomment %}
 
@@ -174,6 +177,42 @@ Contexte attendu :
                         {% for tag in all_tags %}<option value="{{ tag.name }}"></option>{% endfor %}
                     </datalist>
                 </div>
+
+                {# Comptes à mentionner : un champ par réseau connecté, module allumé. #}
+                {# / Accounts to mention: one field per connected network.             #}
+                {% if demander_la_mention_instagram %}
+                <div class="col-md-6">
+                    <label for="wizard-event-mentions-instagram" class="form-label small">
+                        {% translate "Comptes Instagram à mentionner (optionnel)" %}
+                    </label>
+                    <input id="wizard-event-mentions-instagram" type="text" name="mentions_instagram"
+                           maxlength="500"
+                           value="{{ initial.mentions_instagram|default:'' }}"
+                           class="form-control{% if errors.mentions_instagram %} is-invalid{% endif %}"
+                           placeholder="{% translate '@artiste @partenaire' %}"
+                           aria-describedby="wizard-event-mentions-aide"
+                           data-testid="wizard-event-mentions-instagram">
+                </div>
+                {% endif %}
+                {% if demander_la_mention_mastodon %}
+                <div class="col-md-6">
+                    <label for="wizard-event-mentions-mastodon" class="form-label small">
+                        {% translate "Comptes Mastodon à mentionner (optionnel)" %}
+                    </label>
+                    <input id="wizard-event-mentions-mastodon" type="text" name="mentions_mastodon"
+                           maxlength="500"
+                           value="{{ initial.mentions_mastodon|default:'' }}"
+                           class="form-control{% if errors.mentions_mastodon %} is-invalid{% endif %}"
+                           placeholder="{% translate '@artiste@mastodon.social' %}"
+                           aria-describedby="wizard-event-mentions-aide"
+                           data-testid="wizard-event-mentions-mastodon">
+                </div>
+                {% endif %}
+                {% if demander_la_mention_instagram or demander_la_mention_mastodon %}
+                <div id="wizard-event-mentions-aide" class="col-12 form-text small mt-0">
+                    {% translate "Les comptes à citer quand le lieu annoncera l'évènement, séparés par des espaces." %}
+                </div>
+                {% endif %}
 
                 <div class="col-12">
                     <label for="wizard-event-image" class="form-label small">

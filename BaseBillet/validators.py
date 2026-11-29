@@ -1984,6 +1984,16 @@ class WizardEventSerializer(serializers.Serializer):
             "max_value": _("La jauge ne peut pas dépasser {max_value} places."),
         },
     )
+    # Comptes à mentionner sur les réseaux sociaux (facultatifs). Le formulaire ne
+    # les affiche que si le module « Réseaux sociaux » est allumé. Même longueur que
+    # PreparationCommunication.mentions_* (reseaux_sociaux/models.py).
+    # / Accounts to mention (optional), shown only with the social networks module on.
+    mentions_instagram = serializers.CharField(
+        required=False, allow_blank=True, max_length=500,
+    )
+    mentions_mastodon = serializers.CharField(
+        required=False, allow_blank=True, max_length=500,
+    )
 
     def validate_tags(self, value):
         """

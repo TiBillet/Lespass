@@ -2,7 +2,6 @@ from django.conf.urls.static import static
 from django.urls import path, include, re_path
 from ApiBillet.views import Webhook_stripe
 from django.conf import settings
-from reseaux_sociaux.views import RetourInstagramViewSet
 
 urlpatterns = [
 
@@ -10,15 +9,6 @@ urlpatterns = [
 
     path('api/webhook_stripe/', Webhook_stripe.as_view()),
     path('api/discovery/', include('discovery.urls')),
-
-    # Retour de la connexion Instagram (OAuth) : UNE adresse pour tous les lieux,
-    # déclarée à l'identique dans la console Meta. Le lieu est retrouvé par le
-    # `state` signé (reseaux_sociaux/views.py).
-    # / Instagram OAuth callback: ONE URL for every venue, declared in the Meta console.
-    path(
-        "reseaux-sociaux/instagram/retour/",
-        RetourInstagramViewSet.as_view({"get": "list"}),
-    ),
 
     # « ^ » obligatoire : Django applique un `re_path` avec `re.search()`, donc
     # un motif non ancre matche n'importe ou dans le chemin. Meme raison que

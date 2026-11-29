@@ -101,6 +101,47 @@ def test_une_page_de_configuration_n_a_qu_un_bouton_enregistrer(navigateur):
 
 
 @pytest.mark.django_db
+def test_aucune_page_de_configuration_n_a_de_bouton_en_trop(navigateur):
+    """
+    Parcourt TOUTES les pages de configuration enregistrées dans l'admin.
+    Chacune doit avoir « Enregistrer », et ni « Enregistrer et continuer »
+    (`_continue`), ni « Enregistrer et ajouter un nouveau » (`_addanother`).
+    Certaines pages donnent le droit d'ajout (par exemple la fédération) :
+    Django afficherait alors `_addanother`, alors qu'un singleton n'a jamais
+    de deuxième ligne.
+    / Walks EVERY configuration page: "_save" only, never "_continue" nor
+    "_addanother".
+    """
+    pages_avec_un_bouton_en_trop = []
+    pages_controlees = []
+    for modele, classe_d_admin in staff_admin_site._registry.items():
+        if not isinstance(classe_d_admin, SingletonModelAdmin):
+            continue
+
+        nom_de_l_url = (
+            f"staff_admin:{modele._meta.app_label}_{modele._meta.model_name}_changelist"
+        )
+        reponse = navigateur.get(reverse(nom_de_l_url))
+        contenu = reponse.content.decode()
+        pages_controlees.append((modele.__name__, reponse.status_code))
+
+        # Une page fermée (module éteint, droit manquant) n'affiche aucun
+        # bouton : elle ne prouve rien, on la signale comme un échec.
+        # / A closed page shows no button: it proves nothing, report it.
+        page_sans_bouton_enregistrer = 'name="_save"' not in contenu
+        bouton_en_trop = (
+            'name="_continue"' in contenu or 'name="_addanother"' in contenu
+        )
+        if page_sans_bouton_enregistrer or bouton_en_trop:
+            pages_avec_un_bouton_en_trop.append(
+                (modele.__name__, reponse.status_code)
+            )
+
+    assert pages_controlees != []
+    assert pages_avec_un_bouton_en_trop == []
+
+
+@pytest.mark.django_db
 def test_enregistrer_une_page_de_configuration_reste_sur_la_page(
     navigateur, lieu_et_superadmin
 ):

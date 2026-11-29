@@ -471,6 +471,92 @@ class TestAdminReseauxSociaux(FastTenantTestCase):
         assert "jeton-tres-secret" not in page
         assert configuration.mastodon_jeton not in page
 
+    # --- App Instagram du lieu / The venue's Instagram app ---
+
+    def _enregistrer_l_app_instagram(self, configuration, nouvelle_cle, champs_modifies):
+        """
+        Appelle le save_model de l'admin avec un faux formulaire qui porte la clé
+        secrète collée. `champs_modifies` joue le rôle de `form.changed_data`.
+        / Calls the admin's save_model with a fake form carrying the pasted secret.
+        """
+        from Administration.admin.reseaux_sociaux import (
+            ConfigurationReseauxSociauxAdmin,
+        )
+
+        formulaire_factice = SimpleNamespace(
+            cleaned_data={"nouvelle_cle_secrete_instagram": nouvelle_cle},
+            changed_data=champs_modifies,
+        )
+        admin_du_singleton = ConfigurationReseauxSociauxAdmin(
+            ConfigurationReseauxSociaux, staff_admin_site
+        )
+        admin_du_singleton.save_model(
+            self._requete_avec_messages(), configuration, formulaire_factice, change=True
+        )
+
+    def test_une_cle_secrete_instagram_collee_est_chiffree(self):
+        """
+        La clé secrète collée est chiffrée en base, et se relit en clair.
+        / The pasted secret is encrypted in the database and reads back in clear.
+        """
+        configuration = ConfigurationReseauxSociaux.get_solo()
+        configuration.instagram_id_de_l_app = "1002853442802118"
+
+        self._enregistrer_l_app_instagram(
+            configuration, "cle-secrete-de-l-app", champs_modifies=["instagram_id_de_l_app"]
+        )
+
+        configuration_relue = ConfigurationReseauxSociaux.objects.get(pk=configuration.pk)
+        assert configuration_relue.instagram_cle_secrete_de_l_app != "cle-secrete-de-l-app"
+        assert configuration_relue.get_cle_secrete_de_l_app_instagram() == "cle-secrete-de-l-app"
+        assert configuration_relue.app_instagram_est_renseignee() is True
+
+    def test_changer_d_app_instagram_sans_nouvelle_cle_efface_l_ancienne(self):
+        """
+        La clé secrète va avec son app : un nouvel ID d'app sans nouvelle clé efface
+        l'ancienne clé, et le bouton de connexion redevient grisé.
+        / A new app id without a new secret clears the old secret.
+        """
+        configuration = ConfigurationReseauxSociaux.get_solo()
+        configuration.instagram_id_de_l_app = "1002853442802118"
+        configuration.set_cle_secrete_de_l_app_instagram("cle-de-l-ancienne-app")
+        configuration.save()
+
+        configuration.instagram_id_de_l_app = "9999999999999999"
+        self._enregistrer_l_app_instagram(
+            configuration, "", champs_modifies=["instagram_id_de_l_app"]
+        )
+
+        configuration_relue = ConfigurationReseauxSociaux.objects.get(pk=configuration.pk)
+        assert configuration_relue.instagram_id_de_l_app == "9999999999999999"
+        assert not configuration_relue.instagram_cle_secrete_de_l_app
+        assert configuration_relue.app_instagram_est_renseignee() is False
+
+    def test_la_page_de_configuration_n_affiche_jamais_la_cle_secrete_instagram(self):
+        """
+        La page propose le champ de la nouvelle clé, mais n'affiche ni la clé en clair
+        ni la clé chiffrée. Elle affiche l'adresse de retour à déclarer chez Meta.
+        / The page offers the new-secret field but never shows the secret.
+        """
+        self._poser_l_etat_du_module(True)
+        configuration = ConfigurationReseauxSociaux.get_solo()
+        configuration.instagram_id_de_l_app = "1002853442802118"
+        configuration.set_cle_secrete_de_l_app_instagram("cle-tres-secrete")
+        configuration.save()
+
+        client = self._client_d_un_admin_du_lieu()
+        reponse = client.get(
+            reverse("staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist")
+        )
+
+        assert reponse.status_code == 200
+        page = reponse.content.decode()
+        assert 'name="nouvelle_cle_secrete_instagram"' in page
+        assert 'name="instagram_cle_secrete_de_l_app"' not in page
+        assert "cle-tres-secrete" not in page
+        assert configuration.instagram_cle_secrete_de_l_app not in page
+        assert "/reseaux-sociaux/instagram/retour/" in page
+
     def test_la_page_de_configuration_ne_propose_pas_de_supprimer(self):
         """
         La configuration est un singleton : sa page ne propose pas de la supprimer.
@@ -493,47 +579,93 @@ class TestAdminReseauxSociaux(FastTenantTestCase):
         )
         assert adresse_de_suppression not in reponse.content.decode()
 
-    def test_la_liste_des_comptes_a_mentionner_s_ouvre(self):
+    def test_la_page_du_module_liste_la_configuration_et_les_publications(self):
         """
-        La liste des fiches répond 200 et propose la recherche (l'autocomplétion
-        de l'onglet de l'événement en a besoin).
-        / The accounts list answers 200 and has a search box.
+        Le module a deux pages : son lien dans la sidebar mène à sa page, sans onglets,
+        qui liste la configuration et les publications.
+        / Two-page module: its page lists the configuration and the publications.
         """
         self._poser_l_etat_du_module(True)
         client = self._client_d_un_admin_du_lieu()
-        reponse = client.get(
-            reverse("staff_admin:reseaux_sociaux_fichereseauxsociaux_changelist")
-        )
+
+        reponse = client.get(reverse("staff_admin:page_de_module", args=["reseaux_sociaux"]))
+
         assert reponse.status_code == 200
-        assert 'name="q"' in reponse.content.decode()
-
-    def test_la_page_du_module_range_ses_deux_pages(self):
-        """
-        La page du module (lien de la sidebar) répond 200. La configuration est
-        dans l'onglet « Configurer », les comptes à mentionner dans « Gérer ».
-        Chaque onglet ne montre que sa page.
-        / The module page answers 200 and files each page under its own tab.
-        """
-        self._poser_l_etat_du_module(True)
-        client = self._client_d_un_admin_du_lieu()
-        adresse_du_module = reverse(
-            "staff_admin:page_de_module", args=["reseaux_sociaux"]
-        )
-        adresse_de_la_configuration = reverse(
+        page = reponse.content.decode()
+        assert 'data-testid="module-tab-categories"' not in page
+        assert reverse(
             "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+        ) in page
+        assert reverse("staff_admin:reseaux_sociaux_publication_changelist") in page
+
+    def test_la_liste_des_publications_ne_montre_que_celles_du_lieu(self):
+        """
+        La liste des publications répond 200, montre celles du lieu avec leur lien et
+        leur message d'erreur, et jamais celles d'un autre lieu (app de tenant : une
+        table par schéma). Elle est en lecture seule : pas d'ajout.
+        / The publications list shows this venue's publications only, read-only.
+        """
+        from datetime import timedelta
+
+        from django.utils import timezone
+        from django_tenants.utils import tenant_context
+
+        from BaseBillet.models import Event
+        from Customers.models import Client
+        from reseaux_sociaux.models import Publication
+
+        self._poser_l_etat_du_module(True)
+        evenement_du_lieu = Event.objects.create(
+            name="TEST_publications evenement du lieu",
+            datetime=timezone.now() + timedelta(days=10),
         )
-        adresse_des_fiches = reverse(
-            "staff_admin:reseaux_sociaux_fichereseauxsociaux_changelist"
+        Publication.objects.create(
+            event=evenement_du_lieu,
+            reseau=Publication.RESEAU_MASTODON,
+            format=Publication.FORMAT_POST,
+            moment=Publication.MOMENT_AVANT,
+            date_prevue=timezone.now(),
+            etat=Publication.ETAT_ECHEC,
+            message_d_erreur="Le jeton Mastodon est refusé",
+        )
+        Publication.objects.create(
+            event=evenement_du_lieu,
+            reseau=Publication.RESEAU_INSTAGRAM,
+            format=Publication.FORMAT_POST,
+            moment=Publication.MOMENT_AVANT,
+            date_prevue=timezone.now(),
+            etat=Publication.ETAT_PUBLIEE,
+            url="https://www.instagram.com/p/publication-du-lieu/",
         )
 
-        reponse_configurer = client.get(f"{adresse_du_module}?onglet=configurer")
-        assert reponse_configurer.status_code == 200
-        page_configurer = reponse_configurer.content.decode()
-        assert adresse_de_la_configuration in page_configurer
-        assert adresse_des_fiches not in page_configurer
+        # Une publication dans un autre lieu (`lespass`), dans la même transaction :
+        # elle disparaît au rollback du test.
+        # / A publication in another venue, rolled back with the test.
+        autre_lieu = Client.objects.get(schema_name="lespass")
+        with tenant_context(autre_lieu):
+            evenement_d_un_autre_lieu = Event.objects.create(
+                name="TEST_publications evenement d'un autre lieu",
+                datetime=timezone.now() + timedelta(days=10),
+            )
+            Publication.objects.create(
+                event=evenement_d_un_autre_lieu,
+                reseau=Publication.RESEAU_MASTODON,
+                format=Publication.FORMAT_POST,
+                moment=Publication.MOMENT_AVANT,
+                date_prevue=timezone.now(),
+            )
+        connection.set_tenant(self.tenant)
 
-        reponse_gerer = client.get(f"{adresse_du_module}?onglet=gerer")
-        assert reponse_gerer.status_code == 200
-        page_gerer = reponse_gerer.content.decode()
-        assert adresse_des_fiches in page_gerer
-        assert adresse_de_la_configuration not in page_gerer
+        client = self._client_d_un_admin_du_lieu()
+        reponse = client.get(reverse("staff_admin:reseaux_sociaux_publication_changelist"))
+
+        assert reponse.status_code == 200
+        page = reponse.content.decode()
+        assert "TEST_publications evenement du lieu" in page
+        assert "Le jeton Mastodon est refusé" in page
+        assert 'href="https://www.instagram.com/p/publication-du-lieu/"' in page
+        assert "TEST_publications evenement d&#x27;un autre lieu" not in page
+        assert "TEST_publications evenement d'un autre lieu" not in page
+
+        reponse_d_ajout = client.get(reverse("staff_admin:reseaux_sociaux_publication_add"))
+        assert reponse_d_ajout.status_code == 403
