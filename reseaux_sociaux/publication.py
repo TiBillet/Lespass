@@ -7,11 +7,14 @@ LOCALISATION : reseaux_sociaux/publication.py
 Deux fonctions :
 - texte_final() : le texte d'une Publication, mentions remplacées ;
 - publier_une_annonce() : publie une Publication « prévue » et enregistre le résultat.
+  Une Publication Mobilizon (la copie de l'événement) passe par
+  publier_la_copie_mobilizon() (reseaux_sociaux/copie_mobilizon.py).
 
 APPELÉ PAR :
 - reseaux_sociaux/tasks.py (publier_les_annonces_dues_du_lieu), toutes les 10 minutes.
 
-Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.7 et §7.8)
+Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.7 et §7.8),
+CHANTIER-06-mobilizon.md (§5.3) pour Mobilizon.
 """
 
 import re
@@ -25,6 +28,7 @@ from django.utils.translation import gettext as _
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration, Event
 from BaseBillet.tasks import send_email_generique
+from reseaux_sociaux.copie_mobilizon import publier_la_copie_mobilizon
 from reseaux_sociaux.images import (
     TAILLE_POST,
     TAILLE_STORY,
@@ -95,10 +99,12 @@ def texte_final(publication):
 def prevenir_les_admins_si_le_post_d_annonce_echoue(publication):
     """
     Envoie un e-mail aux admins du lieu quand le post « avant l'événement » (J-7 par
-    défaut) a échoué, sur Instagram ou Mastodon. Les stories et la relance du jour J
-    n'envoient pas d'e-mail : leur échec se lit dans l'onglet de l'événement, la
-    liste des publications et le récap du matin.
-    / Emails the venue admins when the "before the event" post failed.
+    défaut) a échoué, sur Instagram ou Mastodon, ou quand la copie de l'événement sur
+    Mobilizon n'a pas pu être créée. Les stories et la relance du jour J n'envoient
+    pas d'e-mail : leur échec se lit dans l'onglet de l'événement, la liste des
+    publications et le récap du matin.
+    / Emails the venue admins when the "before the event" post failed, or when the
+    event's copy on Mobilizon could not be created.
 
     LOCALISATION : reseaux_sociaux/publication.py
 
@@ -112,13 +118,15 @@ def prevenir_les_admins_si_le_post_d_annonce_echoue(publication):
     :param publication: la Publication en échec, déjà écrite en base (Publication)
     :return: None
     """
-    # Appelée seulement sur un échec : il reste à savoir si c'est le post d'annonce.
-    # / Only called on a failure: check it is the announcement post.
+    # Appelée seulement sur un échec : il reste à savoir si c'est le post d'annonce,
+    # ou la copie Mobilizon.
+    # / Only called on a failure: check it is the announcement post, or the copy.
     c_est_le_post_d_annonce = (
         publication.moment == Publication.MOMENT_AVANT
         and publication.format == Publication.FORMAT_POST
     )
-    if not c_est_le_post_d_annonce:
+    c_est_la_copie_mobilizon = publication.reseau == Publication.RESEAU_MOBILIZON
+    if not c_est_le_post_d_annonce and not c_est_la_copie_mobilizon:
         return
 
     configuration_du_lieu = Configuration.get_solo()
@@ -142,16 +150,29 @@ def prevenir_les_admins_si_le_post_d_annonce_echoue(publication):
     # Le worker n'a pas de langue active : on prend celle du lieu.
     # / The worker has no active language: use the venue's.
     with translation.override(configuration_du_lieu.language):
-        contexte_de_l_email = {
-            "username": _("Administrateur"),
-            "title": f"{configuration_du_lieu.organisation} : "
-            + _("l'annonce d'un événement n'est pas partie"),
-            "sub_title": _("Réseaux sociaux"),
-            "main_text": _(
+        # La copie Mobilizon n'est pas un post : elle a ses propres phrases.
+        # / The Mobilizon copy is not a post: it has its own wording.
+        if c_est_la_copie_mobilizon:
+            titre_de_l_email = _(
+                "la copie d'un événement sur Mobilizon n'est pas partie"
+            )
+            texte_de_l_email = _(
+                "La copie de l'événement sur Mobilizon a échoué. Elle ne sera pas "
+                "renvoyée automatiquement : corrigez le problème, puis réenregistrez "
+                "l'événement."
+            )
+        else:
+            titre_de_l_email = _("l'annonce d'un événement n'est pas partie")
+            texte_de_l_email = _(
                 "Le post d'annonce sur %(reseau)s a échoué. Il ne sera pas renvoyé "
                 "automatiquement : corrigez le problème, puis réenregistrez l'événement."
-            )
-            % {"reseau": publication.get_reseau_display()},
+            ) % {"reseau": publication.get_reseau_display()}
+
+        contexte_de_l_email = {
+            "username": _("Administrateur"),
+            "title": f"{configuration_du_lieu.organisation} : " + titre_de_l_email,
+            "sub_title": _("Réseaux sociaux"),
+            "main_text": texte_de_l_email,
             "table_info": {
                 _("Événement"): event.name,
                 _("Date de l'événement"): date_de_l_evenement,
@@ -180,16 +201,22 @@ def passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event):
 
     Une Publication « En cours » ne compte pas comme prévue : elle est déjà partie
     vers le réseau, ou elle est bloquée et visible dans l'onglet de l'événement.
+    Seules les annonces (Instagram, Mastodon) comptent : la copie Mobilizon suit la
+    visibilité de l'événement, pas sa communication (CHANTIER-06-mobilizon.md,
+    décision 6). Une copie Mobilizon prévue n'empêche donc pas la com' d'être faite.
     Le statut est relu EN BASE par le filtre de l'update() : l'admin a pu le changer
     pendant l'appel au réseau, et l'objet en mémoire serait alors périmé.
-    / An "in progress" Publication is not planned. The status is re-read from the
+    / An "in progress" Publication is not planned. Only announcements (Instagram,
+    Mastodon) count, never the Mobilizon copy. The status is re-read from the
     database by the update() filter: the in-memory object may be stale.
 
     :param event: l'événement (Event)
     :return: None
     """
     il_reste_des_annonces_prevues = Publication.objects.filter(
-        event=event, etat=Publication.ETAT_PREVUE
+        event=event,
+        etat=Publication.ETAT_PREVUE,
+        reseau__in=[Publication.RESEAU_INSTAGRAM, Publication.RESEAU_MASTODON],
     ).exists()
     if il_reste_des_annonces_prevues:
         return
@@ -229,17 +256,27 @@ def publier_une_annonce(publication_uuid):
     network call runs OUTSIDE any transaction; a short transaction writes the result.
     An "in progress" row is never retried automatically.
 
+    LA COPIE MOBILIZON passe par les mêmes trois temps, avec deux différences :
+    elle ne touche JAMAIS le statut de com' de l'événement, et elle n'a besoin ni
+    de PreparationCommunication ni de texte (CHANTIER-06-mobilizon.md, §5.3).
+    / The Mobilizon copy follows the same three steps, never touches the
+    communication status, and needs no preparation nor text.
+
     FLUX :
     1. Prendre la Publication « prévue ». Rien trouvé : on s'arrête.
        - Garde-fou : l'événement est dépublié ou archivé (action de ligne
          « archiver » de la liste admin, API v2 : ils ne passent pas par la fiche)
-         -> ses Publication prévues sont supprimées, le statut revient à
-         « Com' à faire », rien ne part.
+         -> ses annonces prévues (Instagram, Mastodon) sont supprimées, le statut
+         revient à « Com' à faire », rien ne part. Une copie Mobilizon passe en
+         « échec » (« L'événement n'est plus publié »), sans toucher au statut.
        - L'événement a commencé -> « échec » (« Trop tard »), sans appel au réseau.
          Le statut ne revient PAS à « Com' à faire » : relancer ne servirait à
-         rien. L'événement « Programmée » sans autre annonce prévue passe à « Faite ».
+         rien. L'événement « Programmée » sans autre annonce prévue passe à « Faite »
+         (pas pour une copie Mobilizon, qui ne touche pas le statut).
        - Sinon, la Publication passe à « En cours ».
-    2. Publier. Mastodon : l'image du post (image_post) si elle est remplie, sinon
+    2. Publier. Mobilizon : publier_la_copie_mobilizon() crée la copie, écrit le
+       résultat, et l'échec envoie l'e-mail aux admins. On s'arrête là.
+       Mastodon : l'image du post (image_post) si elle est remplie, sinon
        l'image d'origine de event.get_img(), puis les images du carrousel dans
        l'ordre (`order`), 4 au plus. Toujours le fichier d'origine, jamais une
        variation : l'image de repli (lieu, configuration) n'a pas forcément les
@@ -281,12 +318,28 @@ def publier_une_annonce(publication_uuid):
 
         event = publication.event
 
+        c_est_la_copie_mobilizon = publication.reseau == Publication.RESEAU_MOBILIZON
+
         # Garde-fou : un événement dépublié ou archivé n'est jamais annoncé.
         # / Safeguard: an unpublished or archived event is never announced.
         l_evenement_est_visible = event.published and not event.archived
+        if not l_evenement_est_visible and c_est_la_copie_mobilizon:
+            # La copie ne touche jamais le statut de com', ni les annonces : elle
+            # passe seulement en échec, visible dans l'onglet de l'événement.
+            # / The copy never touches the status nor the announcements: it fails.
+            publication.etat = Publication.ETAT_ECHEC
+            publication.message_d_erreur = "L'événement n'est plus publié."
+            publication.traitee_le = timezone.now()
+            publication.save(update_fields=["etat", "message_d_erreur", "traitee_le"])
+            return
         if not l_evenement_est_visible:
+            # Seules les annonces prévues sont supprimées : la copie Mobilizon suit
+            # sa propre règle, juste au-dessus.
+            # / Only planned announcements are deleted; the copy has its own rule.
             Publication.objects.filter(
-                event=event, etat=Publication.ETAT_PREVUE
+                event=event,
+                etat=Publication.ETAT_PREVUE,
+                reseau__in=[Publication.RESEAU_INSTAGRAM, Publication.RESEAU_MASTODON],
             ).delete()
             Event.objects.filter(pk=event.pk).update(
                 statut_communication=Event.COMMUNICATION_A_FAIRE
@@ -304,7 +357,10 @@ def publier_une_annonce(publication_uuid):
             publication.message_d_erreur = "Trop tard : l'événement a commencé."
             publication.traitee_le = timezone.now()
             publication.save(update_fields=["etat", "message_d_erreur", "traitee_le"])
-            passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event)
+            # La copie Mobilizon ne touche jamais le statut de com'.
+            # / The Mobilizon copy never touches the communication status.
+            if not c_est_la_copie_mobilizon:
+                passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event)
         else:
             publication.etat = Publication.ETAT_EN_COURS
             publication.save(update_fields=["etat"])
@@ -317,6 +373,18 @@ def publier_une_annonce(publication_uuid):
 
     # --- 2. Appeler le réseau, HORS transaction (voir la docstring) ---
     # / 2. Call the network, OUTSIDE any transaction (see the docstring).
+
+    # La copie Mobilizon passe AVANT la lecture de preparation_communication et de
+    # texte_final() : elle n'en a pas besoin, et un événement sans
+    # PreparationCommunication lèverait une erreur ici.
+    # / The Mobilizon copy goes BEFORE reading the preparation and the text: it
+    # needs neither, and an event without a preparation would raise here.
+    if c_est_la_copie_mobilizon:
+        publier_la_copie_mobilizon(publication)
+        if publication.etat == Publication.ETAT_ECHEC:
+            prevenir_les_admins_si_le_post_d_annonce_echoue(publication)
+        return
+
     configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
     preparation = event.preparation_communication
     texte = texte_final(publication)

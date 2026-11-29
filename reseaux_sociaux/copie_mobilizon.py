@@ -15,11 +15,14 @@ Il contient :
 - adresse_de_retour_mobilizon() : l'adresse de retour de la connexion, sur le domaine
   principal du lieu ;
 - l_evenement_est_copiable() : la règle qui dit si un événement va sur Mobilizon ;
-- copier_les_evenements_a_venir() : crée la Publication Mobilizon des événements à venir.
+- copier_les_evenements_a_venir() : crée la Publication Mobilizon des événements à venir ;
+- contenu_de_la_copie() : les champs de l'événement envoyés à Mobilizon ;
+- publier_la_copie_mobilizon() : crée la copie (ou reprend une copie déjà présente).
 / It holds: the expiry margin, the valid access token renewed under a lock, the
-connection callback URL, the copy rule, and the copy of upcoming events.
+connection callback URL, the copy rule, the copy of upcoming events, the content
+sent to Mobilizon, and the creation of the copy.
 
-Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/CHANTIER-06-mobilizon.md (§5.2)
+Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/CHANTIER-06-mobilizon.md (§5.2, §5.3)
 
 RÈGLE : Sentry masque seulement les variables locales dont le NOM est dans sa liste
 (TiBillet/settings.py, noms_des_variables_masquees_dans_sentry). Le masquage n'est pas
@@ -29,13 +32,23 @@ variable de cette liste : `jeton`, `jeton_de_renouvellement`, `client_secret`,
 / RULE: Sentry masks locals by exact name only: tokens use those names.
 """
 
+import os
 from datetime import timedelta
 
 from django.db import connection, transaction
 from django.utils import timezone
+from django.utils.html import escape
 
 from BaseBillet.models import Event
-from reseaux_sociaux.mobilizon import ErreurMobilizon, renouveler_le_jeton
+from reseaux_sociaux.mobilizon import (
+    CLE_DE_LA_METADONNEE,
+    ErreurMobilizon,
+    chercher_la_copie,
+    creer_l_evenement,
+    envoyer_une_image,
+    modifier_l_evenement,
+    renouveler_le_jeton,
+)
 from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication
 
 # Un jeton qui expire dans moins de 5 minutes est renouvelé avant l'appel : il ne doit
@@ -257,3 +270,225 @@ def copier_les_evenements_a_venir():
         )
         nombre_de_publications_creees += 1
     return nombre_de_publications_creees
+
+
+def contenu_de_la_copie(event, id_du_profil, id_du_groupe, uuid_du_media):
+    """
+    Les champs de l'événement envoyés à Mobilizon, avec les clés GraphQL.
+    / The event fields sent to Mobilizon, with the GraphQL keys.
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    Le tableau du §5.3 de la spécification :
+    - title : le nom ;
+    - description (HTML, obligatoire) : la description longue, déjà nettoyée ; sinon
+      la description courte, échappée, dans un <p> ; sinon le nom, dans un <p> ;
+    - beginsOn / endsOn : le début / la fin, en ISO 8601 avec le fuseau. Pas de fin :
+      endsOn n'est pas envoyé ;
+    - physicalAddress : l'adresse, avec geom = "longitude;latitude" si l'adresse a ses
+      coordonnées. Pas d'adresse : physicalAddress n'est pas envoyé ;
+    - picture : le média déjà envoyé par envoyer_une_image(). Pas de média : pas envoyé ;
+    - tags : les noms des tags (toujours envoyés, même vides : sans `tags`,
+      updateEvent efface les tags de la copie) ;
+    - la participation renvoie vers la billetterie Lespass (EXTERNAL + full_url) ;
+    - metadata : l'uuid de l'événement, pour retrouver la copie (chercher_la_copie).
+      Renvoyée à chaque updateEvent, elle remplace l'ancienne, sans doublon.
+    Les clés sont celles de TYPES_GRAPHQL_DES_CHAMPS_DE_L_EVENEMENT
+    (reseaux_sociaux/mobilizon.py).
+    / Table of spec §5.3. Optional fields are left out when empty; tags are always
+    sent (a missing `tags` clears them on update).
+
+    :param event: l'Event copié
+    :param id_du_profil: l'id Mobilizon du profil membre (l'organisateur)
+    :param id_du_groupe: l'id Mobilizon du groupe choisi
+    :param uuid_du_media: l'uuid renvoyé par envoyer_une_image(), ou None
+    :return: dict, clés GraphQL de createEvent / updateEvent
+    """
+    # La description est obligatoire pour Mobilizon : on prend la première qui existe.
+    # La description courte est du texte brut : elle est échappée avant d'aller
+    # dans du HTML.
+    # / The description is required: first available one; the short one is escaped.
+    if event.long_description:
+        description_html = event.long_description
+    elif event.short_description:
+        description_html = f"<p>{escape(event.short_description)}</p>"
+    else:
+        description_html = f"<p>{escape(event.name)}</p>"
+
+    noms_des_tags = []
+    for tag in event.tag.all():
+        # Mobilizon refuse TOUTE la mutation si un tag fait moins de 2 ou plus de 40
+        # caractères : un tag hors de ces bornes n'est pas envoyé.
+        # / Mobilizon rejects the whole mutation for a tag under 2 or over 40 chars.
+        le_tag_a_une_longueur_acceptee = 2 <= len(tag.name) <= 40
+        if le_tag_a_une_longueur_acceptee:
+            noms_des_tags.append(tag.name)
+
+    contenu = {
+        "organizerActorId": id_du_profil,
+        "attributedToId": id_du_groupe,
+        "title": event.name,
+        "description": description_html,
+        "beginsOn": event.datetime.isoformat(),
+        "tags": noms_des_tags,
+        "visibility": "PUBLIC",
+        "status": "CONFIRMED",
+        "draft": False,
+        "joinOptions": "EXTERNAL",
+        "externalParticipationUrl": event.full_url,
+        "metadata": [
+            {
+                "key": CLE_DE_LA_METADONNEE,
+                "value": str(event.uuid),
+                "type": "STRING",
+            }
+        ],
+    }
+
+    if event.end_datetime:
+        contenu["endsOn"] = event.end_datetime.isoformat()
+
+    adresse = event.postal_address
+    if adresse:
+        adresse_pour_mobilizon = {
+            "street": adresse.street_address,
+            "locality": adresse.address_locality,
+            "postalCode": adresse.postal_code,
+            "country": adresse.address_country,
+        }
+        if adresse.name:
+            adresse_pour_mobilizon["description"] = adresse.name
+        l_adresse_a_ses_coordonnees = (
+            adresse.latitude is not None and adresse.longitude is not None
+        )
+        if l_adresse_a_ses_coordonnees:
+            # Mobilizon attend la longitude AVANT la latitude.
+            # / Mobilizon expects the longitude BEFORE the latitude.
+            adresse_pour_mobilizon["geom"] = f"{adresse.longitude};{adresse.latitude}"
+        contenu["physicalAddress"] = adresse_pour_mobilizon
+
+    if uuid_du_media:
+        contenu["picture"] = {"media_uuid": uuid_du_media}
+
+    return contenu
+
+
+def publier_la_copie_mobilizon(publication):
+    """
+    Crée la copie de l'événement sur Mobilizon, puis enregistre le succès ou l'échec.
+    / Creates the event's copy on Mobilizon, then records the success or the failure.
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    APPELÉE PAR publier_une_annonce() (reseaux_sociaux/publication.py), une fois la
+    Publication passée à « En cours », HORS de toute transaction : jeton_mobilizon_valide()
+    doit être appelée hors transaction (voir sa docstring).
+    / Called by publier_une_annonce() once the row is "in progress", outside any
+    transaction.
+
+    FLUX :
+    1. Mobilizon doit être connecté, avec un groupe choisi. Sinon : échec lisible.
+    2. Le jeton d'accès valide (renouvelé sous verrou si besoin).
+    3. Cherche une copie déjà présente dans le groupe (métadonnée tibillet:event_uuid).
+       Par exemple : la réponse d'une création précédente s'est perdue.
+    4. Envoie l'image de l'événement (event.get_img()), s'il en a une.
+    5. Copie trouvée : modifie la copie, avec TOUT le contenu (updateEvent efface les
+       tags absents). Sinon : crée la copie.
+    6. Succès : « publiée », avec l'id Mobilizon, le lien et le nom du fichier image.
+       Erreur de Mobilizon : « échec », avec le message.
+    / Connected check, valid token, look for an existing copy, upload the image, update
+    the found copy with the full content or create one, then record the result.
+
+    Le statut de com' de l'événement n'est JAMAIS touché (décision 6 de la spec) : la
+    copie suit la visibilité de l'événement, pas sa communication.
+    L'e-mail aux admins, en cas d'échec, est envoyé par l'appelant
+    (prevenir_les_admins_si_le_post_d_annonce_echoue, reseaux_sociaux/publication.py).
+    / The communication status is NEVER touched. The admin email on failure is sent
+    by the caller.
+
+    :param publication: la Publication Mobilizon, à l'état « En cours » (Publication)
+    :return: None
+    """
+    event = publication.event
+    configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+    url_instance = configuration_reseaux.mobilizon_url_instance
+    groupe_choisi = configuration_reseaux.groupe_mobilizon_choisi()
+
+    try:
+        # Mobilizon a pu être déconnecté depuis la création de la Publication : c'est
+        # un échec lisible, pas un appel avec une adresse ou un groupe vide.
+        # / Mobilizon may have been disconnected since the row was created.
+        if not configuration_reseaux.mobilizon_est_connecte() or groupe_choisi is None:
+            raise ErreurMobilizon(
+                "Mobilizon n'est pas connecté : reconnectez Mobilizon et choisissez "
+                "le groupe, puis réenregistrez l'événement."
+            )
+
+        jeton = jeton_mobilizon_valide()
+
+        copie_deja_presente = chercher_la_copie(
+            url_instance,
+            jeton,
+            groupe_choisi["nom_d_utilisateur"],
+            event.uuid,
+        )
+
+        # L'image d'origine, envoyée telle quelle. On garde son nom : une mise à jour
+        # ne la renverra que si elle change.
+        # / The original image, sent as is; its name is kept for later updates.
+        uuid_du_media = None
+        nom_de_l_image_envoyee = ""
+        image_de_l_evenement = event.get_img()
+        if image_de_l_evenement:
+            uuid_du_media = envoyer_une_image(
+                url_instance,
+                jeton,
+                image_de_l_evenement.path,
+                os.path.basename(image_de_l_evenement.name),
+            )
+            nom_de_l_image_envoyee = image_de_l_evenement.name
+
+        contenu = contenu_de_la_copie(
+            event,
+            groupe_choisi["id_du_profil"],
+            groupe_choisi["id_du_groupe"],
+            uuid_du_media,
+        )
+
+        if copie_deja_presente:
+            copie_sur_mobilizon = modifier_l_evenement(
+                url_instance, jeton, copie_deja_presente["identifiant"], contenu
+            )
+        else:
+            copie_sur_mobilizon = creer_l_evenement(url_instance, jeton, contenu)
+    except ErreurMobilizon as erreur:
+        # Le client convertit toutes les erreurs de `requests` en ErreurMobilizon. Le
+        # message ne cite jamais un jeton (voir reseaux_sociaux/mobilizon.py).
+        # / The client converts every requests error; the message never holds a token.
+        with transaction.atomic():
+            publication.etat = Publication.ETAT_ECHEC
+            publication.message_d_erreur = str(erreur)
+            publication.traitee_le = timezone.now()
+            publication.save(update_fields=["etat", "message_d_erreur", "traitee_le"])
+        return
+
+    with transaction.atomic():
+        publication.etat = Publication.ETAT_PUBLIEE
+        publication.url = copie_sur_mobilizon["url"]
+        publication.identifiant_sur_le_reseau = copie_sur_mobilizon["identifiant"]
+        publication.image_envoyee = nom_de_l_image_envoyee
+        # Une Publication repassée à « prévue » après un échec garde son ancien
+        # message : un succès l'efface.
+        # / A row planned again after a failure keeps its old message: success clears it.
+        publication.message_d_erreur = ""
+        publication.traitee_le = timezone.now()
+        publication.save(
+            update_fields=[
+                "etat",
+                "url",
+                "identifiant_sur_le_reseau",
+                "image_envoyee",
+                "message_d_erreur",
+                "traitee_le",
+            ]
+        )
