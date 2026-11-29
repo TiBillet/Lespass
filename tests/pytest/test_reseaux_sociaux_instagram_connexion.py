@@ -57,6 +57,7 @@ from reseaux_sociaux.instagram import (  # noqa: E402
 from reseaux_sociaux.models import ConfigurationReseauxSociaux  # noqa: E402
 from reseaux_sociaux.tasks import renouveler_les_jetons_instagram_du_lieu  # noqa: E402
 from reseaux_sociaux.views import RetourInstagramViewSet  # noqa: E402
+from root_billet.utils import fernet_encrypt  # noqa: E402
 
 UUID_D_UN_LIEU = "0b6f1a2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
 
@@ -629,6 +630,112 @@ class TestConnexionInstagramDuLieu(FastTenantTestCase):
         assert configuration.instagram_jeton == jeton_chiffre_avant
         assert configuration.get_jeton_instagram() == "ancien-jeton"
         assert configuration.instagram_jeton_obtenu_le == il_y_a_trente_et_un_jours
+
+    # --- Les jetons Mobilizon ne sont pas réécrits / Mobilizon tokens are not rewritten ---
+
+    def _renouveler_le_jeton_mobilizon_en_base_seulement(self):
+        """
+        Écrit un nouveau jeton de renouvellement Mobilizon EN BASE, sans toucher au cache
+        de django-solo. C'est ce que fait une autre tâche qui renouvelle le jeton
+        Mobilizon pendant que le code Instagram travaille sur un objet lu avant.
+        / Writes a new Mobilizon refresh token in the DATABASE only, as a concurrent
+        Mobilizon renewal would, while Instagram code holds an object read before.
+
+        :return: le nouveau jeton de renouvellement, en clair
+        """
+        nouveau_jeton_de_renouvellement_mobilizon = "jeton-mobilizon-renouvele-ailleurs"
+        ConfigurationReseauxSociaux.objects.filter(
+            pk=ConfigurationReseauxSociaux.singleton_instance_id
+        ).update(
+            mobilizon_jeton_de_renouvellement=fernet_encrypt(
+                nouveau_jeton_de_renouvellement_mobilizon
+            )
+        )
+        return nouveau_jeton_de_renouvellement_mobilizon
+
+    def test_le_renouvellement_instagram_ne_reecrit_pas_le_jeton_mobilizon(self):
+        """
+        Le cache de django-solo garde la configuration lue AVANT le renouvellement
+        Mobilizon. Le renouvellement Instagram ne doit écrire que ses champs : le jeton
+        de renouvellement Mobilizon en base reste le nouveau.
+        / The solo cache holds the configuration read BEFORE the Mobilizon renewal;
+        the Instagram renewal writes its own fields only.
+        """
+        self._connecter_un_compte_instagram(
+            "ancien-jeton", timezone.now() - timedelta(days=31)
+        )
+        jeton_mobilizon_attendu = self._renouveler_le_jeton_mobilizon_en_base_seulement()
+
+        reponse_du_renouvellement = fausse_reponse(
+            200, {"access_token": "jeton-renouvele", "expires_in": 5183944}
+        )
+        with patch(
+            "reseaux_sociaux.instagram.requests.get",
+            return_value=reponse_du_renouvellement,
+        ):
+            renouveler_les_jetons_instagram_du_lieu()
+
+        configuration = ConfigurationReseauxSociaux.objects.get()
+        assert configuration.get_jeton_instagram() == "jeton-renouvele"
+        assert (
+            configuration.get_jeton_de_renouvellement_mobilizon()
+            == jeton_mobilizon_attendu
+        )
+
+    def test_un_renouvellement_instagram_rate_ne_reecrit_pas_le_jeton_mobilizon(self):
+        """
+        Même garantie quand Instagram refuse : seule la date de l'échec est écrite.
+        / Same guarantee when Instagram refuses: only the failure date is written.
+        """
+        self._connecter_un_compte_instagram(
+            "ancien-jeton", timezone.now() - timedelta(days=31)
+        )
+        jeton_mobilizon_attendu = self._renouveler_le_jeton_mobilizon_en_base_seulement()
+
+        reponse_refusee = fausse_reponse(
+            400, {"error": {"message": "Session has expired", "code": 190}}
+        )
+        with patch(
+            "reseaux_sociaux.instagram.requests.get", return_value=reponse_refusee
+        ):
+            renouveler_les_jetons_instagram_du_lieu()
+
+        configuration = ConfigurationReseauxSociaux.objects.get()
+        assert configuration.instagram_renouvellement_echoue_le is not None
+        assert (
+            configuration.get_jeton_de_renouvellement_mobilizon()
+            == jeton_mobilizon_attendu
+        )
+
+    def test_le_retour_instagram_ne_reecrit_pas_le_jeton_mobilizon(self):
+        """
+        La vue de retour Instagram n'écrit que les champs Instagram : le jeton de
+        renouvellement Mobilizon en base reste le nouveau.
+        / The Instagram callback view writes Instagram fields only.
+        """
+        jeton_mobilizon_attendu = self._renouveler_le_jeton_mobilizon_en_base_seulement()
+        etat_signe = etat_extrait_de_l_adresse(
+            adresse_d_autorisation(str(self.tenant.uuid), ID_D_UNE_APP)
+        )
+        compte_simule = {
+            "jeton": "jeton-long",
+            "identifiant_utilisateur": "17841400000000000",
+            "nom_du_compte": "lieu_de_test",
+        }
+        with patch(
+            "reseaux_sociaux.views.echanger_le_code", return_value=compte_simule
+        ):
+            self._appeler_la_vue_de_retour(
+                {"code": "code-d-autorisation", "state": etat_signe}
+            )
+
+        connection.set_tenant(self.tenant)
+        configuration = ConfigurationReseauxSociaux.objects.get()
+        assert configuration.get_jeton_instagram() == "jeton-long"
+        assert (
+            configuration.get_jeton_de_renouvellement_mobilizon()
+            == jeton_mobilizon_attendu
+        )
 
     # --- L'admin / The admin ---
 

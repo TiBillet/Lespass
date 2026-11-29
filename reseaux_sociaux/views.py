@@ -140,7 +140,21 @@ class RetourInstagramViewSet(viewsets.ViewSet):
         configuration_reseaux.instagram_nom_du_compte = compte_instagram["nom_du_compte"]
         configuration_reseaux.instagram_jeton_obtenu_le = timezone.now()
         configuration_reseaux.instagram_renouvellement_echoue_le = None
-        configuration_reseaux.save()
+        # RÈGLE : on écrit seulement les champs Instagram modifiés, jamais la ligne
+        # entière. L'objet vient de get_solo(), qui peut lire un cache ancien. Un save()
+        # complet réécrirait alors l'ancien jeton de renouvellement Mobilizon, déjà
+        # invalidé par un renouvellement fait entre-temps (copie_mobilizon.py).
+        # / RULE: write only the changed Instagram fields; a full save() from a stale
+        # object would put back an already-invalidated Mobilizon refresh token.
+        configuration_reseaux.save(
+            update_fields=[
+                "instagram_jeton",
+                "instagram_identifiant_utilisateur",
+                "instagram_nom_du_compte",
+                "instagram_jeton_obtenu_le",
+                "instagram_renouvellement_echoue_le",
+            ]
+        )
 
         return HttpResponseRedirect(
             f"{CHEMIN_DE_LA_CONFIGURATION_DANS_L_ADMIN}?instagram=connecte"

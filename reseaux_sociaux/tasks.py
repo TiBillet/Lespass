@@ -161,13 +161,27 @@ def renouveler_les_jetons_instagram_du_lieu():
             f"échec : {erreur_instagram}"
         )
         configuration_reseaux.instagram_renouvellement_echoue_le = timezone.now()
-        configuration_reseaux.save()
+        # Seul le champ modifié est écrit (voir la règle plus bas).
+        # / Only the changed field is written (see the rule below).
+        configuration_reseaux.save(update_fields=["instagram_renouvellement_echoue_le"])
         return
 
     configuration_reseaux.set_jeton_instagram(nouveau_jeton)
     configuration_reseaux.instagram_jeton_obtenu_le = timezone.now()
     configuration_reseaux.instagram_renouvellement_echoue_le = None
-    configuration_reseaux.save()
+    # RÈGLE : on écrit seulement les champs Instagram modifiés, jamais la ligne entière.
+    # L'objet vient de get_solo(), qui peut lire un cache ancien. Un save() complet
+    # réécrirait alors l'ancien jeton de renouvellement Mobilizon, déjà invalidé par un
+    # renouvellement fait entre-temps (reseaux_sociaux/copie_mobilizon.py).
+    # / RULE: write only the changed Instagram fields; a full save() from a stale
+    # object would put back an already-invalidated Mobilizon refresh token.
+    configuration_reseaux.save(
+        update_fields=[
+            "instagram_jeton",
+            "instagram_jeton_obtenu_le",
+            "instagram_renouvellement_echoue_le",
+        ]
+    )
 
 
 def renouveler_les_jetons_instagram():
