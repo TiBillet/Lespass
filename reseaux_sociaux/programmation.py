@@ -305,8 +305,14 @@ def synchroniser_les_publications(event, la_date_a_change):
     :param la_date_a_change: True si la date de l'événement a été modifiée
     :return: la liste des messages d'erreur à afficher ; vide si tout va bien
     """
+    # Seules les annonces (Instagram, Mastodon) sont concernées. La copie Mobilizon
+    # suit la visibilité de l'événement, pas son statut de com' : elle n'est jamais
+    # supprimée ici (décision 6 du chantier 06).
+    # / Only announcements; the Mobilizon copy is never deleted here.
     publications_prevues_de_l_evenement = Publication.objects.filter(
-        event=event, etat=Publication.ETAT_PREVUE
+        event=event,
+        etat=Publication.ETAT_PREVUE,
+        reseau__in=[Publication.RESEAU_INSTAGRAM, Publication.RESEAU_MASTODON],
     )
     statut = event.statut_communication
 

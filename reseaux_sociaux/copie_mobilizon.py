@@ -17,10 +17,11 @@ Il contient :
 - l_evenement_est_copiable() : la règle qui dit si un événement va sur Mobilizon ;
 - copier_les_evenements_a_venir() : crée la Publication Mobilizon des événements à venir ;
 - contenu_de_la_copie() : les champs de l'événement envoyés à Mobilizon ;
-- publier_la_copie_mobilizon() : crée la copie (ou reprend une copie déjà présente).
+- publier_la_copie_mobilizon() : crée la copie (ou reprend une copie déjà présente) ;
+- synchroniser_la_copie() : tient la copie à jour après un enregistrement de l'événement.
 / It holds: the expiry margin, the valid access token renewed under a lock, the
 connection callback URL, the copy rule, the copy of upcoming events, the content
-sent to Mobilizon, and the creation of the copy.
+sent to Mobilizon, the creation of the copy, and keeping it up to date.
 
 Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/CHANTIER-06-mobilizon.md (§5.2, §5.3)
 
@@ -34,6 +35,7 @@ variable de cette liste : `jeton`, `jeton_de_renouvellement`, `client_secret`,
 
 import os
 from datetime import timedelta
+from urllib.parse import urlparse
 
 from django.db import connection, transaction
 from django.utils import timezone
@@ -43,6 +45,7 @@ from BaseBillet.models import Event
 from reseaux_sociaux.mobilizon import (
     CLE_DE_LA_METADONNEE,
     ErreurMobilizon,
+    annuler_l_evenement,
     chercher_la_copie,
     creer_l_evenement,
     envoyer_une_image,
@@ -492,3 +495,168 @@ def publier_la_copie_mobilizon(publication):
                 "traitee_le",
             ]
         )
+
+
+def synchroniser_la_copie(event):
+    """
+    Met la copie Mobilizon en accord avec l'événement qui vient d'être enregistré.
+    / Brings the Mobilizon copy in line with the event that was just saved.
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    APPELÉE PAR la tâche synchroniser_la_copie_mobilizon (reseaux_sociaux/tasks.py),
+    lancée par le signal post_save de l'Event (reseaux_sociaux/signals.py). Elle tourne
+    HORS de toute transaction : jeton_mobilizon_valide() l'exige.
+    / Called by the synchroniser_la_copie_mobilizon task, outside any transaction.
+
+    FLUX :
+    1. L'événement a commencé : rien. Un événement passé ne doit jamais être annoncé
+       « Annulé » à ses abonnés (décision 8 de la spec).
+    2. Sous verrou de l'événement :
+       - pas de Publication Mobilizon : en crée une, due tout de suite, si l'événement
+         est copiable. La tâche des annonces la publiera (création de la copie) ;
+       - une Publication en échec : la repasse en « prévue », due tout de suite, si
+         l'événement est copiable ;
+       - une Publication « prévue » ou « En cours » : rien, la tâche des annonces s'en
+         occupe.
+    3. Une Publication publiée :
+       - faite sur une autre instance que l'instance actuelle : rien. Son id n'a pas
+         de sens sur la nouvelle instance ;
+       - événement copiable : modifie la copie avec TOUT le contenu. L'image n'est
+         renvoyée que si son nom a changé ;
+       - événement plus copiable (dépublié, archivé, privé…) : annule la copie, une
+         seule fois.
+    / Started: nothing. Under the event lock: create or re-plan the row. Published:
+    other instance -> nothing; copiable -> full update; otherwise -> cancel once.
+
+    La copie n'est JAMAIS créée ici : creer_l_evenement reste à la tâche des annonces
+    (publier_la_copie_mobilizon). On écrit seulement la Publication, avec
+    save(update_fields=…), jamais event.save() : il relancerait le signal.
+    / The copy is NEVER created here; only the Publication is written, never the event.
+
+    Un échec de Mobilizon : le message va dans message_d_erreur, l'état ne change pas,
+    et l'erreur remonte. La tâche Celery la réessaie.
+    / On a Mobilizon failure: message stored, state unchanged, the error is raised.
+
+    :param event: l'Event qui vient d'être enregistré
+    :return: None
+    :raises ErreurMobilizon: Mobilizon a refusé la mise à jour, ou est injoignable
+    """
+    maintenant = timezone.now()
+    l_evenement_a_commence = event.datetime <= maintenant
+    if l_evenement_a_commence:
+        return
+
+    l_evenement_doit_etre_copie = l_evenement_est_copiable(event, maintenant)
+
+    # Le verrou sur l'événement : deux enregistrements rapides d'un événement neuf
+    # lancent deux tâches. La seconde attend ici, puis voit la Publication créée par
+    # la première : pas de doublon.
+    # / Lock on the event: the second task waits, then sees the first one's row.
+    with transaction.atomic():
+        Event.objects.select_for_update().get(pk=event.pk)
+        publication = Publication.objects.filter(
+            event=event, reseau=Publication.RESEAU_MOBILIZON
+        ).first()
+
+        if publication is None:
+            if l_evenement_doit_etre_copie:
+                Publication.objects.create(
+                    event=event,
+                    reseau=Publication.RESEAU_MOBILIZON,
+                    format=Publication.FORMAT_EVENEMENT,
+                    moment=Publication.MOMENT_AVANT,
+                    date_prevue=maintenant,
+                    etat=Publication.ETAT_PREVUE,
+                )
+            return
+
+        if publication.etat == Publication.ETAT_ECHEC:
+            if l_evenement_doit_etre_copie:
+                publication.etat = Publication.ETAT_PREVUE
+                publication.date_prevue = maintenant
+                publication.save(update_fields=["etat", "date_prevue"])
+            return
+
+    if publication.etat != Publication.ETAT_PUBLIEE:
+        return
+
+    configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+    url_instance = configuration_reseaux.mobilizon_url_instance
+
+    # Le lieu a changé d'instance : la copie est restée sur l'ancienne. On n'y touche
+    # plus, et on n'envoie pas son id à la nouvelle instance.
+    # / The venue changed instance: the old copy is left alone.
+    hote_de_la_copie = urlparse(publication.url).hostname
+    hote_de_l_instance_actuelle = urlparse(url_instance).hostname
+    if hote_de_la_copie != hote_de_l_instance_actuelle:
+        return
+
+    # Une copie déjà annulée n'est pas annulée une seconde fois.
+    # / An already cancelled copy is not cancelled again.
+    if not l_evenement_doit_etre_copie and publication.annulee_sur_le_reseau:
+        return
+
+    try:
+        jeton = jeton_mobilizon_valide()
+
+        if l_evenement_doit_etre_copie:
+            groupe_choisi = configuration_reseaux.groupe_mobilizon_choisi()
+
+            # L'image n'est renvoyée que si elle a changé. Sans `picture`, Mobilizon
+            # garde l'image de la copie.
+            # / The image is re-sent only if it changed; without `picture`, it is kept.
+            uuid_du_media = None
+            image_de_l_evenement = event.get_img()
+            l_image_a_change = (
+                image_de_l_evenement
+                and image_de_l_evenement.name != publication.image_envoyee
+            )
+            if l_image_a_change:
+                uuid_du_media = envoyer_une_image(
+                    url_instance,
+                    jeton,
+                    image_de_l_evenement.path,
+                    os.path.basename(image_de_l_evenement.name),
+                )
+                publication.image_envoyee = image_de_l_evenement.name
+
+            # Tout le contenu, toujours : sans `tags`, updateEvent efface les tags.
+            # Le statut CONFIRMED rétablit une copie annulée qui redevient visible.
+            # / Always the full content; CONFIRMED restores a cancelled copy.
+            contenu_envoye_a_mobilizon = contenu_de_la_copie(
+                event,
+                groupe_choisi["id_du_profil"],
+                groupe_choisi["id_du_groupe"],
+                uuid_du_media,
+            )
+            modifier_l_evenement(
+                url_instance,
+                jeton,
+                publication.identifiant_sur_le_reseau,
+                contenu_envoye_a_mobilizon,
+            )
+            publication.annulee_sur_le_reseau = False
+        else:
+            annuler_l_evenement(
+                url_instance, jeton, publication.identifiant_sur_le_reseau
+            )
+            publication.annulee_sur_le_reseau = True
+    except ErreurMobilizon as erreur:
+        # Le message ne cite jamais un jeton (voir reseaux_sociaux/mobilizon.py).
+        # La Publication reste « publiée » : la copie existe toujours sur Mobilizon.
+        # / The message never holds a token; the row stays published.
+        publication.message_d_erreur = str(erreur)
+        publication.save(update_fields=["message_d_erreur"])
+        raise
+
+    publication.mise_a_jour_le = timezone.now()
+    publication.message_d_erreur = ""
+    publication.save(
+        update_fields=[
+            "image_envoyee",
+            "annulee_sur_le_reseau",
+            "mise_a_jour_le",
+            "message_d_erreur",
+        ]
+    )

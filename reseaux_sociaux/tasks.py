@@ -16,11 +16,16 @@ cron_renouveler_les_jetons_instagram -> renouveler_les_jetons_instagram() -> un 
 par lieu (renouveler_les_jetons_instagram_du_lieu) -> reseaux_sociaux/instagram.py
 renouveler_le_jeton().
 
+FLUX DE LA COPIE MOBILIZON : signal post_save / pre_delete de l'Event
+(reseaux_sociaux/signals.py) -> transaction.on_commit -> synchroniser_la_copie_mobilizon
+ou annuler_l_evenement_mobilizon (tâches Celery de ce fichier).
+
 Après un changement de ce fichier, redémarrer lespass_celery : le worker garde
 l'ancien code en mémoire.
 / After changing this file, restart lespass_celery.
 
-Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.7)
+Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.7) et
+CHANTIER-06-mobilizon.md (§5.3)
 """
 
 import logging
@@ -30,11 +35,14 @@ from django.db import connection
 from django.utils import timezone
 from django_tenants.utils import get_tenant_model, tenant_context
 
-from BaseBillet.models import Configuration
+from BaseBillet.models import Configuration, Event
 from Customers.models import Client
+from reseaux_sociaux.copie_mobilizon import jeton_mobilizon_valide, synchroniser_la_copie
 from reseaux_sociaux.instagram import ErreurInstagram, renouveler_le_jeton
+from reseaux_sociaux.mobilizon import ErreurMobilizon, annuler_l_evenement
 from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication
 from reseaux_sociaux.publication import publier_une_annonce
+from TiBillet.celery import app
 
 logger = logging.getLogger(__name__)
 
@@ -219,3 +227,47 @@ def renouveler_les_jetons_instagram():
             logger.exception(
                 f"renouveler_les_jetons_instagram : lieu {lieu.schema_name} en erreur"
             )
+
+
+@app.task(autoretry_for=(ErreurMobilizon,), max_retries=3, retry_backoff=True)
+def synchroniser_la_copie_mobilizon(uuid_de_l_evenement):
+    """
+    Tient la copie Mobilizon de l'événement à jour.
+    / Keeps the event's Mobilizon copy up to date.
+
+    LOCALISATION : reseaux_sociaux/tasks.py
+
+    FLUX : signal post_save de l'Event (reseaux_sociaux/signals.py) ->
+    transaction.on_commit -> CETTE TÂCHE -> reseaux_sociaux/copie_mobilizon.py
+    synchroniser_la_copie().
+    Le schéma du lieu suit la tâche (tenant_schemas_celery).
+    Une ErreurMobilizon est réessayée trois fois, avec un délai qui grandit.
+    / Launched after commit by the post_save signal; retried 3 times on ErreurMobilizon.
+
+    :param uuid_de_l_evenement: l'uuid de l'Event (str)
+    :return: None
+    """
+    event = Event.objects.get(uuid=uuid_de_l_evenement)
+    synchroniser_la_copie(event)
+
+
+@app.task
+def annuler_l_evenement_mobilizon(url_instance, identifiant):
+    """
+    Annule sur Mobilizon la copie d'un événement supprimé de Lespass.
+    / Cancels on Mobilizon the copy of an event deleted from Lespass.
+
+    LOCALISATION : reseaux_sociaux/tasks.py
+
+    FLUX : signal pre_delete de l'Event (reseaux_sociaux/signals.py) ->
+    transaction.on_commit -> CETTE TÂCHE.
+    L'événement et sa Publication n'existent plus : le signal passe l'adresse de
+    l'instance Mobilizon et l'id de la copie. Un échec n'a plus de ligne où s'écrire : il ne va que dans Sentry.
+    / The event and its row are gone: a failure only goes to Sentry.
+
+    :param url_instance: l'adresse de l'instance de la copie
+    :param identifiant: l'id Mobilizon de la copie
+    :return: None
+    """
+    jeton = jeton_mobilizon_valide()
+    annuler_l_evenement(url_instance, jeton, identifiant)
