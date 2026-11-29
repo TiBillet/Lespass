@@ -13,7 +13,8 @@ simulées avec unittest.mock : aucun appel ne part vers une vraie instance.
 - seuls les groupes où l'on peut publier sont gardés ;
 - l'image part en multipart, au format propre à Mobilizon ;
 - en dev, le serveur appelle l'adresse interne de l'instance ;
-- la copie d'un événement est retrouvée par sa métadonnée, page après page.
+- la copie d'un événement est retrouvée par sa métadonnée, page après page ;
+- la création d'un groupe envoie le nom, le résumé et l'adresse du lieu.
 / What is tested: the Mobilizon client, with mocked HTTP requests.
 
 Lancer / Run :
@@ -48,6 +49,7 @@ from reseaux_sociaux.mobilizon import (  # noqa: E402
     appeler_graphql,
     chercher_la_copie,
     creer_l_evenement,
+    creer_un_groupe,
     envoyer_une_image,
     lire_le_lieu_depuis_l_etat,
     lire_les_groupes,
@@ -535,3 +537,55 @@ def test_modifier_l_evenement_declare_event_id_et_chaque_variable():
     assert "eventId: $eventId" in texte_de_la_mutation
     for nom_de_la_variable, type_attendu in TYPES_ATTENDUS_DES_VARIABLES.items():
         assert f"${nom_de_la_variable}: {type_attendu}" in texte_de_la_mutation
+
+
+def test_les_portees_permettent_de_creer_un_groupe():
+    """
+    La connexion demande la portée write:group:create : le lieu sans groupe peut créer
+    le sien depuis Lespass (spec §5.2 bis).
+    / The connection asks for write:group:create, so a venue can create its group.
+    """
+    assert "write:group:create" in PORTEES.split()
+
+
+def test_creer_un_groupe_envoie_le_nom_et_l_adresse():
+    """
+    createGroup reçoit l'identifiant, le nom, le résumé et l'adresse en variables.
+    La fonction renvoie l'id du groupe et son identifiant.
+    / createGroup gets the username, name, summary and address as variables.
+    """
+    adresse_du_lieu = {
+        "street": "1 rue du Test",
+        "locality": "Saint-Denis",
+        "postalCode": "97400",
+        "country": "France",
+    }
+    reponse_de_la_creation = fausse_reponse(
+        200,
+        {
+            "data": {
+                "createGroup": {"id": "42", "preferredUsername": "la_raffinerie"}
+            }
+        },
+    )
+    with patch(
+        REQUESTS_POST_DU_MODULE, return_value=reponse_de_la_creation
+    ) as faux_post:
+        groupe_cree = creer_un_groupe(
+            ADRESSE_DE_L_INSTANCE,
+            "un-jeton",
+            "la_raffinerie",
+            "La Raffinerie",
+            "Un tiers-lieu culturel",
+            adresse_du_lieu,
+        )
+
+    assert groupe_cree == {"id_du_groupe": "42", "nom_d_utilisateur": "la_raffinerie"}
+    corps_envoye = faux_post.call_args.kwargs["json"]
+    assert "createGroup(" in corps_envoye["query"]
+    assert corps_envoye["variables"] == {
+        "preferredUsername": "la_raffinerie",
+        "name": "La Raffinerie",
+        "summary": "Un tiers-lieu culturel",
+        "physicalAddress": adresse_du_lieu,
+    }

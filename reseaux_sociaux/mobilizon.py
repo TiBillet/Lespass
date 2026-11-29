@@ -16,7 +16,7 @@ et renvoie des valeurs. Il sait :
 - construire l'adresse d'autorisation, avec un `state` signé qui porte l'uuid du lieu ;
 - relire ce `state` (signature propre à Mobilizon, 15 minutes) ;
 - échanger le code contre des jetons, et renouveler le jeton d'accès ;
-- lire les groupes où la personne connectée peut publier ;
+- lire les groupes où la personne connectée peut publier, et créer un groupe ;
 - envoyer une image, créer, modifier et annuler un événement ;
 - retrouver la copie d'un événement par sa métadonnée `tibillet:event_uuid`.
 / This module knows NOTHING about Lespass events or venues.
@@ -49,7 +49,8 @@ APPELÉ PAR (chantier 06, PLAN-06-mobilizon) :
 - Administration/admin/reseaux_sociaux.py (enregistrer_l_app, adresse_d_autorisation)
 - reseaux_sociaux/views.py (lire_le_lieu_depuis_l_etat, echanger_le_code, lire_les_groupes)
 - reseaux_sociaux/copie_mobilizon.py (renouveler_le_jeton, envoyer_une_image,
-  creer_l_evenement, modifier_l_evenement, chercher_la_copie)
+  creer_l_evenement, modifier_l_evenement, chercher_la_copie, creer_un_groupe,
+  lire_les_groupes)
 - reseaux_sociaux/tasks.py (annuler_l_evenement)
 """
 
@@ -65,9 +66,13 @@ from django.utils import timezone
 
 
 # Les portées demandées au lieu, séparées par des espaces (spec §4).
-# / The scopes asked from the venue, space-separated.
+# write:group:create permet au lieu sans groupe de créer le sien (spec §5.2 bis).
+# Un lieu dont le jeton n'a pas cette portée doit se reconnecter.
+# / The scopes asked from the venue, space-separated. write:group:create lets a venue
+# create its group; a venue whose token lacks it must reconnect.
 PORTEES = (
-    "write:event:create write:event:update write:media:upload read:user:memberships"
+    "write:event:create write:event:update write:media:upload read:user:memberships "
+    "write:group:create"
 )
 
 # Le sel de la signature du `state`. Il est différent de celui d'Instagram : un `state`
@@ -536,6 +541,54 @@ def lire_les_groupes(url_instance, jeton):
             }
         )
     return groupes_ou_l_on_peut_publier
+
+
+def creer_un_groupe(url_instance, jeton, nom_d_utilisateur, nom, resume, adresse):
+    """
+    Crée un groupe sur l'instance, au nom de la personne connectée.
+    / Creates a group on the instance, on behalf of the logged-in person.
+
+    LOCALISATION : reseaux_sociaux/mobilizon.py
+
+    Mutation `createGroup` (portée write:group:create). Mobilizon fait du profil de la
+    personne connectée l'administrateur du groupe. Un identifiant déjà pris sur
+    l'instance répond `errors` : ErreurMobilizon.
+    ESSAYÉ sur une instance locale Mobilizon 5.3.0 (2026-11-29) : une app OAuth peut
+    appeler createGroup. Elle ne peut pas créer de profil (createPerson est refusé) :
+    le profil reste à créer par la personne, sur l'instance.
+    / createGroup (scope write:group:create); a taken username answers `errors`.
+    An OAuth app can create a group, not a profile.
+
+    :param url_instance: l'adresse publique de l'instance
+    :param jeton: le jeton d'accès, en clair
+    :param nom_d_utilisateur: l'identifiant du groupe (preferredUsername)
+    :param nom: le nom affiché du groupe
+    :param resume: la description courte du groupe, ou None (envoyée vide)
+    :param adresse: l'adresse du groupe (dict, clés de AddressInput), ou None
+    :return: {"id_du_groupe": str, "nom_d_utilisateur": str}
+    :raises ErreurMobilizon: injoignable, refus ou `errors` dans la réponse
+    """
+    mutation_de_creation = (
+        "mutation($preferredUsername: String!, $name: String, $summary: String, "
+        "$physicalAddress: AddressInput) { createGroup("
+        "preferredUsername: $preferredUsername, name: $name, summary: $summary, "
+        "physicalAddress: $physicalAddress) { id preferredUsername } }"
+    )
+    # INDISPENSABLE : `summary: null` fait planter Mobilizon 5.3.0 (HTTP 500,
+    # String.trim(nil), essayé le 2026-11-29). Sans résumé, on envoie un texte vide.
+    # / REQUIRED: `summary: null` crashes Mobilizon 5.3.0 (HTTP 500): send "" instead.
+    variables = {
+        "preferredUsername": nom_d_utilisateur,
+        "name": nom,
+        "summary": resume or "",
+        "physicalAddress": adresse,
+    }
+    donnees = appeler_graphql(url_instance, mutation_de_creation, variables, jeton)
+    groupe_cree = donnees["createGroup"]
+    return {
+        "id_du_groupe": str(groupe_cree["id"]),
+        "nom_d_utilisateur": groupe_cree["preferredUsername"],
+    }
 
 
 def envoyer_une_image(url_instance, jeton, chemin_de_l_image, nom):

@@ -16,14 +16,18 @@ Il contient :
   principal du lieu ;
 - l_evenement_est_copiable() : la règle qui dit si un événement va sur Mobilizon ;
 - copier_les_evenements_a_venir() : crée la Publication Mobilizon des événements à venir ;
+- identifiant_de_groupe_depuis_le_nom() et creer_le_groupe_du_lieu() : crée le groupe
+  Mobilizon du lieu qui n'en a pas (spec §5.2 bis) ;
 - contenu_de_la_copie() : les champs de l'événement envoyés à Mobilizon ;
 - publier_la_copie_mobilizon() : crée la copie (ou reprend une copie déjà présente) ;
 - synchroniser_la_copie() : tient la copie à jour après un enregistrement de l'événement.
 / It holds: the expiry margin, the valid access token renewed under a lock, the
-connection callback URL, the copy rule, the copy of upcoming events, the content
+connection callback URL, the copy rule, the copy of upcoming events, the creation of
+the venue's group, the content
 sent to Mobilizon, the creation of the copy, and keeping it up to date.
 
-Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/CHANTIER-06-mobilizon.md (§5.2, §5.3)
+Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/CHANTIER-06-mobilizon.md (§5.2,
+§5.2 bis, §5.3)
 
 RÈGLE : Sentry masque seulement les variables locales dont le NOM est dans sa liste
 (TiBillet/settings.py, noms_des_variables_masquees_dans_sentry). Le masquage n'est pas
@@ -40,15 +44,18 @@ from urllib.parse import urlparse
 from django.db import connection, transaction
 from django.utils import timezone
 from django.utils.html import escape
+from django.utils.text import slugify
 
-from BaseBillet.models import Event
+from BaseBillet.models import Configuration, Event
 from reseaux_sociaux.mobilizon import (
     CLE_DE_LA_METADONNEE,
     ErreurMobilizon,
     annuler_l_evenement,
     chercher_la_copie,
     creer_l_evenement,
+    creer_un_groupe,
     envoyer_une_image,
+    lire_les_groupes,
     modifier_l_evenement,
     renouveler_le_jeton,
 )
@@ -276,6 +283,125 @@ def copier_les_evenements_a_venir():
         )
         nombre_de_publications_creees += 1
     return nombre_de_publications_creees
+
+
+def identifiant_de_groupe_depuis_le_nom(nom):
+    """
+    L'identifiant Mobilizon (preferredUsername) d'un groupe, tiré du nom du lieu.
+    / The Mobilizon username (preferredUsername) of a group, from the venue name.
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    slugify() de Django met en minuscules, retire les accents et garde lettres,
+    chiffres, « _ » et « - ». Les « - » deviennent des « _ ». 60 caractères au plus.
+    Exemple : « La Raffinerie — Savanna » donne « la_raffinerie_savanna ».
+    / Django's slugify() lowercases and strips accents; "-" becomes "_"; 60 chars max.
+
+    :param nom: le nom du lieu (Configuration.organisation)
+    :return: l'identifiant (str)
+    """
+    return slugify(nom).replace("-", "_")[:60]
+
+
+def creer_le_groupe_du_lieu():
+    """
+    Crée le groupe Mobilizon du lieu, le choisit, puis copie les événements à venir.
+    / Creates the venue's Mobilizon group, picks it, then copies upcoming events.
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    APPELÉE PAR le bouton « Créer le groupe » de l'onglet « Mobilizon »
+    (Administration/admin/reseaux_sociaux.py, creer_groupe_mobilizon), quand le lieu est
+    connecté mais ne peut publier dans aucun groupe. Elle tourne HORS de toute
+    transaction : jeton_mobilizon_valide() l'exige.
+    / Called by the admin's "Créer le groupe" button, outside any transaction.
+
+    FLUX :
+    1. Le jeton d'accès valide (renouvelé sous verrou si besoin).
+    2. Le groupe reprend le lieu : nom = Configuration.organisation, résumé = description
+       courte, adresse = adresse postale du lieu.
+    3. Crée le groupe. L'identifiant tiré du nom est déjà pris : un second essai avec le
+       suffixe « _tibillet ». Un second refus remonte.
+    4. Relit les groupes où l'on peut publier, et choisit le nouveau groupe.
+    5. Copie les événements à venir (copier_les_evenements_a_venir).
+    / Valid token, group from the venue data, create (retry once with "_tibillet"),
+    re-read the groups, pick the new one, copy the upcoming events.
+
+    :return: l'id Mobilizon du groupe créé (str)
+    :raises ErreurMobilizon: Mobilizon a refusé la création, ou est injoignable
+    """
+    jeton = jeton_mobilizon_valide()
+
+    # On lit la ligne EN BASE, après le renouvellement possible du jeton : un objet lu
+    # avant garderait l'ancien jeton de renouvellement.
+    # / Read the row from the DATABASE, after the possible token renewal.
+    configuration_reseaux = ConfigurationReseauxSociaux.objects.get(
+        pk=ConfigurationReseauxSociaux.singleton_instance_id
+    )
+    url_instance = configuration_reseaux.mobilizon_url_instance
+
+    configuration_du_lieu = Configuration.get_solo()
+    nom_du_lieu = configuration_du_lieu.organisation
+
+    # Même forme d'adresse que pour la copie d'un événement (contenu_de_la_copie).
+    # / Same address shape as an event copy (contenu_de_la_copie).
+    adresse_pour_mobilizon = None
+    adresse_postale_du_lieu = configuration_du_lieu.postal_address
+    if adresse_postale_du_lieu:
+        adresse_pour_mobilizon = {
+            "street": adresse_postale_du_lieu.street_address,
+            "locality": adresse_postale_du_lieu.address_locality,
+            "postalCode": adresse_postale_du_lieu.postal_code,
+            "country": adresse_postale_du_lieu.address_country,
+        }
+        l_adresse_a_ses_coordonnees = (
+            adresse_postale_du_lieu.latitude is not None
+            and adresse_postale_du_lieu.longitude is not None
+        )
+        if l_adresse_a_ses_coordonnees:
+            # Mobilizon attend la longitude AVANT la latitude.
+            # / Mobilizon expects the longitude BEFORE the latitude.
+            adresse_pour_mobilizon["geom"] = (
+                f"{adresse_postale_du_lieu.longitude};{adresse_postale_du_lieu.latitude}"
+            )
+
+    identifiant_du_groupe = identifiant_de_groupe_depuis_le_nom(nom_du_lieu)
+    try:
+        groupe_cree = creer_un_groupe(
+            url_instance,
+            jeton,
+            identifiant_du_groupe,
+            nom_du_lieu,
+            configuration_du_lieu.short_description,
+            adresse_pour_mobilizon,
+        )
+    except ErreurMobilizon:
+        # Le plus souvent, l'identifiant est déjà pris sur l'instance (un autre groupe
+        # du même nom). Un second essai, avec un suffixe. Un second refus remonte.
+        # / Usually the username is taken: one retry with a suffix.
+        groupe_cree = creer_un_groupe(
+            url_instance,
+            jeton,
+            f"{identifiant_du_groupe}_tibillet",
+            nom_du_lieu,
+            configuration_du_lieu.short_description,
+            adresse_pour_mobilizon,
+        )
+
+    configuration_reseaux.mobilizon_groupes = lire_les_groupes(url_instance, jeton)
+    configuration_reseaux.mobilizon_groupe_choisi = groupe_cree["id_du_groupe"]
+    # RÈGLE : seulement les champs des groupes, jamais la ligne entière.
+    # / RULE: the group fields only, never the whole row.
+    configuration_reseaux.save(
+        update_fields=["mobilizon_groupes", "mobilizon_groupe_choisi"]
+    )
+    # save() de django-solo met la ligne ENTIÈRE de cet objet dans son cache. On vide
+    # le cache : le prochain get_solo() relit la base.
+    # / solo's save() caches this WHOLE object: clear the cache instead.
+    ConfigurationReseauxSociaux.clear_cache()
+
+    copier_les_evenements_a_venir()
+    return groupe_cree["id_du_groupe"]
 
 
 def contenu_de_la_copie(event, id_du_profil, id_du_groupe, uuid_du_media):

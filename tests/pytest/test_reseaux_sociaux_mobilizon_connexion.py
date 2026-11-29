@@ -10,13 +10,16 @@ Code testé :
 - Administration/admin/reseaux_sociaux.py : connecter_mobilizon, l'onglet « Mobilizon »,
   save_model (changement d'instance, aucun jeton réécrit) ;
 - reseaux_sociaux/views.py : RetourMobilizonViewSet ;
-- reseaux_sociaux/copie_mobilizon.py : copier_les_evenements_a_venir().
+- reseaux_sociaux/copie_mobilizon.py : copier_les_evenements_a_venir(),
+  creer_le_groupe_du_lieu() et identifiant_de_groupe_depuis_le_nom() ;
+- le bouton « Créer le groupe » de l'onglet « Mobilizon ».
 
 Les appels à Mobilizon sont simulés : on remplace les fonctions du client LÀ OÙ elles
 sont lues (dans l'admin et dans la vue de retour).
 / Mobilizon calls are mocked where they are looked up (admin and callback view).
 
-Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/CHANTIER-06-mobilizon.md (§5.1, §5.2)
+Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/CHANTIER-06-mobilizon.md (§5.1, §5.2,
+§5.2 bis)
 
 Lancer / Run :
 docker exec lespass_django bash -c "ulimit -v 8000000; timeout 600 poetry run pytest tests/pytest/test_reseaux_sociaux_mobilizon_connexion.py -q"
@@ -47,8 +50,12 @@ from django_tenants.test.client import TenantClient  # noqa: E402
 
 from Administration.admin.site import staff_admin_site  # noqa: E402
 from AuthBillet.models import TibilletUser  # noqa: E402
-from BaseBillet.models import Event  # noqa: E402
-from reseaux_sociaux.mobilizon import adresse_d_autorisation  # noqa: E402
+from BaseBillet.models import Configuration, Event, PostalAddress  # noqa: E402
+from reseaux_sociaux.copie_mobilizon import (  # noqa: E402
+    creer_le_groupe_du_lieu,
+    identifiant_de_groupe_depuis_le_nom,
+)
+from reseaux_sociaux.mobilizon import ErreurMobilizon, adresse_d_autorisation  # noqa: E402
 from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication  # noqa: E402
 from reseaux_sociaux.views import RetourMobilizonViewSet  # noqa: E402
 from root_billet.utils import fernet_encrypt  # noqa: E402
@@ -62,6 +69,7 @@ UUID_D_UN_AUTRE_LIEU = "0b6f1a2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
 
 ADRESSE_DE_LA_CONFIGURATION = "/admin/reseaux_sociaux/configurationreseauxsociaux/"
 ADRESSE_DE_LA_CONNEXION = ADRESSE_DE_LA_CONFIGURATION + "connecter-mobilizon/"
+ADRESSE_DE_LA_CREATION_DU_GROUPE = ADRESSE_DE_LA_CONFIGURATION + "creer-groupe-mobilizon/"
 
 GROUPE_DU_LIEU = {
     "id_du_groupe": "101",
@@ -77,6 +85,26 @@ AUTRE_GROUPE = {
     "id_du_profil": "7",
     "role": "MODERATOR",
 }
+
+
+GROUPE_CREE_PAR_LESPASS = {
+    "id_du_groupe": "303",
+    "nom": "La Raffinerie",
+    "nom_d_utilisateur": "la_raffinerie",
+    "id_du_profil": "7",
+    "role": "ADMINISTRATOR",
+}
+
+
+def test_l_identifiant_du_groupe_est_tire_du_nom():
+    """
+    L'identifiant du groupe (preferredUsername) vient du nom du lieu : minuscules,
+    sans accents, lettres, chiffres et « _ » seulement.
+    / The group username comes from the venue name: lowercase, no accents.
+    """
+    assert identifiant_de_groupe_depuis_le_nom("La Raffinerie — Savanna") == (
+        "la_raffinerie_savanna"
+    )
 
 
 def etat_extrait_de_l_adresse(adresse):
@@ -621,3 +649,171 @@ class TestConnexionMobilizonDuLieu(FastTenantTestCase):
             assert valeur_secrete not in contenu_de_la_page
         assert 'name="mobilizon_jeton"' not in contenu_de_la_page
         assert 'name="mobilizon_client_secret"' not in contenu_de_la_page
+
+    # --- Créer le groupe depuis Lespass / Creating the group from Lespass ---
+
+    def _connecter_sans_groupe(self):
+        """
+        Un lieu connecté (app, jetons valides 8 h) mais sans aucun groupe où publier.
+        / A connected venue (app, tokens valid 8 h) with no group to publish in.
+        """
+        configuration_reseaux = self._connecter_completement()
+        configuration_reseaux.mobilizon_groupes = []
+        configuration_reseaux.mobilizon_groupe_choisi = None
+        configuration_reseaux.save()
+
+    def _donner_un_nom_et_une_adresse_au_lieu(self):
+        """
+        Le nom, la description courte et l'adresse du lieu (Configuration de BaseBillet).
+        Le cache de django-solo survit au rollback : il est vidé à la fin du test.
+        / The venue's name, short description and address; the solo cache is cleared
+        at the end of the test, as it survives the rollback.
+        """
+        self.addCleanup(Configuration.clear_cache)
+        adresse_du_lieu = PostalAddress.objects.create(
+            street_address="1 rue du Test",
+            address_locality="Saint-Denis",
+            postal_code="97400",
+            address_country="France",
+        )
+        configuration_du_lieu = Configuration.get_solo()
+        configuration_du_lieu.organisation = "La Raffinerie"
+        configuration_du_lieu.short_description = "Un tiers-lieu culturel"
+        configuration_du_lieu.postal_address = adresse_du_lieu
+        configuration_du_lieu.save()
+
+    def test_creer_le_groupe_du_lieu_le_choisit_et_copie_les_evenements(self):
+        """
+        Lespass crée le groupe avec le nom, la description courte et l'adresse du lieu,
+        relit les groupes, choisit le nouveau, et l'événement à venir reçoit sa
+        Publication Mobilizon. Le jeton de renouvellement n'est pas touché.
+        / Lespass creates the group from the venue data, re-reads the groups, picks the
+        new one, and the upcoming event gets its Mobilizon Publication.
+        """
+        self._connecter_sans_groupe()
+        self._donner_un_nom_et_une_adresse_au_lieu()
+        evenement_a_venir = Event.objects.create(
+            name="TEST_mobilizon groupe créé",
+            datetime=timezone.now() + timedelta(days=10),
+        )
+
+        with (
+            patch(
+                "reseaux_sociaux.copie_mobilizon.creer_un_groupe",
+                return_value={
+                    "id_du_groupe": "303",
+                    "nom_d_utilisateur": "la_raffinerie",
+                },
+            ) as fausse_creation,
+            patch(
+                "reseaux_sociaux.copie_mobilizon.lire_les_groupes",
+                return_value=[GROUPE_CREE_PAR_LESPASS],
+            ),
+        ):
+            id_du_groupe_cree = creer_le_groupe_du_lieu()
+
+        assert id_du_groupe_cree == "303"
+        assert fausse_creation.call_args.args == (
+            URL_DE_L_INSTANCE,
+            JETON_D_ACCES,
+            "la_raffinerie",
+            "La Raffinerie",
+            "Un tiers-lieu culturel",
+            {
+                "street": "1 rue du Test",
+                "locality": "Saint-Denis",
+                "postalCode": "97400",
+                "country": "France",
+            },
+        )
+        configuration_relue = self._relire_la_configuration_en_base()
+        assert configuration_relue.mobilizon_groupes == [GROUPE_CREE_PAR_LESPASS]
+        assert configuration_relue.mobilizon_groupe_choisi == "303"
+        assert (
+            configuration_relue.get_jeton_de_renouvellement_mobilizon()
+            == JETON_DE_RENOUVELLEMENT
+        )
+        assert ConfigurationReseauxSociaux.get_solo().mobilizon_groupe_choisi == "303"
+        publications_mobilizon = Publication.objects.filter(
+            reseau=Publication.RESEAU_MOBILIZON
+        )
+        assert publications_mobilizon.count() == 1
+        assert publications_mobilizon.get().event_id == evenement_a_venir.pk
+
+    def test_un_identifiant_pris_reessaie_avec_le_suffixe(self):
+        """
+        L'identifiant tiré du nom est déjà pris sur l'instance : Lespass réessaie une
+        fois avec le suffixe « _tibillet ».
+        / The username is already taken: Lespass retries once with "_tibillet".
+        """
+        self._connecter_sans_groupe()
+        self._donner_un_nom_et_une_adresse_au_lieu()
+
+        with (
+            patch(
+                "reseaux_sociaux.copie_mobilizon.creer_un_groupe",
+                side_effect=[
+                    ErreurMobilizon("Mobilizon a refusé la requête : déjà pris"),
+                    {
+                        "id_du_groupe": "304",
+                        "nom_d_utilisateur": "la_raffinerie_tibillet",
+                    },
+                ],
+            ) as fausse_creation,
+            patch(
+                "reseaux_sociaux.copie_mobilizon.lire_les_groupes",
+                return_value=[],
+            ),
+        ):
+            id_du_groupe_cree = creer_le_groupe_du_lieu()
+
+        assert id_du_groupe_cree == "304"
+        assert fausse_creation.call_count == 2
+        assert fausse_creation.call_args_list[0].args[2] == "la_raffinerie"
+        assert fausse_creation.call_args_list[1].args[2] == "la_raffinerie_tibillet"
+
+    def test_le_bouton_n_apparait_que_sans_groupe(self):
+        """
+        Le bouton « Créer le groupe » n'apparaît que si Mobilizon est connecté (jeton
+        de renouvellement) et qu'aucun groupe ne permet de publier.
+        / The "Créer le groupe" button only shows when connected without any group.
+        """
+        identifiant_du_bouton = "reseaux-sociaux-bouton-creer-groupe-mobilizon"
+        client = self._client_d_un_admin_du_lieu()
+
+        page_sans_connexion = client.get(ADRESSE_DE_LA_CONFIGURATION)
+        assert identifiant_du_bouton not in page_sans_connexion.content.decode()
+
+        # Le bouton appartient au formulaire séparé, rendu hors du formulaire de la
+        # page : il n'est pas le bouton par défaut de la touche Entrée.
+        # / The button belongs to the separate form, not the page form.
+        self._connecter_sans_groupe()
+        page_sans_groupe = client.get(ADRESSE_DE_LA_CONFIGURATION).content.decode()
+        assert identifiant_du_bouton in page_sans_groupe
+        assert 'form="formulaire-creer-groupe-mobilizon"' in page_sans_groupe
+        assert 'id="formulaire-creer-groupe-mobilizon"' in page_sans_groupe
+        assert "formaction" not in page_sans_groupe
+
+        self._connecter_completement()
+        page_avec_groupe = client.get(ADRESSE_DE_LA_CONFIGURATION)
+        assert identifiant_du_bouton not in page_avec_groupe.content.decode()
+
+    def test_la_route_de_creation_du_groupe_n_accepte_que_le_post(self):
+        """
+        La route « Créer le groupe » refuse le GET. Un POST d'un admin du lieu crée le
+        groupe, puis revient à la page de configuration.
+        / The route refuses GET; an admin POST creates the group and goes back.
+        """
+        client = self._client_d_un_admin_du_lieu()
+
+        with patch(
+            "Administration.admin.reseaux_sociaux.creer_le_groupe_du_lieu",
+            return_value="303",
+        ) as fausse_creation:
+            reponse_au_get = client.get(ADRESSE_DE_LA_CREATION_DU_GROUPE)
+            reponse_au_post = client.post(ADRESSE_DE_LA_CREATION_DU_GROUPE)
+
+        assert reponse_au_get.status_code == 405
+        assert reponse_au_post.status_code == 302
+        assert reponse_au_post["Location"] == ADRESSE_DE_LA_CONFIGURATION
+        assert fausse_creation.call_count == 1

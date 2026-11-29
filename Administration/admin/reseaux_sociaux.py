@@ -36,6 +36,8 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.http import require_POST
 from unfold.admin import StackedInline
 from unfold.decorators import display
 from unfold.widgets import (
@@ -51,6 +53,7 @@ from BaseBillet.models import Configuration
 from reseaux_sociaux.copie_mobilizon import (
     adresse_de_retour_mobilizon,
     copier_les_evenements_a_venir,
+    creer_le_groupe_du_lieu,
 )
 from reseaux_sociaux.images import (
     MODE_FLOU,
@@ -210,6 +213,13 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
     change_form_template = None
 
     form = ConfigurationReseauxSociauxForm
+
+    # Le formulaire du bouton « Créer le groupe » Mobilizon, rendu APRÈS le formulaire de
+    # la page (voir bouton_de_connexion_mobilizon).
+    # / The "Créer le groupe" form, rendered AFTER the page form.
+    change_form_outer_after_template = (
+        "admin/reseaux_sociaux/formulaire_creer_groupe_mobilizon.html"
+    )
 
     # Ces valeurs viennent des réseaux eux-mêmes (vérification du jeton, connexion
     # Instagram). Elles ne se saisissent pas à la main.
@@ -407,7 +417,7 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         if not configuration.mobilizon_groupes:
             return _(
                 "Connecté, mais votre compte ne peut publier dans aucun groupe. "
-                "Créez d'abord un groupe sur votre instance Mobilizon, puis reconnectez."
+                "Créez le groupe du lieu avec le bouton ci-dessous."
             )
         return _("Connecté. Choisissez le groupe où publier, puis enregistrez.")
 
@@ -422,6 +432,10 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         pourquoi. Styles en ligne : les classes Tailwind absentes du paquet d'Unfold
         ne s'affichent pas.
         / Without a saved instance URL, the button is disabled with an explanation.
+
+        Connecté (jeton de renouvellement) mais sans aucun groupe où publier : le bouton
+        « Créer le groupe » est affiché avant. Il mène à creer_groupe_mobilizon (plus bas).
+        / Connected without any group: the "Créer le groupe" button comes first.
 
         LOCALISATION : Administration/admin/reseaux_sociaux.py
         """
@@ -442,7 +456,7 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                 _("Renseignez d'abord l'adresse de votre instance, puis enregistrez."),
             )
 
-        return format_html(
+        bouton_de_connexion = format_html(
             '<a href="{}" data-testid="reseaux-sociaux-bouton-connecter-mobilizon" '
             'style="{}">{}</a>'
             '<p style="margin-top: 6px;">{}</p>',
@@ -457,15 +471,49 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             ),
         )
 
+        le_lieu_est_connecte_sans_groupe = bool(
+            configuration.mobilizon_jeton_de_renouvellement
+            and not configuration.mobilizon_groupes
+        )
+        if not le_lieu_est_connecte_sans_groupe:
+            return bouton_de_connexion
+
+        # INDISPENSABLE : ce champ est affiché DANS le formulaire de la page. Le bouton
+        # appartient à un AUTRE formulaire, rendu après celui de la page
+        # (change_form_outer_after_template), par son attribut `form`. Sans cela, il
+        # serait le bouton par défaut de la page : la touche Entrée dans n'importe quel
+        # champ créerait un groupe sur Mobilizon.
+        # / This field is INSIDE the page form: the button belongs to ANOTHER form,
+        # rendered after it, through its `form` attribute; otherwise Enter in any field
+        # would create a group.
+        bouton_de_creation_du_groupe = format_html(
+            '<button type="submit" form="formulaire-creer-groupe-mobilizon" '
+            'data-testid="reseaux-sociaux-bouton-creer-groupe-mobilizon" '
+            'style="{}">{}</button>'
+            '<p style="margin-top: 6px; margin-bottom: 12px;">{}</p>',
+            style_du_bouton,
+            _("Créer le groupe « %(nom)s »")
+            % {"nom": Configuration.get_solo().organisation},
+            _(
+                "TiBillet crée le groupe sur votre instance, avec le nom, la description "
+                "courte et l'adresse du lieu. Votre profil Mobilizon en devient "
+                "l'administrateur. Pas encore de profil ? Créez d'abord votre profil "
+                "sur l'instance."
+            ),
+        )
+        return format_html("{}{}", bouton_de_creation_du_groupe, bouton_de_connexion)
+
     def get_urls(self):
         """
-        Ajoute les routes « connecter-instagram/ » et « connecter-mobilizon/ » devant
-        celles du singleton.
-        / Adds the "connecter-instagram/" and "connecter-mobilizon/" routes before the
-        singleton's.
+        Ajoute les routes « connecter-instagram/ », « connecter-mobilizon/ » et
+        « creer-groupe-mobilizon/ » devant celles du singleton.
+        / Adds the "connecter-instagram/", "connecter-mobilizon/" and
+        "creer-groupe-mobilizon/" routes before the singleton's.
 
         admin_view() réserve la route aux admins du lieu (StaffAdminSite.has_permission).
-        / admin_view() restricts the route to the venue's admins.
+        La création du groupe modifie l'instance : POST seulement, avec le jeton CSRF.
+        / admin_view() restricts the route to the venue's admins. Creating the group
+        changes the instance: POST only, CSRF checked.
         """
         routes_de_l_admin = super().get_urls()
         routes_de_la_connexion = [
@@ -478,6 +526,13 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                 "connecter-mobilizon/",
                 self.admin_site.admin_view(self.connecter_mobilizon),
                 name="reseaux_sociaux_configurationreseauxsociaux_connecter_mobilizon",
+            ),
+            path(
+                "creer-groupe-mobilizon/",
+                self.admin_site.admin_view(
+                    csrf_protect(require_POST(self.creer_groupe_mobilizon))
+                ),
+                name="reseaux_sociaux_configurationreseauxsociaux_creer_groupe_mobilizon",
             ),
         ]
         return routes_de_la_connexion + routes_de_l_admin
@@ -605,6 +660,45 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             )
         )
 
+    def creer_groupe_mobilizon(self, request):
+        """
+        Crée le groupe Mobilizon du lieu, puis revient à la page de configuration avec
+        un message.
+        / Creates the venue's Mobilizon group, then goes back to the configuration page
+        with a message.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+        FLUX : bouton « Créer le groupe » (bouton_de_connexion_mobilizon) -> CETTE VUE
+        -> reseaux_sociaux/copie_mobilizon.py creer_le_groupe_du_lieu() -> retour sur
+        la page de configuration.
+
+        CONTRAINTE : cette vue ne tourne pas dans une transaction (ATOMIC_REQUESTS est
+        éteint, et admin_view n'en ouvre pas). C'est indispensable :
+        jeton_mobilizon_valide() doit être appelée hors de toute transaction.
+        / No transaction here, as jeton_mobilizon_valide() requires.
+        """
+        adresse_de_la_configuration = reverse(
+            "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+        )
+        try:
+            creer_le_groupe_du_lieu()
+        except ErreurMobilizon as erreur_mobilizon:
+            # Le message d'ErreurMobilizon ne contient jamais de jeton.
+            # / ErreurMobilizon's message never contains a token.
+            messages.error(
+                request,
+                _("Mobilizon a refusé la création du groupe : %(erreur)s")
+                % {"erreur": erreur_mobilizon},
+            )
+            return HttpResponseRedirect(adresse_de_la_configuration)
+
+        messages.success(
+            request,
+            _("Groupe Mobilizon créé. Les événements à venir vont y être copiés."),
+        )
+        return HttpResponseRedirect(adresse_de_la_configuration)
+
     def change_view(self, request, object_id, form_url="", extra_context=None):
         """
         Affiche le résultat de la connexion Instagram, lu dans ?instagram=, et celui de
@@ -635,7 +729,10 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             elif resultat_de_la_connexion_mobilizon == "aucun_groupe":
                 messages.warning(
                     request,
-                    _("Créez d'abord un groupe sur votre instance Mobilizon."),
+                    _(
+                        "Votre compte ne peut publier dans aucun groupe Mobilizon : "
+                        "créez le groupe du lieu avec le bouton « Créer le groupe »."
+                    ),
                 )
             elif resultat_de_la_connexion_mobilizon == "echec":
                 messages.error(
