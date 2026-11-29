@@ -57,6 +57,22 @@ DEBUG = os.environ.get('DEBUG') == '1'
 
 TEST = os.environ.get('TEST') == '1'
 
+# Mobilizon en dev : le navigateur joint l'instance locale par son adresse publique
+# (https://mobilizon.tibillet.localhost), mais le conteneur Django ne la joint que par
+# le réseau Docker (http://mobilizon:4000). Ce dictionnaire donne, pour une adresse
+# publique, l'adresse à utiliser depuis le conteneur.
+# Format de la variable : "adresse_publique=adresse_interne".
+# Toujours vide hors DEBUG : en production, l'adresse publique sert.
+# / Mobilizon in dev: maps the public instance address to the address reachable from
+#   the Django container. Format "public=internal". Empty unless DEBUG.
+MOBILIZON_ADRESSE_INTERNE_EN_DEV = {}
+paire_d_adresses_mobilizon = os.environ.get('MOBILIZON_ADRESSE_INTERNE_EN_DEV', '').strip()
+if DEBUG and '=' in paire_d_adresses_mobilizon:
+    adresse_publique_mobilizon, adresse_interne_mobilizon = paire_d_adresses_mobilizon.split('=', 1)
+    MOBILIZON_ADRESSE_INTERNE_EN_DEV[adresse_publique_mobilizon.strip().rstrip('/')] = (
+        adresse_interne_mobilizon.strip().rstrip('/')
+    )
+
 # Age of cookie, in seconds (default: 2 weeks).
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 7 * 12  # 12 weeks (3 month)
 SESSION_SAVE_EVERY_REQUEST = True
@@ -159,6 +175,22 @@ if not DEBUG and os.environ.get('SENTRY_DNS'):
         "erreur_reseau",
         "liste_data",
         "http.query",
+        # Mobilizon (reseaux_sociaux/) : Sentry masque les variables locales et les
+        # paramètres qui portent exactement ces noms. Le masquage n'est pas récursif :
+        # un dictionnaire local qui contient un jeton n'est pas masqué. Ne jamais garder
+        # un corps de requête ou une réponse brute contenant un jeton dans une variable
+        # locale d'un autre nom.
+        # / Mobilizon: Sentry masks locals and parameters with exactly these names. Not
+        #   recursive: never keep a raw body or response holding a token under another name.
+        "refresh_token",
+        "refreshToken",
+        "accessToken",
+        "variables",
+        "jeton_de_renouvellement",
+        "mobilizon_jeton",
+        "mobilizon_jeton_de_renouvellement",
+        "mobilizon_client_secret",
+        "client_secret_mobilizon",
     ]
 
     sentry_sdk.init(

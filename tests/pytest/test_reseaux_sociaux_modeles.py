@@ -15,13 +15,14 @@ import django  # noqa: E402
 
 django.setup()
 
-from datetime import time  # noqa: E402
+from datetime import time, timedelta  # noqa: E402
 
 from django.db import connection  # noqa: E402
+from django.utils import timezone  # noqa: E402
 from django_tenants.test.cases import FastTenantTestCase  # noqa: E402
 
-from BaseBillet.models import Configuration  # noqa: E402
-from reseaux_sociaux.models import ConfigurationReseauxSociaux  # noqa: E402
+from BaseBillet.models import Configuration, Event  # noqa: E402
+from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication  # noqa: E402
 
 
 class TestModelesReseauxSociaux(FastTenantTestCase):
@@ -86,3 +87,86 @@ class TestModelesReseauxSociaux(FastTenantTestCase):
         # / Field default, never get_solo(): the venue value may be enabled.
         champ = Configuration._meta.get_field("module_reseaux_sociaux")
         self.assertIs(champ.default, False)
+
+    def test_les_secrets_mobilizon_sont_chiffres_en_base(self):
+        # Le secret de l'app et les deux jetons ne sont jamais en clair en base.
+        # / The app secret and both tokens are never stored in plain text.
+        configuration = ConfigurationReseauxSociaux()
+        configuration.set_client_secret_mobilizon("secret-de-l-app")
+        configuration.set_jeton_mobilizon("jeton-d-acces")
+        configuration.set_jeton_de_renouvellement_mobilizon("jeton-de-renouvellement")
+        configuration.save()
+        configuration.refresh_from_db()
+
+        self.assertNotEqual(configuration.mobilizon_client_secret, "secret-de-l-app")
+        self.assertNotEqual(configuration.mobilizon_jeton, "jeton-d-acces")
+        self.assertNotEqual(
+            configuration.mobilizon_jeton_de_renouvellement, "jeton-de-renouvellement"
+        )
+        self.assertEqual(configuration.get_client_secret_mobilizon(), "secret-de-l-app")
+        self.assertEqual(configuration.get_jeton_mobilizon(), "jeton-d-acces")
+        self.assertEqual(
+            configuration.get_jeton_de_renouvellement_mobilizon(),
+            "jeton-de-renouvellement",
+        )
+
+    def test_mobilizon_n_est_connecte_qu_avec_un_groupe_choisi(self):
+        # Sans groupe choisi, on ne sait pas où publier : pas connecté.
+        # / Without a chosen group, there is nowhere to publish: not connected.
+        configuration = ConfigurationReseauxSociaux()
+        configuration.mobilizon_url_instance = "https://mobilizon.example.org"
+        configuration.set_jeton_de_renouvellement_mobilizon("jeton-de-renouvellement")
+        self.assertIs(configuration.mobilizon_est_connecte(), False)
+
+        configuration.mobilizon_groupe_choisi = "4"
+        self.assertIs(configuration.mobilizon_est_connecte(), True)
+
+        # Sans adresse d'instance : pas connecté.
+        # / Without an instance address: not connected.
+        configuration.mobilizon_url_instance = None
+        self.assertIs(configuration.mobilizon_est_connecte(), False)
+
+        # Sans jeton de renouvellement : pas connecté.
+        # / Without a refresh token: not connected.
+        configuration.mobilizon_url_instance = "https://mobilizon.example.org"
+        configuration.mobilizon_jeton_de_renouvellement = None
+        self.assertIs(configuration.mobilizon_est_connecte(), False)
+
+    def test_le_groupe_choisi_se_lit_dans_la_liste(self):
+        configuration = ConfigurationReseauxSociaux()
+        configuration.mobilizon_groupes = [
+            {
+                "id_du_groupe": "4",
+                "nom": "Le lieu de test",
+                "nom_d_utilisateur": "lieu_de_test",
+                "id_du_profil": "2",
+                "role": "ADMINISTRATOR",
+            },
+        ]
+        # Le groupe choisi est dans la liste : on le retrouve.
+        # / The chosen group is in the list: it is found.
+        configuration.mobilizon_groupe_choisi = "4"
+        self.assertEqual(configuration.groupe_mobilizon_choisi()["id_du_groupe"], "4")
+
+        # Un groupe choisi absent de la liste ne rend rien.
+        # / A chosen group missing from the list returns nothing.
+        configuration.mobilizon_groupe_choisi = "99"
+        self.assertIsNone(configuration.groupe_mobilizon_choisi())
+
+    def test_publication_accepte_mobilizon_et_evenement(self):
+        evenement = Event.objects.create(
+            name="TEST_modeles publication mobilizon",
+            datetime=timezone.now() + timedelta(days=10),
+        )
+        publication_mobilizon = Publication(
+            event=evenement,
+            reseau=Publication.RESEAU_MOBILIZON,
+            format=Publication.FORMAT_EVENEMENT,
+            moment=Publication.MOMENT_AVANT,
+            date_prevue=timezone.now(),
+        )
+        # full_clean lève une ValidationError si un choix est refusé.
+        # / full_clean raises a ValidationError if a choice is refused.
+        publication_mobilizon.full_clean()
+        self.assertEqual(publication_mobilizon.reseau, "mobilizon")
+        self.assertEqual(publication_mobilizon.format, "evenement")

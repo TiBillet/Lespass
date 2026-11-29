@@ -100,6 +100,11 @@ TEST_FORMBRICKS_ADH_FORM=""
 # Gated by DEBUG=1. Never ship to production. Rotate if leaked.
 E2E_TEST_TOKEN='e2e-dev-only-pGk3xVqLz8R4nFw2'
 
+# Mobilizon local (dev seulement, lu si DEBUG=1) : adresse publique de l'instance
+# = adresse joignable depuis le conteneur Django. Vide ou commentee par defaut.
+# / Local Mobilizon (dev only, read if DEBUG=1): public address = container address.
+# MOBILIZON_ADRESSE_INTERNE_EN_DEV='https://mobilizon.tibillet.localhost=http://mobilizon:4000'
+
 ##########################
 # TiBillet / LaBoutik V1 Legacy
 # Pour lancer des tests

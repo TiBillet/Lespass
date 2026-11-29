@@ -26,9 +26,10 @@ class ConfigurationReseauxSociaux(SingletonModel):
     Comptes Mastodon et Instagram du lieu, et rythme des publications.
     / The venue's Mastodon and Instagram accounts, and the publishing schedule.
 
-    Les jetons et la clé secrète de l'app Instagram sont chiffrés avec Fernet, comme
-    GhostConfig. On ne lit et n'écrit jamais `mastodon_jeton`, `instagram_jeton` ou
-    `instagram_cle_secrete_de_l_app` directement : on passe par les méthodes get_* et set_*.
+    Les jetons et les clés secrètes des apps sont chiffrés avec Fernet, comme
+    GhostConfig. On ne lit et n'écrit jamais `mastodon_jeton`, `instagram_jeton`,
+    `instagram_cle_secrete_de_l_app`, `mobilizon_client_secret`, `mobilizon_jeton` ou
+    `mobilizon_jeton_de_renouvellement` directement : on passe par les méthodes get_* et set_*.
 
     Chaque lieu crée sa propre app Instagram chez Meta : une app partagée par tous les
     lieux partagerait aussi son quota d'appels, et Meta pourrait la fermer.
@@ -95,6 +96,74 @@ class ConfigurationReseauxSociaux(SingletonModel):
         blank=True,
         null=True,
         verbose_name=_("Dernier renouvellement Instagram échoué le"),
+    )
+
+    # --- Mobilizon ---
+    # L'instance Mobilizon du lieu. Les événements y sont copiés dans un groupe.
+    # / The venue's Mobilizon instance. Events are copied into a group there.
+    mobilizon_url_instance = models.URLField(
+        blank=True, null=True, verbose_name=_("Adresse de l'instance Mobilizon")
+    )
+    # L'app que Lespass enregistre sur cette instance (POST /apps).
+    # / The app Lespass registers on this instance.
+    mobilizon_client_id = models.CharField(
+        max_length=200,
+        blank=True,
+        null=True,
+        verbose_name=_("Identifiant de l'app Mobilizon"),
+    )
+    # Clé secrète chiffrée. / Encrypted secret.
+    mobilizon_client_secret = models.CharField(
+        max_length=500,
+        blank=True,
+        null=True,
+        verbose_name=_("Clé secrète de l'app Mobilizon (chiffrée)"),
+    )
+    # L'adresse de retour (redirect_uri) donnée à l'enregistrement de l'app. Elle est
+    # figée dans l'app : si elle change, il faut enregistrer une nouvelle app.
+    # / The redirect_uri given when registering the app; fixed in the app.
+    mobilizon_adresse_de_retour = models.CharField(
+        max_length=500,
+        blank=True,
+        null=True,
+        verbose_name=_("Adresse de retour de l'app Mobilizon"),
+    )
+    # Jeton d'accès chiffré. / Encrypted access token.
+    mobilizon_jeton = models.CharField(
+        max_length=2000,
+        blank=True,
+        null=True,
+        verbose_name=_("Jeton Mobilizon (chiffré)"),
+    )
+    # Jeton de renouvellement chiffré. Il change à chaque renouvellement.
+    # / Encrypted refresh token. It changes at every refresh.
+    mobilizon_jeton_de_renouvellement = models.CharField(
+        max_length=2000,
+        blank=True,
+        null=True,
+        verbose_name=_("Jeton de renouvellement Mobilizon (chiffré)"),
+    )
+    mobilizon_jeton_expire_le = models.DateTimeField(
+        blank=True, null=True, verbose_name=_("Jeton Mobilizon valable jusqu'au")
+    )
+    # Les groupes de la personne connectée, lus à la connexion. Chaque élément :
+    # {"id_du_groupe", "nom", "nom_d_utilisateur", "id_du_profil", "role"}.
+    # / The connected person's groups, read at connection time.
+    mobilizon_groupes = models.JSONField(
+        default=list, blank=True, verbose_name=_("Groupes Mobilizon")
+    )
+    # L'id du groupe où publier (une valeur "id_du_groupe" de mobilizon_groupes).
+    # / The id of the group to publish in.
+    mobilizon_groupe_choisi = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True,
+        verbose_name=_("Groupe Mobilizon où publier"),
+    )
+    mobilizon_renouvellement_echoue_le = models.DateTimeField(
+        blank=True,
+        null=True,
+        verbose_name=_("Dernier renouvellement Mobilizon échoué le"),
     )
 
     # --- Images envoyées à Instagram (reseaux_sociaux/images.py) ---
@@ -214,6 +283,62 @@ class ConfigurationReseauxSociaux(SingletonModel):
         """Vrai si l'identifiant et le jeton sont présents. / True if user id and token are set."""
         return bool(self.instagram_identifiant_utilisateur and self.instagram_jeton)
 
+    def get_client_secret_mobilizon(self):
+        """Clé secrète de l'app Mobilizon en clair, ou None. / Plain app secret, or None."""
+        if not self.mobilizon_client_secret:
+            return None
+        return fernet_decrypt(self.mobilizon_client_secret)
+
+    def set_client_secret_mobilizon(self, cle_secrete_en_clair):
+        """Chiffre la clé secrète. Ne sauvegarde PAS. / Encrypts the secret. Does NOT save."""
+        self.mobilizon_client_secret = fernet_encrypt(cle_secrete_en_clair)
+
+    def get_jeton_mobilizon(self):
+        """Jeton d'accès Mobilizon en clair, ou None. / Plain Mobilizon access token, or None."""
+        if not self.mobilizon_jeton:
+            return None
+        return fernet_decrypt(self.mobilizon_jeton)
+
+    def set_jeton_mobilizon(self, jeton_en_clair):
+        """Chiffre le jeton. Ne sauvegarde PAS. / Encrypts the token. Does NOT save."""
+        self.mobilizon_jeton = fernet_encrypt(jeton_en_clair)
+
+    def get_jeton_de_renouvellement_mobilizon(self):
+        """Jeton de renouvellement en clair, ou None. / Plain refresh token, or None."""
+        if not self.mobilizon_jeton_de_renouvellement:
+            return None
+        return fernet_decrypt(self.mobilizon_jeton_de_renouvellement)
+
+    def set_jeton_de_renouvellement_mobilizon(self, jeton_en_clair):
+        """Chiffre le jeton. Ne sauvegarde PAS. / Encrypts the token. Does NOT save."""
+        self.mobilizon_jeton_de_renouvellement = fernet_encrypt(jeton_en_clair)
+
+    def mobilizon_est_connecte(self):
+        """
+        Vrai si l'instance, le jeton de renouvellement et un groupe choisi sont présents.
+        Sans groupe choisi, on ne sait pas où publier.
+        / True if instance, refresh token and a chosen group are set.
+
+        LOCALISATION : reseaux_sociaux/models.py
+        """
+        return bool(
+            self.mobilizon_url_instance
+            and self.mobilizon_jeton_de_renouvellement
+            and self.mobilizon_groupe_choisi
+        )
+
+    def groupe_mobilizon_choisi(self):
+        """
+        Le groupe choisi, lu dans mobilizon_groupes, ou None s'il n'y est pas.
+        / The chosen group, read from mobilizon_groupes, or None if missing.
+
+        LOCALISATION : reseaux_sociaux/models.py
+        """
+        for groupe in self.mobilizon_groupes:
+            if groupe.get("id_du_groupe") == self.mobilizon_groupe_choisi:
+                return groupe
+        return None
+
 
 class PreparationCommunication(models.Model):
     """
@@ -294,16 +419,22 @@ class Publication(models.Model):
 
     RESEAU_INSTAGRAM = "instagram"
     RESEAU_MASTODON = "mastodon"
+    RESEAU_MOBILIZON = "mobilizon"
     CHOIX_RESEAU = [
         (RESEAU_INSTAGRAM, "Instagram"),
         (RESEAU_MASTODON, "Mastodon"),
+        (RESEAU_MOBILIZON, "Mobilizon"),
     ]
 
     FORMAT_POST = "post"
     FORMAT_STORY = "story"
+    # « Événement » : la copie de l'événement sur Mobilizon (réseau mobilizon).
+    # / "Event": the copy of the event on Mobilizon.
+    FORMAT_EVENEMENT = "evenement"
     CHOIX_FORMAT = [
         (FORMAT_POST, _("Post")),
         (FORMAT_STORY, _("Story")),
+        (FORMAT_EVENEMENT, _("Événement")),
     ]
 
     MOMENT_AVANT = "avant"
@@ -359,6 +490,20 @@ class Publication(models.Model):
         max_length=200, blank=True, verbose_name=_("Identifiant sur le réseau")
     )
     message_d_erreur = models.TextField(blank=True, verbose_name=_("Message d'erreur"))
+    # Champs de la copie Mobilizon. / Fields of the Mobilizon copy.
+    # Le nom du fichier image envoyé : l'image n'est renvoyée que si elle change.
+    # / The name of the image file sent: the image is sent again only if it changes.
+    image_envoyee = models.CharField(
+        max_length=500, blank=True, verbose_name=_("Image envoyée")
+    )
+    mise_a_jour_le = models.DateTimeField(
+        blank=True, null=True, verbose_name=_("Mise à jour le")
+    )
+    # Vrai quand la copie a été passée en « annulée » sur le réseau.
+    # / True when the copy was marked as cancelled on the network.
+    annulee_sur_le_reseau = models.BooleanField(
+        default=False, verbose_name=_("Annulée sur le réseau")
+    )
     traitee_le = models.DateTimeField(
         blank=True, null=True, verbose_name=_("Traitée le")
     )
