@@ -11,8 +11,13 @@ ne connaît ni les lieux ni les événements.
 
 Il contient :
 - MARGE_AVANT_EXPIRATION : le délai avant l'expiration où le jeton est déjà renouvelé ;
-- jeton_mobilizon_valide() : le jeton d'accès valide, renouvelé sous verrou si besoin.
-/ It holds: the expiry margin, and the valid access token renewed under a lock.
+- jeton_mobilizon_valide() : le jeton d'accès valide, renouvelé sous verrou si besoin ;
+- adresse_de_retour_mobilizon() : l'adresse de retour de la connexion, sur le domaine
+  principal du lieu ;
+- l_evenement_est_copiable() : la règle qui dit si un événement va sur Mobilizon ;
+- copier_les_evenements_a_venir() : crée la Publication Mobilizon des événements à venir.
+/ It holds: the expiry margin, the valid access token renewed under a lock, the
+connection callback URL, the copy rule, and the copy of upcoming events.
 
 Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/CHANTIER-06-mobilizon.md (§5.2)
 
@@ -26,11 +31,12 @@ variable de cette liste : `jeton`, `jeton_de_renouvellement`, `client_secret`,
 
 from datetime import timedelta
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
+from BaseBillet.models import Event
 from reseaux_sociaux.mobilizon import ErreurMobilizon, renouveler_le_jeton
-from reseaux_sociaux.models import ConfigurationReseauxSociaux
+from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication
 
 # Un jeton qui expire dans moins de 5 minutes est renouvelé avant l'appel : il ne doit
 # pas expirer pendant une copie.
@@ -144,3 +150,110 @@ def jeton_mobilizon_valide():
             return jeton
 
     raise erreur_de_mobilizon_a_relever
+
+
+def adresse_de_retour_mobilizon():
+    """
+    L'adresse où Mobilizon renvoie la personne après l'autorisation.
+    / The URL Mobilizon sends the person back to after authorization.
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    L'adresse est sur le domaine PRINCIPAL du lieu courant (Domain.is_primary). La route
+    est dans TiBillet/urls_tenants.py, la vue dans reseaux_sociaux/views.py
+    (RetourMobilizonViewSet).
+    Elle est figée dans l'app enregistrée sur l'instance : elle est gardée dans
+    `mobilizon_adresse_de_retour`. Si le domaine principal change, l'adresse change, et
+    connecter_mobilizon (Administration/admin/reseaux_sociaux.py) réenregistre l'app.
+    / On the current venue's PRIMARY domain; fixed in the registered app, so a new
+    primary domain makes connecter_mobilizon register a new app.
+
+    :return: "https://<domaine principal du lieu>/reseaux-sociaux/mobilizon/retour/"
+    """
+    domaine_principal_du_lieu = connection.tenant.get_primary_domain()
+    return f"https://{domaine_principal_du_lieu.domain}/reseaux-sociaux/mobilizon/retour/"
+
+
+def l_evenement_est_copiable(event, maintenant):
+    """
+    Vrai si l'événement doit avoir sa copie sur Mobilizon.
+    / True if the event must be copied to Mobilizon.
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    Un événement est copiable s'il est :
+    - publié, et pas archivé ;
+    - pas encore commencé ;
+    - fédérable (`private=False`) ;
+    - pas un sous-événement (`parent` vide, par exemple un créneau de bénévolat) ;
+    - pas externe (`is_external=False` : un événement externe a déjà sa page ailleurs).
+    / Published and not archived, not started yet, federable, not a child event, not
+    external.
+
+    :param event: l'Event à tester
+    :param maintenant: l'instant de référence (datetime avec fuseau)
+    :return: bool
+    """
+    l_evenement_est_visible = event.published and not event.archived
+    l_evenement_n_a_pas_commence = event.datetime > maintenant
+    l_evenement_est_federable = not event.private
+    l_evenement_n_est_pas_un_sous_evenement = event.parent_id is None
+    l_evenement_n_est_pas_externe = not event.is_external
+    return bool(
+        l_evenement_est_visible
+        and l_evenement_n_a_pas_commence
+        and l_evenement_est_federable
+        and l_evenement_n_est_pas_un_sous_evenement
+        and l_evenement_n_est_pas_externe
+    )
+
+
+def copier_les_evenements_a_venir():
+    """
+    Crée une Publication Mobilizon, due tout de suite, pour chaque événement copiable
+    du lieu qui n'en a pas encore.
+    / Creates a Mobilizon Publication, due now, for each copiable event of the venue
+    that has none yet.
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    Appelée quand le lieu vient de choisir son groupe : au retour de la connexion
+    (reseaux_sociaux/views.py, RetourMobilizonViewSet) ou quand l'admin choisit le
+    groupe dans le menu (Administration/admin/reseaux_sociaux.py, save_model).
+    Le lieu retrouve ainsi tout son agenda à venir sur Mobilizon.
+    / Called once the venue has chosen its group: on connection, or from the admin.
+
+    Aucun appel réseau ici : on crée seulement les lignes. La tâche Celery des annonces
+    les envoie à son passage suivant.
+    Un événement qui a déjà une Publication Mobilizon (quel que soit son état) est
+    laissé tel quel : pas de doublon.
+    / No network call: rows only, sent by the next run of the announcements task.
+    An event that already has a Mobilizon Publication is left alone.
+
+    :return: le nombre de Publication créées (int)
+    """
+    maintenant = timezone.now()
+
+    # Le filtre sur la date évite de relire tous les événements passés du lieu.
+    # La règle complète est dans l_evenement_est_copiable().
+    # / The date filter avoids reading every past event; the full rule is below.
+    evenements_a_venir_sans_copie = Event.objects.filter(
+        datetime__gt=maintenant,
+    ).exclude(
+        publications_reseaux_sociaux__reseau=Publication.RESEAU_MOBILIZON,
+    )
+
+    nombre_de_publications_creees = 0
+    for evenement in evenements_a_venir_sans_copie:
+        if not l_evenement_est_copiable(evenement, maintenant):
+            continue
+        Publication.objects.create(
+            event=evenement,
+            reseau=Publication.RESEAU_MOBILIZON,
+            format=Publication.FORMAT_EVENEMENT,
+            moment=Publication.MOMENT_AVANT,
+            date_prevue=maintenant,
+            etat=Publication.ETAT_PREVUE,
+        )
+        nombre_de_publications_creees += 1
+    return nombre_de_publications_creees

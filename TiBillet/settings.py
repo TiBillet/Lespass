@@ -191,6 +191,7 @@ if not DEBUG and os.environ.get('SENTRY_DNS'):
         "mobilizon_jeton_de_renouvellement",
         "mobilizon_client_secret",
         "client_secret_mobilizon",
+        "reponse_de_l_echange_du_code",
     ]
 
     sentry_sdk.init(

@@ -9,7 +9,7 @@ from ApiBillet.views import Webhook_stripe
 from BaseBillet.sitemap import EventSitemap, StaticViewSitemap
 from pages.sitemap import PageSitemap
 from booking.sitemap import PlanningSitemap, RessourceSitemap
-from reseaux_sociaux.views import RetourInstagramViewSet
+from reseaux_sociaux.views import RetourInstagramViewSet, RetourMobilizonViewSet
 
 urlpatterns = [
     # path('jet/', include('jet.urls', 'jet')),  # Django JET URLS
@@ -126,6 +126,16 @@ urlpatterns = [
     path(
         "reseaux-sociaux/instagram/retour/",
         RetourInstagramViewSet.as_view({"get": "list"}),
+    ),
+
+    # Retour de la connexion Mobilizon (OAuth), sur le domaine principal du lieu.
+    # Cette adresse est enregistrée avec l'app de Lespass sur l'instance du lieu
+    # (reseaux_sociaux/copie_mobilizon.py, adresse_de_retour_mobilizon). La vue est
+    # protégée par le `state` signé (reseaux_sociaux/views.py).
+    # / Mobilizon OAuth callback on the venue's primary domain, registered with the app.
+    path(
+        "reseaux-sociaux/mobilizon/retour/",
+        RetourMobilizonViewSet.as_view({"get": "list"}),
     ),
 
 

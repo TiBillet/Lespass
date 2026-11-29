@@ -6,7 +6,8 @@ LOCALISATION : Administration/admin/reseaux_sociaux.py
 
 Deux admins :
 - ConfigurationReseauxSociauxAdmin : la page unique (singleton) des comptes connectés,
-  de l'app Instagram du lieu, du rythme des publications et des modèles de texte ;
+  de l'app Instagram du lieu, de la connexion Mobilizon, du rythme des publications et
+  des modèles de texte ;
 - PublicationAdmin : la liste, en lecture seule, de toutes les publications du lieu.
 
 Un inline :
@@ -28,7 +29,7 @@ import os
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
-from django.db import connection
+from django.db import connection, transaction
 from django.http import HttpResponseRedirect
 from django.urls import path, reverse
 from django.utils import timezone
@@ -37,12 +38,20 @@ from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import StackedInline
 from unfold.decorators import display
-from unfold.widgets import UnfoldAdminPasswordWidget, UnfoldAdminRadioSelectWidget
+from unfold.widgets import (
+    UnfoldAdminPasswordWidget,
+    UnfoldAdminRadioSelectWidget,
+    UnfoldAdminSelectWidget,
+)
 
 from Administration.admin.base import ModelAdmin, SingletonAdmin
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from BaseBillet.models import Configuration
+from reseaux_sociaux.copie_mobilizon import (
+    adresse_de_retour_mobilizon,
+    copier_les_evenements_a_venir,
+)
 from reseaux_sociaux.images import (
     MODE_FLOU,
     MODE_RECADRER,
@@ -58,6 +67,13 @@ from reseaux_sociaux.instagram import (
     adresse_de_retour,
 )
 from reseaux_sociaux.mastodon import ErreurMastodon, verifier_le_jeton
+# `adresse_d_autorisation` existe aussi pour Instagram (plus haut) : celle de Mobilizon
+# est importée sous un nom qui dit son réseau.
+# / Instagram has an `adresse_d_autorisation` too: Mobilizon's gets its own name.
+from reseaux_sociaux.mobilizon import ErreurMobilizon, enregistrer_l_app
+from reseaux_sociaux.mobilizon import (
+    adresse_d_autorisation as adresse_d_autorisation_mobilizon,
+)
 from reseaux_sociaux.models import (
     ConfigurationReseauxSociaux,
     PreparationCommunication,
@@ -105,11 +121,30 @@ class ConfigurationReseauxSociauxForm(forms.ModelForm):
         ),
     )
 
+    # Le menu du groupe Mobilizon où publier. Ses choix viennent des groupes lus à la
+    # connexion (mobilizon_groupes), dans __init__. Un id qui n'est pas dans la liste
+    # est refusé par la validation du menu.
+    # / The Mobilizon group menu; its choices come from the groups read at connection.
+    mobilizon_groupe_choisi = forms.ChoiceField(
+        required=False,
+        widget=UnfoldAdminSelectWidget(),
+        label=_("Groupe Mobilizon où publier"),
+        help_text=_(
+            "Les groupes où votre compte peut publier un événement (créateur, "
+            "administrateur ou modérateur). Ils sont lus à la connexion."
+        ),
+    )
+
     class Meta:
         model = ConfigurationReseauxSociaux
+        # INDISPENSABLE : save_model n'écrit QUE ces champs (et ceux qu'il calcule
+        # lui-même). Un champ du formulaire absent d'ici ne serait jamais enregistré.
+        # / save_model writes ONLY these fields (and the ones it computes itself).
         fields = [
             "mastodon_url_instance",
             "instagram_id_de_l_app",
+            "mobilizon_url_instance",
+            "mobilizon_groupe_choisi",
             "jours_avant_le_post",
             "heure_du_post",
             "heure_story_veille",
@@ -120,6 +155,40 @@ class ConfigurationReseauxSociauxForm(forms.ModelForm):
             "modele_texte_mastodon",
             "modele_texte_relance_mastodon",
         ]
+        help_texts = {
+            "mobilizon_url_instance": _(
+                "L'adresse de votre instance Mobilizon, par exemple "
+                "https://mobilizon.fr. Enregistrez, puis cliquez sur « Connecter "
+                "Mobilizon ». Changer d'adresse efface la connexion."
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        """
+        Remplit le menu des groupes Mobilizon avec les groupes lus à la connexion.
+        / Fills the Mobilizon group menu with the groups read at connection.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+        """
+        super().__init__(*args, **kwargs)
+        # Le champ peut être absent si l'admin ne l'affiche pas.
+        # / The field may be missing if the admin does not show it.
+        if "mobilizon_groupe_choisi" not in self.fields:
+            return
+        choix_des_groupes = [("", _("— Aucun groupe choisi —"))]
+        for groupe in self.instance.mobilizon_groupes:
+            libelle_du_groupe = f"{groupe['nom']} (@{groupe['nom_d_utilisateur']})"
+            choix_des_groupes.append((groupe["id_du_groupe"], libelle_du_groupe))
+        self.fields["mobilizon_groupe_choisi"].choices = choix_des_groupes
+
+    def clean_mobilizon_groupe_choisi(self):
+        """
+        Aucun groupe choisi : None en base, pas une chaîne vide.
+        / No group chosen: None in the database, not an empty string.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+        """
+        return self.cleaned_data["mobilizon_groupe_choisi"] or None
 
 
 @admin.register(ConfigurationReseauxSociaux, site=staff_admin_site)
@@ -154,11 +223,15 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         "bouton_de_connexion_instagram",
         "instagram_nom_du_compte",
         "instagram_jeton_obtenu_le",
+        "etat_de_la_connexion_mobilizon",
+        "bouton_de_connexion_mobilizon",
     ]
 
     # INDISPENSABLE : ce sont les fieldsets qui décident des champs du formulaire
     # (pas Meta.fields). Ne jamais y ajouter `mastodon_jeton`, `instagram_jeton` ni
     # `instagram_cle_secrete_de_l_app` : le champ renverrait le secret chiffré dans la page.
+    # Même règle pour `mobilizon_client_secret`, `mobilizon_jeton` et
+    # `mobilizon_jeton_de_renouvellement`.
     # / The fieldsets decide the form's fields (not Meta.fields). Never add the
     # encrypted token fields here: the page would carry the encrypted token.
     fieldsets = (
@@ -187,6 +260,18 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                     "bouton_de_connexion_instagram",
                     "instagram_nom_du_compte",
                     "instagram_jeton_obtenu_le",
+                ),
+            },
+        ),
+        (
+            _("Mobilizon"),
+            {
+                "classes": ("tab",),
+                "fields": (
+                    "mobilizon_url_instance",
+                    "mobilizon_groupe_choisi",
+                    "etat_de_la_connexion_mobilizon",
+                    "bouton_de_connexion_mobilizon",
                 ),
             },
         ),
@@ -296,10 +381,88 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             ),
         )
 
+    @admin.display(description=_("État de la connexion"))
+    def etat_de_la_connexion_mobilizon(self, configuration):
+        """
+        Dit en une phrase où en est la connexion Mobilizon, et ce qu'il reste à faire.
+        / Says in one sentence where the Mobilizon connection stands, and what is left.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+        """
+        if configuration.mobilizon_renouvellement_echoue_le:
+            return _(
+                "Le jeton Mobilizon n'a pas pu être renouvelé. Reconnectez Mobilizon."
+            )
+        if configuration.mobilizon_est_connecte():
+            groupe_choisi = configuration.groupe_mobilizon_choisi()
+            # Le groupe choisi peut ne plus être dans la liste lue à la connexion.
+            # / The chosen group may be missing from the list read at connection.
+            if groupe_choisi is None:
+                return _("Connecté. Choisissez le groupe où publier, puis enregistrez.")
+            return _("Connecté. Les événements sont copiés dans le groupe %(nom)s.") % {
+                "nom": groupe_choisi["nom"],
+            }
+        if not configuration.mobilizon_jeton_de_renouvellement:
+            return _("Mobilizon n'est pas connecté.")
+        if not configuration.mobilizon_groupes:
+            return _(
+                "Connecté, mais votre compte ne peut publier dans aucun groupe. "
+                "Créez d'abord un groupe sur votre instance Mobilizon, puis reconnectez."
+            )
+        return _("Connecté. Choisissez le groupe où publier, puis enregistrez.")
+
+    @admin.display(description=_("Connexion"))
+    def bouton_de_connexion_mobilizon(self, configuration):
+        """
+        Le bouton « Connecter Mobilizon ». Il mène à connecter_mobilizon (plus bas),
+        qui envoie la personne vers la page d'autorisation de son instance.
+        / The "Connecter Mobilizon" button, leading to connecter_mobilizon.
+
+        Sans adresse d'instance enregistrée, le bouton est désactivé et une phrase dit
+        pourquoi. Styles en ligne : les classes Tailwind absentes du paquet d'Unfold
+        ne s'affichent pas.
+        / Without a saved instance URL, the button is disabled with an explanation.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+        """
+        texte_du_bouton = _("Connecter Mobilizon")
+        style_du_bouton = (
+            "display: inline-block; padding: 6px 14px; border-radius: 6px; "
+            "background-color: var(--color-primary-600); color: white; font-weight: 600;"
+        )
+
+        if not configuration.mobilizon_url_instance:
+            return format_html(
+                '<button type="button" disabled aria-disabled="true" '
+                'data-testid="reseaux-sociaux-bouton-connecter-mobilizon" '
+                'style="{} opacity: 0.5; cursor: not-allowed;">{}</button>'
+                '<p style="margin-top: 6px;">{}</p>',
+                style_du_bouton,
+                texte_du_bouton,
+                _("Renseignez d'abord l'adresse de votre instance, puis enregistrez."),
+            )
+
+        return format_html(
+            '<a href="{}" data-testid="reseaux-sociaux-bouton-connecter-mobilizon" '
+            'style="{}">{}</a>'
+            '<p style="margin-top: 6px;">{}</p>',
+            reverse(
+                "staff_admin:reseaux_sociaux_configurationreseauxsociaux_connecter_mobilizon"
+            ),
+            style_du_bouton,
+            texte_du_bouton,
+            _(
+                "Vous partez sur votre instance Mobilizon pour autoriser TiBillet. "
+                "Connectez-vous avec le compte membre du groupe du lieu."
+            ),
+        )
+
     def get_urls(self):
         """
-        Ajoute la route « connecter-instagram/ » devant celles du singleton.
-        / Adds the "connecter-instagram/" route before the singleton's.
+        Ajoute les routes « connecter-instagram/ » et « connecter-mobilizon/ » devant
+        celles du singleton.
+        / Adds the "connecter-instagram/" and "connecter-mobilizon/" routes before the
+        singleton's.
 
         admin_view() réserve la route aux admins du lieu (StaffAdminSite.has_permission).
         / admin_view() restricts the route to the venue's admins.
@@ -310,6 +473,11 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                 "connecter-instagram/",
                 self.admin_site.admin_view(self.connecter_instagram),
                 name="reseaux_sociaux_configurationreseauxsociaux_connecter_instagram",
+            ),
+            path(
+                "connecter-mobilizon/",
+                self.admin_site.admin_view(self.connecter_mobilizon),
+                name="reseaux_sociaux_configurationreseauxsociaux_connecter_mobilizon",
             ),
         ]
         return routes_de_la_connexion + routes_de_l_admin
@@ -347,10 +515,101 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             )
         )
 
+    def connecter_mobilizon(self, request):
+        """
+        Enregistre l'app de Lespass sur l'instance si besoin, puis envoie la personne
+        vers la page d'autorisation de l'instance, avec un `state` signé qui porte
+        l'uuid du lieu courant.
+        / Registers Lespass' app on the instance if needed, then sends the person to
+        the instance's authorization page, with a signed state carrying the venue uuid.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+        FLUX : bouton « Connecter Mobilizon » -> CETTE VUE -> page d'autorisation de
+        l'instance -> reseaux_sociaux/views.py RetourMobilizonViewSet (domaine principal
+        du lieu) -> retour sur la page de configuration avec ?mobilizon=...
+
+        L'app est enregistrée (POST /apps) :
+        - si le lieu n'en a pas encore sur cette instance ;
+        - ou si l'adresse de retour du lieu a changé (nouveau domaine principal) : elle
+          est figée dans l'app, il faut donc une nouvelle app.
+        / The app is registered if there is none yet, or if the callback URL changed.
+
+        CONTRAINTE : cette vue ne tourne pas dans une transaction (ATOMIC_REQUESTS est
+        éteint, et admin_view n'en ouvre pas). L'appel à Mobilizon ne garde donc aucun
+        verrou en base.
+        / No transaction here: the Mobilizon call holds no database lock.
+        """
+        adresse_de_la_configuration = reverse(
+            "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+        )
+        # On lit la ligne EN BASE, pas le cache de django-solo.
+        # / Read the row from the DATABASE, not the solo cache.
+        configuration_reseaux = ConfigurationReseauxSociaux.objects.get(
+            pk=ConfigurationReseauxSociaux.singleton_instance_id
+        )
+        if not configuration_reseaux.mobilizon_url_instance:
+            messages.error(
+                request,
+                _("Renseignez d'abord l'adresse de votre instance, puis enregistrez."),
+            )
+            return HttpResponseRedirect(adresse_de_la_configuration)
+
+        adresse_de_retour_du_lieu = adresse_de_retour_mobilizon()
+        l_app_est_a_enregistrer = (
+            not configuration_reseaux.mobilizon_client_id
+            or configuration_reseaux.mobilizon_adresse_de_retour
+            != adresse_de_retour_du_lieu
+        )
+        if l_app_est_a_enregistrer:
+            configuration_du_lieu = Configuration.get_solo()
+            domaine_principal_du_lieu = connection.tenant.get_primary_domain().domain
+            try:
+                client_id, client_secret = enregistrer_l_app(
+                    configuration_reseaux.mobilizon_url_instance,
+                    f"TiBillet – {configuration_du_lieu.organisation}",
+                    adresse_de_retour_du_lieu,
+                    f"https://{domaine_principal_du_lieu}/",
+                )
+            except ErreurMobilizon as erreur_mobilizon:
+                # Le message d'ErreurMobilizon ne contient jamais de secret.
+                # / ErreurMobilizon's message never contains a secret.
+                messages.error(
+                    request,
+                    _("L'instance Mobilizon a refusé la connexion : %(erreur)s")
+                    % {"erreur": erreur_mobilizon},
+                )
+                return HttpResponseRedirect(adresse_de_la_configuration)
+
+            configuration_reseaux.mobilizon_client_id = client_id
+            configuration_reseaux.set_client_secret_mobilizon(client_secret)
+            configuration_reseaux.mobilizon_adresse_de_retour = adresse_de_retour_du_lieu
+            # RÈGLE : seulement les champs de l'app, jamais la ligne entière : un
+            # save() complet pourrait réécrire un jeton déjà renouvelé ailleurs.
+            # / RULE: the app fields only, never the whole row.
+            configuration_reseaux.save(
+                update_fields=[
+                    "mobilizon_client_id",
+                    "mobilizon_client_secret",
+                    "mobilizon_adresse_de_retour",
+                ]
+            )
+
+        uuid_du_lieu_courant = str(connection.tenant.uuid)
+        return HttpResponseRedirect(
+            adresse_d_autorisation_mobilizon(
+                configuration_reseaux.mobilizon_url_instance,
+                configuration_reseaux.mobilizon_client_id,
+                configuration_reseaux.mobilizon_adresse_de_retour,
+                uuid_du_lieu_courant,
+            )
+        )
+
     def change_view(self, request, object_id, form_url="", extra_context=None):
         """
-        Affiche le résultat de la connexion Instagram, lu dans ?instagram=.
-        / Shows the Instagram connection result, read from ?instagram=.
+        Affiche le résultat de la connexion Instagram, lu dans ?instagram=, et celui de
+        la connexion Mobilizon, lu dans ?mobilizon=.
+        / Shows the Instagram and Mobilizon connection results, read from the URL.
 
         Seulement sur un GET : le formulaire est renvoyé à la même adresse, paramètre
         compris, et le message ne doit pas revenir à l'enregistrement.
@@ -367,6 +626,23 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                         "La connexion Instagram a échoué. Vérifiez que le compte est "
                         "professionnel et qu'aucune autorisation n'a été retirée, "
                         "puis réessayez."
+                    ),
+                )
+
+            resultat_de_la_connexion_mobilizon = request.GET.get("mobilizon")
+            if resultat_de_la_connexion_mobilizon == "connecte":
+                messages.success(request, _("Mobilizon connecté."))
+            elif resultat_de_la_connexion_mobilizon == "aucun_groupe":
+                messages.warning(
+                    request,
+                    _("Créez d'abord un groupe sur votre instance Mobilizon."),
+                )
+            elif resultat_de_la_connexion_mobilizon == "echec":
+                messages.error(
+                    request,
+                    _(
+                        "La connexion Mobilizon a échoué. Vérifiez l'adresse de "
+                        "l'instance, puis réessayez."
                     ),
                 )
         return super().change_view(request, object_id, form_url, extra_context)
@@ -389,6 +665,20 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
              caractères sont enregistrés, avec un message de succès.
            - Échec : message d'erreur. Le jeton N'EST PAS écrit. Le reste du
              formulaire est enregistré quand même.
+        3. Si l'adresse de l'instance Mobilizon a changé : l'app, les jetons, les
+           groupes et le groupe choisi sont effacés. Un jeton ne part jamais vers une
+           autre instance.
+        4. Enregistrement des seuls champs du formulaire et des champs calculés ici.
+        5. Si un groupe Mobilizon vient d'être choisi, les événements à venir
+           reçoivent leur Publication Mobilizon (copier_les_evenements_a_venir).
+
+        RÈGLE : jamais de save() complet. L'objet de l'admin a été lu au début de la
+        requête. Entre-temps, une tâche a pu renouveler le jeton Mobilizon : le jeton
+        de renouvellement change à chaque usage, et l'ancien devient invalide. Un save()
+        complet réécrirait l'ancien. On écrit donc avec update_fields, et les champs
+        mobilizon_jeton* ne sont écrits QUE pour être effacés (changement d'instance).
+        / RULE: never a full save(). A token renewal may have happened since the admin
+        read the object; a full save() would put back an invalidated refresh token.
 
         INDISPENSABLE : set_jeton_mastodon() n'est appelé QU'APRÈS une vérification
         réussie. Un jeton refusé ne doit jamais arriver en base, même chiffré.
@@ -401,14 +691,22 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         """
         nouveau_jeton = form.cleaned_data.get("nouveau_jeton_mastodon")
 
+        # Les champs à écrire : ceux du formulaire, puis ceux calculés plus bas.
+        # Un même nom peut être ajouté deux fois : save() en fait un ensemble.
+        # / Fields to write: the form's, then the ones computed below. A name added
+        # twice is fine: save() turns the list into a set.
+        champs_a_enregistrer = list(ConfigurationReseauxSociauxForm.Meta.fields)
+
         # La clé secrète va avec son app : quand l'ID de l'app change, l'ancienne
         # clé est effacée, puis remplacée par la nouvelle si elle est collée.
         # / The secret belongs to its app: a new app id clears the old secret.
         nouvelle_cle_secrete = form.cleaned_data.get("nouvelle_cle_secrete_instagram")
         if "instagram_id_de_l_app" in form.changed_data:
             obj.instagram_cle_secrete_de_l_app = None
+            champs_a_enregistrer.append("instagram_cle_secrete_de_l_app")
         if nouvelle_cle_secrete:
             obj.set_cle_secrete_de_l_app_instagram(nouvelle_cle_secrete)
+            champs_a_enregistrer.append("instagram_cle_secrete_de_l_app")
 
         # Le jeton d'une instance ne part jamais vers une autre. Quand l'adresse
         # change, l'ancien jeton et le nom du compte sont effacés D'ABORD, quelle que
@@ -419,6 +717,8 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         if l_adresse_de_l_instance_a_change:
             obj.mastodon_jeton = None
             obj.mastodon_nom_du_compte = None
+            champs_a_enregistrer.append("mastodon_jeton")
+            champs_a_enregistrer.append("mastodon_nom_du_compte")
             if not nouveau_jeton:
                 messages.warning(
                     request,
@@ -456,13 +756,76 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                     obj.mastodon_limite_de_caracteres = compte_verifie[
                         "limite_de_caracteres"
                     ]
+                    champs_a_enregistrer.append("mastodon_jeton")
+                    champs_a_enregistrer.append("mastodon_nom_du_compte")
+                    champs_a_enregistrer.append("mastodon_limite_de_caracteres")
                     messages.success(
                         request,
                         _("Compte Mastodon connecté : %(nom_du_compte)s.")
                         % {"nom_du_compte": compte_verifie["nom_du_compte"]},
                     )
 
-        super().save_model(request, obj, form, change)
+        # Mobilizon : même règle que Mastodon. Une nouvelle adresse d'instance efface
+        # l'app, les jetons, les groupes et le groupe choisi. C'est le SEUL cas où
+        # l'admin écrit les champs de jetons Mobilizon : pour les effacer.
+        # / Mobilizon: same rule as Mastodon. A new instance URL clears the app, the
+        # tokens and the groups: the ONLY case where the admin writes token fields.
+        l_instance_mobilizon_a_change = "mobilizon_url_instance" in form.changed_data
+        if l_instance_mobilizon_a_change:
+            obj.mobilizon_client_id = None
+            obj.mobilizon_client_secret = None
+            obj.mobilizon_adresse_de_retour = None
+            obj.mobilizon_jeton = None
+            obj.mobilizon_jeton_de_renouvellement = None
+            obj.mobilizon_jeton_expire_le = None
+            obj.mobilizon_renouvellement_echoue_le = None
+            obj.mobilizon_groupes = []
+            obj.mobilizon_groupe_choisi = None
+            champs_a_enregistrer.extend(
+                [
+                    "mobilizon_client_id",
+                    "mobilizon_client_secret",
+                    "mobilizon_adresse_de_retour",
+                    "mobilizon_jeton",
+                    "mobilizon_jeton_de_renouvellement",
+                    "mobilizon_jeton_expire_le",
+                    "mobilizon_renouvellement_echoue_le",
+                    "mobilizon_groupes",
+                    "mobilizon_groupe_choisi",
+                ]
+            )
+            if obj.mobilizon_url_instance:
+                messages.warning(
+                    request,
+                    _(
+                        "L'adresse de l'instance Mobilizon a changé : la connexion "
+                        "précédente est effacée. Cliquez sur « Connecter Mobilizon »."
+                    ),
+                )
+
+        le_groupe_mobilizon_vient_d_etre_choisi = bool(
+            "mobilizon_groupe_choisi" in form.changed_data
+            and obj.mobilizon_groupe_choisi
+            and not l_instance_mobilizon_a_change
+        )
+
+        obj.save(update_fields=champs_a_enregistrer)
+
+        # save() de django-solo met la ligne ENTIÈRE de cet objet dans son cache, même
+        # avec update_fields : les jetons Mobilizon lus au début de la requête y
+        # reviendraient. On vide le cache : le prochain get_solo() relit la base.
+        # / solo's save() caches this WHOLE object, even with update_fields, so the
+        # tokens read at request start would come back: clear the cache instead.
+        ConfigurationReseauxSociaux.clear_cache()
+        # save_model tourne dans la transaction de changeform_view. Avant le commit,
+        # un get_solo() d'une autre requête lit encore l'ANCIENNE ligne en base et la
+        # remet en cache. On vide donc le cache une seconde fois, après le commit.
+        # / save_model runs inside changeform_view's transaction: a concurrent
+        # get_solo() before the commit would cache the OLD row, so clear again after.
+        transaction.on_commit(ConfigurationReseauxSociaux.clear_cache)
+
+        if le_groupe_mobilizon_vient_d_etre_choisi and obj.mobilizon_est_connecte():
+            copier_les_evenements_a_venir()
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
