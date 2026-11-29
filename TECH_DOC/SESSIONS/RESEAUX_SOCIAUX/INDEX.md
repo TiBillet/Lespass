@@ -17,7 +17,7 @@
 | [SPEC.md](SPEC.md) | Décisions, contraintes d'Instagram et de Mastodon, modèles, onglet de l'événement, programmation, publication, récap, menu. | Validée |
 | [PLAN.md](PLAN.md) | 10 tâches en TDD (chantiers 01 à 04). | Exécuté |
 | [CHANTIER-06-mobilizon.md](CHANTIER-06-mobilizon.md) | Copie des événements sur Mobilizon : API GraphQL vérifiée sur une instance locale, OAuth, mise à jour, annulation. | Validée |
-| [PLAN-06-mobilizon.md](PLAN-06-mobilizon.md) | 8 tâches en TDD (chantier 06). | À exécuter |
+| [PLAN-06-mobilizon.md](PLAN-06-mobilizon.md) | 9 tâches en TDD (chantier 06). | En cours |
 
 ---
 

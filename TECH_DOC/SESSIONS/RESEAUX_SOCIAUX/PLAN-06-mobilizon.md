@@ -256,3 +256,32 @@ Le module ne connaît ni les lieux ni les événements : il reçoit des valeurs,
 - [ ] **Step 3 :** publier un événement futur avec image et adresse ; lancer `publier_les_annonces_dues()` dans le shell du lieu. Attendu : l'événement sur `https://mobilizon.tibillet.localhost/@lieudetest`, avec image, adresse, lien de participation vers Lespass, métadonnée `tibillet:event_uuid`.
 - [ ] **Step 4 :** renommer l'événement → la même copie renommée ; archiver → « Annulé » sur Mobilizon ; archiver un événement passé → rien.
 - [ ] **Step 5 :** CHANGELOG, INDEX ; lancer `tests/pytest/test_reseaux_sociaux_*.py` ; commit `docs(reseaux_sociaux): chantier 06 Mobilizon`.
+
+---
+
+### Task 9 : Créer le groupe Mobilizon depuis Lespass
+
+Ajoutée le 2026-11-29 (souhait de l'équipe Kaihuri). Spec §5.2 bis.
+
+**Files :**
+- Modify : `reseaux_sociaux/mobilizon.py` (`PORTEES` + `write:group:create`, `creer_un_groupe`)
+- Modify : `Administration/admin/reseaux_sociaux.py` (bouton « Créer le groupe », route admin `creer-groupe-mobilizon/`, aide du champ de l'instance)
+- Modify : `reseaux_sociaux/copie_mobilizon.py` (`creer_le_groupe_du_lieu()`, `identifiant_de_groupe_depuis_le_nom(nom) -> str`)
+- Test : `tests/pytest/test_reseaux_sociaux_mobilizon_client.py`, `tests/pytest/test_reseaux_sociaux_mobilizon_connexion.py`
+
+**Interfaces — Produces :**
+- `creer_un_groupe(url_instance, jeton, nom_d_utilisateur, nom, resume, adresse: dict | None) -> dict` : `createGroup(preferredUsername, name, summary, physicalAddress)` ; renvoie `{"id_du_groupe", "nom_d_utilisateur"}`. Un nom déjà pris (`errors`) lève `ErreurMobilizon`.
+- `identifiant_de_groupe_depuis_le_nom(nom) -> str` : minuscules, sans accents, lettres/chiffres/`_` seulement, 60 caractères au plus.
+- `creer_le_groupe_du_lieu() -> str` : crée le groupe (jeton par `jeton_mobilizon_valide()`), relit `lire_les_groupes`, enregistre `mobilizon_groupes` et `mobilizon_groupe_choisi` (`save(update_fields=…)`), appelle `copier_les_evenements_a_venir()`, renvoie l'id du groupe. Identifiant déjà pris : un second essai avec le suffixe `_tibillet`, puis l'erreur.
+- Admin : le bouton n'apparaît que si Mobilizon a un jeton de renouvellement et aucun groupe où publier. Route POST, `csrf_protect`, droits d'admin du lieu.
+
+- [ ] **Step 1 : tests qui échouent** :
+  - `test_les_portees_permettent_de_creer_un_groupe` : `"write:group:create" in PORTEES.split()`.
+  - `test_l_identifiant_du_groupe_est_tire_du_nom` : « La Raffinerie — Savanna » → `la_raffinerie_savanna`.
+  - `test_creer_un_groupe_envoie_le_nom_et_l_adresse` (client, `requests` simulé).
+  - `test_creer_le_groupe_du_lieu_le_choisit_et_copie_les_evenements`.
+  - `test_un_identifiant_pris_reessaie_avec_le_suffixe`.
+  - `test_le_bouton_n_apparait_que_sans_groupe`.
+- [ ] **Step 2 :** sur l'instance locale, créer un groupe par la route admin (compte de `comptes_de_test.env`) et vérifier qu'il apparaît sur `https://mobilizon.tibillet.localhost`.
+- [ ] **Step 3–4 :** échouer, écrire, verts.
+- [ ] **Step 5 :** commit `feat(reseaux_sociaux): créer le groupe Mobilizon depuis Lespass`.

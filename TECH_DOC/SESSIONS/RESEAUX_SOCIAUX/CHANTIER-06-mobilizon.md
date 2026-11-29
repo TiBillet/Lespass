@@ -191,6 +191,25 @@ puis enregistre avec `save(update_fields=[…])` (qui met aussi le cache à jour
 renouvellent en même temps ne se marchent donc pas dessus. `save_model` de la configuration
 n'écrit jamais les champs de jetons Mobilizon.
 
+### 5.2 bis Créer le groupe depuis Lespass (tâche 9, souhait de l'équipe Kaihuri)
+
+L'équipe Kaihuri souhaite ce pont entre les lieux TiBillet et les groupes Mobilizon. Un lieu qui
+n'a pas encore de groupe peut donc le créer depuis Lespass :
+- la connexion demande en plus la portée `write:group:create` (une app OAuth peut créer un groupe
+  avec `createGroup` [essayé]) ;
+- après la connexion, si la personne n'a aucun groupe où elle peut publier, l'onglet
+  « Mobilizon » propose un bouton « Créer le groupe <nom du lieu> » ;
+- Lespass crée le groupe : nom = `Configuration.organisation`, identifiant (`preferredUsername`)
+  tiré du nom du lieu (minuscules, sans accents ni espaces), résumé = description courte du lieu,
+  adresse = `Configuration.postal_address` ; puis relit les groupes, choisit le nouveau, et copie
+  les événements à venir ;
+- **le compte et le profil restent humains :** `createPerson` est refusé à une app OAuth
+  [essayé], et la création d'un compte demande de confirmer une adresse e-mail. Sans profil, le
+  bouton dit « Créez d'abord votre profil sur l'instance » ;
+- l'aide du champ « Adresse de l'instance » cite `https://mobilizon.fr` comme exemple (instance
+  de Framasoft, inscriptions ouvertes au 2026-11-29). Brancher des centaines de lieux sur une même
+  instance publique se fait en accord avec son équipe (Framasoft, Kaihuri).
+
 ### 5.3 La copie de l'événement
 
 On réutilise le modèle `Publication`, avec un nouveau réseau et un nouveau format :
