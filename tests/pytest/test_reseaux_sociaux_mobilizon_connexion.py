@@ -300,12 +300,14 @@ class TestConnexionMobilizonDuLieu(FastTenantTestCase):
         admin_du_singleton = ConfigurationReseauxSociauxAdmin(
             ConfigurationReseauxSociaux, staff_admin_site
         )
+        requete = self._requete_avec_messages()
         admin_du_singleton.save_model(
-            self._requete_avec_messages(),
+            requete,
             configuration_reseaux,
             formulaire_factice,
             change=True,
         )
+        return requete
 
     # --- Le bouton « Connecter Mobilizon » / The "Connecter Mobilizon" button ---
 
@@ -569,10 +571,12 @@ class TestConnexionMobilizonDuLieu(FastTenantTestCase):
         configuration_reseaux = self._connecter_completement()
 
         configuration_reseaux.mobilizon_url_instance = "https://autre-instance.example"
-        self._enregistrer_par_l_admin(
+        requete = self._enregistrer_par_l_admin(
             configuration_reseaux, champs_modifies=["mobilizon_url_instance"]
         )
 
+        niveaux_des_messages = [message.level_tag for message in requete._messages]
+        assert "warning" in niveaux_des_messages
         configuration_relue = self._relire_la_configuration_en_base()
         assert configuration_relue.mobilizon_url_instance == (
             "https://autre-instance.example"
@@ -586,6 +590,23 @@ class TestConnexionMobilizonDuLieu(FastTenantTestCase):
         assert configuration_relue.mobilizon_groupes == []
         assert configuration_relue.mobilizon_groupe_choisi is None
         assert configuration_relue.mobilizon_est_connecte() is False
+
+    def test_la_premiere_adresse_d_instance_n_affiche_pas_d_avertissement(self):
+        """
+        Au premier enregistrement de l'adresse, aucune connexion n'existait : pas
+        d'avertissement « la connexion précédente est effacée ».
+        / First instance URL: no previous connection, so no warning.
+        """
+        configuration_reseaux = self._relire_la_configuration_en_base()
+        assert configuration_reseaux.mobilizon_client_id is None
+
+        configuration_reseaux.mobilizon_url_instance = URL_DE_L_INSTANCE
+        requete = self._enregistrer_par_l_admin(
+            configuration_reseaux, champs_modifies=["mobilizon_url_instance"]
+        )
+
+        niveaux_des_messages = [message.level_tag for message in requete._messages]
+        assert "warning" not in niveaux_des_messages
 
     def test_enregistrer_la_configuration_ne_reecrit_pas_le_jeton_mobilizon(self):
         """

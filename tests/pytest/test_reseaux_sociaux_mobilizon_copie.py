@@ -479,6 +479,48 @@ class TestContenuDeLaCopie(CopieMobilizonTestCase):
         assert contenu["physicalAddress"]["locality"] == "Marseille"
         assert "geom" not in contenu["physicalAddress"]
 
+    def test_une_adresse_sans_rue_prend_son_nom_comme_rue(self):
+        """
+        Sans rue, Mobilizon affiche « ville, région, pays », avec « undefined » pour une
+        région absente. Le nom de l'adresse sert de rue : Mobilizon n'affiche alors que
+        les champs remplis.
+        La région absente n'est pas envoyée.
+        / No street: the address name is the street; a missing region is not sent.
+        """
+        adresse = PostalAddress.objects.create(
+            name="En bas de chez moi",
+            street_address="",
+            address_locality="Villeurbanne",
+            postal_code="69100",
+            address_country="FR",
+        )
+        evenement = self.creer_un_evenement_programme(postal_address=adresse)
+
+        contenu = contenu_de_la_copie(evenement, "7", "101", None)
+
+        assert contenu["physicalAddress"]["street"] == "En bas de chez moi"
+        assert contenu["physicalAddress"]["description"] == "En bas de chez moi"
+        assert "region" not in contenu["physicalAddress"]
+
+    def test_la_region_part_quand_elle_est_connue(self):
+        """
+        Une adresse avec sa région : la région part à Mobilizon.
+        / An address with its region: the region is sent.
+        """
+        adresse = PostalAddress.objects.create(
+            street_address="1 rue de la Paix",
+            address_locality="Marseille",
+            address_region="Provence-Alpes-Côte d'Azur",
+            postal_code="13001",
+            address_country="France",
+        )
+        evenement = self.creer_un_evenement_programme(postal_address=adresse)
+
+        contenu = contenu_de_la_copie(evenement, "7", "101", None)
+
+        assert contenu["physicalAddress"]["street"] == "1 rue de la Paix"
+        assert contenu["physicalAddress"]["region"] == "Provence-Alpes-Côte d'Azur"
+
     def test_les_tags_trop_courts_ou_trop_longs_sont_ecartes(self):
         """
         Mobilizon refuse un tag de moins de 2 ou de plus de 40 caractères : « a » et un

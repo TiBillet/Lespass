@@ -324,6 +324,23 @@ class TestAdminReseauxSociaux(FastTenantTestCase):
         niveaux_des_messages = [message.level_tag for message in requete._messages]
         assert "warning" in niveaux_des_messages
 
+    def test_la_premiere_adresse_d_instance_n_affiche_pas_d_avertissement(self):
+        """
+        Au premier enregistrement de l'adresse, il n'y a aucun jeton à effacer : pas
+        d'avertissement « l'ancien jeton Mastodon est effacé ».
+        / First instance URL: no token to clear, so no warning.
+        """
+        configuration = ConfigurationReseauxSociaux.get_solo()
+        assert not configuration.mastodon_jeton
+
+        configuration.mastodon_url_instance = URL_DE_L_INSTANCE
+        requete = self._enregistrer_avec_un_nouveau_jeton(
+            configuration, "", champs_modifies=["mastodon_url_instance"]
+        )
+
+        niveaux_des_messages = [message.level_tag for message in requete._messages]
+        assert "warning" not in niveaux_des_messages
+
     def test_changer_d_instance_avec_un_jeton_refuse_efface_l_ancien_jeton(self):
         """
         L'adresse change et le nouveau jeton est refusé : l'ancien jeton reste

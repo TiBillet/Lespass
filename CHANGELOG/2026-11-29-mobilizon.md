@@ -17,6 +17,12 @@
 - **Créer le groupe depuis Lespass :** si la personne n'a aucun groupe où publier, l'onglet propose « Créer le groupe <nom du lieu> » (nom, identifiant tiré du nom, description courte, adresse). Le compte et le profil Mobilizon restent créés par la personne.
 - **Admin de la configuration :** elle n'enregistre plus que ses propres champs (`save(update_fields=…)`), comme les écritures Instagram : un `save()` complet réécrivait un jeton déjà tourné.
 
+## Correctifs vus en écrivant le tuto / Fixes found while writing the tutorial
+- **Adresse sur Mobilizon :** sans rue, Mobilizon affiche « ville, région, pays » et écrit « undefined » pour une région absente. Le nom de l'adresse sert maintenant de rue quand la rue est vide, et la région n'est envoyée que si elle est connue (`adresse_pour_mobilizon`, utilisée par la copie et par la création du groupe). / Empty street takes the address name; region sent only when known.
+- **Onglet de la configuration :** Unfold rouvre toujours le premier onglet. Un petit script (`onglet_actif_configuration.html`, `change_form_after_template`) garde l'onglet ouvert dans `sessionStorage` et le rouvre après « Enregistrer », un retour de connexion ou « Créer le groupe », sauf si un onglet affiche une erreur. / The open tab is kept across reloads.
+- **Avertissements :** « la connexion précédente est effacée » (Mobilizon) et « l'ancien jeton Mastodon est effacé » ne s'affichent plus au premier enregistrement de l'adresse, quand il n'y avait rien à effacer. / No false warning on the first instance URL.
+- **Carte du module :** elle cite Mobilizon. / The module card mentions Mobilizon.
+
 ## Contraintes de Mobilizon vérifiées (instance 5.3.0) / Verified Mobilizon constraints
 - Une erreur GraphQL arrive en HTTP 200 avec `errors`.
 - `MediaInput` attend `media_uuid` (pas `mediaId` comme le dit la doc).

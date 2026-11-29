@@ -303,6 +303,52 @@ def identifiant_de_groupe_depuis_le_nom(nom):
     return slugify(nom).replace("-", "_")[:60]
 
 
+def adresse_pour_mobilizon(adresse_postale):
+    """
+    Traduit une adresse postale Lespass en adresse Mobilizon (AddressInput).
+    / Turns a Lespass postal address into a Mobilizon address (AddressInput).
+
+    LOCALISATION : reseaux_sociaux/copie_mobilizon.py
+
+    APPELÉE PAR contenu_de_la_copie (adresse de l'événement) et par
+    creer_le_groupe_du_lieu (adresse du lieu).
+
+    INDISPENSABLE : sans rue, Mobilizon affiche « ville, région, pays » et écrit
+    « undefined » quand la région manque. On met donc le nom de l'adresse comme rue
+    quand la rue est vide : Mobilizon voit alors une description égale à la rue, et
+    n'affiche que les champs remplis (« nom, code postal, ville, pays »).
+    La région n'est envoyée que si elle est connue.
+    / Without a street, Mobilizon shows "city, region, country" and prints
+    "undefined" for a missing region. An empty street takes the address name, so
+    Mobilizon only shows the filled fields. The region is sent only when known.
+
+    :param adresse_postale: une PostalAddress
+    :return: un dict pour AddressInput
+    """
+    rue_pour_mobilizon = adresse_postale.street_address or adresse_postale.name or ""
+    adresse_mobilizon = {
+        "street": rue_pour_mobilizon,
+        "locality": adresse_postale.address_locality,
+        "postalCode": adresse_postale.postal_code,
+        "country": adresse_postale.address_country,
+    }
+    if adresse_postale.name:
+        adresse_mobilizon["description"] = adresse_postale.name
+    if adresse_postale.address_region:
+        adresse_mobilizon["region"] = adresse_postale.address_region
+
+    l_adresse_a_ses_coordonnees = (
+        adresse_postale.latitude is not None and adresse_postale.longitude is not None
+    )
+    if l_adresse_a_ses_coordonnees:
+        # Mobilizon attend la longitude AVANT la latitude.
+        # / Mobilizon expects the longitude BEFORE the latitude.
+        adresse_mobilizon["geom"] = (
+            f"{adresse_postale.longitude};{adresse_postale.latitude}"
+        )
+    return adresse_mobilizon
+
+
 def creer_le_groupe_du_lieu():
     """
     Crée le groupe Mobilizon du lieu, le choisit, puis copie les événements à venir.
@@ -343,27 +389,10 @@ def creer_le_groupe_du_lieu():
     configuration_du_lieu = Configuration.get_solo()
     nom_du_lieu = configuration_du_lieu.organisation
 
-    # Même forme d'adresse que pour la copie d'un événement (contenu_de_la_copie).
-    # / Same address shape as an event copy (contenu_de_la_copie).
-    adresse_pour_mobilizon = None
+    adresse_pour_mobilizon_du_lieu = None
     adresse_postale_du_lieu = configuration_du_lieu.postal_address
     if adresse_postale_du_lieu:
-        adresse_pour_mobilizon = {
-            "street": adresse_postale_du_lieu.street_address,
-            "locality": adresse_postale_du_lieu.address_locality,
-            "postalCode": adresse_postale_du_lieu.postal_code,
-            "country": adresse_postale_du_lieu.address_country,
-        }
-        l_adresse_a_ses_coordonnees = (
-            adresse_postale_du_lieu.latitude is not None
-            and adresse_postale_du_lieu.longitude is not None
-        )
-        if l_adresse_a_ses_coordonnees:
-            # Mobilizon attend la longitude AVANT la latitude.
-            # / Mobilizon expects the longitude BEFORE the latitude.
-            adresse_pour_mobilizon["geom"] = (
-                f"{adresse_postale_du_lieu.longitude};{adresse_postale_du_lieu.latitude}"
-            )
+        adresse_pour_mobilizon_du_lieu = adresse_pour_mobilizon(adresse_postale_du_lieu)
 
     identifiant_du_groupe = identifiant_de_groupe_depuis_le_nom(nom_du_lieu)
     try:
@@ -373,7 +402,7 @@ def creer_le_groupe_du_lieu():
             identifiant_du_groupe,
             nom_du_lieu,
             configuration_du_lieu.short_description,
-            adresse_pour_mobilizon,
+            adresse_pour_mobilizon_du_lieu,
         )
     except ErreurMobilizon:
         # Le plus souvent, l'identifiant est déjà pris sur l'instance (un autre groupe
@@ -385,7 +414,7 @@ def creer_le_groupe_du_lieu():
             f"{identifiant_du_groupe}_tibillet",
             nom_du_lieu,
             configuration_du_lieu.short_description,
-            adresse_pour_mobilizon,
+            adresse_pour_mobilizon_du_lieu,
         )
 
     configuration_reseaux.mobilizon_groupes = lire_les_groupes(url_instance, jeton)
@@ -482,22 +511,7 @@ def contenu_de_la_copie(event, id_du_profil, id_du_groupe, uuid_du_media):
 
     adresse = event.postal_address
     if adresse:
-        adresse_pour_mobilizon = {
-            "street": adresse.street_address,
-            "locality": adresse.address_locality,
-            "postalCode": adresse.postal_code,
-            "country": adresse.address_country,
-        }
-        if adresse.name:
-            adresse_pour_mobilizon["description"] = adresse.name
-        l_adresse_a_ses_coordonnees = (
-            adresse.latitude is not None and adresse.longitude is not None
-        )
-        if l_adresse_a_ses_coordonnees:
-            # Mobilizon attend la longitude AVANT la latitude.
-            # / Mobilizon expects the longitude BEFORE the latitude.
-            adresse_pour_mobilizon["geom"] = f"{adresse.longitude};{adresse.latitude}"
-        contenu["physicalAddress"] = adresse_pour_mobilizon
+        contenu["physicalAddress"] = adresse_pour_mobilizon(adresse)
 
     if uuid_du_media:
         contenu["picture"] = {"media_uuid": uuid_du_media}

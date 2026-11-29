@@ -219,6 +219,13 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         "admin/reseaux_sociaux/formulaire_creer_groupe_mobilizon.html"
     )
 
+    # Rouvre l'onglet où était la personne après un rechargement de la page (Unfold
+    # ouvre toujours le premier).
+    # / Reopens the person's tab after a page reload (Unfold always opens the first).
+    change_form_after_template = (
+        "admin/reseaux_sociaux/onglet_actif_configuration.html"
+    )
+
     # Ces valeurs viennent des réseaux eux-mêmes (vérification du jeton, connexion
     # Instagram). Elles ne se saisissent pas à la main.
     # / These values come from the networks themselves; they are not typed by hand.
@@ -810,11 +817,15 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         # and account name FIRST, whatever happens next.
         l_adresse_de_l_instance_a_change = "mastodon_url_instance" in form.changed_data
         if l_adresse_de_l_instance_a_change:
+            # L'avertissement ne parle que d'un jeton qui existait vraiment : au premier
+            # enregistrement de l'adresse, il n'y a rien à effacer.
+            # / The warning only mentions a token that really existed.
+            il_y_avait_un_jeton_mastodon = bool(obj.mastodon_jeton)
             obj.mastodon_jeton = None
             obj.mastodon_nom_du_compte = None
             champs_a_enregistrer.append("mastodon_jeton")
             champs_a_enregistrer.append("mastodon_nom_du_compte")
-            if not nouveau_jeton:
+            if il_y_avait_un_jeton_mastodon and not nouveau_jeton:
                 messages.warning(
                     request,
                     _(
@@ -867,6 +878,12 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         # tokens and the groups: the ONLY case where the admin writes token fields.
         l_instance_mobilizon_a_change = "mobilizon_url_instance" in form.changed_data
         if l_instance_mobilizon_a_change:
+            # Une connexion existait si l'app était enregistrée sur l'ancienne instance.
+            # Au premier enregistrement de l'adresse, il n'y a rien à effacer.
+            # / A connection existed if the app was registered on the old instance.
+            il_y_avait_une_connexion_mobilizon = bool(
+                obj.mobilizon_client_id or obj.mobilizon_jeton_de_renouvellement
+            )
             obj.mobilizon_client_id = None
             obj.mobilizon_client_secret = None
             obj.mobilizon_adresse_de_retour = None
@@ -889,7 +906,7 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                     "mobilizon_groupe_choisi",
                 ]
             )
-            if obj.mobilizon_url_instance:
+            if il_y_avait_une_connexion_mobilizon and obj.mobilizon_url_instance:
                 messages.warning(
                     request,
                     _(
