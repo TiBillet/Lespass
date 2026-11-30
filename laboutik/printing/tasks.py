@@ -210,7 +210,8 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
     """
     Imprime une commande restaurant en la splitant par imprimante de categorie.
     Chaque categorie de produit peut avoir une imprimante differente
-    (ex: cuisine, bar, patisserie).
+    (ex: cuisine, bar, patisserie), et cette imprimante depend du point de vente
+    qui a saisi la commande (laboutik.ImprimanteDeCategorie).
     Abandon immediat si la commande n'existe plus en DB.
     Si une imprimante echoue : nouvel essai sur cette imprimante seulement, pour ne
     pas doubler le ticket des autres. Apres le dernier essai, alerte aux caisses.
@@ -230,7 +231,7 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
     noms_des_imprimantes_en_echec = []
     try:
         with schema_context(schema_name):
-            from laboutik.models import CommandeSauvegarde
+            from laboutik.models import CommandeSauvegarde, ImprimanteDeCategorie
             from laboutik.printing import imprimer
             from laboutik.printing.formatters import formatter_ticket_commande
 
@@ -252,8 +253,25 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
                 'product__categorie_pos',
             ).all()
 
+            # Les imprimantes du point de vente de la commande, par categorie.
+            # Une commande sans point de vente n'a aucune imprimante : aucun ticket.
+            # / The order's point of sale printers, per category.
+            imprimante_par_uuid_de_categorie = {}
+            if commande.point_de_vente_id is None:
+                logger.warning(
+                    f"[PRINT COMMANDE] Commande {commande.uuid} sans point de vente — "
+                    f"aucune imprimante de preparation"
+                )
+            else:
+                imprimantes_du_point_de_vente = ImprimanteDeCategorie.objects.filter(
+                    point_de_vente_id=commande.point_de_vente_id,
+                ).select_related("printer")
+                for ligne in imprimantes_du_point_de_vente:
+                    imprimante_par_uuid_de_categorie[ligne.categorie_id] = ligne.printer
+
             # Grouper les articles par imprimante de categorie.
-            # Si la categorie n'a pas d'imprimante, l'article est ignore.
+            # Si la categorie n'a pas d'imprimante pour ce point de vente, l'article
+            # est ignore.
             # Ce comportement est voulu : les articles sans imprimante
             # ne generent pas de ticket (ex: boissons sur un PV sans imprimante bar).
             # / Group articles by category printer.
@@ -266,7 +284,7 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
                 if not categorie:
                     continue
 
-                printer = categorie.printer
+                printer = imprimante_par_uuid_de_categorie.get(categorie.pk)
                 if not printer or not printer.active:
                     continue
 

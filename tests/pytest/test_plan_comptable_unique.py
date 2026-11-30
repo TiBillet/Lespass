@@ -314,6 +314,26 @@ def _lancer_la_fonction_de_migration(nom_de_la_migration, nom_de_la_fonction):
     etat_avant_la_migration = chargeur_des_migrations.project_state(
         ("laboutik", nom_de_la_migration), at_end=False
     )
+
+    # Le schema du lieu de test est celui de la DERNIERE migration, pas celui d'avant
+    # cette migration. Un champ supprime plus tard (ex : CategorieProduct.printer,
+    # retire par BaseBillet 0230) n'a plus de colonne : le modele historique la
+    # demanderait quand meme, et chaque requete planterait. On retire donc ces
+    # champs de l'etat historique, avant de construire ses modeles (`.apps`).
+    # / The test schema is at the LATEST migration: drop from the historical state
+    # the fields that later migrations removed, before its models are built.
+    etat_final = chargeur_des_migrations.project_state()
+    for cle_du_modele, modele_historique in etat_avant_la_migration.models.items():
+        modele_final = etat_final.models.get(cle_du_modele)
+        if modele_final is None:
+            continue
+        noms_des_champs_disparus = []
+        for nom_du_champ in modele_historique.fields:
+            if nom_du_champ not in modele_final.fields:
+                noms_des_champs_disparus.append(nom_du_champ)
+        for nom_du_champ in noms_des_champs_disparus:
+            del modele_historique.fields[nom_du_champ]
+
     with connection.schema_editor() as editeur_de_schema:
         fonction_de_la_migration(etat_avant_la_migration.apps, editeur_de_schema)
 

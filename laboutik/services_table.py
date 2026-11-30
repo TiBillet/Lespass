@@ -20,9 +20,10 @@ comptoir ne peuvent vendre ce qu'une table a deja commande.
 Le prix d'une addition est FIGE a la commande : `reste_a_payer` le garde. Un tarif
 modifie ensuite ne change pas ce que la table doit.
 
-Un article demande une preparation si la categorie de son produit a une imprimante
-(`article_demande_une_preparation`). Sans imprimante (boisson servie au bar...),
-il n'y a rien a envoyer, et il n'attend aucun « Envoi prepa ».
+Un article demande une preparation si sa categorie a une imprimante POUR LE POINT DE
+VENTE de sa commande (`ImprimanteDeCategorie`, `_imprimante_de_preparation_prevue`).
+Sans imprimante (boisson servie au bar...), il n'y a rien a envoyer, et il n'attend
+aucun « Envoi prepa ».
 
 CYCLE DE VIE :
 1. 1er envoi : ouverture de la Vente EN_ATTENTE, commande OPEN, table OCCUPEE.
@@ -35,13 +36,18 @@ moyens_paiement, _executer_paiement, _ouvrir_la_vente_de_caisse...).
 """
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext as _
 
 from BaseBillet.models import Product, SaleOrigin
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_vente import annuler_vente, ouvrir_vente
-from laboutik.models import ArticleCommandeSauvegarde, CommandeSauvegarde, Table
+from laboutik.models import (
+    ArticleCommandeSauvegarde,
+    CommandeSauvegarde,
+    ImprimanteDeCategorie,
+    Table,
+)
 
 # Une commande dans ces statuts fait encore partie de l'addition a payer.
 # / An order in these statuses is still part of the bill to pay.
@@ -177,35 +183,64 @@ def raison_du_refus_d_un_article_de_table(article_du_panier):
     return None
 
 
-def article_demande_une_preparation(article_de_commande):
+def _imprimante_de_preparation_prevue():
     """
-    L'article part-il en preparation ? Oui si sa categorie a une imprimante.
-    / Does the article go to preparation? Yes if its category has a printer.
+    Sous-requete : l'article de commande a-t-il une imprimante de preparation ?
+    / Subquery: does the order article have a preparation printer?
 
     LOCALISATION : laboutik/services_table.py
+
+    Oui s'il existe une `ImprimanteDeCategorie` pour la categorie du produit ET le
+    point de vente de la commande. A utiliser sur un queryset
+    d'`ArticleCommandeSauvegarde`, en filtre ou en annotation.
 
     Meme regle que l'impression (printing/tasks.py:imprimer_commande).
     Une imprimante desactivee compte : la preparation est attendue, mais son
     ticket ne sort pas. La vue le signale (`noms_des_imprimantes_desactivees`).
 
-    :param article_de_commande: `ArticleCommandeSauvegarde`
-    :return: bool
+    :return: `Exists`
     """
-    return produit_demande_une_preparation(article_de_commande.product)
+    return Exists(
+        ImprimanteDeCategorie.objects.filter(
+            categorie=OuterRef("product__categorie_pos"),
+            point_de_vente=OuterRef("commande__point_de_vente"),
+        )
+    )
 
 
-def produit_demande_une_preparation(produit):
+def imprimante_de_la_categorie(categorie, point_de_vente):
     """
-    Le produit part-il en preparation ? Oui si sa categorie a une imprimante.
-    / Does the product go to preparation? Yes if its category has a printer.
+    L'imprimante de preparation d'une categorie, pour un point de vente.
+    / The preparation printer of a category, for one point of sale.
+
+    :param categorie: `CategorieProduct` ou None
+    :param point_de_vente: `PointDeVente` ou None
+    :return: `Printer`, ou None si la categorie ne part pas en preparation ici
+    """
+    if categorie is None or point_de_vente is None:
+        return None
+    ligne_trouvee = (
+        ImprimanteDeCategorie.objects.select_related("printer")
+        .filter(categorie=categorie, point_de_vente=point_de_vente)
+        .first()
+    )
+    if ligne_trouvee is None:
+        return None
+    return ligne_trouvee.printer
+
+
+def produit_demande_une_preparation(produit, point_de_vente):
+    """
+    Le produit part-il en preparation depuis ce point de vente ?
+    Oui si sa categorie a une imprimante pour ce point de vente.
+    / Does the product go to preparation from this point of sale?
 
     :param produit: `Product`
+    :param point_de_vente: `PointDeVente` de la caisse
     :return: bool
     """
-    categorie = produit.categorie_pos
-    if categorie is None:
-        return False
-    return categorie.printer_id is not None
+    imprimante = imprimante_de_la_categorie(produit.categorie_pos, point_de_vente)
+    return imprimante is not None
 
 
 def _prix_unitaire_fige_en_centimes(article_de_commande):
@@ -322,6 +357,7 @@ def ajouter_le_panier_a_la_table(
 
         commande = CommandeSauvegarde.objects.create(
             table=table,
+            point_de_vente=point_de_vente,
             statut=CommandeSauvegarde.OPEN,
             responsable=operateur,
             vente=vente_de_l_addition,
@@ -350,12 +386,20 @@ def _articles_a_payer_de_la_table(table):
     """
     Les articles encore dus de la table, avec leur produit et leur tarif.
     / The table's articles still owed, with product and price.
+
+    Chaque article porte `demande_une_preparation` (bool) : sa categorie a une
+    imprimante pour le point de vente de sa commande. Une seule requete pour tous.
+    / Each article carries `demande_une_preparation` (bool), in a single query.
     """
-    return ArticleCommandeSauvegarde.objects.filter(
-        commande__table=table,
-        commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
-        statut__in=STATUTS_DES_ARTICLES_A_PAYER,
-    ).select_related("product__categorie_pos", "price")
+    return (
+        ArticleCommandeSauvegarde.objects.filter(
+            commande__table=table,
+            commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
+            statut__in=STATUTS_DES_ARTICLES_A_PAYER,
+        )
+        .select_related("product__categorie_pos", "price")
+        .annotate(demande_une_preparation=_imprimante_de_preparation_prevue())
+    )
 
 
 def quantites_reservees_des_additions(uuids_des_produits):
@@ -466,7 +510,7 @@ def resume_de_l_addition(table):
         )
         sans_preparation = (
             not envoye_en_preparation
-            and not article_demande_une_preparation(article_de_commande)
+            and not article_de_commande.demande_une_preparation
         )
         quantite = article_de_commande.qty
         prix_unitaire_en_centimes = _prix_unitaire_fige_en_centimes(article_de_commande)
@@ -525,7 +569,8 @@ def envoyer_l_addition_en_preparation(table):
 
     Les articles EN_ATTENTE des commandes non payees, s'ils demandent une preparation,
     passent EN_COURS. L'appelant imprime ensuite le ticket de chaque commande renvoyee
-    (laboutik/printing/tasks.py:imprimer_commande, une imprimante par categorie).
+    (laboutik/printing/tasks.py:imprimer_commande, une imprimante par categorie et
+    par point de vente).
     Un 2e appui n'envoie rien de plus : les articles sont deja EN_COURS.
 
     Appele par / Called by : views.py:CommandeViewSet.envoyer_en_preparation
@@ -535,12 +580,15 @@ def envoyer_l_addition_en_preparation(table):
     """
     with transaction.atomic():
         articles_a_envoyer = (
-            ArticleCommandeSauvegarde.objects.select_for_update().filter(
+            # of=("self",) : on verrouille les articles seuls, pas les produits joints.
+            # / Lock the articles only, not the joined products.
+            ArticleCommandeSauvegarde.objects.select_for_update(of=("self",))
+            .filter(
                 commande__table=table,
                 commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
                 statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-                product__categorie_pos__printer__isnull=False,
             )
+            .filter(_imprimante_de_preparation_prevue())
         )
         uuids_des_commandes_envoyees = set()
         cles_des_articles_envoyes = []
@@ -586,10 +634,19 @@ def noms_des_imprimantes_desactivees(commandes):
     :param commandes: liste de `CommandeSauvegarde`
     :return: liste triee de noms (str)
     """
-    noms_trouves = ArticleCommandeSauvegarde.objects.filter(
+    # Une imprimante desactivee est concernee si un article de ces commandes a sa
+    # categorie, ET si la commande vient de son point de vente.
+    # / A disabled printer matters if an article has its category and its point of sale.
+    article_qui_passe_par_cette_imprimante = ArticleCommandeSauvegarde.objects.filter(
         commande__in=commandes,
-        product__categorie_pos__printer__active=False,
-    ).values_list("product__categorie_pos__printer__name", flat=True)
+        commande__point_de_vente=OuterRef("point_de_vente"),
+        product__categorie_pos=OuterRef("categorie"),
+    )
+    noms_trouves = (
+        ImprimanteDeCategorie.objects.filter(printer__active=False)
+        .filter(Exists(article_qui_passe_par_cette_imprimante))
+        .values_list("printer__name", flat=True)
+    )
     return sorted(set(noms_trouves))
 
 

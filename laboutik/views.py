@@ -8928,7 +8928,7 @@ def _refus_si_l_addition_a_change(request, articles_panier):
     )
 
 
-def _refus_si_des_articles_restent_a_envoyer(request, articles_panier):
+def _refus_si_des_articles_restent_a_envoyer(request, articles_panier, point_de_vente):
     """
     Refuse l'encaissement si des articles de la table n'ont pas ete envoyes.
     / Refuses the payment if some of the table's articles were not sent.
@@ -8937,13 +8937,14 @@ def _refus_si_des_articles_restent_a_envoyer(request, articles_panier):
 
     Un article paye sans etre envoye ne partirait jamais en cuisine. Cela vaut pour
     l'addition et pour le panier en cours. Les articles sans preparation (categorie
-    sans imprimante) ne comptent pas.
+    sans imprimante pour ce point de vente) ne comptent pas.
 
     Appelee par / Called by : moyens_paiement(), _executer_paiement(),
     _executer_paiement_complementaire()
 
     :param request: POST de #addition-form
     :param articles_panier: liste de `_articles_du_panier_et_de_l_addition`
+    :param point_de_vente: `PointDeVente` de la caisse (il choisit les imprimantes)
     :return: reponse d'erreur, ou None si rien ne reste a envoyer
     """
     table, _vente_de_l_addition = _addition_de_table_postee(request.POST)
@@ -8957,7 +8958,7 @@ def _refus_si_des_articles_restent_a_envoyer(request, articles_panier):
     for article_du_panier in articles_panier:
         article_du_panier_en_cours = not article_du_panier.get("deja_commande", False)
         if article_du_panier_en_cours and produit_demande_une_preparation(
-            article_du_panier["product"]
+            article_du_panier["product"], point_de_vente
         ):
             message_du_refus = _(
                 "Ajoutez le panier à la table et envoyez-le avant d'encaisser."
@@ -9574,7 +9575,7 @@ class PaiementViewSet(viewsets.ViewSet):
         # --- Une table n'est encaissee qu'une fois ses articles envoyes ---
         # / A table is paid only once its articles were sent
         refus_des_articles_a_envoyer = _refus_si_des_articles_restent_a_envoyer(
-            request, articles_panier
+            request, articles_panier, point_de_vente
         )
         if refus_des_articles_a_envoyer is not None:
             return refus_des_articles_a_envoyer
@@ -9965,7 +9966,7 @@ class PaiementViewSet(viewsets.ViewSet):
         # --- Table : tout est envoye, et le total est celui annonce ---
         # / Table: everything was sent, and the total is the announced one
         refus_des_articles_a_envoyer = _refus_si_des_articles_restent_a_envoyer(
-            request, articles_panier
+            request, articles_panier, point_de_vente
         )
         if refus_des_articles_a_envoyer is not None:
             return refus_des_articles_a_envoyer
@@ -12676,7 +12677,7 @@ class PaiementViewSet(viewsets.ViewSet):
         # Table : tout est envoye, et le total est celui annonce.
         # / Table: everything was sent, and the total is the announced one.
         refus_des_articles_a_envoyer = _refus_si_des_articles_restent_a_envoyer(
-            request, articles_panier
+            request, articles_panier, point_de_vente
         )
         if refus_des_articles_a_envoyer is not None:
             return refus_des_articles_a_envoyer
@@ -16053,8 +16054,9 @@ class CommandeViewSet(viewsets.ViewSet):
            pour les articles qui demandent une preparation.
            Rien a envoyer et panier vide → message, rien ne change.
         4. Apres le commit : un ticket par commande envoyee, decoupe par imprimante
-           de categorie (printing/tasks.py:imprimer_commande). Une categorie sans
-           imprimante ne produit pas de ticket : c'est normal (boissons au bar).
+           de categorie du point de vente (printing/tasks.py:imprimer_commande).
+           Une categorie sans imprimante pour ce point de vente ne produit pas de
+           ticket : c'est normal (boissons au bar).
         5. Message de succes + bandeau de table a jour (hors bande). Le panier est
            sur l'addition, meme s'il ne contenait rien a preparer. Une imprimante
            desactivee est signalee dans le message.

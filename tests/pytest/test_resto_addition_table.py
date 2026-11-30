@@ -22,6 +22,8 @@ CE QUI EST COUVERT / WHAT IS COVERED :
   d'une categorie sans imprimante ne bloquent pas.
 - Prix fige a la commande, total annonce compare au total recalcule.
 - Table a 0 €, suppression d'une table, reimpression, concurrence, alerte d'impression.
+- Imprimante par categorie ET par point de vente (ImprimanteDeCategorie) : chaque
+  commande imprime selon le point de vente qui l'a saisie.
 
 Lancement / Run:
     poetry run pytest tests/pytest/test_resto_addition_table.py -v
@@ -55,6 +57,7 @@ from inventaire.models import Stock
 from laboutik.models import (
     ArticleCommandeSauvegarde,
     CommandeSauvegarde,
+    ImprimanteDeCategorie,
     PointDeVente,
     Printer,
     Table,
@@ -66,6 +69,7 @@ from laboutik.services_table import (
     ajouter_le_panier_a_la_table,
     articles_panier_de_l_addition,
     cloturer_l_addition,
+    noms_des_imprimantes_desactivees,
     reprendre_la_vente_de_l_addition,
     resume_de_l_addition,
 )
@@ -180,13 +184,31 @@ class TestRestoAdditionTable(FastTenantTestCase):
         )
 
     def _brancher_la_cuisine(self):
-        """La categorie du burger et du cafe imprime en cuisine.
-        / The burger and coffee category prints in the kitchen."""
+        """Depuis la salle, la categorie du burger et du cafe imprime en cuisine.
+        / From the room, the burger and coffee category prints in the kitchen."""
         self.imprimante = Printer.objects.create(
             name="Cuisine test addition", printer_type=Printer.MOCK, active=True
         )
-        self.categorie.printer = self.imprimante
-        self.categorie.save()
+        ImprimanteDeCategorie.objects.create(
+            categorie=self.categorie,
+            point_de_vente=self.point_de_vente,
+            printer=self.imprimante,
+        )
+
+    def _creer_la_terrasse(self):
+        """Un 2e point de vente, qui vend aussi le burger et le cafe.
+        / A 2nd point of sale, also selling the burger and the coffee."""
+        terrasse = PointDeVente.objects.create(
+            name="Terrasse test addition",
+            comportement=PointDeVente.DIRECT,
+            service_direct=False,
+            accepte_commandes=True,
+            accepte_especes=True,
+            accepte_carte_bancaire=True,
+            accepte_cheque=True,
+        )
+        terrasse.products.add(self.burger, self.cafe)
+        return terrasse
 
     def _creer_une_boisson(self):
         """Une biere a 5 €, dans une categorie sans imprimante.
@@ -1240,6 +1262,118 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
         nouvel_essai.assert_not_called()
         alerte.assert_not_called()
+
+    # ------------------------------------------------------------------ #
+    #  Imprimante par point de vente / Printer per point of sale
+    # ------------------------------------------------------------------ #
+
+    def test_la_commande_garde_le_point_de_vente_qui_l_a_saisie(self):
+        """La commande note le point de vente de la caisse.
+        / The order records the till's point of sale."""
+        self._poser_sans_envoyer([(self.burger, self.prix_du_burger, 1)])
+
+        commande = CommandeSauvegarde.objects.get(table=self.table)
+        self.assertEqual(commande.point_de_vente, self.point_de_vente)
+
+    def test_chaque_point_de_vente_imprime_sur_sa_propre_imprimante(self):
+        """
+        Meme categorie, deux points de vente, deux imprimantes : chaque commande de
+        la MEME table sort sur l'imprimante du point de vente qui l'a saisie.
+        / Same category, two points of sale, two printers: each order of the same
+        table prints on its own point of sale's printer.
+        """
+        self._brancher_la_cuisine()
+        terrasse = self._creer_la_terrasse()
+        imprimante_de_la_terrasse = Printer.objects.create(
+            name="Cuisine terrasse test addition", printer_type=Printer.MOCK, active=True
+        )
+        ImprimanteDeCategorie.objects.create(
+            categorie=self.categorie,
+            point_de_vente=terrasse,
+            printer=imprimante_de_la_terrasse,
+        )
+
+        # 1re commande depuis la salle, 2e depuis la terrasse, meme table.
+        # / 1st order from the room, 2nd from the terrace, same table.
+        with mock.patch("laboutik.views.imprimer_commande"):
+            self._envoyer_en_preparation([(self.burger, self.prix_du_burger, 1)])
+            salle = self.point_de_vente
+            self.point_de_vente = terrasse
+            self._envoyer_en_preparation([(self.cafe, self.prix_du_cafe, 1)])
+            self.point_de_vente = salle
+
+        commande_de_la_salle = CommandeSauvegarde.objects.get(
+            table=self.table, point_de_vente=salle
+        )
+        commande_de_la_terrasse = CommandeSauvegarde.objects.get(
+            table=self.table, point_de_vente=terrasse
+        )
+
+        noms_des_imprimantes_utilisees = {}
+        for commande in (commande_de_la_salle, commande_de_la_terrasse):
+            with mock.patch(
+                "laboutik.printing.imprimer", return_value={"ok": True}
+            ) as impression:
+                imprimer_commande.run(str(commande.uuid), self.tenant.schema_name)
+            imprimantes_appelees = []
+            for appel in impression.call_args_list:
+                imprimantes_appelees.append(appel.args[0].name)
+            noms_des_imprimantes_utilisees[commande.point_de_vente_id] = imprimantes_appelees
+
+        self.assertEqual(
+            noms_des_imprimantes_utilisees[salle.pk], [self.imprimante.name]
+        )
+        self.assertEqual(
+            noms_des_imprimantes_utilisees[terrasse.pk], [imprimante_de_la_terrasse.name]
+        )
+
+    def test_sans_imprimante_pour_ce_point_de_vente_rien_ne_part_en_preparation(self):
+        """
+        La cuisine est branchee pour la salle seulement. Depuis la terrasse, le burger
+        est ajoute a la table sans preparation : rien « a envoyer », rien EN_COURS.
+        / Kitchen set for the room only: from the terrace, nothing goes to preparation.
+        """
+        self._brancher_la_cuisine()
+        terrasse = self._creer_la_terrasse()
+        self.point_de_vente = terrasse
+
+        with mock.patch("laboutik.views.imprimer_commande") as tache_d_impression:
+            with self.captureOnCommitCallbacks(execute=True):
+                reponse = self._envoyer_en_preparation(
+                    [(self.burger, self.prix_du_burger, 1)]
+                )
+
+        self.assertEqual(reponse.status_code, 200)
+        tache_d_impression.delay.assert_not_called()
+        article = ArticleCommandeSauvegarde.objects.get(commande__table=self.table)
+        self.assertEqual(article.statut, ArticleCommandeSauvegarde.EN_ATTENTE)
+        self.assertEqual(resume_de_l_addition(self.table)["nombre_a_envoyer"], 0)
+
+    def test_une_imprimante_desactivee_d_un_autre_point_de_vente_n_est_pas_signalee(self):
+        """
+        L'imprimante de la terrasse est desactivee. Une commande de la salle ne passe
+        pas par elle : elle n'est pas signalee au serveur de la salle.
+        / The terrace's disabled printer is not reported for a room order.
+        """
+        self._brancher_la_cuisine()
+        terrasse = self._creer_la_terrasse()
+        imprimante_en_panne = Printer.objects.create(
+            name="Terrasse en panne test addition", printer_type=Printer.MOCK, active=False
+        )
+        ImprimanteDeCategorie.objects.create(
+            categorie=self.categorie, point_de_vente=terrasse, printer=imprimante_en_panne
+        )
+        self._poser_sans_envoyer([(self.burger, self.prix_du_burger, 1)])
+        commande_de_la_salle = CommandeSauvegarde.objects.get(table=self.table)
+
+        self.assertEqual(noms_des_imprimantes_desactivees([commande_de_la_salle]), [])
+
+        self.imprimante.active = False
+        self.imprimante.save()
+        self.assertEqual(
+            noms_des_imprimantes_desactivees([commande_de_la_salle]),
+            [self.imprimante.name],
+        )
 
     # ------------------------------------------------------------------ #
     #  Check carte / Card check

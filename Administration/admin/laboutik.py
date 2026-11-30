@@ -1097,12 +1097,12 @@ class CommandeSauvegardeAdmin(ModelAdmin):
     """Admin lecture seule pour l'historique des commandes de restaurant.
     Read-only admin for restaurant order history.
     LOCALISATION : Administration/admin/laboutik.py"""
-    list_display = ('uuid', 'table', 'statut', 'responsable', 'datetime', 'archive')
+    list_display = ('uuid', 'table', 'point_de_vente', 'statut', 'responsable', 'datetime', 'archive')
     list_filter = ['statut', 'archive']
     search_fields = ['uuid', 'commentaire']
     ordering = ('-datetime',)
     readonly_fields = (
-        'uuid', 'service', 'responsable', 'table', 'datetime',
+        'uuid', 'service', 'responsable', 'table', 'point_de_vente', 'datetime',
         'statut', 'commentaire', 'archive',
     )
     inlines = [ArticleCommandeSauvegardeInline]

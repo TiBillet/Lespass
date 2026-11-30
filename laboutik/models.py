@@ -968,6 +968,73 @@ class PointDeVente(models.Model):
         verbose_name_plural = _('Points of sale')
 
 
+# --- Imprimante de preparation d'une categorie, pour un point de vente ---
+# / Preparation printer of a category, for one point of sale
+
+class ImprimanteDeCategorie(models.Model):
+    """
+    L'imprimante qui recoit les tickets de preparation d'une categorie, pour un point de vente.
+    / The printer that receives a category's preparation tickets, for one point of sale.
+
+    LOCALISATION : laboutik/models.py
+
+    Regle du mode restaurant :
+    - Une ligne existe pour (categorie, point de vente) : les articles de cette categorie,
+      commandes depuis ce point de vente, partent en preparation. Leur ticket sort sur
+      cette imprimante.
+    - Aucune ligne : les articles ne partent pas en preparation (ex : boissons servies au bar).
+
+    Deux points de vente peuvent donc envoyer la meme categorie sur deux imprimantes
+    differentes. Le point de vente d'un article est celui de sa commande
+    (`CommandeSauvegarde.point_de_vente`).
+
+    Lu par / Read by : laboutik/services_table.py (preparation attendue ou non),
+    laboutik/printing/tasks.py:imprimer_commande (decoupage des tickets).
+    Edite depuis / Edited from : l'admin d'une categorie (Administration/admin/products.py).
+    """
+    uuid = models.UUIDField(
+        primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
+    )
+    categorie = models.ForeignKey(
+        CategorieProduct,
+        on_delete=models.CASCADE,
+        related_name="imprimantes_par_point_de_vente",
+        verbose_name=_("Catégorie"),
+    )
+    point_de_vente = models.ForeignKey(
+        PointDeVente,
+        on_delete=models.CASCADE,
+        related_name="imprimantes_de_categorie",
+        verbose_name=_("Point de vente"),
+        help_text=_("Les commandes de table saisies depuis ce point de vente."),
+    )
+    printer = models.ForeignKey(
+        Printer,
+        on_delete=models.CASCADE,
+        related_name="categories_par_point_de_vente",
+        verbose_name=_("Imprimante"),
+        help_text=_(
+            "Imprimante qui reçoit les tickets de préparation de cette catégorie. "
+            "Sans ligne pour un point de vente, les articles ne partent pas en préparation."
+        ),
+    )
+
+    def __str__(self):
+        return f"{self.categorie} — {self.point_de_vente} → {self.printer.name}"
+
+    class Meta:
+        verbose_name = _("Imprimante de préparation")
+        verbose_name_plural = _("Imprimantes de préparation")
+        constraints = [
+            # Une seule imprimante par categorie et par point de vente.
+            # / One printer per category and point of sale.
+            models.UniqueConstraint(
+                fields=["categorie", "point_de_vente"],
+                name="une_imprimante_par_categorie_et_point_de_vente",
+            ),
+        ]
+
+
 # --- Carte primaire ---
 # Associe une carte NFC physique a un ou plusieurs points de vente.
 # Permet d'identifier l'operateur/caissier.
@@ -1172,6 +1239,21 @@ class CommandeSauvegarde(models.Model):
         related_name='commandes',
         verbose_name=_("Table"),
         help_text=_("Restaurant table for this order. Null for takeaway."),
+    )
+
+    # Le point de vente qui a saisi cette commande. Il choisit les imprimantes de
+    # preparation (ImprimanteDeCategorie). Ce n'est PAS toujours celui de la vente de
+    # l'addition : la vente garde le point de vente du 1er envoi de la table, meme si
+    # un autre point de vente ajoute ensuite une commande.
+    # En mode table, l'envoi en preparation suit la saisie : le point de vente qui
+    # saisit est aussi celui qui envoie.
+    # / The point of sale that entered this order. It picks the preparation printers.
+    point_de_vente = models.ForeignKey(
+        PointDeVente, on_delete=models.SET_NULL,
+        blank=True, null=True,
+        related_name='commandes_de_table',
+        verbose_name=_("Point de vente"),
+        help_text=_("Point de vente qui a saisi la commande. Il choisit les imprimantes de préparation."),
     )
 
     datetime = models.DateTimeField(

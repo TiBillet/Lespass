@@ -25,6 +25,7 @@ from unfold.contrib.forms.widgets import WysiwygWidget
 from unfold.decorators import action, display
 from unfold.forms import PaginationInlineFormSet
 from unfold.widgets import (
+    UnfoldAdminSelect2Widget,
     UnfoldAdminSelectWidget,
     UnfoldAdminTextInputWidget,
     UnfoldAdminColorInputWidget,
@@ -34,6 +35,7 @@ from Administration.admin.help_messages_dictionnary import HELP_MESSAGES_DICT
 from Administration.admin.mixins import HelpDisplayMixin
 from Administration.admin.site import staff_admin_site, sanitize_textfields
 from inventaire.models import UniteStock
+from laboutik.models import ImprimanteDeCategorie
 from Administration.admin.stock_fiche_produit import (
     CLE_REGLES_FORMULAIRE_PRINCIPAL,
     REGLES_CONDITIONNELLES_SECTION_STOCK,
@@ -2730,6 +2732,59 @@ def _articles_dont_la_tva_va_changer(categorie):
     )
 
 
+class ImprimanteDeCategorieInline(TabularInline):
+    """
+    Les imprimantes de preparation de la categorie, une par point de vente.
+    / The category's preparation printers, one per point of sale.
+
+    LOCALISATION : Administration/admin/products.py
+
+    Mode restaurant : quand une table commande un article de cette categorie depuis
+    un point de vente qui a une ligne ici, l'article part en preparation et son ticket
+    sort sur l'imprimante choisie. Sans ligne pour ce point de vente, l'article ne part
+    pas en preparation.
+    La contrainte d'unicite (categorie, point de vente) du modele refuse deux lignes
+    pour le meme point de vente.
+
+    Lu par / Read by : laboutik/services_table.py, laboutik/printing/tasks.py
+    """
+
+    model = ImprimanteDeCategorie
+    fk_name = "categorie"
+    extra = 0
+    fields = ("point_de_vente", "printer")
+
+    verbose_name = _("Imprimante de préparation (mode restaurant)")
+    verbose_name_plural = _("Imprimantes de préparation (mode restaurant)")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """
+        Point de vente et imprimante : listes deroulantes avec recherche (Select2).
+        / Point of sale and printer: searchable dropdowns (Select2).
+
+        Toutes les options sont dans la page : la recherche filtre dans le
+        navigateur, sans appel au serveur. Un lieu a peu de points de vente et
+        d'imprimantes, la page reste legere.
+        / All options are in the page: the search filters in the browser.
+        """
+        champs_avec_recherche = ("point_de_vente", "printer")
+        if db_field.name in champs_avec_recherche:
+            kwargs["widget"] = UnfoldAdminSelect2Widget
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def has_view_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_add_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_change_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+
 @admin.register(CategorieProduct, site=staff_admin_site)
 class CategorieProductAdmin(ModelAdmin):
     """Admin pour les categories de produits POS.
@@ -2742,11 +2797,16 @@ class CategorieProductAdmin(ModelAdmin):
     2. « Confirmer » envoie un POST (synchroniser_tva) : tous les articles de la
        categorie prennent sa TVA, puis la page se recharge avec un message.
     / "Synchronize VAT" button: HTMX confirmation, then a POST updates all items.
+
+    Inline « Imprimantes de préparation » : pour chaque point de vente, l'imprimante
+    qui recoit les tickets de preparation de cette categorie (ImprimanteDeCategorieInline).
+    / Inline: the preparation printer of this category, per point of sale.
     """
 
     compressed_fields = True
     warn_unsaved_form = True
     form = CategorieProductForm
+    inlines = [ImprimanteDeCategorieInline]
     change_form_before_template = "admin/categorie_product/synchroniser_tva_bouton.html"
 
     list_display = ("name", "icon", "tva", "poid_liste", "cashless")
