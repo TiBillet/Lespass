@@ -44,7 +44,6 @@ channels = {extras = ["daphne"], version = "^4"}
 djangorestframework-api-key = "^3.0"
 flower = "^2.0.1"
 django-htmx = "^1"
-authlib = "^1.2.1"
 psycopg = "^3"
 channels-redis = "^4"
 pymemcache = "^4.0.0"
