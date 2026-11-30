@@ -1,0 +1,71 @@
+{% load i18n %}
+{% comment %}
+CHOIX DES ÉVÉNEMENTS DU PASS
+/ Choosing the pass events
+
+LOCALISATION : Administration/templates/admin/product/evenements_du_pass_before.html
+Inclus en haut de EvenementDuPassInline (template_before, Administration/admin/products.py),
+sur la page admin « Pass ».
+
+FLUX :
+1. Envoie les événements déjà choisis à chaque recherche (`deja_choisis`) : le serveur
+   les retire des choix (EventAdmin.get_search_results).
+2. Renomme le lien d'ajout.
+/ Hides already chosen events from the event search, renames the add link.
+{% endcomment %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    // 1. L'autocomplétion select2 de Django passe par django.jQuery.ajax : on ajoute
+    // `deja_choisis` à chaque recherche d'événement du pass. Une ligne cochée
+    // « supprimer » ne compte pas.
+    // / 1. Add `deja_choisis` to each pass event search; deleted lines do not count.
+    function evenementsDejaChoisisDansLePass() {
+        const evenementsDejaChoisis = [];
+        const menusDesEvenements = document.querySelectorAll(
+            'select[name^="evenements_du_pass-"][name$="-evenement"]'
+        );
+        for (const menu of menusDesEvenements) {
+            if (menu.name.includes("__prefix__") || !menu.value) {
+                continue;
+            }
+            const caseSupprimer = document.querySelector(
+                'input[name="' + menu.name.replace(/-evenement$/, "-DELETE") + '"]'
+            );
+            if (caseSupprimer && caseSupprimer.checked) {
+                continue;
+            }
+            evenementsDejaChoisis.push(menu.value);
+        }
+        return evenementsDejaChoisis;
+    }
+
+    if (window.django && django.jQuery) {
+        django.jQuery.ajaxPrefilter(function (optionsDeLaDemande) {
+            const donneesEnvoyees = optionsDeLaDemande.data || "";
+            const rechercheDUnEvenementDuPass = (
+                (optionsDeLaDemande.url || "").includes("/autocomplete/")
+                && donneesEnvoyees.includes("model_name=evenementdupass")
+                && donneesEnvoyees.includes("field_name=evenement")
+            );
+            if (!rechercheDUnEvenementDuPass) {
+                return;
+            }
+            optionsDeLaDemande.data = donneesEnvoyees
+                + "&deja_choisis=" + encodeURIComponent(evenementsDejaChoisisDansLePass().join(","));
+        });
+    }
+
+    // 2.
+    const groupeDuPass = document.getElementById("evenements_du_pass-group");
+    if (groupeDuPass) {
+        // « > » : seulement le <span> enfant direct du lien (le texte). Sans lui, le
+        // sélecteur trouve d'abord le <span> de l'icône (le mot « add » de la police
+        // Material Symbols) et l'icône + disparaît.
+        // / ">" : only the link's direct child span (the text), never the icon span.
+        const texteDuLienAjouter = groupeDuPass.querySelector(".add-row > span:last-child");
+        if (texteDuLienAjouter) {
+            texteDuLienAjouter.textContent = "{% translate 'Ajouter un événement au pass' as texte_du_lien_ajouter %}{{ texte_du_lien_ajouter|escapejs }}";
+        }
+    }
+});
+</script>

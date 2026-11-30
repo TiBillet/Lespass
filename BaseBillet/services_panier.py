@@ -81,23 +81,44 @@ def montant_apres_remise(montant, code_promo):
     return dround(montant - (montant * code_promo.discount_rate / 100))
 
 
+def _item_billet_couvre_l_evenement(item, event_uuid):
+    """
+    Vrai si cet item billet du panier occupe une place sur cet événement. Un pass est
+    rangé sous l'événement où il a été ajouté, mais occupe une place sur chacun des siens.
+    / True if this cart ticket item takes a seat on this event (every event for a pass).
+
+    LOCALISATION : BaseBillet/services_panier.py
+    """
+    from BaseBillet.models import EvenementDuPass
+
+    if item.get('type') != 'ticket':
+        return False
+    if item.get('event_uuid') == str(event_uuid):
+        return True
+    return EvenementDuPass.objects.filter(
+        produit__prices__uuid=item.get('price_uuid'),
+        produit__est_un_pass=True,
+        evenement__uuid=event_uuid,
+    ).exists()
+
+
 def _cart_qty_for_event(cart_items, event_uuid):
-    """Somme des qty des items ticket du panier pour cet event.
-    / Sum of ticket item qty in cart for this event."""
-    return sum(
-        int(i.get('qty', 0))
-        for i in cart_items
-        if i.get('type') == 'ticket' and i.get('event_uuid') == str(event_uuid)
-    )
+    """Somme des qty des items ticket du panier qui occupent une place sur cet event.
+    / Sum of ticket item qty in cart taking a seat on this event (a pass counts on each)."""
+    total = 0
+    for item in cart_items:
+        if _item_billet_couvre_l_evenement(item, event_uuid):
+            total += int(item.get('qty', 0))
+    return total
 
 
 def _cart_qty_for_product(cart_items, event_uuid, product_uuid):
-    """Somme des qty des items ticket pour ce product dans cet event.
-    / Sum of ticket item qty for this product in this event."""
+    """Somme des qty des items ticket pour ce product sur cet event.
+    / Sum of ticket item qty for this product on this event (a pass counts on each)."""
     from BaseBillet.models import Price
     total = 0
     for i in cart_items:
-        if i.get('type') != 'ticket' or i.get('event_uuid') != str(event_uuid):
+        if not _item_billet_couvre_l_evenement(i, event_uuid):
             continue
         try:
             p = Price.objects.get(uuid=i['price_uuid'])
@@ -284,6 +305,92 @@ def validate_ticket_cart_limits(user, event, product, price, qty_to_add, cart_it
                 "Il ne reste que %(n)s places pour cet événement.",
                 remains,
             ) % {'n': remains})
+
+
+def tarif_vendu_seul_dans_l_achat(lignes_d_achat):
+    """
+    Cherche un tarif « Ne peut pas être vendu seul » sans accompagnant : sur son événement,
+    aucun billet d'un tarif non coché dans le même achat.
+    / Looks for an accompanied-only price with no non-accompanied ticket on its event.
+
+    LOCALISATION : BaseBillet/services_panier.py
+
+    :param lignes_d_achat: liste de (Event, Price), un couple par tarif acheté et par
+        événement (un pass donne un couple pour chacun de ses événements)
+    :return: (Price, Event) du premier tarif vendu seul, ou None
+    """
+    evenements_avec_un_accompagnant = set()
+    for evenement, tarif in lignes_d_achat:
+        if not tarif.vendu_seulement_accompagne:
+            evenements_avec_un_accompagnant.add(evenement.pk)
+
+    for evenement, tarif in lignes_d_achat:
+        if tarif.vendu_seulement_accompagne and evenement.pk not in evenements_avec_un_accompagnant:
+            return tarif, evenement
+    return None
+
+
+def message_de_tarif_vendu_seul(tarif, evenement):
+    """Le refus d'un tarif « Ne peut pas être vendu seul » acheté sans accompagnant.
+    / Refusal of an accompanied-only price bought alone."""
+    return _(
+        "Le tarif « %(tarif)s » ne peut pas être acheté seul : ajoutez un billet d'un autre "
+        "tarif pour « %(evenement)s »."
+    ) % {'tarif': tarif.name, 'evenement': evenement.name}
+
+
+def lignes_d_achat_du_panier(items_du_panier):
+    """
+    Les couples (Event, Price) des billets du panier. Un pass donne un couple pour chacun de
+    ses événements : il accompagne (ou doit être accompagné) sur chacun d'eux.
+    / The cart tickets as (Event, Price) pairs; a pass gives one pair per event.
+
+    LOCALISATION : BaseBillet/services_panier.py
+    """
+    from BaseBillet.models import Event, Price
+
+    lignes_d_achat = []
+    for item in items_du_panier:
+        if item.get('type') != 'ticket':
+            continue
+        tarif = Price.objects.select_related('product').get(uuid=item['price_uuid'])
+        if tarif.product.est_un_pass:
+            for ligne_du_pass in tarif.product.lignes_du_pass():
+                lignes_d_achat.append((ligne_du_pass.evenement, tarif))
+        else:
+            lignes_d_achat.append((Event.objects.get(uuid=item['event_uuid']), tarif))
+    return lignes_d_achat
+
+
+def message_de_stock_insuffisant(price, stock_restant, quantite_deja_au_panier):
+    """
+    Le refus d'un ajout au panier quand le stock du tarif ne suffit pas, avec le nom du
+    tarif et ce qu'il reste. Compte en billets, ou en pass pour un pass.
+    / Cart refusal when the price stock is too low: price name and what is left.
+
+    LOCALISATION : BaseBillet/services_panier.py
+
+    :param stock_restant: places libres du tarif (Price.stock_restant), panier non compté
+    :param quantite_deja_au_panier: quantité de ce tarif déjà dans le panier de la personne
+    """
+    quantite_encore_disponible = stock_restant - quantite_deja_au_panier
+    if quantite_encore_disponible <= 0 and quantite_deja_au_panier > 0:
+        return _("Plus de place au tarif « %(tarif)s » : les dernières sont déjà dans votre panier.") % {
+            'tarif': price.name,
+        }
+    if quantite_encore_disponible <= 0:
+        return _("Le tarif « %(tarif)s » est épuisé.") % {'tarif': price.name}
+    if price.product.est_un_pass:
+        return ngettext(
+            "Il ne reste qu'un pass au tarif « %(tarif)s ».",
+            "Il ne reste que %(n)s pass au tarif « %(tarif)s ».",
+            quantite_encore_disponible,
+        ) % {'n': quantite_encore_disponible, 'tarif': price.name}
+    return ngettext(
+        "Il ne reste qu'un billet au tarif « %(tarif)s ».",
+        "Il ne reste que %(n)s billets au tarif « %(tarif)s ».",
+        quantite_encore_disponible,
+    ) % {'n': quantite_encore_disponible, 'tarif': price.name}
 
 
 def reservations_bloquantes_pour_user(user, start, end):
@@ -544,6 +651,21 @@ class PanierSession:
         if price.product not in event.products.all():
             raise InvalidItemError(_("This rate is not available for this event."))
 
+        # Validation 4bis : pass. L'événement de la page fait partie du pass, le pass est
+        # encore vendable, pas de code promo. Les autres événements : 5ter.
+        # / Validation 4bis: pass in this event, still on sale, no promo code.
+        produit_est_un_pass = price.product.est_un_pass
+        evenements_du_pass = []
+        if produit_est_un_pass:
+            for ligne_du_pass in price.product.lignes_du_pass():
+                evenements_du_pass.append(ligne_du_pass.evenement)
+            if event not in evenements_du_pass:
+                raise InvalidItemError(_("Cet événement ne fait pas partie du pass."))
+            if not price.product.pass_est_vendable(quantite_demandee=int(qty)):
+                raise InvalidItemError(_("Ce pass n'est plus disponible."))
+            if promotional_code_name:
+                raise InvalidItemError(_("Un pass n'accepte pas de code promo."))
+
         # Validation 5bis : limites cart-aware (event/product/price.max_per_user
         # + jauge_max). Verifie que l'ajout, combine avec ce qui est deja en DB
         # pour ce user + ce qui est deja dans le panier + qty_to_add, ne depasse
@@ -563,21 +685,51 @@ class PanierSession:
             quantites_de_la_demande=quantites_de_la_demande,
         )
 
+        # Validation 5ter : pass. Limites des autres événements du pass. Sur eux, la
+        # demande n'est que le pass : les autres tarifs de l'envoi sont pour cette page.
+        # / Validation 5ter: limits of the other pass events (the request is the pass only).
+        for autre_evenement_du_pass in evenements_du_pass:
+            if autre_evenement_du_pass == event:
+                continue
+            validate_ticket_cart_limits(
+                user=self.request.user,
+                event=autre_evenement_du_pass,
+                product=price.product,
+                price=price,
+                qty_to_add=int(qty),
+                cart_items=self._data.get('items', []),
+                items_du_panier_avant_la_demande=items_du_panier_avant_la_demande,
+                quantites_de_la_demande={price: int(qty)},
+            )
+
         # Validation 6 : le stock du tarif doit accueillir la quantité demandée ET ce que le
         # panier contient déjà pour ce tarif et cet événement (voir Price.out_of_stock).
         # / Validation 6: the price stock must fit the requested quantity plus the same
         # price already in the cart for this event.
+        # Le stock d'un pass est commun à ses événements : même tarif, tout événement.
+        # / A pass stock is shared by its events.
         quantite_deja_au_panier = 0
         for item_du_panier in self._data.get('items', []):
+            meme_evenement_ou_pass = (
+                produit_est_un_pass
+                or item_du_panier.get('event_uuid') == str(event.uuid)
+            )
             meme_tarif_meme_evenement = (
                 item_du_panier.get('type') == 'ticket'
-                and item_du_panier.get('event_uuid') == str(event.uuid)
+                and meme_evenement_ou_pass
                 and item_du_panier.get('price_uuid') == str(price.uuid)
             )
             if meme_tarif_meme_evenement:
                 quantite_deja_au_panier += int(item_du_panier.get('qty', 0))
-        if price.out_of_stock(event=event, quantite_demandee=int(qty) + quantite_deja_au_panier):
-            raise InvalidItemError(_("This rate is sold out."))
+        stock_restant_du_tarif = price.stock_restant(event=event)
+        stock_insuffisant = (
+            stock_restant_du_tarif is not None
+            and int(qty) + quantite_deja_au_panier > stock_restant_du_tarif
+        )
+        if stock_insuffisant:
+            raise InvalidItemError(
+                message_de_stock_insuffisant(price, stock_restant_du_tarif, quantite_deja_au_panier)
+            )
 
         # Validation 7 : free_price → custom_amount >= prix minimum
         # Validation 7: free_price → custom_amount >= minimum price
@@ -1262,6 +1414,13 @@ class PanierSession:
                 amount_eur = Decimal(str(item['custom_amount']))
             else:
                 amount_eur = price.prix or Decimal("0.00")
+
+            # Pass à prix fixe : le paiement facture la somme des prix par événement.
+            # Pass à prix libre : le montant saisi, déjà pris juste au-dessus.
+            # / Fixed pass: sum of the per-event prices; free-price pass: the typed amount.
+            pass_a_prix_libre_saisi = price.free_price and item.get('custom_amount')
+            if item.get('type') == 'ticket' and price.product.est_un_pass and not pass_a_prix_libre_saisi:
+                amount_eur = price.product.prix_total_du_pass()
 
             # Billet avec code promo : même remise qu'au paiement.
             # / Ticket with a promo code: same discount as at checkout.

@@ -145,6 +145,7 @@ from Administration.importers.ticket_exporter import TicketExportResource
 from Administration.importers.lignearticle_exporter import LigneArticleExportResource
 from ApiBillet.permissions import TenantAdminPermissionWithRequest, RootPermissionWithRequest
 from ApiBillet.serializers import get_or_create_price_sold, dec_to_int
+from BaseBillet.models import montant_paye_par_les_reservations, reservations_concernees_par_l_annulation
 from AuthBillet.models import HumanUser, TibilletUser, Wallet
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Configuration, Product, Price, Paiement_stripe, Membership, Webhook, Tag, \
@@ -561,6 +562,7 @@ class ConfigurationAdmin(SingletonAdmin):
                 'language',
                 'jauge_max',
                 'allow_concurrent_bookings',
+                'connexion_obligatoire_pour_reserver',
                 'currency_code',
             ),
         }),
@@ -4302,7 +4304,7 @@ class EventArchiveFilter(admin.SimpleListFilter):
         value = self.value()
         # Filtrage par défaut
         if value is None:
-            return queryset.exclude(archived=True)
+            return exclure_les_evenements_archives(queryset)
         if value == "archived":
             return queryset.filter(archived=True)
         return queryset
@@ -4373,6 +4375,30 @@ class EventResource(resources.ModelResource):
                 clean_html(texte_brut_vers_html(instance.long_description))
             )
 
+
+def evenements_affiches_par_defaut(queryset):
+    """
+    Les événements que la liste admin affiche par défaut : non archivés, à venir ou en
+    cours. Sert aussi au choix d'un événement du pass (EventAdmin.get_search_results).
+    / Default admin event list: not archived, upcoming or ongoing. Also used for pass events.
+
+    LOCALISATION : Administration/admin_tenant.py
+    """
+    return exclure_les_evenements_archives(filtrer_les_evenements_a_venir_ou_en_cours(queryset))
+
+
+def filtrer_les_evenements_a_venir_ou_en_cours(queryset):
+    """Événements qui commencent ou finissent après maintenant.
+    / Events starting or ending after now."""
+    now = timezone.now()
+    return queryset.filter(Q(datetime__gte=now) | Q(end_datetime__gte=now))
+
+
+def exclure_les_evenements_archives(queryset):
+    """Retire les événements archivés. / Removes archived events."""
+    return queryset.exclude(archived=True)
+
+
 class EventDateFilter(admin.SimpleListFilter):
     """
     Filter sidebar unfold pour filter les évènement comparé à la date actuelle
@@ -4397,7 +4423,7 @@ class EventDateFilter(admin.SimpleListFilter):
         now = datetime.datetime.now()
         value = self.value()
         if value is None: # Le filtre futur est par défaut, donc égale à None
-            return queryset.filter(Q(datetime__gte=now) | Q(end_datetime__gte=now) )
+            return filtrer_les_evenements_a_venir_ou_en_cours(queryset)
         if self.value() == "passe":
             return queryset.filter(Q(datetime__lte=now) & (Q(end_datetime__isnull=True) | Q(end_datetime__lte=now)))
         if self.value() == "tous":
@@ -4487,6 +4513,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 'reservation_button_name',
                 'custom_confirmation_message',
                 'refund_deadline',
+                'annulation_par_le_client_desactivee',
             ),
         }),
         (_('Publish'), {
@@ -4562,6 +4589,35 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             "widget": WysiwygWidget,
         }
     }
+
+    def get_search_results(self, request, queryset, search_term):
+        """
+        Recherche d'événements, aussi utilisée par l'autocomplétion. Pour un événement de
+        pass (Django envoie le modèle et le champ dans l'URL) : les événements de la liste
+        par défaut, moins ceux déjà choisis dans le pass.
+        / Event search; for a pass event: default list events, minus those already chosen.
+        """
+        queryset, use_distinct = super().get_search_results(request, queryset, search_term)
+        demande_par_un_evenement_du_pass = (
+            "admin/autocomplete" in request.path
+            and request.GET.get("model_name") == "evenementdupass"
+            and request.GET.get("field_name") == "evenement"
+        )
+        if demande_par_un_evenement_du_pass:
+            queryset = evenements_affiches_par_defaut(queryset)
+
+            # `deja_choisis` : uuids séparés par des virgules, envoyés par
+            # admin/product/evenements_du_pass_before.html. Un uuid illisible est ignoré.
+            # / Comma-separated uuids sent by the template; unreadable ones are ignored.
+            evenements_deja_choisis = []
+            for identifiant_recu in request.GET.get("deja_choisis", "").split(","):
+                try:
+                    evenements_deja_choisis.append(UUID(identifiant_recu.strip()))
+                except ValueError:
+                    continue
+            if evenements_deja_choisis:
+                queryset = queryset.exclude(pk__in=evenements_deja_choisis)
+        return queryset, use_distinct
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
@@ -5898,12 +5954,20 @@ class ReservationAdmin(ModelAdmin):
         errors = []
         for resa in reservations_cochees:
             try:
+                # Ce que l'annulation a vraiment rendu, pour le mail, sur toutes les
+                # réservations touchées (un pass annule aussi ses autres événements).
+                # / What was refunded, over every touched reservation (a pass too).
+                reservations_concernees = reservations_concernees_par_l_annulation(resa)
+                montant_paye_avant_l_annulation = montant_paye_par_les_reservations(reservations_concernees)
                 msg = resa.cancel_and_refund_resa(
                     annulation_par_l_admin=True,
                     moyen_rembourse=moyen_choisi,
                 )
+                montant_rembourse_en_centimes = dec_to_int(
+                    montant_paye_avant_l_annulation - montant_paye_par_les_reservations(reservations_concernees)
+                )
                 try:
-                    send_reservation_cancellation_user.delay(str(resa.uuid))
+                    send_reservation_cancellation_user.delay(str(resa.uuid), montant_rembourse_en_centimes)
                 except Exception as ce:
                     logger.error(f"Failed to queue reservation cancellation email for {resa.uuid}: {ce}")
                 success_count += 1
@@ -6260,12 +6324,17 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
                 total_in_resa = resa.tickets.count()
                 if len(selected_tickets) == total_in_resa:
                     # All tickets of reservation selected -> cancel whole reservation
+                    reservations_concernees = reservations_concernees_par_l_annulation(resa)
+                    montant_paye_avant_l_annulation = montant_paye_par_les_reservations(reservations_concernees)
                     msg = resa.cancel_and_refund_resa(
                         annulation_par_l_admin=True,
                         moyen_rembourse=moyen_choisi,
                     )
+                    montant_rembourse_en_centimes = dec_to_int(
+                        montant_paye_avant_l_annulation - montant_paye_par_les_reservations(reservations_concernees)
+                    )
                     try:
-                        send_reservation_cancellation_user.delay(str(resa.uuid))
+                        send_reservation_cancellation_user.delay(str(resa.uuid), montant_rembourse_en_centimes)
                     except Exception as ce:
                         logger.error(f"Failed to queue reservation cancellation email for {resa.uuid}: {ce}")
                     resa_success += 1
@@ -6273,13 +6342,21 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
                     # Partial selection -> cancel each selected ticket
                     for t in selected_tickets:
                         try:
+                            reservations_concernees = reservations_concernees_par_l_annulation(resa, t)
+                            montant_paye_avant_l_annulation = montant_paye_par_les_reservations(
+                                reservations_concernees
+                            )
                             msg = resa.cancel_and_refund_ticket(
                                 t,
                                 annulation_par_l_admin=True,
                                 moyen_rembourse=moyen_choisi,
                             )
+                            montant_rembourse_en_centimes = dec_to_int(
+                                montant_paye_avant_l_annulation
+                                - montant_paye_par_les_reservations(reservations_concernees)
+                            )
                             try:
-                                send_ticket_cancellation_user.delay(str(t.uuid))
+                                send_ticket_cancellation_user.delay(str(t.uuid), montant_rembourse_en_centimes)
                             except Exception as ce:
                                 logger.error(f"Failed to queue ticket cancellation email for {t.uuid}: {ce}")
                             ticket_success += 1

@@ -690,6 +690,18 @@ class Configuration(SingletonModel):
                                     verbose_name=_("Users have to give a first and last name at registration."))
     allow_concurrent_bookings = models.BooleanField(default=True, verbose_name=_("Allow concurrent bookings"),
                                                     help_text=_("Events need start and end dates to be comparable."))
+    # Lu par les boutons « réserver » des skins (partials/reservation_declencheur.html).
+    # C'est un choix d'affichage : la réservation directe reste ouverte côté serveur.
+    # / Read by the skins' booking buttons. Display only: direct booking stays open server side.
+    connexion_obligatoire_pour_reserver = models.BooleanField(
+        default=False,
+        verbose_name=_("Se connecter avant de réserver"),
+        help_text=_(
+            "Une personne non connectée qui veut réserver doit d'abord se connecter. Après le "
+            "clic sur le lien reçu par mail, elle revient sur l'événement, avec le formulaire de "
+            "réservation ouvert et le panier."
+        ),
+    )
 
     """
     ######### MODULES GROUPWARE #########
@@ -1402,6 +1414,18 @@ class Product(models.Model):
         help_text=_("Limit the quantity per user. Leave this field blank if the number is unlimited.")
     )
 
+    # Les événements du pass et leur prix sont dans EvenementDuPass.
+    # Un pass n'a qu'un tarif, dont le prix est la somme de ces prix.
+    # / Pass events and prices live in EvenementDuPass; its single price is their sum.
+    est_un_pass = models.BooleanField(
+        default=False,
+        verbose_name=_("Ceci est un pass"),
+        help_text=_(
+            "Un pass couvre plusieurs événements. "
+            "L'acheteur reçoit un billet pour chaque événement du pass."
+        ),
+    )
+
     def tarifs_non_archives(self):
         """
         Les tarifs du produit qui ne sont pas archivés (« supprimés »).
@@ -1411,6 +1435,61 @@ class Product(models.Model):
         LOCALISATION : BaseBillet/models.py
         """
         return self.prices.filter(archived=False)
+
+    def lignes_du_pass(self):
+        """
+        Les événements du pass et leur prix, du premier au dernier.
+        / The pass events and their price, first event first.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        return self.evenements_du_pass.select_related("evenement").order_by("evenement__datetime")
+
+    def prix_total_du_pass(self):
+        """
+        Le prix du pass : la somme des prix de chaque événement du pass.
+        / The pass price: the sum of each event's price in the pass.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        prix_total = Decimal("0.00")
+        for ligne_du_pass in self.lignes_du_pass():
+            prix_total += ligne_du_pass.prix
+        return prix_total
+
+    def pass_est_vendable(self, quantite_demandee=1, vente_au_comptoir=False):
+        """
+        Vrai si on peut encore vendre `quantite_demandee` passes : au moins un événement,
+        aucun archivé ni complet, et
+        - en ligne : le premier événement n'a pas commencé ;
+        - au comptoir (`vente_au_comptoir=True`) : aucun événement n'est terminé.
+        Le stock de passes est vérifié à part, par Price.out_of_stock().
+        / True if passes can still be sold (online: before the first event; register: until one ends).
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        lignes_du_pass = list(self.lignes_du_pass())
+        if not lignes_du_pass:
+            return False
+
+        if vente_au_comptoir:
+            for ligne_du_pass in lignes_du_pass:
+                if ligne_du_pass.evenement.est_termine():
+                    return False
+        else:
+            # Les lignes sont triées par date. / Lines are sorted by date.
+            premier_evenement_du_pass = lignes_du_pass[0].evenement
+            if premier_evenement_du_pass.datetime <= timezone.now():
+                return False
+
+        for ligne_du_pass in lignes_du_pass:
+            evenement = ligne_du_pass.evenement
+            if evenement.archived:
+                return False
+            if evenement.places_restantes() < quantite_demandee:
+                return False
+
+        return True
 
     def max_per_user_reached(self, user, event=None, adhesions_deja_au_panier=0) -> bool:
         if not self.max_per_user:
@@ -1635,9 +1714,14 @@ class TicketProductManager(models.Manager):
     """
     Manager for TicketProduct.
     With it, when using 'TicketProduct.objects.all()' only product with categorie_article__in=[Product.BILLET, Product.FREERES] will be returned
+    Les passes en sont exclus : ils ont leur propre proxy, PassProduct.
+    / Passes are excluded: they have their own proxy, PassProduct.
     """
     def get_queryset(self):
-        return super().get_queryset().filter(categorie_article__in=[Product.BILLET, Product.FREERES])
+        return super().get_queryset().filter(
+            categorie_article__in=[Product.BILLET, Product.FREERES],
+            est_un_pass=False,
+        )
 
 
 class TicketProduct(Product):
@@ -1651,6 +1735,35 @@ class TicketProduct(Product):
         proxy = True
         verbose_name = _("Ticket product")
         verbose_name_plural = _("Ticket products")
+
+
+class PassProductManager(models.Manager):
+    """
+    Les produits billet qui sont des passes (est_un_pass=True), payants ou gratuits.
+    / Ticket products that are passes, paid or free.
+    """
+    def get_queryset(self):
+        return super().get_queryset().filter(
+            categorie_article__in=[Product.BILLET, Product.FREERES],
+            est_un_pass=True,
+        )
+
+
+class PassProduct(Product):
+    """
+    Proxy pour la page admin « Pass ». Un pass reste un produit BILLET ou FREERES :
+    seul `est_un_pass` le distingue, et tout le code de vente lit ce champ.
+    / Proxy for the "Pass" admin page; a pass stays a BILLET or FREERES product.
+
+    LOCALISATION : BaseBillet/models.py
+    """
+
+    objects = PassProductManager()
+
+    class Meta:
+        proxy = True
+        verbose_name = _("Pass")
+        verbose_name_plural = _("Pass")
 
 
 class MembershipProductManager(models.Manager):
@@ -1962,7 +2075,7 @@ def post_save_Product(sender, instance: Product, created, **kwargs):
 # stay silent too.
 # Guard: tests/pytest/test_signaux_proxys_product.py fails if a new Product
 # proxy is created without being added to PROXYS_PRODUCT.
-PROXYS_PRODUCT = (TicketProduct, MembershipProduct, ResourceProduct, POSProduct, FutProduct)
+PROXYS_PRODUCT = (TicketProduct, PassProduct, MembershipProduct, ResourceProduct, POSProduct, FutProduct)
 for _proxy_product in PROXYS_PRODUCT:
     post_save.connect(post_save_Product, sender=_proxy_product)
 
@@ -2069,21 +2182,48 @@ class Price(models.Model):
         ),
     )
 
+    # Un tarif « accompagné » (exemple : moins de 12 ans) s'achète seulement avec au moins
+    # un billet d'un tarif non coché, pour le même événement, dans le même achat. Contrôlé
+    # au panier et en réservation directe (services_panier.tarif_vendu_seul_dans_l_achat).
+    # / An "accompanied" price needs at least one non-accompanied ticket for the same event.
+    vendu_seulement_accompagne = models.BooleanField(
+        default=False,
+        verbose_name=_("Ne peut pas être vendu seul"),
+        help_text=_(
+            "Ce tarif s'achète seulement avec au moins un billet d'un autre tarif, pour le "
+            "même événement, dans le même achat. Exemple : un tarif enfant."
+        ),
+    )
+
     def out_of_stock(self, event=None, quantite_demandee=1):
         """
-        Vrai si le stock du tarif ne peut pas accueillir `quantite_demandee` de plus.
-        Occupent le stock : ce qui est vendu, ce qui est en train d'être payé (depuis moins de
-        DUREE_D_UN_PAIEMENT_EN_COURS), et la quantité demandée. Avec la valeur par défaut (1),
-        répond à « le tarif est-il épuisé ? » (affichage).
+        Vrai si le stock du tarif ne peut pas accueillir `quantite_demandee` de plus. Avec la
+        valeur par défaut (1), répond à « le tarif est-il épuisé ? » (affichage).
+        / True when the price stock cannot take `quantite_demandee` more.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        quantite_encore_libre = self.stock_restant(event=event)
+        if quantite_encore_libre is None:
+            return False
+        return quantite_demandee > quantite_encore_libre
+
+    def stock_restant(self, event=None):
+        """
+        Le nombre de places encore libres dans le stock du tarif (jamais négatif), ou None si
+        le stock est illimité. Occupent le stock : ce qui est vendu, et ce qui est en train
+        d'être payé depuis moins de DUREE_D_UN_PAIEMENT_EN_COURS.
         - Billet : stock par événement (billets actifs ou scannés + billets en cours de paiement).
+        - Pass : stock commun à ses événements, compté en passes.
         - Adhésion : adhésions en cours de validité, engagées mais pas encore payées
           (Membership.STATUTS_EN_COURS : validation manuelle en attente, prélèvement SEPA en
           cours) et en attente de paiement depuis moins de DUREE_D_UN_PAIEMENT_EN_COURS.
-        / True when the price stock cannot take `quantite_demandee` more: sold + being paid +
-        requested.
+        / Free places left in the price stock (never negative), None when unlimited.
+
+        LOCALISATION : BaseBillet/models.py
         """
         if self.stock is None or self.stock < 1:
-            return False
+            return None
 
         debut_des_paiements_en_cours = timezone.localtime() - DUREE_D_UN_PAIEMENT_EN_COURS
 
@@ -2095,7 +2235,24 @@ class Price(models.Model):
             ).exclude(
                 status__in=[Membership.CANCELED, Membership.ADMIN_CANCELED]
             ).distinct().count()
-            return adhesions_qui_occupent_le_stock + quantite_demandee > self.stock
+            return max(0, self.stock - adhesions_qui_occupent_le_stock)
+
+        # Pass : un pass vendu fait un billet par événement. On compte donc les
+        # identifiants `pass_vendu` différents. `event` ne sert pas.
+        # / Pass: count distinct `pass_vendu` ids, not tickets.
+        if self.product.est_un_pass:
+            passes_vendus = Ticket.objects.filter(
+                pricesold__price__pk=self.pk,
+                pass_vendu__isnull=False,
+                status__in=[Ticket.NOT_SCANNED, Ticket.SCANNED],
+            ).values("pass_vendu").distinct().count()
+            passes_en_cours_de_paiement = Ticket.objects.filter(
+                pricesold__price__pk=self.pk,
+                pass_vendu__isnull=False,
+                status__in=[Ticket.CREATED, Ticket.NOT_ACTIV],
+                reservation__datetime__gt=debut_des_paiements_en_cours,
+            ).values("pass_vendu").distinct().count()
+            return max(0, self.stock - passes_vendus - passes_en_cours_de_paiement)
 
         if self.product.categorie_article in [Product.FREERES, Product.BILLET]:
             billets_vendus = Ticket.objects.filter(
@@ -2109,9 +2266,9 @@ class Price(models.Model):
                 status__in=[Ticket.CREATED, Ticket.NOT_ACTIV],
                 reservation__datetime__gt=debut_des_paiements_en_cours,
             ).count()
-            return billets_vendus + billets_en_cours_de_paiement + quantite_demandee > self.stock
+            return max(0, self.stock - billets_vendus - billets_en_cours_de_paiement)
 
-        return False
+        return None
 
     max_per_user = models.PositiveSmallIntegerField(
         blank=True, null=True,
@@ -2630,6 +2787,26 @@ class Event(models.Model):
                                                        help_text=_(
                                                            "Number of days before the event to obtain a refund."))
 
+    # Lu avant tout remboursement par Reservation.cancel_and_refund_resa et
+    # cancel_and_refund_ticket. L'administration n'est jamais bloquée.
+    # / Read before any refund by the cancellation methods. The admin is never blocked.
+    annulation_par_le_client_desactivee = models.BooleanField(
+        default=False,
+        verbose_name=_("Refuser l'annulation par le client"),
+        help_text=_(
+            "Le client ne peut pas annuler depuis son compte, et il en est informé avant l'achat. "
+            "L'annulation reste possible depuis l'administration. "
+            "S'applique aussi aux réservations déjà faites."
+        ),
+    )
+
+    # Affichée dans le formulaire de réservation, le panier et le mail de confirmation.
+    # / Shown in the booking form, the cart and the confirmation email.
+    MENTION_ANNULATION_REFUSEE = _(
+        "Billet daté, non échangeable et non remboursable "
+        "(sauf annulation ou report de l'événement par l'organisateur)."
+    )
+
     easy_reservation = models.BooleanField(default=False, verbose_name=_("Quick booking"),
                                            help_text=_("One-click booking for logged-in user."))
 
@@ -2776,6 +2953,17 @@ class Event(models.Model):
         / True if at least one product of the event has a promo code (one field in the form).
         """
         return PromotionalCode.objects.filter(product__in=self.products.all()).exists()
+
+    def delai_d_annulation_depasse(self):
+        """
+        Vrai si le délai de remboursement (`refund_deadline`, en jours avant le début)
+        est dépassé : le client ne peut plus annuler lui-même, seul l'admin le peut.
+        / True when the refund deadline is over: only the admin can cancel.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        fin_du_delai = self.datetime - timedelta(days=self.refund_deadline)
+        return timezone.localtime() >= fin_du_delai
 
     def est_termine(self):
         """
@@ -3021,6 +3209,48 @@ class Event(models.Model):
         verbose_name_plural = _('Events')
 
 
+class EvenementDuPass(models.Model):
+    """
+    Un événement couvert par un pass, avec sa part du prix du pass.
+    À l'achat, l'événement reçoit son billet et sa ligne de vente à ce prix.
+    / An event covered by a pass, with its share of the pass price.
+
+    LOCALISATION : BaseBillet/models.py
+    """
+    uuid = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+
+    produit = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="evenements_du_pass",
+        verbose_name=_("Pass"),
+    )
+
+    # PROTECT : supprimer l'événement changerait le prix du pass sans prévenir.
+    # / PROTECT: deleting the event would silently change the pass price.
+    evenement = models.ForeignKey(
+        Event,
+        on_delete=models.PROTECT,
+        related_name="lignes_de_pass",
+        verbose_name=_("Événement"),
+    )
+
+    prix = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        verbose_name=_("Prix dans le pass"),
+        help_text=_("La part du prix du pass qui revient à cet événement."),
+    )
+
+    def __str__(self):
+        return f"{self.produit.name} - {self.evenement}"
+
+    class Meta:
+        unique_together = ('produit', 'evenement')
+        verbose_name = _("Événement du pass")
+        verbose_name_plural = _("Événements du pass")
+
+
 """
 @receiver(post_save, sender=Event)
 def add_to_public_event_directory(sender, instance: Event, created, **kwargs):
@@ -3256,6 +3486,193 @@ class PriceSold(models.Model):
 #     if not self.id_price_stripe :
 #         logger.info(f"PriceSold : {self.price.name} - Stripe : {self.get_id_price_stripe()}")
 
+def billet_d_un_tarif_accompagne(billet):
+    """Vrai si le billet est d'un tarif « Ne peut pas être vendu seul ».
+    / True if the ticket has an accompanied-only price."""
+    return billet.pricesold_id is not None and billet.pricesold.price.vendu_seulement_accompagne
+
+
+def billets_annules_ensemble(billets_de_depart):
+    """
+    Tous les billets à annuler avec ceux de départ (eux compris, encore actifs) :
+    - les autres billets de leurs passes : le pass est indivisible ;
+    - les billets « Ne peut pas être vendu seul » d'une réservation qui n'aurait plus aucun
+      billet actif d'un tarif non coché. Une réservation, c'est l'achat sur un événement :
+      le panier en crée une par événement, la réservation directe ne vise qu'un événement.
+    On recommence tant qu'on en trouve : un billet accompagné peut être un pass.
+    / Every ticket to cancel with the starting ones: their passes' tickets, and the
+    accompanied-only tickets left alone in a reservation. Repeated until stable.
+
+    LOCALISATION : BaseBillet/models.py
+
+    :return: liste de Ticket, dans l'ordre des réservations (verrouillage sans blocage)
+    """
+    billets_par_identifiant = {}
+    for billet in billets_de_depart:
+        if billet.status != Ticket.CANCELED:
+            billets_par_identifiant[billet.pk] = billet
+
+    nombre_de_billets_avant = -1
+    while nombre_de_billets_avant != len(billets_par_identifiant):
+        nombre_de_billets_avant = len(billets_par_identifiant)
+
+        identifiants_des_passes = set()
+        for billet in billets_par_identifiant.values():
+            if billet.pass_vendu is not None:
+                identifiants_des_passes.add(billet.pass_vendu)
+        billets_des_passes = (
+            Ticket.objects.filter(pass_vendu__in=identifiants_des_passes)
+            .exclude(status=Ticket.CANCELED)
+            .select_related("reservation", "pricesold__price")
+        )
+        for billet_du_pass in billets_des_passes:
+            billets_par_identifiant.setdefault(billet_du_pass.pk, billet_du_pass)
+
+        reservations_touchees = set()
+        for billet in billets_par_identifiant.values():
+            reservations_touchees.add(billet.reservation_id)
+        for identifiant_de_la_reservation in reservations_touchees:
+            billets_qui_resteraient = []
+            billets_actifs_de_la_reservation = (
+                Ticket.objects.filter(reservation_id=identifiant_de_la_reservation)
+                .exclude(status=Ticket.CANCELED)
+                .select_related("reservation", "pricesold__price")
+            )
+            for billet in billets_actifs_de_la_reservation:
+                if billet.pk not in billets_par_identifiant:
+                    billets_qui_resteraient.append(billet)
+            il_reste_un_accompagnant = False
+            for billet in billets_qui_resteraient:
+                if not billet_d_un_tarif_accompagne(billet):
+                    il_reste_un_accompagnant = True
+            if not il_reste_un_accompagnant:
+                for billet_reste_seul in billets_qui_resteraient:
+                    billets_par_identifiant.setdefault(billet_reste_seul.pk, billet_reste_seul)
+
+    billets_a_annuler = list(billets_par_identifiant.values())
+    billets_a_annuler.sort(key=lambda billet: (str(billet.reservation_id), str(billet.pk)))
+    return billets_a_annuler
+
+
+def verifier_qu_aucun_billet_lie_n_est_scanne(billets_lies):
+    """
+    Refuse l'annulation si un billet à annuler avec elle est déjà scanné : un billet d'un
+    pass (indivisible), ou un billet accompagné qui resterait seul. À appeler avant tout
+    remboursement.
+    / Refuses if a linked ticket is scanned (pass or accompanied). Call before any refund.
+
+    LOCALISATION : BaseBillet/models.py
+    """
+    for billet_lie in billets_lies:
+        if billet_lie.status != Ticket.SCANNED:
+            continue
+        if billet_lie.pass_vendu is not None:
+            raise Exception(
+                _("Un billet de ce pass a déjà été scanné : le pass ne peut plus être annulé.")
+            )
+        raise Exception(
+            _(
+                "Un billet « %(tarif)s » de cet achat a déjà été scanné : il ne peut pas rester "
+                "sans accompagnant, l'annulation est refusée."
+            )
+            % {"tarif": billet_lie.pricesold.price.name}
+        )
+
+
+def lignes_stripe_des_billets(billets):
+    """
+    Les lignes Stripe à rembourser pour ces billets (pass, billets annulés en cascade),
+    chacune avec sa quantité à rendre (`to_refund_qty`, un billet = 1). Un billet payé par
+    Stripe sans ligne trouvée fait refuser l'annulation, AVANT tout remboursement.
+    / The Stripe lines to refund for these tickets (one ticket = 1); a Stripe-paid ticket
+    without a line refuses the cancellation before any refund.
+
+    LOCALISATION : BaseBillet/models.py
+    """
+    lignes_par_identifiant = {}
+    quantites_prevues_par_ligne = {}
+    for billet in billets:
+        reservation = billet.reservation
+        if reservation._montant_paye_par_stripe() <= 0:
+            continue
+        ligne_payee_par_stripe = reservation.lignearticles.filter(paiement_stripe__isnull=False).first()
+        ligne = reservation._ligne_stripe_du_billet_avec_une_quantite_a_rendre(
+            ligne_payee_par_stripe.paiement_stripe, billet, quantites_prevues_par_ligne
+        )
+        if ligne is None:
+            raise Exception(_("Ticket does not have a matching LigneArticle."))
+        lignes_par_identifiant.setdefault(ligne.pk, ligne)
+        quantites_prevues_par_ligne[ligne.pk] = quantites_prevues_par_ligne.get(ligne.pk, 0) + 1
+        lignes_par_identifiant[ligne.pk].to_refund_qty = quantites_prevues_par_ligne[ligne.pk]
+    return list(lignes_par_identifiant.values())
+
+
+def rembourser_les_lignes_stripe(lignes):
+    """
+    Rembourse ces lignes Stripe : UN appel à Stripe par paiement. Un pass payé en ligne
+    passe par le panier : tous ses billets sont sur le même paiement, donc un seul appel,
+    tout ou rien. partial_refund_payment relit les quantités sous verrou avant Stripe.
+    / Refunds these Stripe lines: ONE Stripe call per payment (one for an online pass).
+
+    LOCALISATION : BaseBillet/models.py
+    """
+    if not lignes:
+        return
+    config = Configuration.get_solo()
+    stripe.api_key = RootConfiguration.get_solo().get_stripe_api()
+    lignes_par_paiement = {}
+    for ligne in lignes:
+        lignes_par_paiement.setdefault(ligne.paiement_stripe_id, []).append(ligne)
+    for lignes_du_paiement in lignes_par_paiement.values():
+        partial_refund_payment(lignes_du_paiement[0].paiement_stripe, config, lignes_du_paiement)
+
+
+def reservations_concernees_par_l_annulation(reservation, ticket=None):
+    """
+    Les réservations que touche l'annulation d'un billet (`ticket`) ou de toute la
+    réservation : elle-même, plus celles des billets annulés avec elle (billets_annules_ensemble :
+    passes, billets accompagnés restés seuls). À lire AVANT d'annuler : après, les billets ne
+    sont plus actifs. Sert à mesurer ce que l'annulation a rendu, pour le mail.
+    / The reservations a cancellation touches. Read before cancelling.
+
+    LOCALISATION : BaseBillet/models.py
+    """
+    if ticket is not None:
+        billets_de_depart = [ticket]
+    else:
+        billets_de_depart = list(reservation.tickets.exclude(status=Ticket.CANCELED))
+
+    reservations_par_identifiant = {reservation.pk: reservation}
+    for billet in billets_annules_ensemble(billets_de_depart):
+        reservations_par_identifiant.setdefault(billet.reservation_id, billet.reservation)
+    return list(reservations_par_identifiant.values())
+
+
+def montant_paye_par_les_reservations(reservations):
+    """
+    Ce que ces réservations ont payé, remboursements déduits (somme des total_paid).
+    / What these reservations paid, refunds deducted.
+
+    LOCALISATION : BaseBillet/models.py
+    """
+    montant_paye = Decimal("0")
+    for reservation in reservations:
+        montant_paye += reservation.total_paid()
+    return montant_paye
+
+
+def verrouiller_les_reservations(identifiants_des_reservations):
+    """
+    Verrouille ces réservations, toujours dans l'ordre de leur identifiant : deux
+    annulations simultanées du même pass attendent l'une l'autre sans se bloquer.
+    / Locks these reservations, always in id order (no deadlock between two cancels).
+
+    LOCALISATION : BaseBillet/models.py
+    """
+    for identifiant_de_la_reservation in sorted(set(identifiants_des_reservations)):
+        Reservation.objects.select_for_update().get(pk=identifiant_de_la_reservation)
+
+
 class Reservation(models.Model):
     uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, unique=True, db_index=True)
     datetime = models.DateTimeField(auto_now=True, verbose_name=_("Date et heure"))
@@ -3376,14 +3793,97 @@ class Reservation(models.Model):
             total_paid += ligne_article.total_ttc
         return dround(total_paid)
 
+    def contient_des_billets_de_pass(self):
+        """
+        Vrai si la réservation a un billet de pass actif (avertissement d'annulation).
+        / True if the reservation holds an active pass ticket.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        return self.tickets.filter(pass_vendu__isnull=False).exclude(status=Ticket.CANCELED).exists()
+
+    def annulation_par_le_client_refusee(self):
+        """
+        Vrai si le client ne peut pas annuler cette réservation : son événement le refuse,
+        ou l'un des événements de ses passes (le pass est indivisible).
+        / True if the customer cannot cancel: its event, or an event of its passes, refuses.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        if self.event.annulation_par_le_client_desactivee:
+            return True
+
+        identifiants_des_passes_de_la_reservation = (
+            self.tickets.filter(pass_vendu__isnull=False)
+            .exclude(status=Ticket.CANCELED)
+            .values("pass_vendu")
+        )
+        return (
+            Ticket.objects.filter(
+                pass_vendu__in=identifiants_des_passes_de_la_reservation,
+                reservation__event__annulation_par_le_client_desactivee=True,
+            )
+            .exclude(status=Ticket.CANCELED)
+            .exists()
+        )
+
+    def delai_d_annulation_depasse(self):
+        """
+        Vrai si le délai d'annulation de cet événement, ou de l'un des événements de ses
+        passes, est dépassé (le pass est indivisible : le premier délai compte).
+        / True if the deadline of its event, or of an event of its passes, is over.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        if self.event.delai_d_annulation_depasse():
+            return True
+        identifiants_des_passes_de_la_reservation = (
+            self.tickets.filter(pass_vendu__isnull=False)
+            .exclude(status=Ticket.CANCELED)
+            .values("pass_vendu")
+        )
+        billets_des_passes = (
+            Ticket.objects.filter(pass_vendu__in=identifiants_des_passes_de_la_reservation)
+            .exclude(status=Ticket.CANCELED)
+            .select_related("reservation__event")
+        )
+        for billet_du_pass in billets_des_passes:
+            if billet_du_pass.reservation.event.delai_d_annulation_depasse():
+                return True
+        return False
+
+    def message_d_annulation_refusee(self):
+        """
+        Pourquoi le client ne peut pas annuler lui-même, ou "" s'il le peut : délai
+        dépassé, ou annulation par le client désactivée sur l'événement.
+        / Why the customer cannot cancel, or "" when they can.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        if self.delai_d_annulation_depasse():
+            return _("Le délai d'annulation est dépassé : contactez l'organisateur.")
+        if self.annulation_par_le_client_refusee():
+            return _("Annulation en ligne impossible : contactez l'organisateur.")
+        return ""
+
     def can_refund(self):
-        return timezone.localtime() < (self.event.datetime - timedelta(days=self.event.refund_deadline))
+        return not self.delai_d_annulation_depasse()
 
     def cancel_text(self):
         if self.can_refund():
-            return _("You will be refunded to the credit card used to make the reservation.")
+            return self.texte_d_annulation_remboursee()
         else:
             return _("The deadline for getting a refund has passed.")
+
+    def texte_d_annulation_remboursee(self):
+        """
+        Le texte d'une annulation remboursée (confirmation, mail). Le mail d'annulation
+        l'utilise quand de l'argent a vraiment été rendu, même après le délai.
+        / The text of a refunded cancellation, used by the mail when money was given back.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        return _("You will be refunded to the credit card used to make the reservation.")
 
     def _lignes_hors_stripe(self, price_ids=None):
         """
@@ -3504,28 +4004,127 @@ class Reservation(models.Model):
                 billets_deja_repartis + quantite_a_rendre
             )
 
-    def _ligne_stripe_du_billet_avec_une_quantite_a_rendre(self, paiement, ticket):
+    def _ligne_stripe_du_billet_avec_une_quantite_a_rendre(
+        self, paiement, ticket, quantites_deja_prevues_par_ligne=None
+    ):
         """
         La ligne de ce paiement, du tarif vendu du billet, qui a ENCORE une quantité à
         rendre ; None s'il n'y en a pas. Le même tarif vendu peut être sur plusieurs
         lignes (panier, prix libre) : la première ligne trouvée peut être déjà toute
-        rendue.
+        rendue. `quantites_deja_prevues_par_ligne` ({pk: quantité}) : ce que d'autres
+        billets du même remboursement prennent déjà sur chaque ligne.
         / This payment's line of the ticket's PriceSold that still has something to give
-        back; None if none.
+        back (minus what other tickets of the same refund already take); None if none.
         """
+        if quantites_deja_prevues_par_ligne is None:
+            quantites_deja_prevues_par_ligne = {}
         lignes_du_tarif_vendu = paiement.lignearticles.filter(
             pricesold=ticket.pricesold,
             status__in=[LigneArticle.PAID, LigneArticle.VALID],
         ).order_by("datetime", "pk")
         for ligne in lignes_du_tarif_vendu:
-            if self._quantite_pas_encore_rendue(ligne) > 0:
+            quantite_deja_prevue = quantites_deja_prevues_par_ligne.get(ligne.pk, 0)
+            if self._quantite_pas_encore_rendue(ligne) - quantite_deja_prevue > 0:
                 return ligne
         return None
 
     @atomic
     def cancel_and_refund_resa(self, annulation_par_l_admin=False, moyen_rembourse=None):
         """
-        Annule toute la réservation et rembourse ce qui reste à rembourser.
+        Annule la réservation, puis les billets liés des autres réservations
+        (billets_annules_ensemble : billets du même pass, billets « Ne peut pas être vendu
+        seul » restés sans accompagnant). Rien n'est annulé si l'un d'eux est scanné.
+        / Cancels the reservation, then the linked tickets of other reservations.
+
+        LOCALISATION : BaseBillet/models.py
+
+        Appelée par BaseBillet/views.py (cancel_reservation) et les actions admin.
+        Paramètres et message : ceux de _annuler_et_rembourser_la_reservation_seule.
+        """
+        if not annulation_par_l_admin:
+            message_de_refus = self.message_d_annulation_refusee()
+            if message_de_refus:
+                raise Exception(message_de_refus)
+
+        billets_actifs_de_la_reservation = list(self.tickets.exclude(status=Ticket.CANCELED))
+        billets_lies = self._billets_lies_hors_de_la_reservation(billets_actifs_de_la_reservation)
+        if not billets_lies:
+            return self._annuler_et_rembourser_la_reservation_seule(
+                annulation_par_l_admin=annulation_par_l_admin,
+                moyen_rembourse=moyen_rembourse,
+            )
+
+        # Verrouiller, puis relire : une autre annulation a pu changer les billets liés.
+        # / Lock, then read again: another cancellation may have changed the linked tickets.
+        identifiants_des_reservations = [self.pk]
+        for billet_lie in billets_lies:
+            identifiants_des_reservations.append(billet_lie.reservation_id)
+        verrouiller_les_reservations(identifiants_des_reservations)
+        billets_actifs_de_la_reservation = list(self.tickets.exclude(status=Ticket.CANCELED))
+        billets_lies = self._billets_lies_hors_de_la_reservation(billets_actifs_de_la_reservation)
+        verifier_qu_aucun_billet_lie_n_est_scanne(billets_lies)
+
+        # Un seul remboursement Stripe couvre cette réservation et les billets liés.
+        # Ensuite, chacun est annulé sans être remboursé une seconde fois.
+        # / One Stripe refund for this reservation and the linked tickets, then each is
+        # cancelled without a second refund.
+        lignes_stripe_a_rembourser = self._lignes_stripe_de_toute_la_reservation()
+        lignes_stripe_a_rembourser += lignes_stripe_des_billets(billets_lies)
+        rembourser_les_lignes_stripe(lignes_stripe_a_rembourser)
+        reservations_remboursees_par_stripe = set()
+        for ligne in lignes_stripe_a_rembourser:
+            reservations_remboursees_par_stripe.add(ligne.reservation_id)
+
+        message_pour_la_personne = self._annuler_et_rembourser_la_reservation_seule(
+            annulation_par_l_admin=annulation_par_l_admin,
+            moyen_rembourse=moyen_rembourse,
+            remboursement_stripe_deja_fait=self.pk in reservations_remboursees_par_stripe,
+        )
+        for billet_lie in billets_lies:
+            billet_lie.reservation._annuler_et_rembourser_un_seul_billet(
+                billet_lie,
+                annulation_par_l_admin=annulation_par_l_admin,
+                moyen_rembourse=moyen_rembourse,
+                remboursement_stripe_deja_fait=billet_lie.reservation_id in reservations_remboursees_par_stripe,
+            )
+        return message_pour_la_personne
+
+    def _billets_lies_hors_de_la_reservation(self, billets_de_la_reservation):
+        """Les billets annulés avec ceux-ci (billets_annules_ensemble), hors de cette réservation.
+        / The tickets cancelled with these ones, outside this reservation."""
+        billets_lies = []
+        for billet in billets_annules_ensemble(billets_de_la_reservation):
+            if billet.reservation_id != self.pk:
+                billets_lies.append(billet)
+        return billets_lies
+
+    def _lignes_stripe_de_toute_la_reservation(self):
+        """
+        Les lignes Stripe de cette réservation passée par le panier, chacune avec la
+        quantité de ses billets encore actifs (`to_refund_qty`). Vide si elle n'est pas
+        payée par Stripe, ou pas passée par le panier (un pass passe toujours par lui).
+        / This cart reservation's Stripe lines with their active tickets quantity.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        if self._montant_paye_par_stripe() <= 0 or not self.commande:
+            return []
+        lignes = list(
+            self.lignearticles.filter(
+                status__in=[LigneArticle.VALID, LigneArticle.PAID],
+                paiement_stripe__isnull=False,
+            )
+        )
+        self._poser_les_quantites_a_rendre_des_lignes_stripe(lignes, {})
+        return lignes
+
+    @atomic
+    def _annuler_et_rembourser_la_reservation_seule(
+        self, annulation_par_l_admin=False, moyen_rembourse=None, remboursement_stripe_deja_fait=False
+    ):
+        """
+        Annule toute la réservation et rembourse ce qui reste à rembourser, sans toucher
+        aux billets de pass des autres réservations (voir cancel_and_refund_resa).
         / Cancels the whole reservation and refunds what is left to refund.
 
         LOCALISATION : BaseBillet/models.py
@@ -3548,13 +4147,14 @@ class Reservation(models.Model):
            payé par Stripe.
         4. La réservation et tous ses billets passent CANCELED.
 
-        Appelée par : BaseBillet/views.py (cancel_reservation, l'utilisateur : valeurs
-        par défaut) et les actions admin d'annulation (`annulation_par_l_admin=True`).
-        / Called by: the user view (defaults) and the admin cancel actions.
+        Appelée par : cancel_and_refund_resa.
+        / Called by cancel_and_refund_resa.
 
         :param annulation_par_l_admin: True quand l'admin annule
         :param moyen_rembourse: `PaymentMethod` de l'argent hors Stripe rendu par
             l'admin ; vide permis quand les lignes hors Stripe sont entièrement offertes
+        :param remboursement_stripe_deja_fait: True quand l'appelant a déjà remboursé par
+            Stripe (pass : un seul appel pour tous ses billets)
         :return: le message pour la personne
         """
         # Import local : services_vente importe ce module au chargement.
@@ -3581,16 +4181,17 @@ class Reservation(models.Model):
 
         montant_paye = self.total_paid()
         montant_paye_par_stripe = self._montant_paye_par_stripe()
-        remboursement_stripe_effectue = False
+        remboursement_stripe_effectue = remboursement_stripe_deja_fait
         avoir_hors_stripe_ecrit = False
         # Par tarif vendu : les billets actifs déjà donnés à rendre aux lignes Stripe
         # précédentes (le même tarif vendu peut être sur plusieurs lignes).
         # / Per PriceSold: active tickets already given to previous Stripe lines.
         billets_actifs_deja_repartis_par_tarif_vendu = {}
 
-        # 1) Remboursement Stripe, avec ou sans panier
-        # / Stripe refund, with or without cart
-        if montant_paye > 0:
+        # 1) Remboursement Stripe, avec ou sans panier. Déjà fait par cancel_and_refund_resa
+        # pour une réservation qui contient un pass (un seul appel pour tout le pass).
+        # / Stripe refund, with or without cart (already done for a pass, in one call).
+        if montant_paye > 0 and not remboursement_stripe_deja_fait:
             config = Configuration.get_solo()
             # stripe.api_key = config.get_stripe_api()
             stripe.api_key = RootConfiguration.get_solo().get_stripe_api()
@@ -3719,7 +4320,87 @@ class Reservation(models.Model):
     @atomic
     def cancel_and_refund_ticket(self, ticket, annulation_par_l_admin=False, moyen_rembourse=None):
         """
-        Annule et rembourse UN billet de cette réservation.
+        Annule et rembourse un billet, et les billets liés (billets_annules_ensemble) : tout
+        son pass, et les billets « Ne peut pas être vendu seul » de l'achat qui resteraient
+        sans accompagnant. Chaque billet sur sa réservation, au prix de sa ligne. Rien n'est
+        annulé si un billet lié est scanné.
+        / Cancels a ticket and its linked tickets (its pass, accompanied tickets left alone).
+
+        LOCALISATION : BaseBillet/models.py
+
+        Un seul remboursement Stripe couvre tous les billets (tout ou rien). Les
+        réservations sont verrouillées dans l'ordre : deux annulations simultanées ne se
+        bloquent pas.
+        Appelée par BaseBillet/views.py (cancel_ticket) et l'action admin « Cancel and refund ».
+        Paramètres et message : ceux de _annuler_et_rembourser_un_seul_billet.
+        """
+        if not annulation_par_l_admin:
+            message_de_refus = ticket.message_d_annulation_refusee()
+            if message_de_refus:
+                raise Exception(message_de_refus)
+
+        billets_a_annuler = billets_annules_ensemble([ticket])
+        billet_sans_lien = len(billets_a_annuler) <= 1
+        if billet_sans_lien:
+            return self._annuler_et_rembourser_un_seul_billet(
+                ticket,
+                annulation_par_l_admin=annulation_par_l_admin,
+                moyen_rembourse=moyen_rembourse,
+            )
+
+        if ticket.reservation_id != self.pk:
+            raise Exception(_("Ticket does not belong to this reservation."))
+
+        # Verrouiller, puis relire : une autre annulation a pu changer les billets liés.
+        # / Lock, then read again: another cancellation may have changed the linked tickets.
+        identifiants_des_reservations = []
+        for billet in billets_a_annuler:
+            identifiants_des_reservations.append(billet.reservation_id)
+        verrouiller_les_reservations(identifiants_des_reservations)
+        ticket.refresh_from_db()
+        if ticket.status == Ticket.CANCELED:
+            raise Exception(_("This ticket has already been canceled."))
+        billets_a_annuler = billets_annules_ensemble([ticket])
+        billets_lies = []
+        for billet in billets_a_annuler:
+            if billet.pk != ticket.pk:
+                billets_lies.append(billet)
+        # Un billet seul scanné reste annulable (règle d'avant) ; un pass, non, même par le
+        # billet cliqué : il est indivisible.
+        # / A lone scanned ticket stays cancellable; a pass doesn't, even the clicked ticket.
+        if ticket.pass_vendu is not None:
+            verifier_qu_aucun_billet_lie_n_est_scanne(billets_a_annuler)
+        else:
+            verifier_qu_aucun_billet_lie_n_est_scanne(billets_lies)
+
+        # Un seul remboursement Stripe pour tous les billets, puis chacun est annulé sans
+        # être remboursé une seconde fois.
+        # / One Stripe refund for all the tickets, then each is cancelled.
+        lignes_stripe_a_rembourser = lignes_stripe_des_billets(billets_a_annuler)
+        rembourser_les_lignes_stripe(lignes_stripe_a_rembourser)
+        reservations_remboursees_par_stripe = set()
+        for ligne in lignes_stripe_a_rembourser:
+            reservations_remboursees_par_stripe.add(ligne.reservation_id)
+
+        message_pour_la_personne = None
+        for billet in billets_a_annuler:
+            message_du_billet = billet.reservation._annuler_et_rembourser_un_seul_billet(
+                billet,
+                annulation_par_l_admin=annulation_par_l_admin,
+                moyen_rembourse=moyen_rembourse,
+                remboursement_stripe_deja_fait=billet.reservation_id in reservations_remboursees_par_stripe,
+            )
+            if billet.pk == ticket.pk:
+                message_pour_la_personne = message_du_billet
+        return message_pour_la_personne
+
+    @atomic
+    def _annuler_et_rembourser_un_seul_billet(
+        self, ticket, annulation_par_l_admin=False, moyen_rembourse=None, remboursement_stripe_deja_fait=False
+    ):
+        """
+        Annule et rembourse UN billet de cette réservation, sans toucher aux autres
+        billets d'un pass (voir cancel_and_refund_ticket).
         / Cancels and refunds ONE ticket of this reservation.
 
         LOCALISATION : BaseBillet/models.py
@@ -3741,14 +4422,15 @@ class Reservation(models.Model):
         4. Le billet passe CANCELED.
         5. S'il ne reste aucun billet non annulé, la réservation passe CANCELED.
 
-        Appelée par : BaseBillet/views.py (cancel_ticket, l'utilisateur : valeurs par
-        défaut) et l'action admin « Cancel and refund » (`annulation_par_l_admin=True`).
-        / Called by: the user view (defaults) and the admin action "Cancel and refund".
+        Appelée par : cancel_and_refund_ticket et cancel_and_refund_resa.
+        / Called by cancel_and_refund_ticket and cancel_and_refund_resa.
 
         :param ticket: le `Ticket` à annuler
         :param annulation_par_l_admin: True quand l'admin annule
         :param moyen_rembourse: `PaymentMethod` de l'argent hors Stripe rendu par
             l'admin ; vide permis quand la ligne est entièrement offerte
+        :param remboursement_stripe_deja_fait: True quand l'appelant a déjà remboursé par
+            Stripe (pass : un seul appel pour tous ses billets)
         :return: le message pour la personne
         """
         # Import local : services_vente importe ce module au chargement.
@@ -3778,12 +4460,13 @@ class Reservation(models.Model):
         if ticket.status == Ticket.SCANNED:
             raise Exception(_("You cannot cancel a ticket that has been scanned."))
 
-        refund = False
+        refund = remboursement_stripe_deja_fait
         montant_paye = self.total_paid()
         montant_paye_par_stripe = self._montant_paye_par_stripe()
-        # 1) Réservation payée : remboursement Stripe d'un billet
-        # / Paid reservation: Stripe refund of one ticket
-        if montant_paye > 0:
+        # 1) Réservation payée : remboursement Stripe d'un billet. Déjà fait par
+        # cancel_and_refund_ticket pour un billet de pass (un seul appel pour tout le pass).
+        # / Paid reservation: Stripe refund of one ticket (already done for a pass).
+        if montant_paye > 0 and not remboursement_stripe_deja_fait:
             config = Configuration.get_solo()
             stripe.api_key = RootConfiguration.get_solo().get_stripe_api()
 
@@ -3995,6 +4678,72 @@ class Ticket(models.Model):
 
     scanned_by = models.ForeignKey(ScanApp, on_delete=models.PROTECT, blank=True, null=True, )
     metadata = models.JSONField(null=True, blank=True, verbose_name=_('Metadata'), help_text=_('Custom metadata'))
+
+    # Identifiant commun aux billets d'un même pass vendu, vide pour un billet normal.
+    # Annuler un de ces billets annule tous les autres.
+    # / Shared id of one sold pass's tickets; empty for a normal ticket.
+    pass_vendu = models.UUIDField(
+        null=True,
+        blank=True,
+        editable=False,
+        db_index=True,
+        verbose_name=_("Pass vendu"),
+    )
+
+    def annulation_par_le_client_refusee(self):
+        """
+        Vrai si le client ne peut pas annuler ce billet. Pour un billet de pass, un seul
+        événement du pass qui refuse suffit (le pass est indivisible).
+        / True if the customer cannot cancel this ticket; a pass counts all its events.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        billet_hors_pass = self.pass_vendu is None
+        if billet_hors_pass:
+            return self.reservation.event.annulation_par_le_client_desactivee
+
+        return (
+            Ticket.objects.filter(
+                pass_vendu=self.pass_vendu,
+                reservation__event__annulation_par_le_client_desactivee=True,
+            )
+            .exclude(status=Ticket.CANCELED)
+            .exists()
+        )
+
+    def delai_d_annulation_depasse(self):
+        """
+        Vrai si le délai d'annulation de son événement est dépassé. Pour un billet de pass,
+        celui de n'importe quel événement du pass suffit (le pass est indivisible).
+        / True if its event's deadline is over; for a pass, any of its events.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        billet_hors_pass = self.pass_vendu is None
+        if billet_hors_pass:
+            return self.reservation.event.delai_d_annulation_depasse()
+        billets_du_pass = (
+            Ticket.objects.filter(pass_vendu=self.pass_vendu)
+            .exclude(status=Ticket.CANCELED)
+            .select_related("reservation__event")
+        )
+        for billet_du_pass in billets_du_pass:
+            if billet_du_pass.reservation.event.delai_d_annulation_depasse():
+                return True
+        return False
+
+    def message_d_annulation_refusee(self):
+        """
+        Pourquoi le client ne peut pas annuler ce billet lui-même, ou "" s'il le peut.
+        / Why the customer cannot cancel this ticket, or "" when they can.
+
+        LOCALISATION : BaseBillet/models.py
+        """
+        if self.delai_d_annulation_depasse():
+            return _("Le délai d'annulation est dépassé : contactez l'organisateur.")
+        if self.annulation_par_le_client_refusee():
+            return _("Annulation en ligne impossible : contactez l'organisateur.")
+        return ""
 
     def paid(self):
         # Billet offert = 0€

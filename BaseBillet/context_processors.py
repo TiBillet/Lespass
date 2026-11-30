@@ -148,6 +148,23 @@ def _build_items_with_details(panier):
             except Event.DoesNotExist:
                 continue
 
+            detail['annulation_par_le_client_refusee'] = event.annulation_par_le_client_desactivee
+
+            # Pass : ses événements, et le prix facturé (la somme des prix par événement).
+            # / Pass: its events and the billed price.
+            if product.est_un_pass:
+                evenements_du_pass = []
+                for ligne_du_pass in product.lignes_du_pass():
+                    evenements_du_pass.append(ligne_du_pass.evenement)
+                    # Le pass est indivisible : un seul événement qui refuse suffit.
+                    # / The pass is indivisible: one refusing event is enough.
+                    if ligne_du_pass.evenement.annulation_par_le_client_desactivee:
+                        detail['annulation_par_le_client_refusee'] = True
+                detail['evenements_du_pass'] = evenements_du_pass
+                detail['prix_du_pass'] = product.prix_total_du_pass()
+                if price.free_price and item.get('custom_amount'):
+                    detail['prix_du_pass'] = Decimal(str(item['custom_amount']))
+
             # Code promo : le panier affiche le prix avant remise, le prix remisé et le code,
             # calculés comme au paiement (PanierSession.code_promo_du_billet,
             # montant_apres_remise).
