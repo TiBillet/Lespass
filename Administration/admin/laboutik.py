@@ -30,6 +30,7 @@ from Administration.admin.products import ICON_POS, IconPickerWidget
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from QrcodeCashless.models import CarteCashless
+from TiBillet.identifiants_pour_les_logs import carte_courte
 from BaseBillet.models import Configuration
 from comptabilite.balance import balance_de_la_periode, generer_csv_de_la_balance
 from comptabilite.ventilation import EcritureDesequilibree
@@ -950,24 +951,24 @@ class CartePrimaireAdminForm(forms.ModelForm):
         except CarteInconnueDeFedow:
             raise ValidationError(
                 _(
-                    "La carte %(tag)s est inconnue de l'ancien Fedow : "
+                    "La carte %(numero)s est inconnue de l'ancien Fedow : "
                     "créez-la d'abord dans l'admin des cartes."
                 ),
-                params={"tag": carte.tag_id},
+                params={"numero": carte.number},
                 code="carte_inconnue_de_l_ancien_fedow",
             )
 
         except Exception as erreur_de_l_ancien_fedow:
             logger.error(
-                f"Déclaration de la carte primaire {carte.tag_id} à l'ancien Fedow : "
+                f"Déclaration de la carte primaire {carte_courte(carte.number)} à l'ancien Fedow : "
                 f"{erreur_de_l_ancien_fedow}"
             )
             raise ValidationError(
                 _(
-                    "L'ancien Fedow a refusé la carte primaire %(tag)s, elle n'a pas "
+                    "L'ancien Fedow a refusé la carte primaire %(numero)s, elle n'a pas "
                     "été créée. Détail : %(detail)s"
                 ),
-                params={"tag": carte.tag_id, "detail": str(erreur_de_l_ancien_fedow)},
+                params={"numero": carte.number, "detail": str(erreur_de_l_ancien_fedow)},
                 code="ancien_fedow_refuse_la_carte_primaire",
             )
 
@@ -978,9 +979,10 @@ def _retirer_la_carte_primaire_et_prevenir_le_gestionnaire(request, carte):
     """
     Retire la carte de l'ancien Fedow, après sa suppression en local. Un refus ne
     rétablit pas la carte primaire (elle ne doit plus ouvrir la caisse) : il est
-    affiché au gestionnaire, avec le tag et le code de la réponse.
+    affiché au gestionnaire, avec le numéro imprimé et le code de la réponse.
+    Jamais le tag NFC : il est secret, qui le connaît peut copier la puce.
     / Withdraws the card from the old Fedow after the local deletion. A refusal is
-    shown to the manager, with the tag and the answer code.
+    shown to the manager, with the printed number (never the secret NFC tag).
 
     LOCALISATION : Administration/admin/laboutik.py
 
@@ -992,15 +994,15 @@ def _retirer_la_carte_primaire_et_prevenir_le_gestionnaire(request, carte):
         retirer_la_carte_primaire_de_l_ancien_fedow(carte)
     except Exception as erreur_de_l_ancien_fedow:
         logger.error(
-            f"Retrait de la carte primaire {carte.tag_id} de l'ancien Fedow : "
+            f"Retrait de la carte primaire {carte_courte(carte.number)} de l'ancien Fedow : "
             f"{erreur_de_l_ancien_fedow}"
         )
         messages.error(
             request,
             _(
-                "Carte primaire %(tag)s supprimée ici, mais l'ancien Fedow a refusé "
+                "Carte primaire %(numero)s supprimée ici, mais l'ancien Fedow a refusé "
                 "de la retirer. Détail : %(detail)s"
-            ) % {"tag": carte.tag_id, "detail": str(erreur_de_l_ancien_fedow)},
+            ) % {"numero": carte.number, "detail": str(erreur_de_l_ancien_fedow)},
         )
 
 

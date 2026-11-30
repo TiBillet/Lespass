@@ -452,7 +452,7 @@ class WalletService:
         carte.save(update_fields=["user", "wallet_ephemere"])
 
         logger.info(
-            f"Fusion wallet ephemere terminee pour carte {carte.tag_id} "
+            f"Fusion wallet ephemere terminee pour carte {carte_courte(carte.number)} "
             f"vers user {user.email} (tenant={tenant.schema_name})"
         )
 
@@ -628,7 +628,7 @@ class WalletService:
         )
         carte_deliee_sur_l_ancien_fedow = vider_carte and carte_videe_sur_l_ancien_fedow
         if rien_a_reprendre_nulle_part and not carte_deliee_sur_l_ancien_fedow:
-            raise NoEligibleTokens(carte_tag_id=carte.tag_id)
+            raise NoEligibleTokens(numero_imprime_de_la_carte=carte.number)
 
         # 3. Atomic : transactions REFUND + reset eventuel
         # / 3. Atomic: REFUND transactions + optional reset

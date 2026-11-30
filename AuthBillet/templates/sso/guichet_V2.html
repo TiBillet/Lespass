@@ -42,6 +42,12 @@
             border-radius: var(--radius-l);
         }
         .guichet .alert-danger { border-color: var(--letchi-text); }
+
+        /* Bouton secondaire en encre (« Me connecter avec un autre e-mail ») : V2.css */
+        /* pose une bordure transparente sur tous les .btn, on remet celle de l'encre. */
+        /* / Ink secondary button: V2.css makes every .btn border transparent. */
+        .guichet .btn-outline-dark { color: var(--color-text); border-color: var(--color-text); }
+        .guichet .btn-outline-dark:hover { color: var(--color-text-inverse); background: var(--color-text); }
     </style>
 {% endblock feuilles_de_style %}
 
@@ -74,7 +80,7 @@
     {% endif %}
 
     <div class="card guichet__carte">
-        <h1 data-testid="sso-titre">{% translate "Vérification" %}</h1>
+        <h1 data-testid="sso-titre">{% if titre_de_la_carte %}{{ titre_de_la_carte }}{% else %}{% translate "Vérification" %}{% endif %}</h1>
 
         {# Zone remplacée par htmx à chaque étape. aria-live : le lecteur #}
         {# d'écran annonce la nouvelle étape. #}

@@ -1273,10 +1273,14 @@ class Command(BaseCommand):
 
             # Un Detail (batch de cartes) pour regrouper les cartes de test
             # / A Detail (card batch) to group test cards
+            # base_url : l'adresse imprimee dans le QR code, avant l'uuid
+            # (« https://<domaine du lieu>/qr/ », convention du CSV des cartes).
+            # / base_url: the address printed in the QR code, before the uuid.
+            adresse_des_qrcodes_de_test = f"https://{tenant_client.get_primary_domain().domain}/qr/"
             detail_test, _ = Detail.objects.get_or_create(
                 slug="test-pos-cards",
                 defaults={
-                    "base_url": "test.tibillet.localhost",
+                    "base_url": adresse_des_qrcodes_de_test,
                     "generation": 1,
                     "origine": tenant_client,
                 },

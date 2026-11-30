@@ -69,7 +69,9 @@ class RefillWisePoseValidator(serializers.Serializer):
             self.card = self.carte_lue["carte_locale"]
             return self.card
         except (CarteCashless.DoesNotExist, CarteInconnueDeFedow):
-            raise ValidationError(_("Card not found with tag %(tag_id)s") % {"tag_id": value})
+            # Jamais le tag NFC dans le message : il est secret.
+            # / Never the NFC tag in the message: it is secret.
+            raise ValidationError(_("Carte inconnue."))
         except CarteDUnLieuNonMigre as refus_de_la_carte:
             raise ValidationError(refus_de_la_carte.message_pour_l_ecran)
         except Exception as e:

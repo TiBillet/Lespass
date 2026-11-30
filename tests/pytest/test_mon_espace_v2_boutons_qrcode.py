@@ -566,7 +566,7 @@ class TestMonEspaceV2BoutonsQrCode(FastTenantTestCase):
             'hx-get="/my_account/refill_wallet"',
             'data-bs-target="#refundPanel"',
             'id="refundPanel"',
-            'hx-get="/my_account/refund_online/"',
+            'hx-post="/my_account/refund_online/"',
         ]
         with patch.object(Configuration, "show_refill_button", lambda config: True):
             _, html_v2 = self.page_rendue(adherent, "/my_account/balance/", skin="V2")

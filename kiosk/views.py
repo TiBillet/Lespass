@@ -452,7 +452,9 @@ class KioskViewSet(viewsets.ViewSet):
         try:
             carte_lue = lire_la_carte_pour_la_borne(tag_id)
         except (CarteCashless.DoesNotExist, CarteInconnueDeFedow):
-            context = {"error_message": _("Carte inconnue : %(tag_id)s") % {"tag_id": tag_id}}
+            # Jamais le tag NFC a l'ecran : la borne est publique et le tag est secret.
+            # / Never the NFC tag on screen: the kiosk is public and the tag is secret.
+            context = {"error_message": _("Carte inconnue.")}
             return render(request, "kiosk/partial/etape_poser_carte.html", context)
         except CarteDUnLieuNonMigre as refus_de_la_carte:
             context = {"error_message": refus_de_la_carte.message_pour_l_ecran}

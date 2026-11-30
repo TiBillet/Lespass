@@ -49,7 +49,7 @@
         <div class="col-12 col-md-8 col-lg-6">
             <div class="card shadow-sm">
                 <div class="card-body p-4">
-                    <h1 class="h3 mb-3" data-testid="sso-titre">{% translate "Vérification" %}</h1>
+                    <h1 class="h3 mb-3" data-testid="sso-titre">{% if titre_de_la_carte %}{{ titre_de_la_carte }}{% else %}{% translate "Vérification" %}{% endif %}</h1>
 
                     {# Zone remplacée par htmx à chaque étape. aria-live : le lecteur #}
                     {# d'écran annonce la nouvelle étape. #}

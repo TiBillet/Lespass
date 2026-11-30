@@ -1,0 +1,73 @@
+{% load i18n %}
+{% comment %}
+  SCAN DE CARTE — « Lier » ou « Remplacer » une carte vierge
+  / Card scan — "Link" or "Replace" a blank card
+
+  LOCALISATION : BaseBillet/templates/fonctionnel/partials/scan_carte_lier.html
+  Inclus dans la carte du guichet (AuthBillet/templates/sso/guichet_<skin>.html),
+  aux couleurs du lieu. Rendu par : BaseBillet/views.py, ScanQrCode.rendre_une_page_de_carte
+  (carte vierge, personne connectée).
+
+  Envoie vers :
+  - POST /qr/<uuid>/lier/ (ScanQrCode.lier) : lie la carte au compte connecté ;
+  - POST /qr/<uuid>/remplacer/ (ScanQrCode.remplacer) : si la personne a déjà une
+    carte (`numeros_des_cartes_actuelles` non vide), l'ancienne est désactivée et
+    celle-ci est liée à sa place ;
+  - POST /qr/<uuid>/autre_compte/ (ScanQrCode.autre_compte) : déconnexion de
+    partout, puis guichet, pour lier la carte à un autre compte.
+  / Link, replace (if the person already has a card), or switch account.
+
+  Pourquoi un bouton : un simple lien ou une image ne doit jamais lier une carte.
+  Sinon, ouvrir le lien de la carte d'un inconnu suffirait à la recevoir : il
+  paierait ensuite au bar avec l'argent du compte.
+  / A plain link or image must never link a card: hence the POST button.
+
+  Formulaires classiques (sans htmx) avec {% csrf_token %} : ils marchent sans JavaScript.
+{% endcomment %}
+<div data-testid="qrcode-lier-la-carte">
+    {% if numeros_des_cartes_actuelles %}
+        {# La personne a déjà une carte : on propose de la remplacer. #}
+        {# / The person already has a card: offer to replace it. #}
+        <p class="mb-3" data-testid="qrcode-cartes-actuelles">
+            {% blocktranslate trimmed with email=user.email numeros=numeros_des_cartes_actuelles|join:", " %}
+                Votre compte <strong class="text-break">{{ email }}</strong> a déjà une carte : n° <strong>{{ numeros }}</strong>.
+            {% endblocktranslate %}
+        </p>
+        <p class="mb-3">
+            {% translate "Si vous la remplacez par celle-ci, l'ancienne carte ne paiera plus. L'argent de votre compte reste sur votre compte : la nouvelle carte paie avec. Si la nouvelle carte porte déjà de l'argent, il passe aussi sur votre compte." %}
+        </p>
+    {% else %}
+        <p class="mb-3">
+            {% blocktranslate trimmed with email=user.email %}
+                Cette carte va être liée à votre compte <strong class="text-break">{{ email }}</strong>.
+            {% endblocktranslate %}
+        </p>
+        <p class="mb-3">
+            {% translate "Si la carte porte déjà de l'argent, il passe sur votre compte. Ensuite, elle paie avec l'argent de votre compte : liez-la seulement si vous l'avez en main." %}
+        </p>
+    {% endif %}
+
+    <form method="post"
+          action="/qr/{{ qrcode_uuid }}/{% if numeros_des_cartes_actuelles %}remplacer{% else %}lier{% endif %}/">
+        {% csrf_token %}
+        <p class="form-text">
+            {% blocktranslate trimmed %}
+                En liant cette carte, j'accepte
+                <a href="https://tibillet.github.io/documentation_v3/les-bases-et-valeurs-tibillet/aspects-legaux-et-reglementaires/cgu-cgv/?h=cgu" target="_blank" rel="noopener">les conditions générales</a>.
+            {% endblocktranslate %}
+        </p>
+        {% if numeros_des_cartes_actuelles %}
+            <button type="submit" class="btn btn-primary btn-lg w-100 mb-3" data-testid="qrcode-bouton-remplacer">
+                {% translate "Remplacer mon ancienne carte par celle-ci" %}
+            </button>
+        {% else %}
+            <button type="submit" class="btn btn-primary btn-lg w-100 mb-3" data-testid="qrcode-bouton-lier">
+                {% translate "Lier cette carte à mon compte" %}
+            </button>
+        {% endif %}
+    </form>
+
+    {% include "fonctionnel/partials/scan_carte_autre_compte.html" %}
+
+    <a href="/my_account/" data-testid="qrcode-lier-annuler">{% translate "Annuler" %}</a>
+</div>

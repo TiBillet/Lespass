@@ -1,0 +1,30 @@
+{% load i18n %}
+{% comment %}
+  SCAN DE CARTE — « Cette carte est liée à un autre compte »
+  / Card scan — "This card is linked to another account"
+
+  LOCALISATION : BaseBillet/templates/fonctionnel/partials/scan_carte_d_un_autre_compte.html
+  Inclus dans la carte du guichet (AuthBillet/templates/sso/guichet_<skin>.html),
+  aux couleurs du lieu. Rendu par : BaseBillet/views.py, ScanQrCode.rendre_une_page_de_carte
+  (scan, bouton « Lier » ou « Remplacer » sur une carte qui n'est pas vierge).
+
+  On ne dit jamais à qui la carte appartient.
+  Le bouton « Me connecter avec un autre e-mail » sert à la personne qui a lié sa
+  carte avec une autre adresse.
+  / Never tell who owns the card. The "another email" button helps a person who
+  linked the card with another address.
+{% endcomment %}
+<div data-testid="qrcode-carte-d-un-autre-compte">
+    <div class="alert alert-danger" role="alert">
+        {% blocktranslate trimmed with email=user.email %}
+            Elle ne peut pas être liée à votre compte <strong class="text-break">{{ email }}</strong>.
+        {% endblocktranslate %}
+    </div>
+    <p class="mb-3">
+        {% translate "Si c'est votre carte, vous l'avez peut-être liée avec une autre adresse e-mail : connectez-vous avec celle-ci." %}
+    </p>
+
+    {% include "fonctionnel/partials/scan_carte_autre_compte.html" %}
+
+    <a href="/my_account/" data-testid="qrcode-aller-a-mon-espace">{% translate "Aller à mon espace" %}</a>
+</div>

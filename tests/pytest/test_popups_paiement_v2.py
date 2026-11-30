@@ -23,6 +23,8 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_popups_paiement_v2.py -v
 """
 
+import re
+
 import pytest
 from django.db import transaction as db_transaction
 from django.template.loader import render_to_string
@@ -137,8 +139,10 @@ def test_fonds_insuffisants_affiche_manque_soldes_et_tuiles(tenant_lespass):
     contexte = {
         "currency_data": {"symbol": "€"},
         "payment": {"missing": 3.5},
-        "card": {"name": "A49E8E2A"},
-        "carte_ref": "8E2A",
+        "card": {"name": "B194AEB9"},
+        # carte_ref : le numero imprime de la carte, jamais son tag NFC.
+        # / carte_ref: the card's printed number, never its NFC tag.
+        "carte_ref": "B194AEB9",
         "soldes": [
             {
                 "asset_name": "Monnaie locale",
@@ -158,9 +162,8 @@ def test_fonds_insuffisants_affiche_manque_soldes_et_tuiles(tenant_lespass):
 
     assert 'data-testid="paiement-nfc-insuffisant"' in contenu
     assert "3,50" in contenu
-    assert "·· 8E2A" in contenu
-    # Le tag complet n'est plus affiche comme un nom / Full tag no longer shown as a name
-    assert "A49E8E2A" not in contenu
+    # La carte est designee par son numero imprime / The card shows its printed number
+    assert "B194AEB9" in contenu
     assert 'data-testid="paiement-insuffisant-solde-1"' in contenu
     assert "Monnaie locale" in contenu
     assert 'data-testid="paiement-insuffisant-btn-especes"' in contenu
@@ -283,12 +286,13 @@ def test_soldes_locaux_pour_affichage_lit_les_tokens_du_wallet(tenant_lespass):
 
 def _contexte_complement(**changements):
     """
-    Contexte d'exemple de _payer_par_nfc() : panier 15 €, carte ·· 4F2A a paye 6 €.
+    Contexte d'exemple de _payer_par_nfc() : panier 15 €, carte B194AEB9 a paye 6 €.
     / Example context from _payer_par_nfc(): 15 € cart, card paid 6 €.
     """
     contexte = {
         "action": "initUrlAddition();",
         "tag_id_carte1": "A49E4F2A",
+        "numero_imprime_carte1": "B194AEB9",
         "detail_cascade": [
             {"name": "Monnaie locale", "montant_euros": "4.00"},
             {"name": "TiBillet", "montant_euros": "2.00"},
@@ -332,7 +336,13 @@ def test_complement_affiche_le_ticket_et_l_encart_reste(tenant_lespass):
     assert 'data-testid="complement-titre"' in contenu
     assert 'data-testid="complement-total-panier"' in contenu
     assert "15,00" in contenu
-    assert "·· 4F2A" in contenu
+    # L'addition designe la carte par son numero imprime, jamais par son tag NFC.
+    # / The bill shows the card's printed number, never its NFC tag.
+    ligne_payee_par_la_carte = re.search(
+        r'data-testid="complement-carte1-info">\s*<span>([^<]*)</span>', contenu
+    ).group(1)
+    assert "B194AEB9" in ligne_payee_par_la_carte
+    assert "4F2A" not in ligne_payee_par_la_carte
     assert "6,00" in contenu
     assert 'data-testid="complement-detail-cascade"' in contenu
     assert 'class="card-encart-reste"' in contenu

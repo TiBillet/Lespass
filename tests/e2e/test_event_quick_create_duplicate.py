@@ -70,20 +70,23 @@ def _walk_wizard_and_finalize(page, event_name, start_local):
     page.goto("/event/wizard/place/")
     page.wait_for_load_state("domcontentloaded")
 
-    # Cocher la première adresse existante.
-    # Le bouton "Continuer" est désactivé par défaut et activé par JS après la
-    # sélection d'un radio, donc on attend qu'il soit enabled avant de cliquer.
-    # / Check the first existing address. The "Continue" button is disabled by
-    # default and enabled by JS after a radio selection — wait for it.
-    first_radio = page.locator('[data-testid="wizard-place-radio"]').first
-    expect(first_radio).to_be_attached()
-    first_radio.check()
+    # Un lieu qui a une adresse saute l'étape « Lieu » : la vue redirige tout de
+    # suite vers l'étape « Évènements » (EventWizard._sauter_l_etape_lieu). Sinon,
+    # on choisit la première adresse existante.
+    # / A venue with an address skips the place step (redirect to the event step).
+    #   Otherwise, pick the first existing address.
+    l_etape_lieu_est_sautee = "/event/wizard/event/" in page.url
+    if not l_etape_lieu_est_sautee:
+        # Le bouton "Continuer" est désactivé par défaut et activé par JS après la
+        # sélection d'un radio, donc on attend qu'il soit enabled avant de cliquer.
+        # / The "Continue" button is enabled by JS after a radio selection.
+        first_radio = page.locator('[data-testid="wizard-place-radio"]').first
+        expect(first_radio).to_be_attached()
+        first_radio.check()
 
-    continue_btn = page.locator('[data-testid="wizard-place-submit"]')
-    # Attendre que le JS active le bouton après la sélection du radio.
-    # / Wait for JS to enable the button after radio selection.
-    expect(continue_btn).to_be_enabled(timeout=5_000)
-    continue_btn.click()
+        continue_btn = page.locator('[data-testid="wizard-place-submit"]')
+        expect(continue_btn).to_be_enabled(timeout=5_000)
+        continue_btn.click()
 
     # --- Étape 2 : saisie et ajout du brouillon d'événement ---
     # / Step 2: fill and add the event draft

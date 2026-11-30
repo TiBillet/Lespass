@@ -118,15 +118,11 @@ class CarteMaintenanceAdmin(ModelAdmin):
 
     # La colonne « carte » affiche le NUMERO IMPRIME (CarteCashless.__str__), soit
     # l'identifiant lisible a l'oeil sur la carte physique — le meme que celui
-    # propose par l'autocompletion du formulaire. On affiche le Tag ID a cote :
-    # c'est un identifiant DIFFERENT (il vient de la puce, pas du QR code), et
-    # l'operateur doit pouvoir rapprocher les deux.
-    # Meme patron que CartePrimaireAdmin (Administration/admin/laboutik.py).
-    # / The "carte" column shows the PRINTED NUMBER (CarteCashless.__str__) — the
-    # identifier readable on the physical card, the same one the form's autocomplete
-    # offers. The Tag ID sits next to it: it is a DIFFERENT identifier (it comes from
-    # the chip, not the QR code). Same pattern as CartePrimaireAdmin.
-    list_display = ("carte", "carte_tag_id", "produit", "notes")
+    # propose par l'autocompletion du formulaire. JAMAIS le Tag ID : il est secret,
+    # qui le connait peut copier la puce. Meme patron que CartePrimaireAdmin.
+    # / The "carte" column shows the PRINTED NUMBER (CarteCashless.__str__). NEVER
+    # the Tag ID: it is secret (chip cloning). Same pattern as CartePrimaireAdmin.
+    list_display = ("carte", "produit", "notes")
 
     # On cherche sur les DEUX identifiants : le numero imprime (lu sur la carte) et
     # le Tag ID (lu sur la puce). / Search on BOTH identifiers.
@@ -141,12 +137,6 @@ class CarteMaintenanceAdmin(ModelAdmin):
     # (or printed number) and results stream in. Relies on CarteCashlessAdmin's
     # search_fields. Same pattern as CartePrimaireAdmin.
     autocomplete_fields = ("carte",)
-
-    @admin.display(description=_("Card (tag_id)"))
-    def carte_tag_id(self, obj):
-        # Afficher le tag_id de la carte associee
-        # / Display the tag_id of the linked card
-        return obj.carte.tag_id if obj.carte else "—"
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         """

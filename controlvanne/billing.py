@@ -36,6 +36,8 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from django.db import connection, transaction
 
+from TiBillet.identifiants_pour_les_logs import carte_courte
+
 logger = logging.getLogger(__name__)
 
 def obtenir_contexte_cashless(carte):
@@ -74,7 +76,7 @@ def obtenir_contexte_cashless(carte):
         wallet_client = _obtenir_ou_creer_wallet(carte)
     except Exception as erreur:
         logger.warning(
-            f"Tireuse : wallet non résoluble pour la carte {carte.tag_id} "
+            f"Tireuse : wallet non résoluble pour la carte {carte_courte(carte.number)} "
             f"— refus propre. Détail : {erreur}"
         )
         return None
@@ -303,8 +305,8 @@ def lire_le_solde_de_l_ancien_fedow(carte):
     )
     if erreur_de_la_carte_primaire is not None:
         logger.error(
-            f"Tireuse : FED de la carte {carte.tag_id} ignoré, la carte primaire "
-            f"{carte_primaire.carte.tag_id} n'est pas confirmée par l'ancien Fedow : "
+            f"Tireuse : FED de la carte {carte_courte(carte.number)} ignoré, la carte primaire "
+            f"{carte_courte(carte_primaire.carte.number)} n'est pas confirmée par l'ancien Fedow : "
             f"{erreur_de_la_carte_primaire}"
         )
         return 0
@@ -516,7 +518,7 @@ def facturer_tirage(
     if volume_facture_ml < volume_servi_ml:
         logger.info(
             f"Débordement non facturé (tireuse={tireuse.nom_tireuse}, "
-            f"carte={carte.tag_id}) : servi {volume_servi_ml} ml, autorisé "
+            f"carte={carte_courte(carte.number)}) : servi {volume_servi_ml} ml, autorisé "
             f"{volume_autorise_ml} ml, facturé {volume_facture_ml} ml."
         )
 
@@ -607,7 +609,7 @@ def facturer_tirage(
                 #   the warning below gives the uncollected amount.
                 logger.error(
                     f"Débit de l'ancien Fedow en échec au pour_end "
-                    f"(tireuse={tireuse.nom_tireuse}, carte={carte.tag_id}, "
+                    f"(tireuse={tireuse.nom_tireuse}, carte={carte_courte(carte.number)}, "
                     f"demandé {montant_demande_a_l_ancien_fedow} cts ; le serveur a "
                     f"pu débiter quand même) : {erreur_de_l_ancien_fedow}"
                 )
@@ -636,7 +638,7 @@ def facturer_tirage(
         # and a "received less" gap item carries the rest. The ONLY warning about it.
         logger.warning(
             f"Solde insuffisant au pour_end (tireuse={tireuse.nom_tireuse}, "
-            f"carte={carte.tag_id}) : demande {montant_centimes} cts, "
+            f"carte={carte_courte(carte.number)}) : demande {montant_centimes} cts, "
             f"debite {montant_debite_centimes} cts, "
             f"manque {restant_centimes} cts (non encaissé, écart reçu en moins)."
         )

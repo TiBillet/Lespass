@@ -32,6 +32,7 @@ from django import forms
 from django.contrib import admin, messages
 from django.db import connection
 from django.template.loader import render_to_string
+from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
@@ -669,7 +670,13 @@ class CarteCashlessAdmin(ModelAdmin):
     CHANGE and DELETE forbidden: Fedow is the source of truth.
     """
 
-    list_display = ["tag_id", "number", "user", "wallet_court", "origine_court"]
+    # L'identifiant NFC (tag_id) est SECRET : il ne s'affiche jamais dans la liste.
+    # Qui le connait peut copier la puce et payer avec la carte d'un autre.
+    # Seul un superuser le voit, sur la fiche de la carte (get_readonly_fields).
+    # La recherche par tag_id reste possible : elle demande de deja le connaitre.
+    # / The NFC id (tag_id) is SECRET: never shown in the list. Superuser only,
+    # on the change form. Searching by tag_id needs to already know it.
+    list_display = ["number", "user", "wallet_court", "origine_court"]
     search_fields = ["tag_id", "number", "user__email"]
 
     add_form = CarteCashlessAddForm
@@ -698,6 +705,63 @@ class CarteCashlessAdmin(ModelAdmin):
         return "—"
 
     origine_court.short_description = _("Lieu d'origine")
+
+    # --- Fiche de la carte, reservee au superuser / Change form, superuser only ---
+
+    def adresse_de_scan(self, obj):
+        """
+        Lien vers la page de scan de la carte : l'adresse que porte son QR code.
+        / Link to the card's scan page: the address its QR code holds.
+
+        L'adresse est construite sur le domaine principal du lieu qui a émis la carte
+        (detail.origine), là où /qr/<uuid>/ gère la carte. On ne lit PAS
+        detail.base_url : d'anciennes générations y portent un texte qui n'est pas
+        une adresse. Sans lieu d'origine connu : le domaine du lieu courant.
+        / Built on the issuing venue's primary domain. detail.base_url is NOT read:
+          old generations hold text that is not an address.
+        """
+        if not obj.uuid:
+            return "—"
+
+        domaine_du_lieu = None
+        if obj.detail_id and obj.detail.origine_id:
+            domaine_principal_du_lieu_d_origine = obj.detail.origine.get_primary_domain()
+            if domaine_principal_du_lieu_d_origine:
+                domaine_du_lieu = domaine_principal_du_lieu_d_origine.domain
+        if not domaine_du_lieu:
+            domaine_du_lieu = connection.tenant.get_primary_domain().domain
+
+        adresse_de_scan_de_la_carte = f"https://{domaine_du_lieu}/qr/{obj.uuid}/"
+        return format_html(
+            '<a href="{}" target="_blank" rel="noopener" data-testid="carte-adresse-de-scan">{}</a>',
+            adresse_de_scan_de_la_carte,
+            adresse_de_scan_de_la_carte,
+        )
+
+    adresse_de_scan.short_description = _("Adresse de scan (QR code)")
+
+    def get_readonly_fields(self, request, obj=None):
+        """
+        L'identifiant NFC et l'adresse de scan ne s'affichent que pour un superuser.
+        / The NFC id and the scan address are only shown to a superuser.
+
+        Un admin de lieu ne les voit pas : l'identifiant NFC permet de copier la
+        puce, et l'adresse de scan permet de lier une carte anonyme a son compte.
+        / A venue admin never sees them: the NFC id allows cloning the chip, the
+        QR code address allows claiming an anonymous card.
+
+        INDISPENSABLE : ces champs passent par readonly_fields. Django les retire
+        alors du formulaire (exclude). Sinon tag_id, marque editable=False, ferait
+        lever une FieldError a modelform_factory.
+        / REQUIRED: readonly_fields are excluded from the form, otherwise the
+        non-editable tag_id raises a FieldError in modelform_factory.
+        """
+        champs_en_lecture_seule = list(super().get_readonly_fields(request, obj))
+        la_fiche_existe = obj is not None
+        if la_fiche_existe and request.user.is_superuser:
+            champs_en_lecture_seule.append("tag_id")
+            champs_en_lecture_seule.append("adresse_de_scan")
+        return champs_en_lecture_seule
 
     # --- Formulaire d'ajout / Add form ---
 

@@ -46,7 +46,7 @@ Ouvert par un bouton data-bs-toggle="offcanvas" data-bs-target="#refundPanel".
 
                     <button type="button" class="btn btn-primary d-block w-100 mb-3"
                             data-bs-dismiss="offcanvas" aria-label="{% trans 'Close' %}"
-                            hx-get="/my_account/refund_online/" hx-indicator="#tibillet-spinner">
+                            hx-post="/my_account/refund_online/" hx-indicator="#tibillet-spinner">
                         {% trans "Send request" %}</button>
 
                     {#                            <button disabled type="button" class="btn btn-secondary d-block w-100 mb-3"#}

@@ -2270,7 +2270,8 @@ class TestAffichageDuVerrou(FastTenantTestCase):
     def test_page_de_module_monnaies_sans_onglet_vide_en_legacy(self):
         """
         La page de module « Monnaies » d'un lieu legacy avec la fédération répond, et ne
-        montre que l'onglet « Gérer » : un onglet sans page n'apparaît pas. Sans
+        montre aucun onglet vide. Le module a au plus NOMBRE_DE_PAGES_SANS_ONGLETS pages :
+        il n'a pas de rangée d'onglets du tout, ses pages sont dans une seule liste. Sans
         fédération ni asset legacy, elle n'existe pas (404). Par le client HTTP du lieu,
         connecté comme gestionnaire.
         / Legacy "Currencies" module page: only the "Manage" tab; 404 without access.
@@ -2301,7 +2302,7 @@ class TestAffichageDuVerrou(FastTenantTestCase):
                 reponse = navigateur.get(adresse_de_la_page)
         assert reponse.status_code == 200
         contenu = reponse.content.decode()
-        assert 'data-testid="module-tab-gerer"' in contenu
+        assert 'data-testid="module-tab-categories"' not in contenu
         assert 'data-testid="module-tab-configurer"' not in contenu
         assert 'data-testid="module-tab-analyser"' not in contenu
         assert adresse_des_assets_legacy() in contenu

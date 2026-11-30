@@ -28,6 +28,7 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_retour_carte_recharge.py -v
 """
 
+import re
 import uuid as uuid_module
 
 import pytest
@@ -349,9 +350,9 @@ def test_retour_carte_avec_point_de_vente_affiche_les_tuiles_de_recharge(
     assert 'data-testid="recharge-produit-1"' in contenu
     assert produits_de_recharge["asset_local"].name in contenu
     assert produits_de_recharge["asset_cadeau"].name in contenu
-    # La reference de la carte vient du tag, plus de valeur en dur
-    # / Card reference comes from the tag, no more hard-coded value
-    assert "·· 0002" in contenu
+    # La reference de la carte est son numero imprime, jamais son tag NFC
+    # / The card reference is its printed number, never its NFC tag
+    assert re.search(r'class="card-ref">[^<]*RCT00002', contenu)
 
 
 def test_retour_carte_sans_point_de_vente_ne_propose_pas_de_recharge(

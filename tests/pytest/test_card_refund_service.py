@@ -19,14 +19,14 @@ from BaseBillet.services_refund import (
 def test_no_eligible_tokens_exception_message():
     """
     Verifie que l'exception NoEligibleTokens porte un message explicite
-    incluant le tag_id et la chaine de base (en francais).
+    incluant le numero imprime et la chaine de base (en francais).
     / Verifies NoEligibleTokens carries an explicit message including the
-    tag_id and the base string (in French).
+    printed number and the base string (in French).
     """
     from django.utils.translation import override
     # Instancier ET evaluer le message en francais dans le meme contexte
     with override('fr'):
-        exc = NoEligibleTokens(carte_tag_id="ABCD1234")
+        exc = NoEligibleTokens(numero_imprime_de_la_carte="ABCD1234")
         message_fr = str(exc)
     assert "ABCD1234" in message_fr
     assert "Aucun solde remboursable" in message_fr

@@ -45,13 +45,17 @@ class NoEligibleTokens(Exception):
     Tokens eligibles = TLF dont asset.tenant_origin == tenant courant + FED.
     Cas typiques : carte vierge, solde 0, ou tokens uniquement en categories
     non remboursables (TNF, TIM, FID).
+
+    Le message porte le numero imprime, jamais le tag NFC : il peut finir dans les
+    logs ou dans Sentry, et le tag est secret.
+    / The message carries the printed number, never the secret NFC tag.
     """
 
-    def __init__(self, carte_tag_id: str = ""):
-        self.carte_tag_id = carte_tag_id
+    def __init__(self, numero_imprime_de_la_carte: str = ""):
+        self.numero_imprime_de_la_carte = numero_imprime_de_la_carte
         message = _(
-            "Aucun solde remboursable sur la carte {tag_id}."
-        ).format(tag_id=carte_tag_id)
+            "Aucun solde remboursable sur la carte {numero}."
+        ).format(numero=numero_imprime_de_la_carte)
         super().__init__(message)
 
 

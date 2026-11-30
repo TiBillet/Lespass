@@ -208,3 +208,44 @@ def test_form_ajout_preselectionne_la_generation_la_plus_haute():
 
         formulaire = CarteCashlessAddForm()
         assert formulaire.fields["detail"].initial == generation_la_plus_haute
+
+
+def test_identifiant_nfc_absent_de_la_liste_des_cartes():
+    """L'identifiant NFC (tag_id) est secret : jamais de colonne dans la liste.
+    / The NFC id (tag_id) is secret: never a column in the list."""
+    from Administration.admin_tenant import staff_admin_site
+
+    admin_des_cartes = staff_admin_site._registry[CarteCashless]
+    assert "tag_id" not in admin_des_cartes.list_display
+
+
+@pytest.mark.parametrize("est_superuser, doit_voir_le_secret", [(True, True), (False, False)])
+def test_identifiant_nfc_et_qrcode_visibles_par_le_superuser_seulement(
+    carte_du_tenant_a, est_superuser, doit_voir_le_secret
+):
+    """Sur la fiche d'une carte, tag_id et l'adresse de scan ne s'affichent que pour un
+    superuser.
+    / On the card form, tag_id and the scan address are shown to a superuser only."""
+    from types import SimpleNamespace
+
+    from Administration.admin_tenant import staff_admin_site
+
+    admin_des_cartes = staff_admin_site._registry[CarteCashless]
+    requete = RequestFactory().get("/admin/")
+    requete.user = SimpleNamespace(is_superuser=est_superuser)
+
+    champs_affiches_sur_la_fiche = admin_des_cartes.get_readonly_fields(
+        requete, carte_du_tenant_a["carte"]
+    )
+    assert ("tag_id" in champs_affiches_sur_la_fiche) is doit_voir_le_secret
+    assert ("adresse_de_scan" in champs_affiches_sur_la_fiche) is doit_voir_le_secret
+
+    # L'adresse de scan est un lien https://<domaine du lieu d'origine>/qr/<uuid>/.
+    # / The scan address is a link to the issuing venue's /qr/<uuid>/.
+    if doit_voir_le_secret:
+        carte = carte_du_tenant_a["carte"]
+        domaine_du_lieu_d_origine = carte.detail.origine.get_primary_domain().domain
+        adresse_attendue = f"https://{domaine_du_lieu_d_origine}/qr/{carte.uuid}/"
+        with tenant_context(carte_du_tenant_a["tenant_a"]):
+            rendu_de_l_adresse = admin_des_cartes.adresse_de_scan(carte)
+        assert f'href="{adresse_attendue}"' in rendu_de_l_adresse

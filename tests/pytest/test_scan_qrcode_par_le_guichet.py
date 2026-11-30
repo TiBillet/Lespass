@@ -5,14 +5,17 @@ Le scan du QR code d'une carte passe par le guichet, et lier une carte demande u
 LOCALISATION : tests/pytest/test_scan_qrcode_par_le_guichet.py
 Spec : TECH_DOC/SESSIONS/OTP/CHANTIER-07-qrcode-par-le-guichet.md
 
-Code testé : BaseBillet/views.py, ScanQrCode.retrieve et ScanQrCode.lier ;
-MyAccount.lost_my_card (POST seulement).
-/ Tested code: ScanQrCode.retrieve, ScanQrCode.lier, MyAccount.lost_my_card.
+Code testé : BaseBillet/views.py, ScanQrCode.retrieve, ScanQrCode.lier,
+ScanQrCode.remplacer et ScanQrCode.autre_compte ; MyAccount.lost_my_card (POST seulement).
+/ Tested code: ScanQrCode.retrieve, lier, remplacer, autre_compte, MyAccount.lost_my_card.
 
 RÈGLES TESTÉES :
 - le scan ne connecte jamais personne : un anonyme part au guichet ;
 - un GET ne lie jamais une carte : seul le bouton (POST) le fait ;
-- une carte liée à un autre compte reste à son propriétaire ;
+- une carte liée à un autre compte reste à son propriétaire, avec une page d'erreur ;
+- « Remplacer » relit la nouvelle carte AVANT de désactiver les anciennes, et s'arrête
+  si Fedow refuse d'en désactiver une ;
+- « Me connecter avec un autre e-mail » déconnecte de partout ;
 - l'ancienne route POST /qr/link/ (email tapé par un anonyme) n'existe plus.
 / Scanning never logs in; a GET never links; another account's card is refused.
 
@@ -38,7 +41,8 @@ DOMAINE_DU_LIEU = "lespass.tibillet.localhost"
 
 
 def fedow_simule(carte_vierge=True, uuid_du_portefeuille_de_la_carte=None,
-                 uuid_du_portefeuille_de_la_personne=None, la_personne_a_deja_une_carte=False):
+                 uuid_du_portefeuille_de_la_personne=None, la_personne_a_deja_une_carte=False,
+                 numeros_des_cartes_de_la_personne=()):
     """
     Un faux client Fedow : la carte scannée vient du lieu `lespass`.
     / A fake Fedow client: the scanned card comes from the `lespass` venue.
@@ -57,6 +61,10 @@ def fedow_simule(carte_vierge=True, uuid_du_portefeuille_de_la_carte=None,
     api.wallet.retrieve_by_signature.return_value = SimpleNamespace(
         validated_data={"has_user_card": la_personne_a_deja_une_carte},
     )
+    cartes_de_la_personne = []
+    for numero in numeros_des_cartes_de_la_personne:
+        cartes_de_la_personne.append({"number_printed": numero})
+    api.NFCcard.retrieve_card_by_signature.return_value = cartes_de_la_personne
     return api
 
 
@@ -105,14 +113,20 @@ def test_scanner_sa_propre_carte_mene_a_son_compte(tenant):
         assert reponse["Location"] == "/my_account/"
 
 
-def test_la_carte_d_un_autre_compte_n_est_jamais_liee(tenant):
+def test_la_carte_d_un_autre_compte_affiche_une_page_d_erreur_sans_rien_lier(tenant):
+    """Page d'erreur en pleine page, avec « autre e-mail ». Jamais le nom du propriétaire.
+    / Full-page error with the "another email" button. Never the owner's name."""
     with tenant_context(tenant):
+        qrcode_uuid = uuid.uuid4()
         api = fedow_simule(carte_vierge=False)
 
-        reponse = scanner(client_connecte(creer_utilisateur()), uuid.uuid4(), api)
+        reponse = scanner(client_connecte(creer_utilisateur()), qrcode_uuid, api)
 
-        assert reponse.status_code == 302
-        assert reponse["Location"] == "/my_account/"
+        assert reponse.status_code == 200
+        html = reponse.content.decode()
+        assert 'data-testid="qrcode-carte-d-un-autre-compte"' in html
+        assert f'action="/qr/{qrcode_uuid}/autre_compte/"' in html
+        assert 'data-testid="qrcode-bouton-lier"' not in html
         assert not api.NFCcard.linkwallet_cardqrcode.called
 
 
@@ -132,15 +146,28 @@ def test_une_carte_vierge_affiche_le_bouton_lier_sans_rien_lier(tenant):
         assert not api.NFCcard.linkwallet_cardqrcode.called
 
 
-def test_une_personne_qui_a_deja_une_carte_n_en_lie_pas_une_seconde(tenant):
+def test_une_personne_qui_a_deja_une_carte_se_voit_proposer_le_remplacement(tenant):
+    """Elle a déjà une carte : la page propose « Remplacer » (numéro affiché), jamais
+    « Lier ». Le GET ne lie ni ne désactive rien.
+    / Already has a card: the page offers "Replace", never "Link". The GET does nothing."""
     with tenant_context(tenant):
-        api = fedow_simule(carte_vierge=True, la_personne_a_deja_une_carte=True)
+        qrcode_uuid = uuid.uuid4()
+        api = fedow_simule(
+            carte_vierge=True,
+            la_personne_a_deja_une_carte=True,
+            numeros_des_cartes_de_la_personne=["AAAA0001"],
+        )
 
-        reponse = scanner(client_connecte(creer_utilisateur()), uuid.uuid4(), api)
+        reponse = scanner(client_connecte(creer_utilisateur()), qrcode_uuid, api)
 
-        assert reponse.status_code == 302
-        assert reponse["Location"] == "/my_account/"
+        assert reponse.status_code == 200
+        html = reponse.content.decode()
+        assert 'data-testid="qrcode-bouton-remplacer"' in html
+        assert f'action="/qr/{qrcode_uuid}/remplacer/"' in html
+        assert "AAAA0001" in html
+        assert 'data-testid="qrcode-bouton-lier"' not in html
         assert not api.NFCcard.linkwallet_cardqrcode.called
+        assert not api.NFCcard.lost_my_card_by_signature.called
 
 
 def test_le_bouton_lier_refuse_un_anonyme(tenant):
@@ -163,7 +190,8 @@ def test_le_bouton_lier_refuse_une_carte_devenue_liee_entre_temps(tenant):
         with mock.patch("BaseBillet.views.FedowAPI", return_value=api):
             reponse = client_connecte(creer_utilisateur()).post(f"/qr/{uuid.uuid4()}/lier/")
 
-        assert reponse.status_code == 302
+        assert reponse.status_code == 200
+        assert 'data-testid="qrcode-carte-d-un-autre-compte"' in reponse.content.decode()
         assert not api.NFCcard.linkwallet_cardqrcode.called
 
 
@@ -200,3 +228,137 @@ def test_declarer_sa_carte_perdue_refuse_un_get(tenant):
         reponse = client_connecte(creer_utilisateur()).get("/my_account/ABCDEF12/lost_my_card/")
 
         assert reponse.status_code == 405
+
+
+# --- Remplacer / Replace ---
+
+
+def test_remplacer_desactive_toutes_les_anciennes_cartes_puis_lie_la_nouvelle(tenant):
+    """Chaque ancienne carte lue chez Fedow est déclarée perdue, AVANT la liaison.
+    / Every old card read from Fedow is declared lost, BEFORE the link."""
+    from BaseBillet.views import CARTE_DETACHEE
+
+    with tenant_context(tenant):
+        utilisateur = creer_utilisateur()
+        qrcode_uuid = uuid.uuid4()
+        api = fedow_simule(
+            carte_vierge=True,
+            numeros_des_cartes_de_la_personne=["AAAA0001", "BBBB0002"],
+        )
+        api.NFCcard.linkwallet_cardqrcode.return_value = {"number_printed": "CCCC0003"}
+
+        # Un seul enregistreur pour voir l'ORDRE des appels.
+        # / One recorder to see the ORDER of calls.
+        ordre_des_appels = mock.Mock()
+        ordre_des_appels.attach_mock(api.NFCcard.linkwallet_cardqrcode, "lier_chez_fedow")
+        declaration_simulee = mock.Mock(return_value=CARTE_DETACHEE)
+        ordre_des_appels.attach_mock(declaration_simulee, "declarer_perdue")
+
+        with mock.patch("BaseBillet.views.FedowAPI", return_value=api), \
+                mock.patch("BaseBillet.views.declarer_la_carte_perdue", declaration_simulee):
+            reponse = client_connecte(utilisateur).post(f"/qr/{qrcode_uuid}/remplacer/")
+
+        assert reponse.status_code == 302
+        assert reponse["Location"] == "/my_account/"
+        noms_des_appels = [appel[0] for appel in ordre_des_appels.mock_calls]
+        assert noms_des_appels == ["declarer_perdue", "declarer_perdue", "lier_chez_fedow"]
+        numeros_declares = [appel.kwargs["numero_carte"] for appel in declaration_simulee.call_args_list]
+        assert numeros_declares == ["AAAA0001", "BBBB0002"]
+        for appel in declaration_simulee.call_args_list:
+            assert appel.kwargs["porteur"] == utilisateur
+            assert appel.kwargs["declarant"] == utilisateur
+
+
+def test_remplacer_ne_touche_a_rien_si_la_nouvelle_carte_n_est_plus_vierge(tenant):
+    """La nouvelle carte est relue chez Fedow d'abord : liée entre-temps, l'ancienne
+    carte reste active.
+    / The new card is read first: if linked meanwhile, the old card stays active."""
+    with tenant_context(tenant):
+        api = fedow_simule(carte_vierge=False, numeros_des_cartes_de_la_personne=["AAAA0001"])
+        declaration_simulee = mock.Mock()
+
+        with mock.patch("BaseBillet.views.FedowAPI", return_value=api), \
+                mock.patch("BaseBillet.views.declarer_la_carte_perdue", declaration_simulee):
+            reponse = client_connecte(creer_utilisateur()).post(f"/qr/{uuid.uuid4()}/remplacer/")
+
+        assert reponse.status_code == 200
+        assert 'data-testid="qrcode-carte-d-un-autre-compte"' in reponse.content.decode()
+        assert not declaration_simulee.called
+        assert not api.NFCcard.linkwallet_cardqrcode.called
+
+
+def test_remplacer_s_arrete_si_fedow_refuse_de_desactiver_une_ancienne_carte(tenant):
+    """Fedow refuse (panne) : rien n'est lié, l'ancienne carte marche toujours.
+    / Fedow refuses: nothing is linked, the old card still works."""
+    from BaseBillet.views import CARTE_REFUSEE_PAR_FEDOW
+
+    with tenant_context(tenant):
+        api = fedow_simule(carte_vierge=True, numeros_des_cartes_de_la_personne=["AAAA0001"])
+        declaration_simulee = mock.Mock(return_value=CARTE_REFUSEE_PAR_FEDOW)
+
+        with mock.patch("BaseBillet.views.FedowAPI", return_value=api), \
+                mock.patch("BaseBillet.views.declarer_la_carte_perdue", declaration_simulee):
+            reponse = client_connecte(creer_utilisateur()).post(f"/qr/{uuid.uuid4()}/remplacer/")
+
+        assert reponse.status_code == 302
+        assert reponse["Location"] == "/my_account/"
+        assert not api.NFCcard.linkwallet_cardqrcode.called
+
+
+def test_remplacer_refuse_un_anonyme(tenant):
+    with tenant_context(tenant):
+        api = fedow_simule(carte_vierge=True, numeros_des_cartes_de_la_personne=["AAAA0001"])
+        declaration_simulee = mock.Mock()
+
+        with mock.patch("BaseBillet.views.FedowAPI", return_value=api), \
+                mock.patch("BaseBillet.views.declarer_la_carte_perdue", declaration_simulee):
+            reponse = client_connecte().post(f"/qr/{uuid.uuid4()}/remplacer/")
+
+        assert reponse.status_code == 403
+        assert not declaration_simulee.called
+
+
+def test_remplacer_refuse_un_get(tenant):
+    """Un GET (lien, image) ne remplace jamais une carte. / A GET never replaces a card."""
+    with tenant_context(tenant):
+        api = fedow_simule(carte_vierge=True, numeros_des_cartes_de_la_personne=["AAAA0001"])
+        declaration_simulee = mock.Mock()
+
+        with mock.patch("BaseBillet.views.FedowAPI", return_value=api), \
+                mock.patch("BaseBillet.views.declarer_la_carte_perdue", declaration_simulee):
+            reponse = client_connecte(creer_utilisateur()).get(f"/qr/{uuid.uuid4()}/remplacer/")
+
+        assert reponse.status_code == 405
+        assert not declaration_simulee.called
+
+
+# --- Me connecter avec un autre e-mail / Log in with another email ---
+
+
+def test_autre_compte_deconnecte_de_partout_et_revient_sur_le_scan(tenant):
+    """La session est vidée et le jeton change (le guichet est déconnecté aussi).
+    / The session is emptied and the token changes (the desk is logged out too)."""
+    with tenant_context(tenant):
+        utilisateur = creer_utilisateur()
+        jeton_avant = utilisateur.jeton_de_session
+        qrcode_uuid = uuid.uuid4()
+        client = client_connecte(utilisateur)
+
+        reponse = client.post(f"/qr/{qrcode_uuid}/autre_compte/")
+
+        assert reponse.status_code == 302
+        assert reponse["Location"] == f"/qr/{qrcode_uuid}/"
+        assert "_auth_user_id" not in client.session
+        utilisateur.refresh_from_db()
+        assert utilisateur.jeton_de_session != jeton_avant
+
+
+def test_autre_compte_refuse_un_get(tenant):
+    """Une déconnexion ne se fait jamais en GET. / A logout never happens on GET."""
+    with tenant_context(tenant):
+        client = client_connecte(creer_utilisateur())
+
+        reponse = client.get(f"/qr/{uuid.uuid4()}/autre_compte/")
+
+        assert reponse.status_code == 405
+        assert "_auth_user_id" in client.session

@@ -1,0 +1,20 @@
+{% load i18n %}
+{% comment %}
+  BOUTON « ME CONNECTER AVEC UN AUTRE E-MAIL » — pages du scan de carte
+  / "Log in with another email" button — card scan pages
+
+  LOCALISATION : BaseBillet/templates/fonctionnel/partials/scan_carte_autre_compte.html
+  Inclus par : fonctionnel/partials/scan_carte_lier.html et
+  fonctionnel/partials/scan_carte_d_un_autre_compte.html
+  Envoie vers : POST /qr/<uuid>/autre_compte/ (BaseBillet/views.py, ScanQrCode.autre_compte),
+  qui déconnecte de partout puis renvoie sur le scan, donc au guichet.
+
+  Formulaire classique avec {% csrf_token %} : une déconnexion ne se fait jamais en GET.
+  / Plain form with CSRF: a logout never happens on GET.
+{% endcomment %}
+<form method="post" action="/qr/{{ qrcode_uuid }}/autre_compte/" class="mb-3">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-outline-dark w-100" data-testid="qrcode-bouton-autre-compte">
+        {% translate "Me connecter avec un autre e-mail" %}
+    </button>
+</form>

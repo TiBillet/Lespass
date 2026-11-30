@@ -238,6 +238,9 @@ class PaymentsIntent(models.Model):
         data = {
             "fedow_place_uuid": f"{fedow_config.fedow_place_uuid}",
             "tag_id": f"{self.card.tag_id}" if self.card else None,
+            # Le numero imprime permet de retrouver la carte a l'oeil depuis Stripe.
+            # / The printed number lets one find the card by eye from Stripe.
+            "numero_imprime": f"{self.card.number}" if self.card else None,
         }
 
         payment_intent_stripe = stripe.PaymentIntent.create(

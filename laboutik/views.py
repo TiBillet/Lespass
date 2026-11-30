@@ -1453,7 +1453,9 @@ def obtenir_wallet_carte_depuis_fedow(carte):
         uuid=serialized["wallet_uuid"],
         defaults={
             "origin": connection.tenant,
-            "name": f"Wallet carte {carte.tag_id}",
+            # Le numero imprime, jamais le tag NFC : ce nom s'affiche dans l'admin.
+            # / Printed number, never the NFC tag: this name shows in the admin.
+            "name": f"Wallet carte {carte.number}",
         },
     )
 
@@ -1950,7 +1952,7 @@ def _carte_pour_l_ecran_de_succes(
     :param fed_avant_paiement_centimes: FED de la carte avant le débit (int)
     :param fed_disponible: bool rendu par lire_depensable_fed_frais
     :param fed_debite_centimes: FED débité par cette vente sur cette carte (int)
-    :return: dict {tag_id, soldes, solde_total_centimes, reseau_indisponible}
+    :return: dict {numero_imprime, soldes, solde_total_centimes, reseau_indisponible}
     """
     carte.refresh_from_db()
     wallet_de_la_carte = _obtenir_ou_creer_wallet(carte)
@@ -1990,8 +1992,10 @@ def _carte_pour_l_ecran_de_succes(
         not fed_disponible and FedowConfig.get_solo().can_fedow()
     )
 
+    # Le numero imprime, jamais le tag NFC : l'ecran est visible par le client.
+    # / Printed number, never the NFC tag: the screen is visible to the customer.
     return {
-        "tag_id": carte.tag_id,
+        "numero_imprime": carte.number,
         "soldes": soldes_de_la_carte,
         "solde_total_centimes": solde_total_centimes,
         "reseau_indisponible": reseau_indisponible,
@@ -10946,10 +10950,10 @@ class PaiementViewSet(viewsets.ViewSet):
                 context_insuffisant = {
                     "currency_data": CURRENCY_DATA,
                     "payment": donnees_paiement,
-                    "card": {"name": carte_client.tag_id},
-                    # Reference courte « ·· 4F2A » et soldes en pastilles
-                    # / Short reference and balances as pills
-                    "carte_ref": carte_client.tag_id[-4:],
+                    "card": {"name": carte_client.number},
+                    # Numero imprime (jamais le tag NFC) et soldes en pastilles
+                    # / Printed number (never the NFC tag) and balances as pills
+                    "carte_ref": carte_client.number,
                     "soldes": _soldes_locaux_pour_affichage(wallet_client),
                     "monnaie_name": asset_cible.name,
                     # Il manque des points : le popup affiche leur nom, et ne
@@ -11129,6 +11133,8 @@ class PaiementViewSet(viewsets.ViewSet):
             context_complement = {
                 "action": "initUrlAddition();",
                 "tag_id_carte1": tag_id_client,
+                # Affiche a l'ecran a la place du tag NFC. / Shown instead of the NFC tag.
+                "numero_imprime_carte1": carte_client.number,
                 "detail_cascade": detail_cascade_affichage,
                 "cascade_carte1_json": cascade_json,
                 "total_nfc_carte1": total_nfc,
@@ -11542,10 +11548,10 @@ class PaiementViewSet(viewsets.ViewSet):
             context_insuffisant = {
                 "currency_data": CURRENCY_DATA,
                 "payment": donnees_paiement,
-                "card": {"name": carte_client.tag_id},
-                # Reference courte « ·· 4F2A » et soldes en pastilles
-                # / Short reference and balances as pills
-                "carte_ref": carte_client.tag_id[-4:],
+                "card": {"name": carte_client.number},
+                # Numero imprime (jamais le tag NFC) et soldes en pastilles
+                # / Printed number (never the NFC tag) and balances as pills
+                "carte_ref": carte_client.number,
                 "soldes": _soldes_locaux_pour_affichage(wallet_client),
                 "monnaie_name": nom_monnaie_fallback,
                 "payments_accepted": {
@@ -11981,9 +11987,6 @@ class PaiementViewSet(viewsets.ViewSet):
                 "original_payment": None,
                 "uuid_transaction": "",
                 "uuid_pv": uuid_pv or "",
-                # Infos supplementaires pour l'ecran de succes NFC
-                # / Additional info for NFC success screen
-                "carte_tag_id": carte.tag_id,
                 "articles_pour_recapitulatif": articles_pour_recapitulatif,
             }
             return render(
@@ -12089,7 +12092,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 moyens_paiement_du_post=moyens_paiement,
                 client_email="",
                 client_prenom=_("Carte anonyme"),
-                client_nom=carte.tag_id,
+                client_nom=carte.number,
                 client_solde=solde_carte,
                 tag_id=tag_id,
                 panier_a_recharges=panier_a_recharges,
@@ -13234,14 +13237,14 @@ class PaiementViewSet(viewsets.ViewSet):
                 for asset_d, montant_d in debits_affichage_c1.items():
                     detail_cascade_affichage.append(
                         {
-                            "name": f"{asset_d.name} ({tag_id_carte1})",
+                            "name": f"{asset_d.name} ({carte1.number})",
                             "montant_euros": f"{montant_d / 100:.2f}",
                         }
                     )
                 for asset_d, montant_d in debits_affichage_c2.items():
                     detail_cascade_affichage.append(
                         {
-                            "name": f"{asset_d.name} ({tag_id_carte2})",
+                            "name": f"{asset_d.name} ({carte2.number})",
                             "montant_euros": f"{montant_d / 100:.2f}",
                         }
                     )
@@ -13253,7 +13256,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 if montant_legacy_c1 > 0:
                     detail_cascade_affichage.append(
                         {
-                            "name": f"TiBillet ({tag_id_carte1})",
+                            "name": f"TiBillet ({carte1.number})",
                             "montant_euros": f"{montant_legacy_c1 / 100:.2f}",
                         }
                     )
@@ -13276,6 +13279,10 @@ class PaiementViewSet(viewsets.ViewSet):
                     # formulaire pour regler le reste en especes / CB.
                     # / Card 2: shown in the bill, and sent back by the form.
                     "tag_id_carte2": tag_id_carte2,
+                    # Affiches a l'ecran a la place des tags NFC.
+                    # / Shown instead of the NFC tags.
+                    "numero_imprime_carte1": carte1.number,
+                    "numero_imprime_carte2": carte2.number,
                     "total_nfc_carte2_euros": f"{total_nfc_carte2_centimes / 100:.2f}",
                     "detail_cascade": detail_cascade_affichage,
                     "cascade_carte1_json": cascade_json_rerender,
@@ -14010,6 +14017,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "fed_disponible": solde["fed_disponible"],
             "adhesions": adhesions,
             "tag_id": tag_id_scanne,
+            "numero_imprime": carte.number,
             "background": couleur_fond,
             "state": state,
             "recharge": contexte_recharge,

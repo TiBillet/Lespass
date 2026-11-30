@@ -35,9 +35,11 @@ Plus aucune connexion automatique au scan. Plus aucun email tapé pour lier une 
 | La carte… | Ce que fait la vue |
 |---|---|
 | est la sienne (`wallet_uuid` = son portefeuille) | `/my_account/` |
-| est à quelqu'un d'autre | message « Cette carte est liée à un autre compte. », `/my_account/`. On ne dit jamais à qui. |
-| est vierge, la personne a déjà une carte | message « Vous avez déjà une carte. Pour la remplacer, déclarez-la perdue dans votre compte, puis scannez de nouveau la nouvelle carte. », `/my_account/` |
-| est vierge | page `fonctionnel/lier_la_carte.html` : bouton « Lier cette carte à mon compte » et phrase CGU |
+| est à quelqu'un d'autre | page `fonctionnel/partials/scan_carte_d_un_autre_compte.html` dans l'habillage du guichet (2026-11-30) : « Cette carte est liée à un autre compte », bouton « Me connecter avec un autre e-mail », lien « Aller à mon espace ». On ne dit jamais à qui. |
+| est vierge, la personne a déjà une carte | page `fonctionnel/partials/scan_carte_lier.html` en mode « Remplacer » (2026-11-30) : numéro de l'ancienne carte, bouton « Remplacer mon ancienne carte par celle-ci » (§3.3) |
+| est vierge | page `fonctionnel/partials/scan_carte_lier.html` : bouton « Lier cette carte à mon compte » et phrase CGU |
+
+Ces pages sont rendues dans l'habillage du guichet (`sso/guichet_<skin>.html`, `ScanQrCode.rendre_une_page_de_carte`), aux couleurs du lieu. Les deux portent aussi « Me connecter avec un autre e-mail » : `POST /qr/<uuid>/autre_compte/` (`ScanQrCode.autre_compte`) déconnecte **de partout**, puis renvoie sur le scan, donc au guichet. Une déconnexion du lieu seul ne suffit pas : le guichet, encore connecté, rendrait aussitôt un ticket pour le même compte. Une personne déjà connectée avant le scan n'est pas déconnectée : la page « Lier » affiche son adresse, rien ne se lie sans clic.
 
 **Pourquoi un bouton (décision du mainteneur, après relecture).** Si le GET liait la carte, deux cas tournent mal :
 - sans malveillance : Paul, connecté et sans carte, scanne la carte d'une amie pour l'aider. Fedow vire tout le solde de la carte vers le portefeuille de Paul (`LinkWalletCardQrCode.fusion`). L'amie ne peut plus lier sa carte, et « carte perdue » ne lui rend pas l'argent ;
@@ -56,8 +58,8 @@ Une carte déjà liée à un autre compte ne peut pas être liée : refus à l'�
 
 ### 3.3 Remplacer une carte
 
-**En attente d'une décision du mainteneur** : code à taper, ou bouton « Remplacer » sans code.
-En attendant, le chemin existant suffit : « carte perdue » dans « Mon compte », puis scan de la nouvelle carte (§3.1, carte vierge).
+**Décision du mainteneur (2026-11-30) : bouton « Remplacer », sans code.** Codé : `POST /qr/<uuid>/remplacer/` (`ScanQrCode.remplacer`). Un code ne protégerait rien : le chemin « carte perdue » puis scan existe déjà sans code. Le bouton le raccourcit.
+Ordre suivi : nouvelle carte relue chez Fedow d'abord (plus vierge → page d'erreur, rien n'est désactivé) ; anciennes cartes lues chez Fedow (`retrieve_card_by_signature`), boucle sur toutes avec `declarer_la_carte_perdue` ; un refus de Fedow arrête tout, rien n'est lié ; puis `ScanQrCode.lier`. Tests : `test_scan_qrcode_par_le_guichet.py` (ordre des appels, arrêt sur refus, GET 405, anonyme 403) et E2E `test_remplacer_sa_carte_par_le_qrcode.py` (vrai Fedow).
 
 La relecture Fable déconseille le code :
 - il se contourne : « carte perdue » (sans code) puis scan de la nouvelle carte ;

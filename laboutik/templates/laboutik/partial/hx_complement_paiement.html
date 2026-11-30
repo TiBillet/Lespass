@@ -55,14 +55,14 @@ data-testid="complement-reste-a-payer" (regex _extraire_reste).
             <b>{{ total_panier_euros|floatformat:2 }} €</b>
           </div>
           <div class="card-ticket-ligne" data-testid="complement-carte1-info">
-            <span>{% translate "Payé par la carte" %} ·· {{ tag_id_carte1|slice:"-4:" }}</span>
+            <span>{% translate "Payé par la carte" %} {{ numero_imprime_carte1 }}</span>
             <b data-testid="complement-carte1-disponible">− {{ total_nfc_carte1_euros|floatformat:2 }} €</b>
           </div>
           {# 2e passage : la 2e carte a paye une partie, mais pas tout #}
           {# / 2nd pass: the 2nd card paid part of it, not all          #}
           {% if tag_id_carte2 %}
             <div class="card-ticket-ligne" data-testid="complement-carte2-info">
-              <span>{% translate "Payé par la carte" %} ·· {{ tag_id_carte2|slice:"-4:" }}</span>
+              <span>{% translate "Payé par la carte" %} {{ numero_imprime_carte2 }}</span>
               <b data-testid="complement-carte2-disponible">− {{ total_nfc_carte2_euros|floatformat:2 }} €</b>
             </div>
           {% endif %}

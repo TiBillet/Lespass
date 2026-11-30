@@ -39,9 +39,6 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
           </svg>
         </span>
         <strong id="card-solde-titre">{{ erreur }}</strong>
-        {% if tag_id %}
-          <span class="card-ref">{% translate "carte" %} ·· {{ tag_id|slice:"-4:" }}</span>
-        {% endif %}
       </div>
       <button type="button" class="card-valider"
               hx-get="{% url 'laboutik-paiement-verifier_carte' %}"
@@ -55,7 +52,7 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
       {# --- EN-TETE : titulaire + solde total / HEADER: holder + total --- #}
       {# ================================================================== #}
       <div class="card-solde">
-        <span class="card-ref">{% translate "carte" %} ·· {{ tag_id|slice:"-4:" }}</span>
+        <span class="card-ref">{% translate "carte" %} {{ numero_imprime }}</span>
         {% if card.email %}
           <span class="card-owner" data-testid="retour-carte-nom">
             {% if card.first_name %}{{ card.first_name|title }}{% else %}{% translate "Carte liée" %}{% endif %}

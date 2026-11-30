@@ -816,7 +816,7 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
        - carte d'un autre compte -> message, /my_account/ ;
        - carte vierge, la personne a déjà une carte -> message, /my_account/
          (elle déclare l'ancienne perdue, puis rescanne celle-ci) ;
-       - carte vierge -> page de confirmation (fonctionnel/lier_la_carte.html).
+       - carte vierge -> page de confirmation (fonctionnel/partials/scan_carte_lier.html).
     2. POST /qr/<uuid>/lier/ (lier) : relit la carte chez Fedow, puis la lie
        au compte de la personne connectée.
     / 1. GET reads the card and routes the person. 2. POST links it.
@@ -893,26 +893,78 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
 
         carte_vierge = carte_chez_fedow['is_wallet_ephemere']
         if not carte_vierge:
-            # On ne dit jamais à qui la carte appartient.
-            # / Never tell who owns the card.
-            messages.add_message(request, messages.ERROR, _("Cette carte est liée à un autre compte."))
-            return redirect("/my_account/")
+            # Page d'erreur en pleine page, sur l'écran du scan : une redirection vers
+            # « Mon compte » laissait croire que tout s'était bien passé.
+            # / Full-page error on the scan screen.
+            return self.rendre_la_page_carte_d_un_autre_compte(request, qrcode_uuid)
 
-        if not portefeuille_tout_neuf and self.la_personne_a_deja_une_carte(fedow_api, request.user):
-            messages.add_message(
-                request, messages.WARNING,
-                _("Vous avez déjà une carte. Pour la remplacer, déclarez-la perdue dans votre compte, "
-                  "puis scannez de nouveau la nouvelle carte."),
-            )
-            return redirect("/my_account/")
-
-        # 5. Carte vierge : la page de confirmation, avec le bouton « Lier ».
-        # / 5. Blank card: the confirmation page, with the "Link" button.
+        # 5. Carte vierge : la page de confirmation. Si la personne a déjà une carte,
+        # la même page propose de la REMPLACER par celle-ci (bouton « Remplacer »).
+        # / 5. Blank card: the confirmation page. If the person already has a card,
+        #   the same page offers to REPLACE it with this one.
         logger.info(f"evenement=carte_scannee_sans_compte qrcode={carte_courte(qrcode_uuid)}")
-        template_context = get_context(request)
-        template_context['qrcode_uuid'] = qrcode_uuid
-        template_context['base_template'] = 'fonctionnel/blank_base.html'
-        return render(request, "fonctionnel/lier_la_carte.html", context=template_context)
+        numeros_des_cartes_actuelles = []
+        if not portefeuille_tout_neuf and self.la_personne_a_deja_une_carte(fedow_api, request.user):
+            cartes_actuelles_chez_fedow = fedow_api.NFCcard.retrieve_card_by_signature(request.user)
+            for carte_actuelle in cartes_actuelles_chez_fedow:
+                numeros_des_cartes_actuelles.append(carte_actuelle['number_printed'])
+
+        if numeros_des_cartes_actuelles:
+            titre_de_la_page = _("Remplacer ma carte TiBillet")
+        else:
+            titre_de_la_page = _("Lier ma carte TiBillet")
+        return self.rendre_une_page_de_carte(
+            request,
+            qrcode_uuid,
+            partiel="fonctionnel/partials/scan_carte_lier.html",
+            titre_de_la_page=titre_de_la_page,
+            numeros_des_cartes_actuelles=numeros_des_cartes_actuelles,
+        )
+
+    def rendre_la_page_carte_d_un_autre_compte(self, request, qrcode_uuid):
+        """
+        Page d'erreur « Cette carte est liée à un autre compte ».
+        On ne dit jamais à qui la carte appartient.
+        / Error page "This card is linked to another account". Never tell who.
+
+        Elle propose « Me connecter avec un autre e-mail » (ScanQrCode.autre_compte) :
+        la personne a peut-être lié sa carte avec une autre adresse.
+        / Offers "Log in with another email": the card may be on another address.
+        """
+        return self.rendre_une_page_de_carte(
+            request,
+            qrcode_uuid,
+            partiel="fonctionnel/partials/scan_carte_d_un_autre_compte.html",
+            titre_de_la_page=_("Cette carte est liée à un autre compte"),
+        )
+
+    def rendre_une_page_de_carte(self, request, qrcode_uuid, partiel, titre_de_la_page,
+                                 numeros_des_cartes_actuelles=None):
+        """
+        Rend une page du scan de carte dans l'habillage du guichet de connexion :
+        mêmes couleurs, même en-tête du lieu, même carte centrée que la page où la
+        personne vient de taper son code.
+        / Renders a card scan page in the login desk's look (same skin as the code page).
+
+        Le gabarit du guichet (AuthBillet/templates/sso/guichet_<skin>.html) inclut
+        `partiel` dans sa carte, sous le titre `titre_de_la_carte`.
+        / The desk template includes `partiel` in its card, under `titre_de_la_carte`.
+
+        :param partiel: chemin du partiel à inclure (fonctionnel/partials/scan_carte_*.html)
+        :param titre_de_la_page: titre de la carte (texte traduit)
+        :param numeros_des_cartes_actuelles: numéros des cartes déjà liées (mode « Remplacer »)
+        """
+        from AuthBillet.views_sso import choisir_le_gabarit_du_guichet, lire_l_habillage_du_lieu
+
+        habillage = lire_l_habillage_du_lieu(connection.tenant, request.get_host())
+        contexte = {
+            "habillage": habillage,
+            "partiel": partiel,
+            "titre_de_la_carte": titre_de_la_page,
+            "qrcode_uuid": qrcode_uuid,
+            "numeros_des_cartes_actuelles": numeros_des_cartes_actuelles or [],
+        }
+        return render(request, choisir_le_gabarit_du_guichet(habillage), context=contexte)
 
     def la_personne_a_deja_une_carte(self, fedow_api, user):
         """
@@ -925,7 +977,7 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
     @action(detail=True, methods=['POST'], permission_classes=[permissions.IsAuthenticated, ])
     def lier(self, request, pk=None):
         """
-        Bouton « Lier cette carte à mon compte » (fonctionnel/lier_la_carte.html).
+        Bouton « Lier cette carte à mon compte » (fonctionnel/partials/scan_carte_lier.html).
         / "Link this card to my account" button.
 
         La carte est TOUJOURS liée au compte connecté (request.user) : aucun email
@@ -948,8 +1000,7 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
         user: TibilletUser = request.user
         carte_chez_fedow = self.lire_la_carte_chez_fedow(qrcode_uuid)
         if not carte_chez_fedow['is_wallet_ephemere']:
-            messages.add_message(request, messages.ERROR, _("Cette carte est liée à un autre compte."))
-            return redirect("/my_account/")
+            return self.rendre_la_page_carte_d_un_autre_compte(request, qrcode_uuid)
 
         fedow_api = FedowAPI()
         portefeuille, portefeuille_tout_neuf = fedow_api.wallet.get_or_create_wallet(user)
@@ -1023,6 +1074,92 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
         logger.info(f"SCAN QRCODE LIER : carte {carte_courte(qrcode_uuid)} liee au portefeuille {uuid_court(portefeuille.uuid)} de {uuid_court(user.pk)}")
         messages.add_message(request, messages.SUCCESS, _("Votre carte est liée à votre compte."))
         return redirect("/my_account/")
+
+    @action(detail=True, methods=['POST'], permission_classes=[permissions.IsAuthenticated, ])
+    def remplacer(self, request, pk=None):
+        """
+        Bouton « Remplacer mon ancienne carte par celle-ci » (fonctionnel/partials/scan_carte_lier.html).
+        / "Replace my old card with this one" button.
+
+        Pour une personne connectée qui a déjà une carte et scanne une carte vierge.
+        Pas de code à taper : la session suffit, comme pour « carte perdue » dans
+        « Mon compte » (le même geste en deux temps).
+        / For a logged-in person who already has a card. No extra code: same as
+        "lost card" followed by a scan.
+
+        L'argent ne bouge pas : il est sur le compte (portefeuille), pas sur la carte.
+        L'ancienne carte ne paie plus. La nouvelle paie avec l'argent du compte.
+        / Money stays on the account. The old card stops paying.
+
+        FLUX (ordre obligatoire, CHANTIER-07 §3.3) :
+        1. La nouvelle carte est relue chez Fedow AVANT de toucher à l'ancienne :
+           si elle n'est plus vierge, on s'arrête, l'ancienne carte marche toujours.
+        2. Les anciennes cartes sont lues chez Fedow, jamais dans le formulaire.
+           Boucle sur TOUTES : chacune est déclarée perdue (Fedow, puis Lespass).
+           Si Fedow refuse une seule d'entre elles, on s'arrête sans rien lier.
+        3. La liaison normale de la nouvelle carte (ScanQrCode.lier), qui relit
+           encore la carte et vérifie qu'il ne reste aucune carte au compte.
+        / 1. New card read again first. 2. ALL old cards read from Fedow and declared
+          lost; stop if Fedow refuses one. 3. The normal link (ScanQrCode.lier).
+        """
+        try:
+            qrcode_uuid = uuid.UUID(pk)
+        except ValueError:
+            raise Http404()
+
+        user: TibilletUser = request.user
+
+        # 1. La nouvelle carte d'abord. / 1. The new card first.
+        carte_chez_fedow = self.lire_la_carte_chez_fedow(qrcode_uuid)
+        if not carte_chez_fedow['is_wallet_ephemere']:
+            return self.rendre_la_page_carte_d_un_autre_compte(request, qrcode_uuid)
+
+        # 2. Les anciennes cartes, lues chez Fedow. / 2. The old cards, read from Fedow.
+        fedow_api = FedowAPI()
+        anciennes_cartes_chez_fedow = fedow_api.NFCcard.retrieve_card_by_signature(user)
+        for ancienne_carte in anciennes_cartes_chez_fedow:
+            issue_de_la_declaration = declarer_la_carte_perdue(
+                porteur=user,
+                numero_carte=ancienne_carte['number_printed'],
+                declarant=user,
+            )
+            if issue_de_la_declaration == CARTE_REFUSEE_PAR_FEDOW:
+                messages.add_message(
+                    request, messages.ERROR,
+                    _("Le remplacement n'a pas pu se faire. Votre ancienne carte marche toujours. "
+                      "Réessayez dans quelques minutes."),
+                )
+                return redirect("/my_account/")
+
+        logger.info(
+            f"SCAN QRCODE REMPLACER : {len(anciennes_cartes_chez_fedow)} ancienne(s) carte(s) "
+            f"detachee(s) pour {uuid_court(user.pk)}, nouvelle carte {carte_courte(qrcode_uuid)}"
+        )
+
+        # 3. La liaison normale. / 3. The normal link.
+        return self.lier(request, pk=pk)
+
+    @action(detail=True, methods=['POST'], permission_classes=[permissions.IsAuthenticated, ])
+    def autre_compte(self, request, pk=None):
+        """
+        Bouton « Me connecter avec un autre e-mail » (pages du scan de carte).
+        / "Log in with another email" button (card scan pages).
+
+        Déconnexion de PARTOUT, puis retour sur le scan de la carte, qui envoie au
+        guichet. Une déconnexion de ce lieu seulement ne suffit pas : le guichet
+        est encore connecté et rendrait aussitôt un ticket pour le même compte
+        (AuthBillet/views_sso.py, guichet).
+        / Logout EVERYWHERE, then back to the card scan, which goes to the desk.
+          A local logout is not enough: the desk would hand back the same account.
+        """
+        try:
+            qrcode_uuid = uuid.UUID(pk)
+        except ValueError:
+            raise Http404()
+
+        request.user.deconnecter_de_partout()
+        logout(request)
+        return redirect(f"/qr/{qrcode_uuid}/")
 
 
 class SpecialAdminAction(viewsets.ViewSet):
@@ -2051,7 +2188,12 @@ class MyAccount(viewsets.ViewSet):
             logger.warning(_("User email not active"))
             return HttpResponseClientRedirect('/my_account/')
 
-    @action(detail=False, methods=['GET'])
+    # POST obligatoire : cette action rembourse le portefeuille. En GET, une simple
+    # image <img src=".../refund_online/"> posée sur la page d'un autre lieu (même site
+    # *.tibillet.coop, cookies envoyés) la déclencherait. En POST, le jeton CSRF est
+    # exigé (SessionAuthentication).
+    # / POST required: a GET could be triggered by an <img> on another venue's page.
+    @action(detail=False, methods=['POST'])
     def refund_online(self, request):
         user = request.user
         fedowAPI = FedowAPI()
@@ -2695,8 +2837,17 @@ class QrCodeScanPay(viewsets.ViewSet):
             metadata = ligne_article.metadata
         else:
             metadata = json.loads(ligne_article.metadata) if ligne_article.metadata else {}
+
+        # La carte locale du tag lu, si le lieu la connait. Son numero imprime va dans
+        # les metadata : il permet de retrouver la carte a l'oeil.
+        # / The local card, if known. Its printed number goes into the metadata.
+        from QrcodeCashless.models import CarteCashless
+        carte_du_tag_lu = CarteCashless.objects.filter(tag_id=tag_id).first()
+        numero_imprime_de_la_carte = carte_du_tag_lu.number if carte_du_tag_lu else None
+
         metadata['nfc'] = {
             'tag_id': tag_id,
+            'numero_imprime': numero_imprime_de_la_carte,
             'read_at': timezone.now().isoformat(),
             'reader': request.user.email,
             'user': wallet.user.email,
@@ -2775,10 +2926,6 @@ class QrCodeScanPay(viewsets.ViewSet):
                     f"Paiement QR/NFC : argent debite {total_amount} "
                     f"!= montant demande {ligne_article.amount} (ligne {ex_ligne_article_uuid})"
                 )
-
-            # La carte locale du tag lu, si le lieu la connait. / The local card, if known.
-            from QrcodeCashless.models import CarteCashless
-            carte_du_tag_lu = CarteCashless.objects.filter(tag_id=tag_id).first()
 
             self._ecrire_la_vente_payee(
                 demande=ligne_article,

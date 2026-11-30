@@ -56,11 +56,32 @@ payer avec son solde (avec, en plus, une session de terminal connectée).
   tibillet`) enregistre `$request_uri` (chaîne de requête comprise) et le `Referer` : les
   tags finissent dans les **logs d'accès**.
 
+### Inventaire mis à jour (2026-11-30)
+Relevé au moment où les autres fuites du tag (écrans, admin, logs) ont été corrigées
+(`CHANGELOG/2026-11-30-identifiant-nfc-secret-admin.md`). Seules les URL restent.
+
+| Où | Ce qui passe dans l'URL |
+|---|---|
+| `laboutik/templates/cotton/header.html` (l.21, 87, 137, 167, 184) | `?tag_id_cm=` : `href`, `onclick` `window.location`, `hx-get` |
+| `laboutik/templates/laboutik/views/tables.html` (2), `partial/hx_choose_pv.html` (1), `partial/_hdr_retour_zone.html` (1) | `?tag_id_cm=` |
+| `laboutik/static/js/articles.js:285` | `URLSearchParams({uuid_pv, tag_id_cm})` |
+| `laboutik/views.py:3626` | `?tag_id_cm=` construit côté serveur (redirection) |
+| `laboutik/templates/laboutik/partial/hx_card_recharge.html` (7 `hx-get`) | `?tag_id=` de la **carte client** |
+| `laboutik/templates/laboutik/partial/hx_complement_paiement.html:146` | `?tag_id_carte1=` de la **carte client** (bouton « 2ᵉ carte ») |
+
+Vues qui le lisent en `GET` : `laboutik/views.py` l.3649, 4718, 4752, 6196, 12183
+(`tag_id_carte1`), 14052 (`tag_id` client), 14116. Tests E2E qui ouvrent la caisse
+avec `?tag_id_cm=` : 3 fichiers dans `tests/e2e/`.
+
 ### Piste
 - Après le scan de la carte primaire, la garder **côté serveur dans la session Django**
   (uuid de la `CartePrimaire`) ; les vues la lisent en session, `tag_id_cm` disparaît des
   URL, des formulaires et du JS.
 - Le tag d'une carte client ne passe que dans le **corps d'un POST**.
+- Données déjà en base : les wallets créés par la caisse s'appelaient
+  « Wallet carte <tag NFC> » (`laboutik/views.py`, `obtenir_wallet_carte_depuis_fedow`, corrigé
+  le 2026-11-30 pour les nouveaux). Les anciens gardent le tag dans leur nom (7 en dev) :
+  migration de données à prévoir (renommer avec `CarteCashless.number`).
 - Nettoyer les logs existants ; vérifier les autres journaux (Sentry, logs applicatifs
   `logger.info` qui écrivent un tag).
 - Toucher : navigation, toutes les vues de paiement (`tag_id_cm`, `tag_id`), JS de lecture

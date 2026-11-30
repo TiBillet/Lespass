@@ -164,12 +164,11 @@ def tarif_reserve_aux_adherents(location, nom="Tarif adhérent", prix="8.00"):
 
 def test_formulaire_de_reservation_visiteur_non_connecte_redirige(lieu):
     """
-    Un visiteur non connecté n'a pas le formulaire : il est renvoyé vers `/`, avec
-    l'avertissement « Please login to access this page. ».
-    / A visitor who is not logged in gets no form: redirected to `/`, with a warning.
+    Un visiteur non connecté n'a pas le formulaire : il est envoyé au guichet de
+    connexion, avec le retour sur la page de la ressource.
+    / A visitor who is not logged in gets no form: sent to the login desk, back to
+      the resource page afterwards.
     """
-    from django.contrib.messages import WARNING
-
     location = creer_ressource_avec_tarif(prix="12.00")
     debut_naif = location.debut_du_creneau.replace(tzinfo=None).isoformat()
 
@@ -179,12 +178,10 @@ def test_formulaire_de_reservation_visiteur_non_connecte_redirige(lieu):
         **EN_TETE_HTMX,
     )
 
-    assert reponse.get("HX-Redirect") == "/"
+    assert reponse.get("HX-Redirect") == (
+        f"/connexion/?next=%2Fbooking%2F{location.ressource.pk}%2Fresource%2F"
+    )
     assert 'name="price"' not in reponse.content.decode()
-    messages_du_visiteur = []
-    for message in reponse.wsgi_request._messages:
-        messages_du_visiteur.append((message.level, str(message)))
-    assert (WARNING, "Please login to access this page.") in messages_du_visiteur
 
 
 # --------------------------------------------------------------------------

@@ -130,23 +130,10 @@ if not DEBUG and os.environ.get('SENTRY_DNS'):
     import sentry_sdk
     from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
-    def retirer_le_code_de_connexion_des_evenements(event, hint):
-        """
-        Le code de connexion à 6 chiffres ne doit jamais partir chez Sentry.
-        / The 6-digit login code must never reach Sentry.
-
-        L'intégration Celery joint les arguments de la tâche à tout événement
-        d'erreur : pour code_de_connexion_celery_mailer, ce sont (email, code,
-        langue). On les remplace. Les variables et champs nommés « code » sont
-        déjà masqués par l'EventScrubber ci-dessous.
-        / The Celery integration attaches task args to error events: replace them
-        for the login-code task. Variables and fields named "code" are masked below.
-        """
-        tache_celery = event.get("extra", {}).get("celery-job")
-        if tache_celery and "code_de_connexion_celery_mailer" in str(tache_celery.get("task_name", "")):
-            tache_celery["args"] = "[retiré : contient le code de connexion]"
-            tache_celery["kwargs"] = "[retiré : contient le code de connexion]"
-        return event
+    # Retire le code de connexion des événements de la tâche mail (arguments et
+    # variables locales de la pile). Détail dans TiBillet/sentry_filtres.py.
+    # / Strips the login code from the mail task's events (args and stack locals).
+    from TiBillet.sentry_filtres import retirer_le_code_de_connexion_des_evenements
 
     # Sentry envoie les variables locales de la pile d'appels. Sa liste de noms
     # masques ne connait que des noms exacts en anglais (`token`, `password`...).
@@ -214,6 +201,15 @@ if not DEBUG and os.environ.get('SENTRY_DNS'):
         # le code a 6 chiffres voyage sous les noms `code` (deja plus haut) et `code_saisi`.
         # / Login code: travels as `code` (above) and `code_saisi`.
         "code_saisi",
+        # Variables locales de l'envoi du code (AuthBillet/otp_service.py) : le code
+        # y est en clair. Doublon voulu de TiBillet/sentry_filtres.py, qui ne couvre
+        # que la tâche Celery.
+        # / Locals of the code mail: the code is in clear. Intentional overlap with
+        #   sentry_filtres.py, which only covers the Celery task.
+        "code_otp",
+        "contexte_email",
+        "sujet",
+        "corps_texte",
     ]
 
     sentry_sdk.init(

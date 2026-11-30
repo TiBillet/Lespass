@@ -67,7 +67,7 @@ modules (R11).
                     <p><strong>{% translate "Confirm the refund request?" %}</strong></p>
                     <button type="button" class="btn btn-primaire"
                             data-bs-dismiss="offcanvas"
-                            hx-get="/my_account/refund_online/" hx-indicator="#tibillet-spinner">
+                            hx-post="/my_account/refund_online/" hx-indicator="#tibillet-spinner">
                         {% translate "Send request" %}</button>
                     <button type="button" class="btn btn--secondary" data-bs-dismiss="offcanvas">
                         {% translate "Cancel" %}
