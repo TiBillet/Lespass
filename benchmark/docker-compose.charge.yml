@@ -1,0 +1,275 @@
+# Pile du banc de charge — TECH_DOC/SESSIONS/CHARGE/SPEC.md §5.
+# / Load bench stack.
+#
+# LOCALISATION : benchmark/docker-compose.charge.yml
+#
+# Un projet compose A PART (nom « charge ») : son reseau, sa base Postgres, son ancien
+# Fedow. Il ne touche jamais la pile de dev (base, Fedow de dev, logs, www).
+# Lancement : toujours par les cibles `make bench*` (benchmark/scripts/banc.sh), qui
+# posent les variables d'environnement des gabarits ci-dessous.
+# / A SEPARATE compose project ("charge"). Never touches the dev stack.
+#
+# GABARITS (TECH_DOC/SESSIONS/CHARGE/SPEC.md §5.1, §5.2) :
+# - BANC_CPUSET : les coeurs de TOUTE la pile Lespass (Django, Postgres, nginx, redis,
+#   memcached). Partages : ils se disputent les memes coeurs, comme en production.
+# - BANC_CPUS_DJANGO : quota du conteneur Django (1.8 = gabarit « production »).
+# - BANC_MEM_* : RAM de chaque conteneur ; memswap_limit = mem_limit (pas de swap).
+# - L'ancien Fedow a ses propres coeurs (10-11) et 2 Go, comme son serveur de production.
+# - Le generateur (Locust) tourne sur les coeurs efficacite (12-19) ; le faux Stripe et
+#   mailpit sur les coeurs basse consommation (20-21).
+#
+# RESEAUX :
+# - banc (172.31.250.0/24) : la pile Lespass. Dans 172.16.0.0/12, que le nginx de
+#   production croit pour X-Forwarded-For : le generateur choisit ainsi l'IP vue par
+#   Lespass (§5.7).
+# - banc_fedow : l'ancien Fedow et SON memcached. A part, car Lespass et l'ancien Fedow
+#   cherchent tous les deux un memcached nomme « memcached ».
+
+name: charge
+
+x-journaux: &journaux
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+networks:
+  banc:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+  banc_fedow:
+
+volumes:
+  charge_pgdata:
+  charge_fedow_db:
+  charge_mailpit:
+
+services:
+
+  # ------------------------------------------------------------------ Lespass
+  postgres:
+    image: postgres:13-bookworm
+    container_name: charge_postgres
+    logging: *journaux
+    env_file: .env.banc
+    # Comme la production (max_locks_per_transaction), plus les relevés du banc :
+    # pg_stat_statements et le journal des attentes de verrous. deadlock_timeout reste a
+    # 1 s, la valeur de production (§8).
+    # / Like production, plus pg_stat_statements and the lock-wait log.
+    command: >
+      postgres
+      -c max_locks_per_transaction=4096
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c log_lock_waits=on
+    volumes:
+      - charge_pgdata:/var/lib/postgresql/data
+    cpuset: "${BANC_CPUSET:-1-2}"
+    mem_limit: "${BANC_MEM_POSTGRES:-700m}"
+    memswap_limit: "${BANC_MEM_POSTGRES:-700m}"
+    shm_size: 256m
+    networks:
+      banc:
+        aliases: [postgres]
+
+  redis:
+    image: redis:7.2.3-bookworm
+    container_name: charge_redis
+    logging: *journaux
+    cpuset: "${BANC_CPUSET:-1-2}"
+    mem_limit: "${BANC_MEM_REDIS:-100m}"
+    memswap_limit: "${BANC_MEM_REDIS:-100m}"
+    networks:
+      banc:
+        aliases: [redis]
+
+  memcached:
+    image: memcached:1.6
+    container_name: charge_memcached
+    logging: *journaux
+    command: ["memcached", "-m", "256", "-I", "8m"]
+    cpuset: "${BANC_CPUSET:-1-2}"
+    mem_limit: "${BANC_MEM_MEMCACHED:-300m}"
+    memswap_limit: "${BANC_MEM_MEMCACHED:-300m}"
+    networks:
+      banc:
+        aliases: [memcached]
+
+  django:
+    image: "${BANC_IMAGE_LESPASS:-lespass-lespass_django}"
+    container_name: charge_django
+    logging: *journaux
+    env_file: .env.banc
+    environment:
+      BANC_GUNICORN_WORKERS: "${BANC_GUNICORN_WORKERS:-5}"
+      BANC_GUNICORN_THREADS: "${BANC_GUNICORN_THREADS:-1}"
+      BANC_CELERY_CONCURRENCY: "${BANC_CELERY_CONCURRENCY:-6}"
+    # Le code du depot, comme en production (./:/DjangoFiles), mais les logs, les
+    # statiques et la conf supervisor sont ceux du banc : rien n'est partage avec le dev.
+    # / Repo code like production; bench-own logs, static files and supervisor conf.
+    volumes:
+      - ..:/DjangoFiles
+      - ./pile/logs:/DjangoFiles/logs
+      - ./pile/www:/DjangoFiles/www
+      - ./supervisor/conf.d:/DjangoFiles/supervisor/conf.d:ro
+      - ./certs:/certs:ro
+    command: "bash /DjangoFiles/benchmark/scripts/start_banc_django.sh"
+    cpuset: "${BANC_CPUSET:-1-2}"
+    cpus: "${BANC_CPUS_DJANGO:-1.8}"
+    mem_limit: "${BANC_MEM_DJANGO:-2300m}"
+    memswap_limit: "${BANC_MEM_DJANGO:-2300m}"
+    depends_on: [postgres, redis, memcached]
+    networks:
+      banc:
+        aliases: [lespass_django]
+
+  lespass_nginx:
+    image: nginx:latest
+    container_name: charge_lespass_nginx
+    logging: *journaux
+    # La conf de PRODUCTION, telle quelle. / The PRODUCTION conf, as is.
+    volumes:
+      - ../nginx_prod/lespass_prod.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./pile/www:/www
+      - ./pile/logs:/logs
+    cpuset: "${BANC_CPUSET:-1-2}"
+    mem_limit: "${BANC_MEM_NGINX:-100m}"
+    memswap_limit: "${BANC_MEM_NGINX:-100m}"
+    depends_on: [django]
+    networks:
+      banc:
+        aliases: [charge_lespass_nginx]
+
+  # ------------------------------------------------------------------ Point TLS
+  # Joue le role de Traefik : TLS, puis Lespass ou l'ancien Fedow selon le domaine.
+  # Hors des limites de la pile Lespass, comme Traefik en production (§5.2).
+  # Ses alias sont les domaines du banc : tous les conteneurs les resolvent vers lui.
+  # / Plays Traefik's role. Its aliases are the bench domains.
+  tls:
+    image: nginx:latest
+    container_name: charge_tls
+    logging: *journaux
+    volumes:
+      - ./nginx/front_tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/certs:ro
+    cpuset: "20-21"
+    depends_on: [lespass_nginx]
+    networks:
+      banc:
+        ipv4_address: 172.31.250.10
+        aliases: &domaines_du_banc
+          - tibillet.banc
+          - www.tibillet.banc
+          - agenda.tibillet.banc
+          - m.tibillet.banc
+          - banc-admin.tibillet.banc
+          - fedow.tibillet.banc
+          - festival-01.tibillet.banc
+          - festival-02.tibillet.banc
+          - festival-03.tibillet.banc
+          - festival-04.tibillet.banc
+          - festival-05.tibillet.banc
+          - festival-06.tibillet.banc
+          - festival-07.tibillet.banc
+          - festival-08.tibillet.banc
+          - festival-09.tibillet.banc
+          - festival-10.tibillet.banc
+      banc_fedow:
+        aliases: *domaines_du_banc
+
+  # ------------------------------------------------------------------ Ancien Fedow (V1)
+  # Le vrai code de l'ancien Fedow (depot voisin), sur SQLite, comme en production (§5.4).
+  # / The real old Fedow code, on SQLite, like production.
+  fedow:
+    image: "${BANC_IMAGE_FEDOW:-tibillet/fedow:latest}"
+    container_name: charge_fedow
+    logging: *journaux
+    user: fedow
+    env_file: .env.banc.fedow
+    volumes:
+      - "${BANC_CODE_FEDOW:-../../Fedow}:/home/fedow/Fedow"
+      - charge_fedow_db:/home/fedow/Fedow/database
+      - ./pile/fedow_logs:/home/fedow/Fedow/logs
+      - ./pile/fedow_www:/home/fedow/Fedow/www
+      - ./fedow:/banc:ro
+      - ./certs:/certs:ro
+    command: "bash /banc/start_banc_fedow.sh"
+    cpuset: "10-11"
+    mem_limit: 2g
+    memswap_limit: 2g
+    depends_on: [fedow_memcached]
+    networks:
+      banc_fedow:
+        aliases: [charge_fedow]
+
+  fedow_memcached:
+    image: memcached:1.6
+    container_name: charge_fedow_memcached
+    logging: *journaux
+    cpuset: "10-11"
+    networks:
+      banc_fedow:
+        aliases: [memcached]
+
+  # ------------------------------------------------------------------ Services simules
+  faux-stripe:
+    image: python:3.11-slim
+    container_name: charge_faux_stripe
+    logging: *journaux
+    environment:
+      FAUX_STRIPE_FICHIER_ETAT: /etat/faux_stripe.json
+      FAUX_STRIPE_SECRET_WEBHOOK: whsec_banc_faux
+      FAUX_STRIPE_WEBHOOK_FEDOW: https://fedow.tibillet.banc/webhook_stripe/
+      SSL_CERT_FILE: /certs/autorite.pem
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./faux_stripe:/app:ro
+      - ./pile/faux_stripe:/etat
+      - ./certs:/certs:ro
+    command: ["python", "/app/faux_stripe.py"]
+    cpuset: "20-21"
+    networks:
+      banc:
+        aliases: [faux-stripe]
+      banc_fedow:
+        aliases: [faux-stripe]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: charge_mailpit
+    logging: *journaux
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+      # Aucune limite : le banc envoie des dizaines de milliers de mails (§5.6).
+      # / No limit: the bench sends tens of thousands of mails.
+      MP_MAX_MESSAGES: "0"
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - charge_mailpit:/data
+    cpuset: "20-21"
+    networks:
+      banc:
+        aliases: [mailpit]
+
+  # ------------------------------------------------------------------ Generateur
+  # Lance seulement par les scripts de mesure (profil « generateur »).
+  # / Only started by the measurement scripts.
+  locust:
+    image: "${BANC_IMAGE_LOCUST:-locustio/locust:2.43.1}"
+    container_name: charge_locust
+    logging: *journaux
+    profiles: ["generateur"]
+    environment:
+      SSL_CERT_FILE: /certs/autorite.pem
+      REQUESTS_CA_BUNDLE: /certs/autorite.pem
+    volumes:
+      - ./locust:/mnt/locust:ro
+      - ./instantanes:/mnt/instantanes:ro
+      - ./bruts:/mnt/bruts
+      - ./certs:/certs:ro
+    working_dir: /mnt/locust
+    cpuset: "12-19"
+    networks:
+      banc:

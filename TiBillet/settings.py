@@ -492,6 +492,18 @@ TENANT_LIMIT_SET_CALLS = True
 #   High on purpose (festival wifi = one IP). Empty value = 500.
 CONNEXION_CODE_PLAFOND_IP_10_MIN = int(os.environ.get('CONNEXION_CODE_PLAFOND_IP_10_MIN') or 500)
 
+# Adresse de l'API Stripe. Absente (production, dev, tests) : la bibliotheque `stripe`
+# garde son adresse officielle, rien ne change. Le banc de charge la fait pointer vers
+# son faux Stripe (benchmark/faux_stripe/), en HTTP simple : la bibliotheque verifie
+# les certificats avec son propre fichier et ignorerait l'autorite locale du banc.
+# Voir TECH_DOC/SESSIONS/CHARGE/SPEC.md §5.5 (decision D12).
+# / Stripe API address. Unset: the official address, nothing changes. The load bench
+#   points it to its fake Stripe (plain HTTP).
+STRIPE_API_BASE = os.environ.get('STRIPE_API_BASE')
+if STRIPE_API_BASE:
+    import stripe
+    stripe.api_base = STRIPE_API_BASE
+
 MIDDLEWARE = [
     'django_tenants.middleware.main.TenantMainMiddleware',
     # Redirige (301) vers le domaine principal du tenant si on arrive sur un
