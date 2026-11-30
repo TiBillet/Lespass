@@ -497,7 +497,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
             "resto-touche-especes",
             "resto-touche-cb",
             "resto-touche-cheque",
-            "resto-touche-mixte",
+            "resto-touche-partager",
             "resto-touche-offrir",
             "resto-action-check-carte",
             "resto-action-echange",

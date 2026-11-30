@@ -1,0 +1,577 @@
+"""
+tests/pytest/test_addition_partagee.py — Partager une addition entre plusieurs personnes.
+/ Sharing a bill between several people.
+
+LOCALISATION : tests/pytest/test_addition_partagee.py
+
+CE QUI EST COUVERT / WHAT IS COVERED :
+- L'ecran de partage (PartageViewSet.ouvrir) : page pleine, refus.
+- Une part « articles », « montant » ou « le reste » (payer_une_part) : un reglement
+  sur la vente EN_ATTENTE de l'addition, les lignes des articles payes, les refus
+  (part trop grande, article deja paye, reste modifie, moyen non accepte).
+- La derniere part : la vente est encaissee, la table liberee.
+- Le service direct : la 1re part cree l'addition sans table, l'ecran de vente la rouvre.
+- Les gardes : payer() refuse une addition en cours de partage, la cloture aussi.
+- La tuile « Partager » de l'ecran des moyens de paiement.
+
+Lancement / Run:
+    poetry run pytest tests/pytest/test_addition_partagee.py -v
+"""
+
+import sys
+
+sys.path.insert(0, "/DjangoFiles")
+
+import django
+
+django.setup()
+
+import uuid as uuid_module
+from decimal import Decimal
+
+from django.db import connection
+from django_tenants.test.cases import FastTenantTestCase
+from django_tenants.test.client import TenantClient
+
+from AuthBillet.models import TibilletUser
+from BaseBillet.models import (
+    CategorieProduct,
+    Configuration,
+    LigneArticle,
+    PaymentMethod,
+    Price,
+    Product,
+)
+from BaseBillet.models_vente import Reglement, Vente
+from laboutik.models import (
+    ArticleCommandeSauvegarde,
+    CommandeSauvegarde,
+    PointDeVente,
+    Table,
+)
+from laboutik.services_addition_partagee import cle_d_article
+from laboutik.services_table import (
+    resume_de_l_addition,
+    vente_de_l_addition_de_la_table,
+)
+
+
+class TestAdditionPartagee(FastTenantTestCase):
+    """
+    Une addition, plusieurs parts.
+    / One bill, several parts.
+    """
+
+    @classmethod
+    def get_test_schema_name(cls):
+        return "test_addition_partagee"
+
+    @classmethod
+    def get_test_tenant_domain(cls):
+        return "test-addition-partagee.tibillet.localhost"
+
+    @classmethod
+    def setup_tenant(cls, tenant):
+        """Champ requis sur Client. / Required field on Client."""
+        tenant.name = "Test Addition Partagee"
+
+    def setUp(self):
+        """Un burger a 14 €, un cafe a 2 €, une salle et Table 7. Pas d'imprimante :
+        rien n'attend d'envoi en preparation.
+        / A 14 € burger, a 2 € coffee, a room and Table 7. No printer."""
+        connection.set_tenant(self.tenant)
+
+        configuration = Configuration.get_solo()
+        configuration.module_caisse = True
+        configuration.save()
+
+        self.categorie = CategorieProduct.objects.create(name="Carte test partage")
+        self.burger = Product.objects.create(
+            name="Burger test partage",
+            categorie_article=Product.VENTE,
+            methode_caisse=Product.VENTE,
+            categorie_pos=self.categorie,
+            publish=True,
+        )
+        self.prix_du_burger = Price.objects.create(
+            product=self.burger, name="Assiette", prix=Decimal("14.00"), publish=True
+        )
+        self.cafe = Product.objects.create(
+            name="Cafe test partage",
+            categorie_article=Product.VENTE,
+            methode_caisse=Product.VENTE,
+            categorie_pos=self.categorie,
+            publish=True,
+        )
+        self.prix_du_cafe = Price.objects.create(
+            product=self.cafe, name="Tasse", prix=Decimal("2.00"), publish=True
+        )
+        self.consigne = Product.objects.create(
+            name="Retour gobelet test partage",
+            methode_caisse=Product.RETOUR_CONSIGNE,
+            categorie_pos=self.categorie,
+            publish=True,
+        )
+        self.prix_de_la_consigne = Price.objects.create(
+            product=self.consigne, name="Gobelet", prix=Decimal("-1.00"), publish=True
+        )
+
+        self.salle = PointDeVente.objects.create(
+            name="Salle test partage",
+            comportement=PointDeVente.DIRECT,
+            service_direct=False,
+            accepte_commandes=True,
+            accepte_especes=True,
+            accepte_carte_bancaire=True,
+            accepte_cheque=True,
+        )
+        self.salle.products.add(self.burger, self.cafe, self.consigne)
+        self.comptoir = PointDeVente.objects.create(
+            name="Comptoir test partage",
+            comportement=PointDeVente.DIRECT,
+            service_direct=True,
+            accepte_especes=True,
+            accepte_carte_bancaire=True,
+            accepte_cheque=True,
+        )
+        self.comptoir.products.add(self.burger, self.cafe, self.consigne)
+        self.table = Table.objects.create(name="Table 7 test partage")
+
+        self.caissier, _caissier_cree = TibilletUser.objects.get_or_create(
+            email="caissier-partage@tibillet.localhost",
+            defaults={
+                "username": "caissier-partage@tibillet.localhost",
+                "is_staff": True,
+                "is_active": True,
+            },
+        )
+        self.caissier.client_admin.add(self.tenant)
+        self.client_http = TenantClient(self.tenant)
+        self.client_http.force_login(self.caissier)
+
+        self.cle_du_burger = cle_d_article(self.prix_du_burger.uuid, 1400)
+        self.cle_du_cafe = cle_d_article(self.prix_du_cafe.uuid, 200)
+
+    # ------------------------------------------------------------------ #
+    #  Outils / Helpers
+    # ------------------------------------------------------------------ #
+
+    def _ajouter_a_la_table(self, articles):
+        """« Ajouter a la table » avec articles = [(produit, prix, quantite)].
+        / Add-to-table POST."""
+        donnees = {
+            "uuid_pv": str(self.salle.uuid),
+            "id_table": str(self.table.uuid),
+            "tag_id_cm": "",
+            "type_app": "unknown",
+        }
+        for produit, prix, quantite in articles:
+            donnees[f"repid-{produit.uuid}--{prix.uuid}"] = str(quantite)
+        reponse = self.client_http.post(
+            "/laboutik/commande/ajouter_a_la_table/", data=donnees
+        )
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+
+    def _table_a_34_euros(self):
+        """2 burgers et 3 cafes sur la table : 34 €. / 2 burgers, 3 coffees: 34 €."""
+        self._ajouter_a_la_table(
+            [(self.burger, self.prix_du_burger, 2), (self.cafe, self.prix_du_cafe, 3)]
+        )
+
+    def _payer_une_part(
+        self,
+        facon,
+        moyen,
+        reste_annonce,
+        montant=0,
+        quantites=None,
+        cle=None,
+        avec_table=True,
+        uuid_addition="",
+        panier=None,
+    ):
+        """POST d'une part (#partage-form). / POST of one part."""
+        donnees = {
+            "uuid_pv": str(self.salle.uuid if avec_table else self.comptoir.uuid),
+            "tag_id_cm": "",
+            "type_app": "unknown",
+            "id_table": str(self.table.uuid) if avec_table else "",
+            "uuid_addition": uuid_addition,
+            "reste_annonce_centimes": str(reste_annonce),
+            "cle_idempotence_paiement": str(cle or uuid_module.uuid4()),
+            "facon": facon,
+            "moyen": moyen,
+            "montant_centimes": str(montant),
+        }
+        for cle_d_un_article, quantite in (quantites or {}).items():
+            donnees[f"quantite_{cle_d_un_article}"] = str(quantite)
+        for produit, prix, quantite in panier or []:
+            donnees[f"repid-{produit.uuid}--{prix.uuid}"] = str(quantite)
+        return self.client_http.post("/laboutik/partage/payer_une_part/", data=donnees)
+
+    def _vente_de_la_table(self):
+        return vente_de_l_addition_de_la_table(self.table)
+
+    # ------------------------------------------------------------------ #
+    #  Ouvrir / Open
+    # ------------------------------------------------------------------ #
+
+    def test_ouvrir_affiche_la_page_pleine_avec_le_reste(self):
+        """L'ecran de partage d'une table montre ses articles et son reste.
+        / The table's sharing screen shows its articles and remainder."""
+        self._table_a_34_euros()
+
+        reponse = self.client_http.post(
+            "/laboutik/partage/ouvrir/",
+            data={"uuid_pv": str(self.salle.uuid), "id_table": str(self.table.uuid)},
+        )
+
+        html = reponse.content.decode()
+        self.assertEqual(reponse.status_code, 200, html[:500])
+        self.assertIn('data-testid="partage-addition"', html)
+        self.assertIn('data-reste-centimes="3400"', html)
+        self.assertIn("Burger test partage", html)
+        self.assertNotIn("card-modal", html)
+
+    def test_ouvrir_refuse_une_table_avec_un_panier_en_cours(self):
+        """On partage l'addition, pas un panier a moitie commande.
+        / The bill is shared, not a half-ordered cart."""
+        self._table_a_34_euros()
+
+        reponse = self.client_http.post(
+            "/laboutik/partage/ouvrir/",
+            data={
+                "uuid_pv": str(self.salle.uuid),
+                "id_table": str(self.table.uuid),
+                f"repid-{self.cafe.uuid}--{self.prix_du_cafe.uuid}": "1",
+            },
+        )
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertIn("abord le panier à la table", reponse.content.decode())
+
+    def test_ouvrir_refuse_un_retour_de_consigne(self):
+        """Un retour de consigne ne se partage pas. / A deposit return is not shared."""
+        reponse = self.client_http.post(
+            "/laboutik/partage/ouvrir/",
+            data={
+                "uuid_pv": str(self.comptoir.uuid),
+                f"repid-{self.consigne.uuid}--{self.prix_de_la_consigne.uuid}": "1",
+            },
+        )
+
+        self.assertEqual(reponse.status_code, 400)
+
+    # ------------------------------------------------------------------ #
+    #  Une part / One part
+    # ------------------------------------------------------------------ #
+
+    def test_part_par_articles_ecrit_un_reglement_et_ses_lignes(self):
+        """1 burger en CB : un reglement de 14 €, une ligne, la vente reste en attente.
+        / 1 burger by card: a 14 € payment, one line, the sale stays pending."""
+        self._table_a_34_euros()
+        cle_de_la_part = uuid_module.uuid4()
+
+        reponse = self._payer_une_part(
+            "articles",
+            "carte_bancaire",
+            3400,
+            quantites={self.cle_du_burger: 1},
+            cle=cle_de_la_part,
+        )
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        vente = self._vente_de_la_table()
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
+        reglement = Reglement.objects.get(uuid=cle_de_la_part)
+        self.assertEqual(reglement.vente_id, vente.pk)
+        self.assertEqual(reglement.montant, 1400)
+        self.assertEqual(reglement.moyen, PaymentMethod.CC)
+        lignes_de_la_part = LigneArticle.objects.filter(uuid_transaction=cle_de_la_part)
+        self.assertEqual(lignes_de_la_part.count(), 1)
+        self.assertEqual(resume_de_l_addition(self.table)["reste_centimes"], 2000)
+
+    def test_part_par_articles_deplace_les_unites_dans_une_commande_payee(self):
+        """Le burger paye part dans une commande PAID de la meme vente.
+        / The paid burger moves into a PAID order of the same sale."""
+        self._table_a_34_euros()
+
+        self._payer_une_part(
+            "articles", "carte_bancaire", 3400, quantites={self.cle_du_burger: 1}
+        )
+
+        vente = self._vente_de_la_table()
+        commande_payee = CommandeSauvegarde.objects.get(
+            vente=vente, statut=CommandeSauvegarde.PAID
+        )
+        article_paye = ArticleCommandeSauvegarde.objects.get(commande=commande_payee)
+        self.assertEqual(article_paye.product, self.burger)
+        self.assertEqual(article_paye.qty, 1)
+        burgers_encore_dus = ArticleCommandeSauvegarde.objects.get(
+            commande__vente=vente,
+            commande__statut=CommandeSauvegarde.OPEN,
+            product=self.burger,
+        )
+        self.assertEqual(burgers_encore_dus.qty, 1)
+        self.assertEqual(burgers_encore_dus.reste_a_payer, 1400)
+
+    def test_part_par_montant_n_ecrit_qu_un_reglement(self):
+        """10 € en especes : un reglement, aucune ligne.
+        / 10 € cash: one payment, no line."""
+        self._table_a_34_euros()
+        cle_de_la_part = uuid_module.uuid4()
+
+        reponse = self._payer_une_part(
+            "montant", "espece", 3400, montant=1000, cle=cle_de_la_part
+        )
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        self.assertEqual(Reglement.objects.get(uuid=cle_de_la_part).montant, 1000)
+        self.assertFalse(
+            LigneArticle.objects.filter(uuid_transaction=cle_de_la_part).exists()
+        )
+        self.assertEqual(resume_de_l_addition(self.table)["reste_centimes"], 2400)
+
+    def test_part_plus_grande_que_le_reste_est_refusee(self):
+        """50 € sur une addition de 34 € : refus, rien n'est ecrit.
+        / 50 € on a 34 € bill: refused, nothing written."""
+        self._table_a_34_euros()
+
+        reponse = self._payer_une_part("montant", "espece", 3400, montant=5000)
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertFalse(Reglement.objects.exists())
+
+    def test_article_deja_paye_ne_peut_plus_etre_choisi(self):
+        """Les 2 burgers sont payes : un 3e burger est refuse.
+        / Both burgers are paid: a 3rd one is refused."""
+        self._table_a_34_euros()
+        self._payer_une_part(
+            "articles", "carte_bancaire", 3400, quantites={self.cle_du_burger: 2}
+        )
+
+        reponse = self._payer_une_part(
+            "articles", "carte_bancaire", 600, quantites={self.cle_du_burger: 1}
+        )
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertEqual(Reglement.objects.count(), 1)
+
+    def test_reste_annonce_different_est_refuse(self):
+        """L'ecran annonce 30 € de reste, l'addition en doit 34 : refus.
+        / The screen shows 30 € left, the bill owes 34 €: refused."""
+        self._table_a_34_euros()
+
+        reponse = self._payer_une_part("montant", "espece", 3000, montant=1000)
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertIn("L&#x27;addition a changé", reponse.content.decode())
+        self.assertFalse(Reglement.objects.exists())
+
+    def test_moyen_cashless_est_refuse(self):
+        """Une part ne se paie pas par carte cashless. / No cashless for a part."""
+        self._table_a_34_euros()
+
+        reponse = self._payer_une_part("montant", "nfc", 3400, montant=1000)
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertFalse(Reglement.objects.exists())
+
+    def test_meme_cle_ne_cree_qu_une_part(self):
+        """Un double envoi de la meme part n'ajoute pas un 2e reglement.
+        / A double submit of the same part adds no 2nd payment."""
+        self._table_a_34_euros()
+        cle_de_la_part = uuid_module.uuid4()
+
+        self._payer_une_part(
+            "montant", "espece", 3400, montant=1000, cle=cle_de_la_part
+        )
+        self._payer_une_part(
+            "montant", "espece", 3400, montant=1000, cle=cle_de_la_part
+        )
+
+        self.assertEqual(Reglement.objects.count(), 1)
+
+    # ------------------------------------------------------------------ #
+    #  Derniere part / Last part
+    # ------------------------------------------------------------------ #
+
+    def test_derniere_part_encaisse_la_vente_et_libere_la_table(self):
+        """1 burger en CB, 10 € en especes, le reste en cheque : la vente est encaissee,
+        avec trois reglements qui font 34 €, et la table est libre.
+        / Burger by card, 10 € cash, the rest by cheque: settled, table free."""
+        self._table_a_34_euros()
+        vente = self._vente_de_la_table()
+
+        self._payer_une_part(
+            "articles", "carte_bancaire", 3400, quantites={self.cle_du_burger: 1}
+        )
+        self._payer_une_part("montant", "espece", 2000, montant=1000)
+        reponse = self._payer_une_part("reste", "CH", 1000)
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        self.assertIn('data-testid="paiement-succes"', reponse.content.decode())
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.REGLEE)
+        self.assertIsNotNone(vente.numero)
+        somme_des_reglements = 0
+        for reglement in Reglement.objects.filter(vente=vente):
+            somme_des_reglements += reglement.montant
+        self.assertEqual(somme_des_reglements, 3400)
+        somme_des_lignes = 0
+        for ligne in LigneArticle.objects.filter(vente=vente):
+            somme_des_lignes += ligne.total_catalogue
+        self.assertEqual(somme_des_lignes, 3400)
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.LIBRE)
+
+    # ------------------------------------------------------------------ #
+    #  Service direct / Direct service
+    # ------------------------------------------------------------------ #
+
+    def test_service_direct_premiere_part_cree_l_addition_sans_table(self):
+        """Comptoir : la 1re part fait du panier une addition sans table.
+        / Counter: the 1st part turns the cart into a table-less bill."""
+        reponse = self._payer_une_part(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            avec_table=False,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        vente = Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
+        commande = CommandeSauvegarde.objects.get(vente=vente)
+        self.assertIsNone(commande.table)
+        self.assertEqual(commande.point_de_vente, self.comptoir)
+        self.assertIn(f'value="{vente.uuid}"', reponse.content.decode())
+
+    def test_service_direct_ecran_de_vente_rouvre_le_partage(self):
+        """Une addition du comptoir en partie payee rouvre la page au chargement.
+        / A partly paid counter bill reopens the page on load."""
+        self._payer_une_part(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            avec_table=False,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        reponse = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/", {"uuid_pv": str(self.comptoir.uuid)}
+        )
+
+        self.assertIn('data-testid="partage-reprise"', reponse.content.decode())
+
+    def test_service_direct_derniere_part_encaisse(self):
+        """Comptoir : 10 € puis le reste, la vente est encaissee.
+        / Counter: 10 € then the rest, the sale is settled."""
+        self._payer_une_part(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            avec_table=False,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+        vente = Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
+
+        reponse = self._payer_une_part(
+            "reste",
+            "carte_bancaire",
+            1800,
+            avec_table=False,
+            uuid_addition=str(vente.uuid),
+        )
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.REGLEE)
+        commande = CommandeSauvegarde.objects.get(vente=vente)
+        self.assertEqual(commande.statut, CommandeSauvegarde.PAID)
+
+    # ------------------------------------------------------------------ #
+    #  Gardes / Guards
+    # ------------------------------------------------------------------ #
+
+    def test_payer_classique_refuse_une_addition_en_cours_de_partage(self):
+        """Une part est payee : VALIDER (payer) refuse la table, sans rien ecrire.
+        / A part is paid: payer() refuses the table, writing nothing."""
+        self._table_a_34_euros()
+        self._payer_une_part("montant", "espece", 3400, montant=1000)
+
+        reponse = self.client_http.post(
+            "/laboutik/paiement/payer/",
+            data={
+                "uuid_pv": str(self.salle.uuid),
+                "id_table": str(self.table.uuid),
+                "moyen_paiement": "espece",
+                "given_sum": "",
+                "total_attendu_addition": "3400",
+            },
+        )
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertIn("en cours de partage", reponse.content.decode())
+        self.assertEqual(Reglement.objects.count(), 1)
+
+    def test_cloture_refusee_pendant_un_partage(self):
+        """Une addition en partie payee bloque la cloture de caisse.
+        / A partly paid bill blocks the cash closure."""
+        self._table_a_34_euros()
+        self._payer_une_part("montant", "espece", 3400, montant=1000)
+
+        reponse = self.client_http.post(
+            "/laboutik/caisse/cloturer/", {"uuid_pv": str(self.salle.uuid)}
+        )
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertIn("en cours de partage", reponse.content.decode())
+
+    def test_bandeau_de_la_table_montre_le_deja_paye(self):
+        """Le bandeau de la table dit ce qui est paye et ce qui reste.
+        / The table banner shows what is paid and what remains."""
+        self._table_a_34_euros()
+        self._payer_une_part("montant", "espece", 3400, montant=1000)
+
+        reponse = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.salle.uuid), "id_table": str(self.table.uuid)},
+        )
+
+        html = reponse.content.decode()
+        self.assertIn('data-testid="resto-addition-table-deja-paye"', html)
+        self.assertIn('data-testid="resto-addition-table-continuer-partage"', html)
+
+    # ------------------------------------------------------------------ #
+    #  Tuile « Partager » / "Share" tile
+    # ------------------------------------------------------------------ #
+
+    def test_tuile_partager_affichee_au_comptoir(self):
+        """Un panier ordinaire peut etre partage. / An ordinary cart can be shared."""
+        reponse = self.client_http.post(
+            "/laboutik/paiement/moyens_paiement/",
+            data={
+                "uuid_pv": str(self.comptoir.uuid),
+                f"repid-{self.burger.uuid}--{self.prix_du_burger.uuid}": "2",
+            },
+        )
+
+        self.assertIn('data-testid="paiement-btn-partager"', reponse.content.decode())
+
+    def test_tuile_partager_absente_pour_un_retour_de_consigne(self):
+        """Un retour de consigne ne se partage pas. / No sharing for a deposit return."""
+        reponse = self.client_http.post(
+            "/laboutik/paiement/moyens_paiement/",
+            data={
+                "uuid_pv": str(self.comptoir.uuid),
+                f"repid-{self.consigne.uuid}--{self.prix_de_la_consigne.uuid}": "1",
+            },
+        )
+
+        self.assertNotIn(
+            'data-testid="paiement-btn-partager"', reponse.content.decode()
+        )

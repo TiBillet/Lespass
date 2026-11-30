@@ -1,0 +1,340 @@
+{% load static i18n l10n laboutik_filters %}
+{% comment %}
+PARTAGER L'ADDITION — page pleine
+/ Share the bill — full page
+
+LOCALISATION : laboutik/templates/laboutik/partial/hx_partage_addition.html
+STYLE : laboutik/static/css/partage_addition.css
+RENDU PAR : PartageViewSet.ouvrir() et payer_une_part() (laboutik/views.py),
+dans #messages (hx-swap outerHTML). Pas de .card-modal : la page couvre l'ecran.
+REGLES : laboutik/services_addition_partagee.py
+
+A GAUCHE : les articles de l'addition. Pour chaque groupe (un tarif a un prix),
+ce qui reste a payer et ce qui est deja paye. Les steppers choisissent les unites
+d'une part « articles ».
+A DROITE : la part en cours. Trois facons : « Articles », « Montant » (pave),
+« Le reste ». Puis un bouton par moyen (especes, CB, cheque) qui paie la part.
+Dessous : les parts deja payees.
+
+Le serveur fait tous les calculs. Le script ne fait que : remplir les champs caches
+(facon, quantites, montant), afficher la somme de la selection et
+activer les boutons. Apres chaque part, le serveur renvoie la page entiere.
+
+CONTEXTE : titre, uuid_pv, tag_id_cm, type_app, id_table, uuid_addition,
+articles_du_partage, montants (total, deja paye, reste, en centimes), parts, moyens,
+partage_commence, peut_quitter, avec_table, currency_data, message,
+cle_idempotence_paiement.
+
+Les data-testid sont lus par les tests : ne pas les renommer.
+{% endcomment %}
+<div id="messages">
+  <link rel="stylesheet" href="{% static 'css/partage_addition.css' %}" />
+  <section class="partage"
+           aria-labelledby="partage-titre"
+           data-reste-centimes="{{ montants.reste_centimes|unlocalize }}"
+           data-testid="partage-addition">
+
+    {# --- En-tete : titre et les trois montants / Head: title and three amounts --- #}
+    <header class="partage-head">
+      <h1 id="partage-titre" class="partage-titre">{{ titre }}</h1>
+      <dl class="partage-montants">
+        <div>
+          <dt>{% translate "Total" %}</dt>
+          <dd data-testid="partage-total">{{ montants.total_centimes|euros }}</dd>
+        </div>
+        <div>
+          <dt>{% translate "Déjà payé" %}</dt>
+          <dd data-testid="partage-deja-paye">{{ montants.deja_paye_centimes|euros }}</dd>
+        </div>
+        <div class="partage-montants-reste">
+          <dt>{% translate "Reste" %}</dt>
+          <dd aria-live="polite" data-testid="partage-reste">{{ montants.reste_centimes|euros }}</dd>
+        </div>
+      </dl>
+    </header>
+
+    {# --- Message de la derniere part, ou refus / Last part message, or refusal --- #}
+    {% if message %}
+      <div class="partage-message partage-message--{{ message.type }}"
+           role="{% if message.type == 'erreur' %}alert{% else %}status{% endif %}"
+           data-testid="partage-message-{{ message.type }}">
+        <span>{{ message.texte }}</span>
+      </div>
+    {% endif %}
+
+    <form id="partage-form"
+          class="partage-corps"
+          hx-post="{% url 'laboutik-partage-payer_une_part' %}"
+          hx-target="#messages"
+          hx-swap="outerHTML"
+          {% if not id_table and not uuid_addition %}hx-include="#addition-form input[name^='repid-']"{% endif %}>
+      <input type="hidden" name="uuid_pv" value="{{ uuid_pv }}">
+      <input type="hidden" name="tag_id_cm" value="{{ tag_id_cm }}">
+      <input type="hidden" name="type_app" value="{{ type_app }}">
+      <input type="hidden" name="id_table" value="{{ id_table }}">
+      <input type="hidden" name="uuid_addition" value="{{ uuid_addition }}">
+      <input type="hidden" name="reste_annonce_centimes" value="{{ montants.reste_centimes|unlocalize }}">
+      <input type="hidden" name="cle_idempotence_paiement" value="{{ cle_idempotence_paiement }}">
+      <input type="hidden" name="facon" id="partage-facon" value="{% if articles_du_partage %}articles{% else %}montant{% endif %}">
+      <input type="hidden" name="montant_centimes" id="partage-montant-centimes" value="0">
+
+      {# ============ A GAUCHE : les articles / LEFT: the articles ============ #}
+      <div class="partage-articles" data-testid="partage-articles">
+        <h2 class="partage-sous-titre">{% translate "Articles" %}</h2>
+        {% if articles_du_partage %}
+          <ul class="partage-liste" aria-label="{% translate 'Articles de l’addition' %}">
+            {% for article in articles_du_partage %}
+              <li class="partage-article{% if not article.quantite_restante %} partage-article--paye{% endif %}"
+                  data-cle="{{ article.cle }}"
+                  data-prix="{{ article.prix_unitaire_centimes|unlocalize }}"
+                  data-max="{{ article.quantite_restante|unlocalize }}"
+                  data-testid="partage-article-{{ forloop.counter }}">
+                <div class="partage-article-texte">
+                  <span class="partage-article-nom">{{ article.nom }}</span>
+                  <span class="partage-article-detail">
+                    {{ article.prix_unitaire_centimes|euros }}{% if article.quantite_payee %}, {% blocktrans count nombre=article.quantite_payee %}{{ nombre }} payée{% plural %}{{ nombre }} payées{% endblocktrans %}{% endif %}
+                  </span>
+                </div>
+                {% if article.quantite_restante %}
+                  <div class="partage-stepper" role="group" aria-label="{% blocktrans with article=article.nom %}Quantité de {{ article.nom }} dans cette part{% endblocktrans %}">
+                    <button type="button" class="partage-stepper-bt" data-pas="-1"
+                            aria-label="{% translate 'Une de moins' %}"
+                            data-testid="partage-article-{{ forloop.counter }}-moins">
+                      <span class="material-symbols-outlined" aria-hidden="true">remove</span>
+                    </button>
+                    <output class="partage-stepper-valeur" data-testid="partage-article-{{ forloop.counter }}-choisi">0</output>
+                    <span class="partage-stepper-max">/ {{ article.quantite_restante }}</span>
+                    <button type="button" class="partage-stepper-bt" data-pas="1"
+                            aria-label="{% translate 'Une de plus' %}"
+                            data-testid="partage-article-{{ forloop.counter }}-plus">
+                      <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                    </button>
+                    <input type="hidden" name="quantite_{{ article.cle }}" value="0">
+                  </div>
+                {% else %}
+                  <span class="partage-article-paye">
+                    <span class="material-symbols-outlined" aria-hidden="true">check</span>
+                    {% translate "Payé" %}
+                  </span>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="partage-vide">{% translate "Tous les articles sont payés. Il reste un montant." %}</p>
+        {% endif %}
+      </div>
+
+      {# ============ A DROITE : la part / RIGHT: the part ============ #}
+      <div class="partage-part" data-testid="partage-part">
+        <h2 class="partage-sous-titre">{% translate "Cette part" %}</h2>
+
+        <div class="partage-facons" role="tablist" aria-label="{% translate 'Comment payer cette part' %}">
+          {% if articles_du_partage %}
+            <button type="button" class="partage-facon" role="tab" data-facon="articles" data-testid="partage-facon-articles">{% translate "Articles" %}</button>
+          {% endif %}
+          <button type="button" class="partage-facon" role="tab" data-facon="montant" data-testid="partage-facon-montant">{% translate "Montant" %}</button>
+          <button type="button" class="partage-facon" role="tab" data-facon="reste" data-testid="partage-facon-reste">{% translate "Le reste" %}</button>
+        </div>
+
+        <p class="partage-aide" data-aide="articles">{% translate "Choisissez les articles à gauche." %}</p>
+        <p class="partage-aide" data-aide="reste">{% translate "La part paie tout ce qui reste." %}</p>
+
+        <div class="partage-montant" aria-live="polite">
+          <span class="partage-montant-valeur" id="partage-montant-affiche" data-testid="partage-montant-de-la-part">0,00 {{ currency_data.symbol }}</span>
+        </div>
+
+        <div class="partage-pave" data-pave>
+          <c-numpad id="partage-numpad" ck-target="#partage-form" />
+        </div>
+
+        <div class="partage-moyens">
+          {% for moyen in moyens %}
+            <button type="submit"
+                    name="moyen"
+                    value="{{ moyen.code }}"
+                    class="addition-act addition-act-valid partage-moyen"
+                    disabled
+                    data-loading-disable
+                    data-testid="partage-payer-{{ moyen.code }}">
+              {% blocktrans with moyen=moyen.libelle %}Payer en {{ moyen }}{% endblocktrans %}
+            </button>
+          {% endfor %}
+        </div>
+
+        {% if parts %}
+          <h3 class="partage-sous-titre partage-sous-titre--parts">{% translate "Parts payées" %}</h3>
+          <ul class="partage-parts" data-testid="partage-parts">
+            {% for part in parts %}
+              <li class="partage-part-payee" data-testid="partage-part-{{ forloop.counter }}">
+                <span class="partage-part-heure">{{ part.heure|time:"H:i" }}</span>
+                <span class="partage-part-texte">
+                  {{ part.moyen }}{% if part.articles %}<small>{{ part.articles }}</small>{% endif %}
+                </span>
+                <b class="partage-part-montant">{{ part.montant_centimes|euros }}</b>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </div>
+    </form>
+
+    <footer class="partage-pied">
+      {% if peut_quitter %}
+        <button type="button"
+                class="bt-partage-second"
+                onclick="hideAndEmptyElement('#messages')"
+                data-testid="partage-quitter">
+          {% if partage_commence %}{% translate "Reprendre plus tard" %}{% else %}{% translate "Retour" %}{% endif %}
+        </button>
+      {% else %}
+        <p class="partage-pied-aide">{% translate "Des parts sont payées : terminez l'addition." %}</p>
+      {% endif %}
+    </footer>
+  </section>
+
+  <script>
+    /**
+     * Ecran de partage : remplit les champs caches et affiche la part en cours.
+     * Aucun calcul n'est garde : le serveur recalcule tout a l'envoi.
+     * / Sharing screen: fills hidden fields and shows the current part.
+     *
+     * LOCALISATION : laboutik/templates/laboutik/partial/hx_partage_addition.html
+     *
+     * Recoit : 'keypadSendValue' { key } sur #partage-form (cotton/numpad.html)
+     * Appelle : manageReset() (footer.js) quand le panier est devenu l'addition
+     */
+    (function () {
+      const page = document.querySelector('.partage')
+      const formulaire = document.querySelector('#partage-form')
+      const champFacon = document.querySelector('#partage-facon')
+      const champMontant = document.querySelector('#partage-montant-centimes')
+      const montantAffiche = document.querySelector('#partage-montant-affiche')
+      const resteEnCentimes = parseInt(page.dataset.resteCentimes, 10)
+      const symbole = ' {{ currency_data.symbol }}'
+      // Montant tape au pave, en texte avec virgule (ex : '12,5')
+      // / Amount typed on the keypad, as text
+      let montantTape = ''
+
+      function enEuros(centimes) {
+        return (centimes / 100).toFixed(2).replace('.', ',') + symbole
+      }
+
+      function texteEnCentimes(texte) {
+        const nombre = parseFloat(String(texte).replace(',', '.'))
+        if (isNaN(nombre)) {
+          return 0
+        }
+        return Math.round(nombre * 100)
+      }
+
+      function montantDesArticlesChoisis() {
+        let somme = 0
+        page.querySelectorAll('.partage-article[data-cle]').forEach(function (ligne) {
+          const champ = ligne.querySelector('input[type="hidden"]')
+          if (champ) {
+            somme += parseInt(ligne.dataset.prix, 10) * parseInt(champ.value, 10)
+          }
+        })
+        return somme
+      }
+
+      // Montant de la part selon la facon / The part's amount by mode
+      function montantDeLaPart() {
+        if (champFacon.value === 'articles') {
+          return montantDesArticlesChoisis()
+        }
+        if (champFacon.value === 'reste') {
+          return resteEnCentimes
+        }
+        return texteEnCentimes(montantTape)
+      }
+
+      function mettreAJour() {
+        const facon = champFacon.value
+        page.dataset.facon = facon
+        page.querySelectorAll('.partage-facon').forEach(function (onglet) {
+          onglet.setAttribute('aria-selected', onglet.dataset.facon === facon ? 'true' : 'false')
+        })
+        const montant = montantDeLaPart()
+        champMontant.value = String(montant)
+        montantAffiche.textContent = enEuros(montant)
+        const partValide = montant > 0 && montant <= resteEnCentimes
+        montantAffiche.classList.toggle('is-depasse', montant > resteEnCentimes)
+        page.querySelectorAll('.partage-moyen').forEach(function (bouton) {
+          bouton.disabled = !partValide
+        })
+      }
+
+      // Onglets / Tabs
+      page.querySelectorAll('.partage-facon').forEach(function (onglet) {
+        onglet.addEventListener('click', function () {
+          champFacon.value = onglet.dataset.facon
+          mettreAJour()
+        })
+      })
+
+      // Steppers des articles : choisir un article passe en facon « articles »
+      // / Article steppers: picking an article switches to the "articles" mode
+      page.querySelectorAll('.partage-stepper-bt').forEach(function (bouton) {
+        bouton.addEventListener('click', function () {
+          const ligne = bouton.closest('.partage-article')
+          const champ = ligne.querySelector('input[type="hidden"]')
+          const maximum = parseInt(ligne.dataset.max, 10)
+          let valeur = parseInt(champ.value, 10) + parseInt(bouton.dataset.pas, 10)
+          valeur = Math.max(0, Math.min(maximum, valeur))
+          champ.value = String(valeur)
+          ligne.querySelector('.partage-stepper-valeur').textContent = String(valeur)
+          ligne.classList.toggle('is-choisi', valeur > 0)
+          champFacon.value = 'articles'
+          mettreAJour()
+        })
+      })
+
+      // Pave numerique : facon « montant » / Keypad: "amount" mode
+      formulaire.addEventListener('keypadSendValue', function (event) {
+        const touche = event.detail.key
+        if (touche === 'C') {
+          montantTape = ''
+        } else if (touche === '.') {
+          if (!montantTape.includes(',')) {
+            montantTape = (montantTape || '0') + ','
+          }
+        } else {
+          const partieDecimale = montantTape.split(',')[1]
+          if (partieDecimale === undefined || partieDecimale.length < 2) {
+            montantTape += touche
+          }
+        }
+        champFacon.value = 'montant'
+        mettreAJour()
+      })
+
+      // Tiroir-caisse (Sunmi) a l'envoi d'une part en especes
+      // / Cash drawer (Sunmi) when a cash part is sent
+      formulaire.addEventListener('submit', async function (event) {
+        const boutonEnvoye = event.submitter
+        if (boutonEnvoye && boutonEnvoye.value === 'espece') {
+          try {
+            if (typeof SunmiPrinterPlugin !== 'undefined' && SunmiPrinterPlugin) {
+              await SunmiPrinterPlugin.initSunmiPrinterService()
+              SunmiPrinterPlugin.openDrawer()
+            }
+          } catch (error) {
+            console.log('-> partage openDrawer -', error)
+          }
+        }
+      })
+
+      {% if message.vider_le_panier %}
+      // Service direct : le panier de la caisse est devenu l'addition
+      // / Direct service: the POS cart has become the bill
+      if (typeof manageReset === 'function') {
+        manageReset()
+      }
+      {% endif %}
+
+      mettreAJour()
+    })()
+  </script>
+</div>

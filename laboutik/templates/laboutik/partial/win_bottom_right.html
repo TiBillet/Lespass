@@ -8,7 +8,7 @@ LOCALISATION : laboutik/templates/laboutik/partial/win_bottom_right.html
 STYLE : laboutik/static/css/win_bottom_right.css
 Plus inclus pour l'instant : voir le TODO de views/restaurant_interface.html.
 
-FLUX D'UNE TOUCHE DE PAIEMENT (Carte TiBillet, Especes, CB, Cheque, Offrir, Mixte) :
+FLUX D'UNE TOUCHE DE PAIEMENT (Carte TiBillet, Especes, CB, Cheque, Offrir, Partager) :
 1. restoPayerAvec('<code>') range le code dans #addition-form (champ moyen_prefere).
 2. Il appelle footer.js:displayPaymentTypes(), le chemin du VALIDER du service direct.
    Panier vide -> message « aucun article » (partial/no_articles.html).
@@ -30,9 +30,9 @@ et « Envoi prepa » sont ici (ces deux derniers seulement avec une table choisi
 <nav id="win-bottom-right" aria-label="{% translate 'Paiement et commande' %}">
   {# --- Paiement / Payment ---                                                  #}
   {# Meme ordre et memes conditions que les tuiles de _tuiles_paiement.html :    #}
-  {# Carte TiBillet, Especes, CB, Cheque, Offrir, Mixte.                         #}
+  {# Carte TiBillet, Especes, CB, Cheque, Offrir, Partager.                         #}
   {# Carte TiBillet : toujours (le serveur l'ecarte d'un panier avec recharge    #}
-  {# payante). Mixte : au moins deux moyens combinables. Offrir : mode gerant.   #}
+  {# payante). Partager : especes, CB ou cheque.         Offrir : mode gerant.   #}
   {# Le serveur garde ses verifications (moyens_paiement, payer).                #}
   {# / Same order and conditions as the payment tiles.                          #}
   <button type="button" class="key-touch key-size1 win-bottom-right-g1" onclick="restoPayerAvec('nfc')" data-testid="resto-touche-cashless">
@@ -58,9 +58,9 @@ et « Envoi prepa » sont ici (ces deux derniers seulement avec une table choisi
     <span class="material-symbols-outlined" aria-hidden="true">redeem</span>{% translate "Offrir" %}
   </button>
   {% endif %}
-  {% if paiement_mixte_possible %}
-  <button type="button" class="key-touch key-size1 win-bottom-right-g1" onclick="restoPayerAvec('mix')" data-testid="resto-touche-mixte">
-    <span class="material-symbols-outlined" aria-hidden="true">call_split</span>{% translate "Mixte" %}
+  {% if partage_possible %}
+  <button type="button" class="key-touch key-size1 win-bottom-right-g1" onclick="restoPayerAvec('mix')" data-testid="resto-touche-partager">
+    <span class="material-symbols-outlined" aria-hidden="true">call_split</span>{% translate "Partager" %}
   </button>
   {% endif %}
 

@@ -156,6 +156,24 @@ from laboutik.services_table import (
     supprimer_la_table,
     vente_de_l_addition_de_la_table,
     vente_reglee_de_l_addition_de_la_table,
+    montants_du_partage_de_la_vente,
+)
+from laboutik.services_addition_partagee import (
+    FACON_ARTICLES,
+    FACON_MONTANT,
+    FACON_RESTE,
+    FACONS_D_UNE_PART,
+    MOYENS_D_UNE_PART,
+    PartRefusee,
+    addition_sans_table_en_cours,
+    articles_du_partage_de_la_vente,
+    articles_du_partage_du_panier,
+    articles_panier_de_la_vente,
+    cloturer_l_addition_sans_table,
+    montant_des_unites_choisies,
+    ouvrir_l_addition_du_panier,
+    scinder_les_unites_choisies,
+    une_addition_est_en_cours_de_partage,
 )
 from comptabilite.rapport import (
     CLE_SANS_POINT_DE_VENTE,
@@ -3112,51 +3130,69 @@ def _somme_encaissee_du_panier_en_centimes(articles_panier):
     return somme_encaissee_en_centimes
 
 
-# Les moyens qu'un paiement mixte peut combiner, dans l'ordre d'affichage.
-# TODO : ajouter le cashless ("nfc"). Il faut un debit partiel de la carte
-# (cascade de monnaies, fonds insuffisants), qui est un autre flux.
-# / Methods a split payment can combine, in display order. TODO: add cashless.
-MOYENS_DU_PAIEMENT_MIXTE = ("espece", "carte_bancaire", "CH")
-
-
-def _moyens_du_paiement_mixte(moyens_paiement, articles_panier):
+def _moyens_d_une_part(moyens_paiement):
     """
-    Les moyens de paiement qu'on peut combiner dans un paiement mixte pour ce panier.
-    / The payment methods that can be combined in a split payment for this cart.
+    Les moyens de paiement qu'une part d'une addition partagee peut utiliser ici.
+    / The payment methods a part of a shared bill can use here.
 
     LOCALISATION : laboutik/views.py
 
-    On garde les moyens de MOYENS_DU_PAIEMENT_MIXTE que le point de vente propose.
-    La liste est vide quand le paiement mixte n'a pas de sens :
-    - panier gratuit : il n'y a rien a encaisser ;
-    - retour de consigne : on rend de l'argent, en especes ou sur la carte ;
-    - panier en points ou en temps : il se paie uniquement par carte NFC ;
-    - panier avec une recharge : la recharge est payee par UN seul moyen.
-    La tuile MIXTE s'affiche quand la liste contient au moins deux moyens.
-    / Empty for a free cart, a deposit return, a points cart or a cart with a
-    top-up. The MIXED tile shows when at least two methods remain.
-
-    Appelee par / Called by : moyens_paiement(), _rendre_popup_paiement_client_identifie()
+    Ceux de services_addition_partagee.MOYENS_D_UNE_PART (especes, CB, cheque) que
+    le point de vente propose, dans cet ordre.
 
     :param moyens_paiement: liste des codes proposes (_determiner_moyens_paiement)
-    :param articles_panier: liste de dicts de _extraire_articles_du_panier()
     :return: liste de codes (ex : ["espece", "carte_bancaire"])
     """
-    panier_est_gratuit = _calculer_total_panier_centimes(articles_panier) == 0
-    if panier_est_gratuit:
-        return []
-    if _panier_contient_retour_consigne(articles_panier):
-        return []
-    if _panier_est_en_points(articles_panier):
-        return []
-    if _panier_contient_recharges(articles_panier):
-        return []
-
-    moyens_combinables = []
-    for code_du_moyen in MOYENS_DU_PAIEMENT_MIXTE:
+    moyens_de_la_part = []
+    for code_du_moyen in MOYENS_D_UNE_PART:
         if code_du_moyen in moyens_paiement:
-            moyens_combinables.append(code_du_moyen)
-    return moyens_combinables
+            moyens_de_la_part.append(code_du_moyen)
+    return moyens_de_la_part
+
+
+def _raison_du_refus_du_partage(articles_panier, moyens_paiement):
+    """
+    Dit pourquoi ce panier ne peut pas etre partage, ou None s'il le peut.
+    / Tells why this cart cannot be shared, or None if it can.
+
+    LOCALISATION : laboutik/views.py
+
+    Un partage fait de l'addition une vente payee en plusieurs fois, plus tard, sans
+    la carte du client. On refuse donc :
+    - un panier vide ou gratuit : il n'y a rien a partager ;
+    - un retour de consigne : on rend de l'argent ;
+    - un panier en points ou en temps : il se paie par la carte du client ;
+    - une recharge : elle est payee par un seul moyen ;
+    - ce qui ne passe pas par une addition (prix libre, poids, adhesion, billet) :
+      services_table.raison_du_refus_d_un_article_de_table ;
+    - un point de vente sans especes, CB ni cheque.
+    La tuile « Partager » ne s'affiche que si cette fonction renvoie None.
+    / Refused: empty or free cart, deposit return, points cart, top-up, articles that
+    cannot go on a bill, no cash/card/cheque method.
+
+    Appelee par / Called by : moyens_paiement(), PartageViewSet
+
+    :param articles_panier: liste de dicts au format du panier
+    :param moyens_paiement: liste des codes proposes (_determiner_moyens_paiement)
+    :return: message (str), ou None
+    """
+    if not articles_panier:
+        return _("Panier vide.")
+    if _calculer_total_panier_centimes(articles_panier) == 0:
+        return _("Ce panier est gratuit : il n'y a rien à partager.")
+    if _panier_contient_retour_consigne(articles_panier):
+        return _("Un retour de consigne ne se partage pas.")
+    if _panier_est_en_points(articles_panier):
+        return _("Un panier en points ou en temps ne se partage pas.")
+    if _panier_contient_recharges(articles_panier):
+        return _("Une recharge ne se partage pas.")
+    for article_du_panier in articles_panier:
+        raison_du_refus = raison_du_refus_d_un_article_de_table(article_du_panier)
+        if raison_du_refus is not None:
+            return raison_du_refus
+    if not _moyens_d_une_part(moyens_paiement):
+        return _("Ce point de vente n'accepte ni espèces, ni CB, ni chèque.")
+    return None
 
 
 def _operateur_de_la_caisse(request, tag_id_carte_manager):
@@ -3520,6 +3556,14 @@ class CaisseViewSet(viewsets.ViewSet):
                 addition_de_table = resume_de_l_addition(table_obj)
                 titre_page = _("Commande table ") + nom_table
 
+        # --- Addition du service direct en cours de partage ---
+        # / Direct-service bill being shared
+        uuid_addition_a_reprendre = ""
+        if id_table is None:
+            addition_a_reprendre = addition_sans_table_en_cours(pv)
+            if addition_a_reprendre is not None:
+                uuid_addition_a_reprendre = str(addition_a_reprendre.uuid)
+
         # --- Construire le dict PV au format attendu par les templates ---
         # --- Build POS dict in the format expected by templates ---
         pv_dict = {
@@ -3615,18 +3659,20 @@ class CaisseViewSet(viewsets.ViewSet):
             # Nom de la table choisie, affiche dans le bouton Tables de l'en-tete
             # / Selected table name, shown in the header Tables button
             "nom_table": nom_table,
-            # Touche « Mixte » du clavier resto : au moins deux moyens combinables
-            # acceptes par le PV, comme la tuile MIXTE (_moyens_du_paiement_mixte).
-            # / Restaurant "Mixed" key: at least two combinable methods accepted.
-            "paiement_mixte_possible": (
-                int(pv.accepte_especes)
-                + int(pv.accepte_carte_bancaire)
-                + int(pv.accepte_cheque)
-            )
-            >= 2,
+            # Touche « Partager » du clavier resto : le PV accepte especes, CB ou
+            # cheque. Le panier est verifie a l'ouverture (_raison_du_refus_du_partage).
+            # / Restaurant "Share" key: the PV accepts cash, card or cheque.
+            "partage_possible": (
+                pv.accepte_especes or pv.accepte_carte_bancaire or pv.accepte_cheque
+            ),
             # Bandeau de la table en tete du ticket (services_table.resume_de_l_addition)
             # / Table banner on top of the ticket
             "addition_de_table": addition_de_table,
+            # Addition du service direct deja en partie payee : l'ecran de partage se
+            # rouvre au chargement (cotton/reprendre_le_partage.html). De l'argent est
+            # deja encaisse, l'addition ne doit pas etre oubliee.
+            # / Partly paid direct-service bill: the sharing screen reopens on load.
+            "uuid_addition_a_reprendre": uuid_addition_a_reprendre,
             "url_de_la_grille_des_tables": _url_de_la_grille_des_tables(
                 str(pv.uuid), tag_id_carte_manager or "", type_app
             ),
@@ -3829,6 +3875,25 @@ class CaisseViewSet(viewsets.ViewSet):
             }
             return render(
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=404
+            )
+
+        # --- 3 bis. Pas de cloture pendant un partage d'addition ---
+        # Une part deja payee est un reglement d'une vente encore EN_ATTENTE. Les
+        # clotures ne lisent que les ventes REGLEES : cet argent n'apparaitrait dans
+        # aucun Z. On termine d'abord l'addition (services_addition_partagee.py).
+        # / 3b. No closure while a bill is being shared: its paid parts sit on a pending
+        #   sale, which no closure reads.
+        if une_addition_est_en_cours_de_partage():
+            context_erreur = {
+                "msg_type": "warning",
+                "msg_content": _(
+                    "Une addition est en cours de partage : terminez-la avant de "
+                    "clôturer."
+                ),
+                "selector_bt_retour": "#messages",
+            }
+            return render(
+                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
             )
 
         # --- 4. La J unique du lieu ---
@@ -6289,7 +6354,7 @@ def _executer_avec_cle_idempotence(request, fonction_de_paiement):
 
     LOCALISATION : laboutik/views.py
 
-    Appelee par payer() et payer_complementaire().
+    Appelee par payer(), payer_complementaire() et PartageViewSet.payer_une_part().
 
     LE PROBLEME : un double appui sur « Valider » (ou un renvoi apres une
     coupure reseau) envoie deux fois le meme paiement. Sans protection,
@@ -6348,7 +6413,17 @@ def _executer_avec_cle_idempotence(request, fonction_de_paiement):
         vente_deja_enregistree = Vente.objects.filter(
             idempotency_key=str(cle_idempotence)
         ).exists()
-        paiement_deja_enregistre = lignes_deja_enregistrees or vente_deja_enregistree
+        # 3e trace : une part d'une addition partagee. Une part « montant » n'ecrit
+        # aucune ligne, mais son reglement porte la cle comme uuid (PartageViewSet).
+        # / 3rd trace: a shared-bill part's payment carries the key as its uuid.
+        reglement_deja_enregistre = Reglement.objects.filter(
+            uuid=cle_idempotence
+        ).exists()
+        paiement_deja_enregistre = (
+            lignes_deja_enregistrees
+            or vente_deja_enregistree
+            or reglement_deja_enregistre
+        )
         if paiement_deja_enregistre:
             logger.warning(
                 f"Paiement en double ignore (cle {cle_idempotence}) : "
@@ -6930,10 +7005,6 @@ def _rendre_popup_paiement_client_identifie(
     # / The cart is free when the total is 0 and it holds at least one item.
     panier_est_gratuit = total_centimes == 0 and len(articles_panier) > 0
 
-    moyens_du_paiement_mixte = _moyens_du_paiement_mixte(
-        moyens_paiement, articles_panier
-    )
-
     articles_pour_recapitulatif = _construire_recapitulatif_articles(
         articles_panier,
         client_prenom,
@@ -6979,10 +7050,9 @@ def _rendre_popup_paiement_client_identifie(
         "mode_gerant": _panier_peut_etre_offert(
             articles_panier, request.POST.get("tag_id_cm", "")
         ),
-        # Tuile MIXTE : au moins deux moyens combinables (voir _moyens_du_paiement_mixte).
-        # / MIXED tile: at least two methods can be combined.
-        "paiement_mixte_possible": len(moyens_du_paiement_mixte) >= 2,
-        "moyens_paiement_mixte_csv": ",".join(moyens_du_paiement_mixte),
+        # Pas de tuile « Partager » ici : un panier qui demande le client (recharge,
+        # adhesion, billet) ne se partage pas (_raison_du_refus_du_partage).
+        # / No "Share" tile: a cart that needs the client cannot be shared.
         "total_attendu_addition": _total_attendu_de_l_addition(
             request.POST, articles_panier
         ),
@@ -8818,6 +8888,20 @@ def _executer_recharges(
         )
 
 
+def _panier_du_formulaire_a_des_articles(donnees_post):
+    """
+    Vrai si #addition-form porte au moins un article du panier (champ repid-*).
+    / True if #addition-form carries at least one cart article.
+
+    :param donnees_post: request.POST
+    :return: bool
+    """
+    for nom_du_champ in donnees_post.keys():
+        if nom_du_champ.startswith("repid-"):
+            return True
+    return False
+
+
 def _addition_de_table_postee(donnees_post):
     """
     La table postee par #addition-form, et la vente de son addition.
@@ -8865,6 +8949,18 @@ def _articles_du_panier_et_de_l_addition(donnees_post, point_de_vente):
     table, vente_de_l_addition = _addition_de_table_postee(donnees_post)
     if vente_de_l_addition is None:
         return articles_du_panier
+
+    # Addition en cours de partage : des parts sont deja payees. Le total des
+    # articles n'est plus ce qu'il reste a payer, et ces chemins ne savent pas
+    # deduire les parts. Elle se termine depuis l'ecran de partage (PartageViewSet).
+    # / Bill being shared: these paths cannot deduct paid parts.
+    if montants_du_partage_de_la_vente(vente_de_l_addition)["deja_paye_centimes"] != 0:
+        raise ValueError(
+            _(
+                "Cette addition est en cours de partage : terminez-la depuis "
+                "l'écran « Partager »."
+            )
+        )
 
     articles_a_encaisser = articles_panier_de_l_addition(table)
     for article_du_panier in articles_du_panier:
@@ -9217,7 +9313,7 @@ def _ouvrir_la_vente_de_caisse(
 
 
 def _regler_et_encaisser_la_vente_de_caisse(
-    vente, articles_panier, moyen_paiement_code, repartition_en_centimes=None
+    vente, articles_panier, moyen_paiement_code
 ):
     """
     Écrit le ou les règlements d'un encaissement, puis encaisse la vente.
@@ -9228,9 +9324,6 @@ def _regler_et_encaisser_la_vente_de_caisse(
 
     - espèces, CB, chèque : UN règlement, du montant encaissé (la somme demandée au
       client, sans les recharges cadeau ; négatif pour un retour de consigne) ;
-    - paiement mixte (`repartition_en_centimes` donnée) : UN règlement PAR moyen, du
-      montant saisi par le caissier. `payer()` a déjà vérifié que la somme des montants
-      vaut la somme encaissée ;
     - OFFRIR (code « gift ») : aucun règlement ici. Le service de vente a déjà écrit un
       règlement « offert » (FREE) par article offert à montant non nul ;
     - aucun règlement de 0 : une vente gratuite n'en a pas.
@@ -9242,21 +9335,9 @@ def _regler_et_encaisser_la_vente_de_caisse(
 
     :param vente: la `Vente` EN_ATTENTE ouverte par `_ouvrir_la_vente_de_caisse`
     :param articles_panier: liste de dicts de _extraire_articles_du_panier()
-    :param moyen_paiement_code: code d'interface ("espece", "carte_bancaire", "CH", "gift", "mix")
-    :param repartition_en_centimes: paiement mixte seulement, dict {code: montant en centimes}
+    :param moyen_paiement_code: code d'interface ("espece", "carte_bancaire", "CH", "gift")
     :return: la `Vente` encaissée
     """
-    if repartition_en_centimes:
-        for code_du_moyen, montant_en_centimes in repartition_en_centimes.items():
-            if montant_en_centimes == 0:
-                continue
-            ajouter_reglement(
-                vente,
-                moyen=MAPPING_CODES_PAIEMENT[code_du_moyen],
-                montant=montant_en_centimes,
-            )
-        return encaisser_vente(vente)
-
     moyen_en_base = MAPPING_CODES_PAIEMENT[moyen_paiement_code]
     paiement_offert_par_le_lieu = moyen_en_base == PaymentMethod.FREE
 
@@ -9272,69 +9353,6 @@ def _regler_et_encaisser_la_vente_de_caisse(
             )
 
     return encaisser_vente(vente)
-
-
-# -------------------------------------------------------------------------- #
-#  RepartitionPaiementMixteSerializer — les montants d'un paiement mixte      #
-#  / RepartitionPaiementMixteSerializer — the amounts of a split payment      #
-# -------------------------------------------------------------------------- #
-
-
-class RepartitionPaiementMixteSerializer(serializers.Serializer):
-    """
-    Valide la repartition d'un paiement mixte postee a payer().
-    / Validates the split payment amounts posted to payer().
-
-    LOCALISATION : laboutik/views.py
-
-    Les champs viennent de #paiement-mixte-form (partial/hx_paiement_mixte.html).
-    Un montant par moyen, en centimes. Un moyen non utilise vaut 0.
-    / One amount per method, in cents. An unused method is 0.
-
-    Contexte attendu : "moyens_acceptes" = liste des codes que le point de vente
-    accepte. Un POST force avec un moyen refuse par le point de vente est rejete.
-    / Expected context: "moyens_acceptes", the codes accepted by the POS.
-
-    La somme des montants est comparee au panier par payer(), pas ici :
-    le serializer ne connait pas le panier.
-    / The sum is checked against the cart by payer(), not here.
-    """
-
-    repartition_espece = serializers.IntegerField(
-        min_value=0, required=False, default=0
-    )
-    repartition_carte_bancaire = serializers.IntegerField(
-        min_value=0, required=False, default=0
-    )
-    repartition_CH = serializers.IntegerField(min_value=0, required=False, default=0)
-
-    def validate(self, attrs):
-        moyens_acceptes = self.context.get("moyens_acceptes", [])
-
-        # Les montants non nuls, par code de moyen, dans l'ordre d'affichage.
-        # / Non-zero amounts, by method code, in display order.
-        repartition_en_centimes = {}
-        for code_du_moyen in MOYENS_DU_PAIEMENT_MIXTE:
-            montant_en_centimes = attrs.get(f"repartition_{code_du_moyen}", 0)
-            if montant_en_centimes == 0:
-                continue
-            if code_du_moyen not in moyens_acceptes:
-                raise serializers.ValidationError(
-                    _("Ce moyen de paiement n'est pas accepté ici : %(moyen)s")
-                    % {"moyen": PAYMENT_METHOD_TRANSLATIONS[code_du_moyen]}
-                )
-            repartition_en_centimes[code_du_moyen] = montant_en_centimes
-
-        # Un paiement mixte combine au moins deux moyens.
-        # Avec un seul moyen, le caissier utilise la tuile de ce moyen.
-        # / A split payment combines at least two methods.
-        if len(repartition_en_centimes) < 2:
-            raise serializers.ValidationError(
-                _("Un paiement mixte utilise au moins deux moyens de paiement.")
-            )
-
-        attrs["repartition_en_centimes"] = repartition_en_centimes
-        return attrs
 
 
 # -------------------------------------------------------------------------- #
@@ -9664,10 +9682,21 @@ class PaiementViewSet(viewsets.ViewSet):
         # / GIFT tile: manager-mode primary card and giftable cart.
         est_mode_gerant = _panier_peut_etre_offert(articles_panier, tag_id_carte_manager)
 
-        # Tuile MIXTE : au moins deux moyens combinables (especes, CB, cheque).
-        # / MIXED tile: at least two methods can be combined (cash, card, cheque).
-        moyens_du_paiement_mixte = _moyens_du_paiement_mixte(
-            moyens_paiement_disponibles, articles_panier
+        # Tuile PARTAGER : le panier peut etre partage (_raison_du_refus_du_partage).
+        # Avec une table, le panier en cours doit d'abord etre ajoute a la table :
+        # on partage l'addition, pas un panier a moitie commande.
+        # / SHARE tile: the cart can be shared. With a table, the current cart must
+        #   be added to the table first.
+        table_de_l_addition, _vente_de_l_addition = _addition_de_table_postee(
+            request.POST
+        )
+        panier_en_cours_sur_une_table = table_de_l_addition is not None and (
+            _panier_du_formulaire_a_des_articles(request.POST)
+        )
+        partage_possible = (
+            not panier_en_cours_sur_une_table
+            and _raison_du_refus_du_partage(articles_panier, moyens_paiement_disponibles)
+            is None
         )
 
         # Le flux de remboursement ne s'affiche que si le panier est ENTIEREMENT
@@ -9702,8 +9731,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "currency_data": _currency_data_du_panier(articles_panier),
             "total": total_en_euros,
             "mode_gerant": est_mode_gerant,
-            "paiement_mixte_possible": len(moyens_du_paiement_mixte) >= 2,
-            "moyens_paiement_mixte_csv": ",".join(moyens_du_paiement_mixte),
+            "partage_possible": partage_possible,
             "deposit_is_present": consigne_dans_panier,
             "comportement": point_de_vente.comportement,
             "panier_a_recharges": panier_a_recharges,
@@ -9779,64 +9807,6 @@ class PaiementViewSet(viewsets.ViewSet):
             "est_recharge": est_recharge,
         }
         return render(request, "laboutik/partial/hx_confirm_payment.html", context)
-
-    # ----------------------------------------------------------------------- #
-    #  Étape 2 bis : répartir un paiement mixte entre plusieurs moyens          #
-    #  Step 2b: split a payment between several methods                         #
-    # ----------------------------------------------------------------------- #
-
-    @action(detail=False, methods=["get"], url_path="repartir", url_name="repartir")
-    def repartir(self, request):
-        """
-        GET /laboutik/paiement/repartir/?total=25.0&moyens=espece,carte_bancaire
-        Affiche l'ecran du paiement mixte : le caissier repartit le total
-        entre plusieurs moyens de paiement (especes, CB, cheque).
-        / Shows the split payment screen: the cashier splits the total
-        between several payment methods (cash, card, cheque).
-
-        LOCALISATION : laboutik/views.py
-
-        FLUX :
-        1. Clic sur la tuile MIXTE (partial/_tuiles_paiement.html)
-        2. CETTE VUE rend partial/hx_paiement_mixte.html dans #confirm
-        3. Le caissier saisit un montant par moyen au pave numerique
-        4. VALIDER soumet #paiement-mixte-form (+ #addition-form) vers payer()
-
-        La liste des moyens vient de la tuile (calculee par le serveur dans
-        moyens_paiement). Elle ne sert qu'a l'affichage : payer() verifie a
-        nouveau chaque moyen contre le point de vente, et la somme contre le panier.
-        / The method list comes from the tile and is display only: payer()
-        checks every method against the POS, and the sum against the cart.
-        """
-        # Le total peut contenir une virgule (locale francaise), comme dans confirmer().
-        # / The total may contain a comma (French locale), as in confirmer().
-        total_brut = request.GET.get("total", "0").replace(",", ".")
-        try:
-            total_a_payer = float(total_brut)
-        except (ValueError, TypeError):
-            total_a_payer = 0
-        total_a_payer_en_centimes = int(round(total_a_payer * 100))
-
-        # On ne garde que les moyens qu'un paiement mixte sait combiner.
-        # / Keep only the methods a split payment can combine.
-        codes_recus = request.GET.get("moyens", "").split(",")
-        lignes_de_repartition = []
-        for code_du_moyen in MOYENS_DU_PAIEMENT_MIXTE:
-            if code_du_moyen in codes_recus:
-                lignes_de_repartition.append(
-                    {
-                        "code": code_du_moyen,
-                        "libelle": PAYMENT_METHOD_TRANSLATIONS[code_du_moyen],
-                    }
-                )
-
-        context = {
-            "total": total_a_payer,
-            "total_en_centimes": total_a_payer_en_centimes,
-            "lignes_de_repartition": lignes_de_repartition,
-            "currency_data": CURRENCY_DATA,
-        }
-        return render(request, "laboutik/partial/hx_paiement_mixte.html", context)
 
     # ----------------------------------------------------------------------- #
     #  Étape 3 : exécuter le paiement                                          #
@@ -10139,87 +10109,6 @@ class PaiementViewSet(viewsets.ViewSet):
             f"payer: moyen={moyen_paiement_code}, total={total_centimes}cts, articles={len(articles_panier)}"
         )
 
-        # --- Paiement mixte : plusieurs moyens pour un meme panier ---
-        # La repartition vient de #paiement-mixte-form (hx_paiement_mixte.html).
-        # Le serveur revalide tout : les moyens, et la somme contre le panier.
-        # Les gardes tombent AVANT toute ecriture en base.
-        # / Split payment: several methods for one cart. The server revalidates
-        #   the methods and the sum against the cart, before any DB write.
-        if moyen_paiement_code == "mix":
-            moyens_du_paiement_mixte = _moyens_du_paiement_mixte(
-                _determiner_moyens_paiement(point_de_vente, articles_panier),
-                articles_panier,
-            )
-            if not moyens_du_paiement_mixte:
-                context_erreur = {
-                    "action": "initUrlAddition();",
-                    "msg_type": "warning",
-                    "msg_content": _(
-                        "Ce panier ne peut pas être payé en paiement mixte."
-                    ),
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-                )
-
-            serializer_de_repartition = RepartitionPaiementMixteSerializer(
-                data=request.POST,
-                context={"moyens_acceptes": moyens_du_paiement_mixte},
-            )
-            if not serializer_de_repartition.is_valid():
-                premiere_erreur = list(serializer_de_repartition.errors.values())[0][0]
-                context_erreur = {
-                    "action": "initUrlAddition();",
-                    "msg_type": "warning",
-                    "msg_content": premiere_erreur,
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-                )
-            repartition_en_centimes = serializer_de_repartition.validated_data[
-                "repartition_en_centimes"
-            ]
-
-            # La somme des montants doit valoir exactement la somme a encaisser.
-            # Sinon la vente serait refusee a l'encaissement (EgaliteDeVenteRompue) :
-            # on previent le caissier avec un message clair.
-            # / The amounts must add up exactly to the sum to collect.
-            somme_de_la_repartition = sum(repartition_en_centimes.values())
-            somme_a_encaisser = _somme_encaissee_du_panier_en_centimes(articles_panier)
-            if somme_de_la_repartition != somme_a_encaisser:
-                context_erreur = {
-                    "action": "initUrlAddition();",
-                    "msg_type": "warning",
-                    "msg_content": _(
-                        "La répartition (%(repartition)s €) ne correspond pas au "
-                        "total à payer (%(total)s €)."
-                    )
-                    % {
-                        "repartition": f"{somme_de_la_repartition / 100:.2f}",
-                        "total": f"{somme_a_encaisser / 100:.2f}",
-                    },
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-                )
-
-            return self._payer_par_carte_ou_cheque(
-                request,
-                state,
-                donnees_paiement,
-                articles_panier,
-                total_en_euros,
-                total_centimes,
-                consigne_dans_panier,
-                transaction_precedente,
-                moyen_paiement_code,
-                uuid_transaction_impose=uuid_transaction_impose,
-                repartition_en_centimes=repartition_en_centimes,
-            )
-
         if moyen_paiement_code in ("carte_bancaire", "CH"):
             return self._payer_par_carte_ou_cheque(
                 request,
@@ -10334,12 +10223,10 @@ class PaiementViewSet(viewsets.ViewSet):
         transaction_precedente,
         moyen_paiement_code,
         uuid_transaction_impose=None,
-        repartition_en_centimes=None,
     ):
         """
-        Paiement par carte bancaire ("carte_bancaire") ou chèque ("CH"),
-        ou paiement mixte ("mix") en especes / CB / cheque.
-        Credit card or check payment, or split payment ("mix").
+        Paiement par carte bancaire ("carte_bancaire") ou chèque ("CH").
+        Credit card or check payment.
 
         LOCALISATION : laboutik/views.py
 
@@ -10350,10 +10237,6 @@ class PaiementViewSet(viewsets.ViewSet):
         We create LigneArticle records in DB then display success.
         If the cart contains top-ups (RE/RC/TM), we credit the client wallet.
 
-        Paiement mixte : `repartition_en_centimes` = {code: montant}. Aucun moyen
-        n'est verifie par le serveur (meme regle que CB et cheque). La vente recoit
-        un reglement par moyen. payer() a deja verifie les moyens et la somme.
-        / Split payment: one settlement per method. payer() already checked them.
         """
         ip_client = request.META.get("REMOTE_ADDR", "0.0.0.0")
 
@@ -10486,21 +10369,11 @@ class PaiementViewSet(viewsets.ViewSet):
 
             # Articles normaux (ventes, adhesions) → LigneArticle
             # Normal articles (sales, memberships) → LigneArticle
-            # Paiement mixte : la ligne recoit le code du premier moyen.
-            # Avec une `vente`, la ligne ne porte pas de moyen (ce sont les reglements
-            # qui le disent) : le code ne sert qu'a la regle de TVA, qui ne distingue
-            # que l'offert (FREE). "mix" n'est pas dans MAPPING_CODES_PAIEMENT.
-            # / Split payment: the line takes the first method's code. With a sale the
-            #   line carries no method; the code only drives the VAT rule (FREE only).
-            code_methode_des_lignes = moyen_paiement_code
-            if repartition_en_centimes:
-                code_methode_des_lignes = next(iter(repartition_en_centimes))
-
             lignes_normales = []
             if articles_normaux:
                 lignes_normales, produits_stock_negatif = _creer_lignes_articles(
                     articles_normaux,
-                    code_methode_des_lignes,
+                    moyen_paiement_code,
                     uuid_transaction=uuid_transaction,
                     point_de_vente=point_de_vente,
                     vente=vente,
@@ -10551,7 +10424,6 @@ class PaiementViewSet(viewsets.ViewSet):
                     vente,
                     articles_panier,
                     moyen_paiement_code,
-                    repartition_en_centimes=repartition_en_centimes,
                 )
 
         # Apres le bloc atomic : envoyer les billets par email via Celery.
@@ -10581,22 +10453,10 @@ class PaiementViewSet(viewsets.ViewSet):
                         printer_de_ce_terminal,
                     )
 
-        # Libelle du moyen pour l'ecran de succes.
-        # Paiement mixte : « paiement mixte (espèce 10.00 € · CB 15.00 €) ».
-        # / Method label for the success screen, with the split detail.
+        # Libelle du moyen pour l'ecran de succes / Method label for the success screen
         libelle_du_moyen_paiement = PAYMENT_METHOD_TRANSLATIONS.get(
             moyen_paiement_code, ""
         )
-        if repartition_en_centimes:
-            parts_de_la_repartition = []
-            for code_du_moyen, montant_en_centimes in repartition_en_centimes.items():
-                parts_de_la_repartition.append(
-                    f"{PAYMENT_METHOD_TRANSLATIONS[code_du_moyen]} "
-                    f"{montant_en_centimes / 100:.2f} {CURRENCY_DATA['symbol']}"
-                )
-            libelle_du_moyen_paiement = (
-                f"{libelle_du_moyen_paiement} ({' · '.join(parts_de_la_repartition)})"
-            )
 
         context = {
             "currency_data": CURRENCY_DATA,
@@ -15468,6 +15328,668 @@ class PaiementViewSet(viewsets.ViewSet):
 #  CommandeViewSet — commandes de restaurant (Phase 4)                        #
 #  CommandeViewSet — restaurant orders (Phase 4)                              #
 # --------------------------------------------------------------------------- #
+
+
+# --------------------------------------------------------------------------- #
+#  PartDeLAdditionSerializer — une part d'une addition partagee               #
+#  / PartDeLAdditionSerializer — one part of a shared bill                    #
+# --------------------------------------------------------------------------- #
+
+
+class PartDeLAdditionSerializer(serializers.Serializer):
+    """
+    Valide le POST d'une part (partial/hx_partage_addition.html, #partage-form).
+    / Validates the POST of one part.
+
+    LOCALISATION : laboutik/views.py
+
+    Les quantites d'articles (champs quantite_<cle>) ont un nom variable : elles
+    sont lues par PartageViewSet._lire_les_quantites_choisies.
+    Les montants (reste, part) sont relus et recalcules par le serveur :
+    ceux-ci ne servent qu'a verifier que l'ecran du caissier est a jour.
+    / Article quantities have variable names and are read separately.
+    """
+
+    facon = serializers.ChoiceField(
+        choices=FACONS_D_UNE_PART,
+        error_messages={"invalid_choice": _("Choisissez comment payer cette part.")},
+    )
+    moyen = serializers.ChoiceField(
+        choices=MOYENS_D_UNE_PART,
+        error_messages={
+            "invalid_choice": _("Une part se paie en espèces, en CB ou en chèque."),
+            "required": _("Choisissez le moyen de paiement de la part."),
+        },
+    )
+    montant_centimes = serializers.IntegerField(required=False, default=0, min_value=0)
+    reste_annonce_centimes = serializers.IntegerField(
+        error_messages={"required": _("Rechargez l'écran de partage.")},
+    )
+
+
+# --------------------------------------------------------------------------- #
+#  PartageViewSet — partager une addition entre plusieurs personnes           #
+#  / PartageViewSet — share a bill between several people                     #
+# --------------------------------------------------------------------------- #
+
+
+class PartageViewSet(viewsets.ViewSet):
+    """
+    Ecran pleine page pour partager une addition, et paiement de chaque part.
+    / Full-page screen to share a bill, and payment of each part.
+
+    LOCALISATION : laboutik/views.py
+    REGLES : laboutik/services_addition_partagee.py (en-tete).
+
+    UNE ADDITION = UNE VENTE EN_ATTENTE. Chaque part y ajoute un reglement. La
+    derniere part (son montant vaut le reste) ecrit les lignes des articles restants,
+    son reglement, puis encaisse la vente : numero, empreinte, ticket.
+
+    D'OU VIENT L'ADDITION (champs du POST) :
+    - id_table : l'addition de la table (services_table.py) ;
+    - uuid_addition : l'addition du service direct, une fois la 1re part payee ;
+    - sinon : le panier de la caisse (repid-*). L'addition est creee par la 1re part.
+
+    FLUX :
+    1. Tuile « Partager » (_tuiles_paiement.html) ou bouton « Continuer le partage »
+       (_encaisser_la_table.html) -> ouvrir() -> page dans #messages.
+    2. Chaque part -> payer_une_part() -> la page re-rendue, a jour.
+    3. Derniere part -> ecran de succes habituel (hx_return_payment_success.html).
+    """
+
+    permission_classes = [HasLaBoutikTerminalAccess]
+
+    # ----------------------------------------------------------------------- #
+    #  Lecture de l'addition / Reading the bill                                #
+    # ----------------------------------------------------------------------- #
+
+    def _lire_l_addition(self, request, point_de_vente):
+        """
+        Trouve l'addition a partager depuis le POST.
+        / Finds the bill to share from the POST.
+
+        :return: dict (table, vente, articles_du_panier, erreur).
+                 vente est None tant que la 1re part du service direct n'est pas payee :
+                 articles_du_panier porte alors le panier de la caisse.
+                 erreur (str) n'est pas None si l'addition ne peut pas etre partagee.
+        """
+        resultat = {
+            "table": None,
+            "vente": None,
+            "articles_du_panier": [],
+            "erreur": None,
+        }
+        id_table = request.POST.get("id_table", "")
+        uuid_addition = request.POST.get("uuid_addition", "")
+
+        if id_table:
+            try:
+                table = Table.objects.get(uuid=id_table, archive=False)
+            except (Table.DoesNotExist, ValueError, DjangoValidationError):
+                resultat["erreur"] = _("Table introuvable")
+                return resultat
+            resultat["table"] = table
+            resultat["vente"] = vente_de_l_addition_de_la_table(table)
+            if resultat["vente"] is None:
+                resultat["erreur"] = _("Cette table n'a rien à payer.")
+            return resultat
+
+        if uuid_addition:
+            # Une addition du service direct de CE point de vente, encore en attente
+            # / A direct-service bill of THIS point of sale, still pending
+            try:
+                resultat["vente"] = (
+                    Vente.objects.filter(
+                        uuid=uuid_addition,
+                        statut=Vente.Statut.EN_ATTENTE,
+                        commandes_de_table__table__isnull=True,
+                        commandes_de_table__point_de_vente=point_de_vente,
+                    )
+                    .distinct()
+                    .first()
+                )
+            except (ValueError, DjangoValidationError):
+                resultat["vente"] = None
+            if resultat["vente"] is None:
+                resultat["erreur"] = _("Cette addition est déjà encaissée.")
+            return resultat
+
+        try:
+            resultat["articles_du_panier"] = _extraire_articles_du_panier(
+                request.POST, point_de_vente
+            )
+        except ValueError as erreur_du_panier:
+            resultat["erreur"] = str(erreur_du_panier)
+            return resultat
+        return resultat
+
+    def _articles_de_l_addition_au_format_panier(self, addition):
+        """
+        Les articles encore dus, au format du panier : ceux de la vente, sinon le panier.
+        / The articles still owed, in cart format.
+        """
+        if addition["vente"] is not None:
+            return articles_panier_de_la_vente(addition["vente"])
+        return addition["articles_du_panier"]
+
+    def _raison_du_refus(self, request, point_de_vente, addition):
+        """
+        Dit pourquoi cette addition ne peut pas etre partagee maintenant, ou None.
+        / Tells why this bill cannot be shared now, or None.
+        """
+        if addition["erreur"] is not None:
+            return addition["erreur"]
+
+        if addition["table"] is not None:
+            # On partage l'addition, pas un panier a moitie commande.
+            # / We share the bill, not a half-ordered cart.
+            if _panier_du_formulaire_a_des_articles(request.POST):
+                return _("Ajoutez d'abord le panier à la table, puis partagez l'addition.")
+            # Un article paye sans etre envoye ne partirait jamais en cuisine.
+            # / An article paid before being sent would never reach the kitchen.
+            if resume_de_l_addition(addition["table"])["nombre_a_envoyer"] > 0:
+                return _("Envoyez les articles en préparation avant d'encaisser.")
+
+        articles_au_format_panier = self._articles_de_l_addition_au_format_panier(
+            addition
+        )
+        # Une addition deja partagee peut n'avoir plus aucun article du : ses parts
+        # « articles » ont tout pris, il ne reste qu'un montant. Elle reste partageable.
+        # / A shared bill may have no article left owed: only an amount remains.
+        if addition["vente"] is not None and not articles_au_format_panier:
+            return None
+        return _raison_du_refus_du_partage(
+            articles_au_format_panier,
+            _determiner_moyens_paiement(point_de_vente, articles_au_format_panier),
+        )
+
+    def _moyens_de_la_part(self, point_de_vente, addition):
+        """
+        Les moyens proposes pour une part : {code, libelle}, dans l'ordre d'affichage.
+        / The methods offered for a part.
+        """
+        articles_au_format_panier = self._articles_de_l_addition_au_format_panier(
+            addition
+        )
+        moyens_du_point_de_vente = _determiner_moyens_paiement(
+            point_de_vente, articles_au_format_panier
+        )
+        moyens = []
+        for code_du_moyen in _moyens_d_une_part(moyens_du_point_de_vente):
+            moyens.append(
+                {
+                    "code": code_du_moyen,
+                    "libelle": PAYMENT_METHOD_TRANSLATIONS[code_du_moyen],
+                }
+            )
+        return moyens
+
+    # ----------------------------------------------------------------------- #
+    #  Rendu de la page / Page rendering                                       #
+    # ----------------------------------------------------------------------- #
+
+    def _parts_deja_payees(self, vente):
+        """
+        Les parts deja payees : un reglement chacune, avec les articles qu'elle a payes.
+        / The parts already paid: one payment each, with the articles it paid.
+        """
+        if vente is None:
+            return []
+
+        libelle_par_moyen_en_base = {}
+        for code_du_moyen, moyen_en_base in MAPPING_CODES_PAIEMENT.items():
+            libelle_par_moyen_en_base[moyen_en_base] = PAYMENT_METHOD_TRANSLATIONS[
+                code_du_moyen
+            ]
+
+        parts = []
+        for reglement in Reglement.objects.filter(vente=vente).order_by("datetime"):
+            articles_de_la_part = []
+            lignes_de_la_part = LigneArticle.objects.filter(
+                vente=vente,
+                uuid_transaction=reglement.uuid,
+            ).select_related("pricesold__productsold__product")
+            for ligne in lignes_de_la_part:
+                articles_de_la_part.append(
+                    f"{int(ligne.qty)} × {ligne.pricesold.productsold.product.name}"
+                )
+            parts.append(
+                {
+                    "heure": dj_timezone.localtime(reglement.datetime),
+                    "moyen": libelle_par_moyen_en_base.get(reglement.moyen, ""),
+                    "montant_centimes": reglement.montant,
+                    "articles": ", ".join(articles_de_la_part),
+                }
+            )
+        return parts
+
+    def _rendre_la_page(
+        self, request, point_de_vente, addition, message=None, statut_http=200
+    ):
+        """
+        Rend la page pleine du partage (partial/hx_partage_addition.html).
+        / Renders the full sharing page.
+
+        :param message: dict (type "succes" ou "erreur", texte, vider_le_panier) ou None
+        """
+        vente = addition["vente"]
+        if vente is not None:
+            articles_du_partage = articles_du_partage_de_la_vente(vente)
+            montants = montants_du_partage_de_la_vente(vente)
+        else:
+            articles_du_partage = articles_du_partage_du_panier(
+                addition["articles_du_panier"]
+            )
+            total_du_panier = _calculer_total_panier_centimes(
+                addition["articles_du_panier"]
+            )
+            montants = {
+                "total_centimes": total_du_panier,
+                "deja_paye_centimes": 0,
+                "reste_centimes": total_du_panier,
+            }
+
+        titre = _("Partager l'addition")
+        if addition["table"] is not None:
+            titre = _("Partager l'addition · %(table)s") % {
+                "table": addition["table"].name
+            }
+
+        # On ne quitte pas une addition du service direct deja en partie payee :
+        # sans table, rien d'autre ne la montre. Une table se reprend depuis son bandeau.
+        # / A partly paid direct-service bill cannot be left; a table can be resumed.
+        partage_commence = montants["deja_paye_centimes"] != 0
+        peut_quitter = addition["table"] is not None or not partage_commence
+
+        context = {
+            "titre": titre,
+            "uuid_pv": str(point_de_vente.uuid),
+            "tag_id_cm": request.POST.get("tag_id_cm", ""),
+            "type_app": request.POST.get("type_app", ""),
+            "id_table": str(addition["table"].uuid) if addition["table"] else "",
+            "uuid_addition": (
+                str(vente.uuid) if vente is not None and addition["table"] is None else ""
+            ),
+            "articles_du_partage": articles_du_partage,
+            "montants": montants,
+            "parts": self._parts_deja_payees(vente),
+            "moyens": self._moyens_de_la_part(point_de_vente, addition),
+            "partage_commence": partage_commence,
+            "peut_quitter": peut_quitter,
+            "avec_table": addition["table"] is not None,
+            "currency_data": CURRENCY_DATA,
+            "message": message,
+            # Nouvelle cle a chaque rendu : elle devient l'uuid du reglement de la
+            # part. Un double envoi arrive avec la meme cle (_executer_avec_cle_idempotence).
+            # / New key on each render: it becomes the part's payment uuid.
+            "cle_idempotence_paiement": uuid_module.uuid4(),
+        }
+        reponse = render(
+            request,
+            "laboutik/partial/hx_partage_addition.html",
+            context,
+            status=statut_http,
+        )
+        # Table : le bandeau du ticket suit (deja paye, reste), hors bande.
+        # / Table: the ticket banner follows, out of band.
+        if addition["table"] is not None:
+            reponse.content = (
+                reponse.content.decode()
+                + _bandeau_de_table_hors_bande(request, addition["table"], request.POST)
+            ).encode()
+        return reponse
+
+    def _rendre_un_message(self, request, texte, statut_http=400):
+        """Message d'erreur dans #messages, hors de la page. / Error outside the page."""
+        context_erreur = {
+            "msg_type": "warning",
+            "msg_content": texte,
+            "selector_bt_retour": "#messages",
+        }
+        return render(
+            request, "laboutik/partial/hx_messages.html", context_erreur, status=statut_http
+        )
+
+    def _point_de_vente_du_post(self, request):
+        """Le point de vente du POST, apres verification de la carte primaire."""
+        uuid_pv = request.POST.get("uuid_pv")
+        try:
+            point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
+        except (PointDeVente.DoesNotExist, ValueError, DjangoValidationError):
+            return None
+        _valider_carte_primaire_pour_pv(request.POST.get("tag_id_cm", ""), uuid_pv)
+        return point_de_vente
+
+    # ----------------------------------------------------------------------- #
+    #  1. Ouvrir la page / Open the page                                       #
+    # ----------------------------------------------------------------------- #
+
+    @action(detail=False, methods=["post"], url_path="ouvrir", url_name="ouvrir")
+    def ouvrir(self, request):
+        """
+        POST /laboutik/partage/ouvrir/
+        Ouvre l'ecran de partage de l'addition, en pleine page dans #messages.
+        / Opens the bill sharing screen, full page in #messages.
+
+        LOCALISATION : laboutik/views.py
+
+        Envoye par la tuile « Partager » (_tuiles_paiement.html), le bouton
+        « Continuer le partage » d'une table (_encaisser_la_table.html) et la reprise
+        au chargement (cotton/reprendre_le_partage.html), avec tout #addition-form.
+        Rien n'est ecrit : l'addition du service direct nait a la 1re part.
+        """
+        point_de_vente = self._point_de_vente_du_post(request)
+        if point_de_vente is None:
+            return self._rendre_un_message(request, _("Point de vente introuvable"), 404)
+
+        addition = self._lire_l_addition(request, point_de_vente)
+        raison_du_refus = self._raison_du_refus(request, point_de_vente, addition)
+        if raison_du_refus is not None:
+            return self._rendre_un_message(request, raison_du_refus)
+
+        return self._rendre_la_page(request, point_de_vente, addition)
+
+    # ----------------------------------------------------------------------- #
+    #  2. Payer une part / Pay one part                                        #
+    # ----------------------------------------------------------------------- #
+
+    def _lire_les_quantites_choisies(self, donnees_post):
+        """
+        Les quantites choisies pour une part « articles » : champs quantite_<cle>.
+        / The quantities chosen for an "articles" part.
+
+        :return: dict {cle: quantite (int > 0)}
+        :raises PartRefusee: quantite qui n'est pas un entier positif
+        """
+        quantites_par_cle = {}
+        for nom_du_champ, valeur in donnees_post.items():
+            if not nom_du_champ.startswith("quantite_"):
+                continue
+            cle = nom_du_champ[len("quantite_"):]
+            try:
+                quantite = int(valeur or 0)
+            except (TypeError, ValueError):
+                raise PartRefusee(_("Quantité invalide."))
+            if quantite < 0:
+                raise PartRefusee(_("Quantité invalide."))
+            if quantite > 0:
+                quantites_par_cle[cle] = quantite
+        return quantites_par_cle
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="payer_une_part",
+        url_name="payer_une_part",
+    )
+    def payer_une_part(self, request):
+        """
+        POST /laboutik/partage/payer_une_part/
+        Paie une part de l'addition. La derniere part encaisse la vente.
+        / Pays one part of the bill. The last part settles the sale.
+
+        LOCALISATION : laboutik/views.py
+
+        Envoye par #partage-form (partial/hx_partage_addition.html).
+        Une seule fois par cle d'idempotence (_executer_avec_cle_idempotence) :
+        la cle devient l'uuid du reglement, et l'uuid_transaction des lignes.
+        """
+        return _executer_avec_cle_idempotence(request, self._payer_une_part)
+
+    def _payer_une_part(self, request, uuid_transaction_impose=None):
+        """
+        Paie une part, dans une seule transaction.
+        / Pays one part, in a single transaction.
+
+        FLUX :
+        1. Point de vente, carte primaire, addition, refus du partage.
+        2. Serializer : facon, moyen, montants annonces. Moyen accepte par le PV.
+        3. Service direct, 1re part : verification du stock du panier.
+        4. Transaction :
+           a. service direct, 1re part : le panier devient l'addition ;
+           b. verrous de la table et de la vente, vente toujours EN_ATTENTE ;
+           c. reste relu : il doit valoir le reste annonce par l'ecran ;
+           d. montant de la part, entre 1 centime et le reste ;
+           e. part « articles » : les unites passent en commande PAID et leurs
+              lignes sont ecrites dans la vente ;
+           f. derniere part : les lignes de tous les articles restants ;
+           g. le reglement (uuid = cle de la part) ;
+           h. derniere part : encaisser la vente, cloturer l'addition.
+        5. Reponse : la page a jour, ou l'ecran de succes (derniere part).
+        """
+        point_de_vente = self._point_de_vente_du_post(request)
+        if point_de_vente is None:
+            return self._rendre_un_message(request, _("Point de vente introuvable"), 404)
+
+        addition = self._lire_l_addition(request, point_de_vente)
+        raison_du_refus = self._raison_du_refus(request, point_de_vente, addition)
+        if raison_du_refus is not None:
+            return self._rendre_un_message(request, raison_du_refus)
+
+        def _refus_sur_la_page(texte):
+            message = {"type": "erreur", "texte": texte}
+            return self._rendre_la_page(
+                request, point_de_vente, addition, message=message, statut_http=400
+            )
+
+        serializer_de_la_part = PartDeLAdditionSerializer(data=request.POST)
+        if not serializer_de_la_part.is_valid():
+            premiere_erreur = list(serializer_de_la_part.errors.values())[0][0]
+            return _refus_sur_la_page(str(premiere_erreur))
+        donnees_de_la_part = serializer_de_la_part.validated_data
+        facon = donnees_de_la_part["facon"]
+        code_du_moyen = donnees_de_la_part["moyen"]
+
+        codes_des_moyens_acceptes = []
+        for moyen in self._moyens_de_la_part(point_de_vente, addition):
+            codes_des_moyens_acceptes.append(moyen["code"])
+        if code_du_moyen not in codes_des_moyens_acceptes:
+            return _refus_sur_la_page(_("Ce moyen de paiement n'est pas accepté ici."))
+
+        try:
+            quantites_choisies = self._lire_les_quantites_choisies(request.POST)
+        except PartRefusee as refus:
+            return _refus_sur_la_page(str(refus))
+        if facon == FACON_ARTICLES and not quantites_choisies:
+            return _refus_sur_la_page(_("Choisissez les articles de cette part."))
+
+        # Service direct, 1re part : le stock du panier est verifie avant d'ecrire.
+        # / Direct service, 1st part: the cart's stock is checked before writing.
+        if addition["vente"] is None:
+            erreurs_stock = _valider_stock_panier(addition["articles_du_panier"])
+            if erreurs_stock:
+                return _refus_sur_la_page(_formater_erreurs_stock(erreurs_stock))
+
+        cle_de_la_part = uuid_transaction_impose or uuid_module.uuid4()
+        operateur = _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", ""))
+        produits_stock_negatif = []
+        est_la_derniere_part = False
+        montant_de_la_part = 0
+
+        try:
+            with db_transaction.atomic():
+                # a. Service direct, 1re part : le panier devient l'addition.
+                # / Direct service, 1st part: the cart becomes the bill.
+                vente = addition["vente"]
+                if vente is None:
+                    vente = ouvrir_l_addition_du_panier(
+                        point_de_vente, addition["articles_du_panier"], operateur
+                    )
+
+                # b. Verrous : la table, puis la vente. Meme ordre que les paiements
+                # de table (services_table.reprendre_la_vente_de_l_addition).
+                # / Locks: table then sale, same order as table payments.
+                if addition["table"] is not None:
+                    Table.objects.select_for_update().get(pk=addition["table"].pk)
+                vente = Vente.objects.select_for_update().get(pk=vente.pk)
+                if vente.statut != Vente.Statut.EN_ATTENTE:
+                    raise PartRefusee(
+                        _("Cette addition vient d'être encaissée sur un autre terminal.")
+                    )
+
+                # c. Le reste relu doit etre celui que le caissier voit.
+                # / The re-read remainder must be the one on screen.
+                montants = montants_du_partage_de_la_vente(vente)
+                reste_en_centimes = montants["reste_centimes"]
+                if reste_en_centimes != donnees_de_la_part["reste_annonce_centimes"]:
+                    raise PartRefusee(
+                        _(
+                            "L'addition a changé : le reste est maintenant de "
+                            "%(reste)s €. Vérifiez la part."
+                        )
+                        % {"reste": f"{reste_en_centimes / 100:.2f}"}
+                    )
+
+                # d. Le montant de la part / The part's amount
+                if facon == FACON_ARTICLES:
+                    montant_de_la_part = montant_des_unites_choisies(
+                        articles_du_partage_de_la_vente(vente), quantites_choisies
+                    )
+                elif facon == FACON_MONTANT:
+                    montant_de_la_part = donnees_de_la_part["montant_centimes"]
+                else:
+                    montant_de_la_part = reste_en_centimes
+
+                if montant_de_la_part <= 0:
+                    raise PartRefusee(_("Le montant de la part doit être positif."))
+                if montant_de_la_part > reste_en_centimes:
+                    raise PartRefusee(
+                        _(
+                            "La part (%(part)s €) dépasse le reste à payer "
+                            "(%(reste)s €)."
+                        )
+                        % {
+                            "part": f"{montant_de_la_part / 100:.2f}",
+                            "reste": f"{reste_en_centimes / 100:.2f}",
+                        }
+                    )
+
+                est_la_derniere_part = montant_de_la_part == reste_en_centimes
+
+                # e. Part « articles » (pas la derniere) : les unites choisies sont
+                # payees maintenant. Elles passent en commande PAID, et leurs lignes
+                # sont ecrites dans la vente avec la cle de la part.
+                # / "Articles" part (not the last): lines written now.
+                if facon == FACON_ARTICLES and not est_la_derniere_part:
+                    articles_de_la_part = scinder_les_unites_choisies(
+                        vente, quantites_choisies, operateur
+                    )
+                    _lignes, produits_stock_negatif = _creer_lignes_articles(
+                        articles_de_la_part,
+                        code_du_moyen,
+                        uuid_transaction=cle_de_la_part,
+                        point_de_vente=point_de_vente,
+                        vente=vente,
+                    )
+
+                # f. Derniere part : les lignes de tous les articles encore dus.
+                # / Last part: lines for every article still owed.
+                if est_la_derniere_part:
+                    articles_restants = articles_panier_de_la_vente(vente)
+                    if articles_restants:
+                        _lignes, produits_stock_negatif = _creer_lignes_articles(
+                            articles_restants,
+                            code_du_moyen,
+                            uuid_transaction=cle_de_la_part,
+                            point_de_vente=point_de_vente,
+                            vente=vente,
+                        )
+
+                # g. Le reglement de la part / The part's payment
+                ajouter_reglement(
+                    vente,
+                    moyen=MAPPING_CODES_PAIEMENT[code_du_moyen],
+                    montant=montant_de_la_part,
+                    uuid=cle_de_la_part,
+                )
+
+                # h. Derniere part : la vente est encaissee, l'addition terminee.
+                # / Last part: the sale is settled, the bill closed.
+                if est_la_derniere_part:
+                    encaisser_vente(vente)
+                    if addition["table"] is not None:
+                        cloturer_l_addition(addition["table"], vente)
+                    else:
+                        cloturer_l_addition_sans_table(vente)
+
+                addition["vente"] = vente
+        except PartRefusee as refus:
+            # Rien n'a ete ecrit. La page relue montre l'addition telle qu'elle est.
+            # / Nothing was written. The page is re-read from the database.
+            if addition["vente"] is not None:
+                addition["vente"].refresh_from_db()
+            return _refus_sur_la_page(str(refus))
+
+        if est_la_derniere_part:
+            return self._rendre_le_succes(
+                request,
+                point_de_vente,
+                addition,
+                code_du_moyen,
+                montant_de_la_part,
+                cle_de_la_part,
+                produits_stock_negatif,
+            )
+
+        message = {
+            "type": "succes",
+            "texte": _("Part payée : %(montant)s € en %(moyen)s.")
+            % {
+                "montant": f"{montant_de_la_part / 100:.2f}",
+                "moyen": PAYMENT_METHOD_TRANSLATIONS[code_du_moyen],
+            },
+            "ouvrir_le_tiroir": code_du_moyen == "espece",
+            # Service direct : le panier de la caisse est devenu l'addition.
+            # / Direct service: the POS cart has become the bill.
+            "vider_le_panier": addition["table"] is None,
+        }
+        return self._rendre_la_page(request, point_de_vente, addition, message=message)
+
+    def _rendre_le_succes(
+        self,
+        request,
+        point_de_vente,
+        addition,
+        code_du_moyen,
+        montant_de_la_part,
+        cle_de_la_part,
+        produits_stock_negatif,
+    ):
+        """
+        L'ecran de succes habituel, apres la derniere part.
+        / The usual success screen, after the last part.
+        """
+        state = _construire_state(point_de_vente, user=request.user)
+        donnees_paiement = {
+            "moyen_paiement": code_du_moyen,
+            "total": montant_de_la_part,
+            "given_sum": 0,
+            "give_back": 0,
+        }
+        context = {
+            "currency_data": CURRENCY_DATA,
+            "payment": donnees_paiement,
+            "monnaie_name": state["place"]["monnaie_name"],
+            "moyen_paiement": PAYMENT_METHOD_TRANSLATIONS[code_du_moyen],
+            "deposit_is_present": False,
+            "total": montant_de_la_part / 100,
+            "state": state,
+            "original_payment": None,
+            "uuid_transaction": str(cle_de_la_part),
+            "uuid_vente": str(addition["vente"].uuid),
+            "uuid_pv": str(point_de_vente.uuid),
+            "produits_stock_negatif": produits_stock_negatif,
+            "avertissements_adhesion": [],
+        }
+        reponse = render(
+            request, "laboutik/partial/hx_return_payment_success.html", context
+        )
+        if addition["table"] is not None:
+            reponse.content = (
+                reponse.content.decode()
+                + _bandeau_de_table_hors_bande(request, addition["table"], request.POST)
+            ).encode()
+        return reponse
 
 
 class CommandeViewSet(viewsets.ViewSet):

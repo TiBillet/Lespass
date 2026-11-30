@@ -1,0 +1,424 @@
+/* ============================================================
+   PARTAGE_ADDITION.CSS — ecran pleine page « Partager l'addition »
+   / Full-page "Share the bill" screen
+
+   LOCALISATION : laboutik/static/css/partage_addition.css
+   SOURCE : laboutik/partial/hx_partage_addition.html
+
+   Le vocabulaire est celui du ticket (addition.css) : en-tete calme de 56 px,
+   lignes separees par un filet, bouton principal .addition-act-valid.
+   La page vit dans #messages (overlay.css) sans .card-modal : elle couvre
+   l'ecran. Grand ecran : articles a gauche, la part a droite. Petit ecran :
+   l'un sous l'autre.
+
+   Uniquement des jetons de palette.css.
+   / Only tokens from palette.css.
+   ============================================================ */
+
+.partage {
+  min-height: 100%;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  box-sizing: border-box;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  text-align: left;
+}
+
+.partage * {
+  box-sizing: border-box;
+}
+
+/* --- En-tete : titre et montants / Head: title and amounts --- */
+.partage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  min-height: 56px;
+  padding: 8px 14px;
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.partage-titre {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+}
+
+.partage-montants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin: 0;
+}
+
+.partage-montants div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.partage-montants dt {
+  font-size: var(--fs-min);
+  color: var(--text-dim);
+}
+
+.partage-montants dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.partage-montants-reste dd {
+  font-size: 26px;
+  font-weight: 800;
+}
+
+/* --- Message de la derniere part / Last part message --- */
+.partage-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 10px 14px 0;
+  padding: 12px 14px;
+  border-radius: var(--r-ctrl);
+  font-size: var(--fs-min);
+  font-weight: 700;
+}
+
+.partage-message--succes {
+  background-color: var(--valid-wash);
+  box-shadow: inset 0 0 0 1px var(--valid-edge);
+}
+
+.partage-message--erreur {
+  background-color: var(--danger-wash);
+  box-shadow: inset 0 0 0 1px var(--danger-edge);
+}
+
+.partage-message strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Corps : deux colonnes sur grand ecran / Body: two columns on large screens --- */
+.partage-corps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-height: 0;
+}
+
+@media only screen and (min-width: 1023px) {
+  .partage-corps {
+    grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr);
+  }
+
+  .partage-part {
+    border-left: 1px solid var(--line-soft);
+  }
+}
+
+.partage-articles,
+.partage-part {
+  min-width: 0;
+  padding: 12px 14px 16px;
+}
+
+.partage-sous-titre {
+  margin: 0 0 8px;
+  font-size: var(--fs-min);
+  font-weight: 700;
+  color: var(--text-faint);
+}
+
+.partage-sous-titre--parts {
+  margin-top: 20px;
+}
+
+/* --- Articles : les lignes du ticket / Articles: ticket rows --- */
+.partage-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.partage-article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 6px 4px 6px 8px;
+  border-radius: 10px;
+}
+
+.partage-article + .partage-article {
+  box-shadow: inset 0 1px 0 var(--line-soft);
+}
+
+.partage-article.is-choisi {
+  background-color: var(--valid-wash);
+}
+
+.partage-article--paye {
+  color: var(--text-dim);
+}
+
+.partage-article-texte {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.partage-article-nom {
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: break-word;
+}
+
+.partage-article-detail {
+  margin-top: 2px;
+  font-size: var(--fs-min);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.partage-article-paye {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-min);
+  font-weight: 700;
+}
+
+/* Stepper : le bouton moins du ticket (.addition-remove-btn), en paire
+   / Stepper: the ticket's minus button, as a pair */
+.partage-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.partage-stepper-bt {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background-color: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.partage-stepper-bt:active {
+  background-color: var(--surface-3);
+}
+
+.partage-stepper-valeur {
+  min-width: 26px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.partage-stepper-max {
+  font-size: var(--fs-min);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.partage-vide {
+  margin: 8px 0 0;
+  color: var(--text-dim);
+}
+
+/* --- La part / The part --- */
+.partage-facons {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-ctrl);
+  background-color: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
+.partage-facon {
+  min-height: 48px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background-color: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.partage-facon[aria-selected="true"] {
+  background-color: var(--surface-3);
+  color: var(--text);
+}
+
+.partage-aide {
+  display: none;
+  margin: 12px 0 0;
+  font-size: var(--fs-min);
+  color: var(--text-dim);
+}
+
+.partage[data-facon="articles"] .partage-aide[data-aide="articles"],
+.partage[data-facon="reste"] .partage-aide[data-aide="reste"] {
+  display: block;
+}
+
+.partage-montant {
+  margin: 12px 0;
+  text-align: right;
+}
+
+.partage-montant-valeur {
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.partage-montant-valeur.is-depasse {
+  color: var(--danger);
+}
+
+/* Le pave ne sert qu'a la facon « montant » / The keypad is for the "amount" mode */
+.partage-pave {
+  display: none;
+  margin-bottom: 12px;
+}
+
+.partage[data-facon="montant"] .partage-pave {
+  display: block;
+}
+
+.partage-pave .numpad-touch {
+  min-height: 56px;
+  font-size: 20px;
+}
+
+/* Un bouton par moyen : le bouton principal du ticket
+   / One button per method: the ticket's primary button */
+.partage-moyens {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.partage-moyen {
+  width: 100%;
+  font-size: 18px;
+}
+
+/* Parts deja payees / Parts already paid */
+.partage-parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.partage-part-payee {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 2px;
+}
+
+.partage-part-payee + .partage-part-payee {
+  box-shadow: inset 0 1px 0 var(--line-soft);
+}
+
+.partage-part-heure {
+  font-size: var(--fs-min);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.partage-part-texte {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--fs-min);
+  font-weight: 700;
+}
+
+.partage-part-texte small {
+  font-size: var(--fs-min);
+  font-weight: 400;
+  color: var(--text-dim);
+  overflow-wrap: break-word;
+}
+
+.partage-part-montant {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Pied / Foot --- */
+.partage-pied {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  background-color: var(--surface);
+  border-top: 1px solid var(--line-soft);
+}
+
+.bt-partage-second {
+  min-height: 56px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background-color: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bt-partage-second:active {
+  background-color: var(--surface-3);
+}
+
+.partage-pied-aide {
+  margin: 0;
+  font-size: var(--fs-min);
+  color: var(--text-dim);
+}
+
+/* Anneau de focus clavier, le meme que addition.css — jamais anime
+   / Keyboard focus ring, same as addition.css — never animated */
+.partage-stepper-bt:focus-visible,
+.partage-facon:focus-visible,
+.bt-partage-second:focus-visible {
+  outline: 2px solid var(--nfc);
+  outline-offset: 2px;
+}

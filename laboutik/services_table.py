@@ -40,7 +40,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext as _
 
 from BaseBillet.models import Product, SaleOrigin
-from BaseBillet.models_vente import Vente
+from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.services_vente import annuler_vente, ouvrir_vente
 from laboutik.models import (
     ArticleCommandeSauvegarde,
@@ -265,6 +265,100 @@ def commandes_a_payer_de_la_table(table):
     )
 
 
+def commandes_a_payer_de_la_vente(vente):
+    """
+    Les commandes non payees rattachees a la vente d'une addition.
+    / The unpaid orders attached to a bill's sale.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Meme regle que `commandes_a_payer_de_la_table`, mais par vente : une addition du
+    service direct n'a pas de table (`CommandeSauvegarde.table` vide).
+    / Same rule as by table, but by sale: a direct-service bill has no table.
+
+    :param vente: `Vente` de l'addition
+    :return: QuerySet de `CommandeSauvegarde`
+    """
+    return CommandeSauvegarde.objects.filter(
+        vente=vente,
+        statut__in=STATUTS_DES_COMMANDES_A_PAYER,
+    )
+
+
+def articles_a_payer_de_la_vente(vente):
+    """
+    Les articles encore dus d'une addition, par sa vente.
+    / The articles still owed on a bill, by its sale.
+
+    :param vente: `Vente` de l'addition
+    :return: QuerySet d'`ArticleCommandeSauvegarde` (produit et tarif joints)
+    """
+    return ArticleCommandeSauvegarde.objects.filter(
+        commande__vente=vente,
+        commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
+        statut__in=STATUTS_DES_ARTICLES_A_PAYER,
+    ).select_related("product", "price")
+
+
+def articles_payes_par_des_parts(vente):
+    """
+    Les articles d'une addition deja payes par une part « articles ».
+    / The bill's articles already paid by an "articles" part.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Une part « articles » deplace les unites choisies dans une commande PAID de la
+    meme vente, la vente restant EN_ATTENTE (services_addition_partagee.py). Ces
+    articles gardent leur prix fige dans `reste_a_payer`.
+    / A part moves the chosen units into a PAID order of the same pending sale.
+
+    :param vente: `Vente` EN_ATTENTE de l'addition
+    :return: QuerySet d'`ArticleCommandeSauvegarde`
+    """
+    return (
+        ArticleCommandeSauvegarde.objects.filter(
+            commande__vente=vente,
+            commande__statut=CommandeSauvegarde.PAID,
+        )
+        .exclude(statut=ArticleCommandeSauvegarde.ANNULE)
+        .select_related("product", "price")
+    )
+
+
+def montants_du_partage_de_la_vente(vente):
+    """
+    Le total, le deja paye et le reste d'une addition en attente.
+    / The total, the already-paid amount and the remainder of a pending bill.
+
+    LOCALISATION : laboutik/services_table.py
+
+    - total = articles encore dus + articles deja payes par une part « articles » ;
+    - deja paye = somme des reglements deja poses sur la vente (une part = un reglement) ;
+    - reste = total - deja paye.
+    Sans partage, deja paye vaut 0 et le reste vaut le total.
+    A ne lire que sur une vente EN_ATTENTE : une fois encaissee, les articles passent a 0.
+    / Without sharing, already-paid is 0. Only meaningful on a pending sale.
+
+    :param vente: `Vente` EN_ATTENTE de l'addition
+    :return: dict (total_centimes, deja_paye_centimes, reste_centimes)
+    """
+    total_en_centimes = 0
+    for article_encore_du in articles_a_payer_de_la_vente(vente):
+        total_en_centimes += article_encore_du.reste_a_payer
+    for article_paye in articles_payes_par_des_parts(vente):
+        total_en_centimes += article_paye.reste_a_payer
+
+    deja_paye_en_centimes = 0
+    for reglement in Reglement.objects.filter(vente=vente):
+        deja_paye_en_centimes += reglement.montant
+
+    return {
+        "total_centimes": total_en_centimes,
+        "deja_paye_centimes": deja_paye_en_centimes,
+        "reste_centimes": total_en_centimes - deja_paye_en_centimes,
+    }
+
+
 def vente_de_l_addition_de_la_table(table):
     """
     La Vente EN_ATTENTE de l'addition de la table, ou None.
@@ -332,7 +426,12 @@ def ajouter_le_panier_a_la_table(
 
     L'appelant a deja verifie chaque article (raison_du_refus_d_un_article_de_table).
 
-    :param table: `Table`
+    Sans table (`table=None`) : addition du service direct, le temps d'un partage
+    (services_addition_partagee.ouvrir_l_addition_du_panier). Toujours une nouvelle
+    vente, et aucun statut de table a changer.
+    / Without a table: a direct-service bill for sharing. Always a new sale.
+
+    :param table: `Table`, ou None
     :param point_de_vente: `PointDeVente` de la caisse
     :param articles_panier: liste de dicts (product, price, quantite, prix_centimes)
     :param operateur: l'utilisateur qui prend la commande, ou None
@@ -343,9 +442,10 @@ def ajouter_le_panier_a_la_table(
         # Le verrou de la table garantit une seule vente d'addition, meme si deux
         # terminaux envoient la premiere commande en meme temps.
         # / The table lock guarantees a single bill sale across terminals.
-        Table.objects.select_for_update().get(pk=table.pk)
+        if table is not None:
+            Table.objects.select_for_update().get(pk=table.pk)
 
-        if vente_de_l_addition is None:
+        if vente_de_l_addition is None and table is not None:
             vente_de_l_addition = vente_de_l_addition_de_la_table(table)
         if vente_de_l_addition is None:
             vente_de_l_addition = ouvrir_vente(
@@ -376,8 +476,9 @@ def ajouter_le_panier_a_la_table(
                 statut=ArticleCommandeSauvegarde.EN_ATTENTE,
             )
 
-        table.statut = Table.OCCUPEE
-        table.save(update_fields=["statut"])
+        if table is not None:
+            table.statut = Table.OCCUPEE
+            table.save(update_fields=["statut"])
 
     return commande
 
@@ -497,7 +598,10 @@ def resume_de_l_addition(table):
 
     :param table: `Table`
     :return: dict (uuid, nom, statut_css, statut_libelle, lignes, nombre_d_articles,
-             nombre_a_envoyer, articles_en_preparation, total_centimes)
+             nombre_a_envoyer, articles_en_preparation, total_centimes,
+             deja_paye_centimes, reste_centimes)
+             total_centimes = articles encore dus ; reste_centimes = ce qu'il reste a
+             encaisser une fois les parts deja payees retirees (addition partagee).
     """
     lignes_par_tarif_et_envoi = {}
     nombre_d_articles = 0
@@ -547,6 +651,17 @@ def resume_de_l_addition(table):
     for ligne in lignes_par_tarif_et_envoi.values():
         lignes_de_l_addition.append(ligne)
 
+    # Addition en cours de partage : des parts sont deja payees.
+    # Le reste a encaisser n'est plus le total des articles encore dus.
+    # / Bill being shared: some parts are paid, the remainder differs from the total.
+    deja_paye_en_centimes = 0
+    reste_en_centimes = total_en_centimes
+    vente_de_l_addition = vente_de_l_addition_de_la_table(table)
+    if vente_de_l_addition is not None:
+        montants_du_partage = montants_du_partage_de_la_vente(vente_de_l_addition)
+        deja_paye_en_centimes = montants_du_partage["deja_paye_centimes"]
+        reste_en_centimes = montants_du_partage["reste_centimes"]
+
     return {
         "uuid": str(table.uuid),
         "nom": table.name,
@@ -557,6 +672,8 @@ def resume_de_l_addition(table):
         "nombre_a_envoyer": nombre_a_envoyer,
         "articles_en_preparation": articles_en_preparation,
         "total_centimes": total_en_centimes,
+        "deja_paye_centimes": deja_paye_en_centimes,
+        "reste_centimes": reste_en_centimes,
     }
 
 

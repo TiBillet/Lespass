@@ -1733,6 +1733,7 @@ def ajouter_reglement(
     fedow_transaction_uuid=None,
     paiement_stripe=None,
     reference_externe="",
+    uuid=None,
 ):
     """
     Ajoute un règlement à la vente. Le montant est COPIÉ de sa source (transaction
@@ -1757,6 +1758,10 @@ def ajouter_reglement(
     :param fedow_transaction_uuid: uuid de la transaction Fedow, ou None
     :param paiement_stripe: `Paiement_stripe`, ou None
     :param reference_externe: id de remboursement Stripe, numéro de chèque… ou ""
+    :param uuid: identifiant imposé du règlement, ou None (un nouveau). Une part d'une
+        addition partagée (laboutik/services_addition_partagee.py) y met sa clé
+        d'idempotence : un double envoi retrouve le règlement au lieu d'en créer un 2e.
+        / Imposed payment id, or None. A shared-bill part uses its idempotency key.
     :return: le `Reglement` créé
     """
     # Une vente encaissée ne se modifie plus (D14), une vente annulée non plus.
@@ -1793,17 +1798,20 @@ def ajouter_reglement(
             f"PaymentMethod ({', '.join(PaymentMethod.values)})."
         )
 
-    reglement = Reglement.objects.create(
-        vente=vente,
-        moyen=moyen,
-        montant=montant,
-        asset=asset,
-        carte=carte,
-        wallet=wallet,
-        fedow_transaction_uuid=fedow_transaction_uuid,
-        paiement_stripe=paiement_stripe,
-        reference_externe=reference_externe,
-    )
+    champs_du_reglement = {
+        "vente": vente,
+        "moyen": moyen,
+        "montant": montant,
+        "asset": asset,
+        "carte": carte,
+        "wallet": wallet,
+        "fedow_transaction_uuid": fedow_transaction_uuid,
+        "paiement_stripe": paiement_stripe,
+        "reference_externe": reference_externe,
+    }
+    if uuid is not None:
+        champs_du_reglement["uuid"] = uuid
+    reglement = Reglement.objects.create(**champs_du_reglement)
     return reglement
 
 

@@ -147,6 +147,9 @@ Contient un message d'erreur et un bouton de retour pour fermer l'overlay.
     <!-- Indicateur WebSocket (CSS + JS) — charge en fin de page pour que le DOM soit pret
      / WebSocket indicator (CSS + JS) — loaded at end of page so DOM is ready -->
     {% include "laboutik/partial/hx_ws_indicator.html" %}
+    {# Addition du service direct en cours de partage : la page se rouvre #}
+    {# / Direct-service bill being shared: the page reopens #}
+    {% include "laboutik/partial/_reprendre_le_partage.html" %}
   </div>
   {# Fin du conteneur neutre (display: contents). Le websocket vit desormais #}
   {# sur le <body> de laboutik/base.html, pour survivre aux swaps HTMX.       #}

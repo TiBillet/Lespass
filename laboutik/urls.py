@@ -29,12 +29,14 @@ from laboutik.views import (
     CommandeViewSet,
     LaBoutikAuthBridgeView,
     PaiementViewSet,
+    PartageViewSet,
 )
 
 router = routers.DefaultRouter()
 router.register(r"caisse", CaisseViewSet, basename="laboutik-caisse")
 router.register(r"paiement", PaiementViewSet, basename="laboutik-paiement")
 router.register(r"commande", CommandeViewSet, basename="laboutik-commande")
+router.register(r"partage", PartageViewSet, basename="laboutik-partage")
 
 # Panel contextuel article — hors router DRF (URLs manuelles)
 # / Article context panel — outside DRF router (manual URLs)

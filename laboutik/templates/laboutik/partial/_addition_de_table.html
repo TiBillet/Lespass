@@ -108,6 +108,13 @@ pas de degrade, pas de point de statut.
     {# Pourquoi « Encaisser » est grise : une ligne de texte, pas un encart.      #}
     {# Le bouton est dans le bas du ticket (partial/_encaisser_la_table.html) et  #}
     {# pointe ici par aria-describedby. / Why "Pay" is disabled: one text line.  #}
+    {# Addition en cours de partage : ce qui est deja paye, et ce qui reste.       #}
+    {# / Bill being shared: what is already paid and what remains.               #}
+    {% if addition_de_table.deja_paye_centimes %}
+      <p class="addition-table-aide" data-testid="resto-addition-table-deja-paye">
+        {% blocktrans with paye=addition_de_table.deja_paye_centimes|euros reste=addition_de_table.reste_centimes|euros %}Déjà payé {{ paye }}, reste {{ reste }}{% endblocktrans %}
+      </p>
+    {% endif %}
     {% if addition_de_table.nombre_a_envoyer %}
       <p id="addition-table-encaisser-aide"
          class="addition-table-aide"

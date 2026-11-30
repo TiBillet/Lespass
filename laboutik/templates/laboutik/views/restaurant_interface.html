@@ -71,6 +71,9 @@ s'encaisse avec le bouton de son bandeau (partial/_addition_de_table.html).
     })
   </script>
   {% include "laboutik/partial/hx_ws_indicator.html" %}
+  {# Addition du service direct en cours de partage : la page se rouvre #}
+  {# / Direct-service bill being shared: the page reopens #}
+  {% include "laboutik/partial/_reprendre_le_partage.html" %}
 {% endblock content %}
 {% block css %}
   <link rel="stylesheet" href="{% static 'css/restaurant_interface.css' %}" />

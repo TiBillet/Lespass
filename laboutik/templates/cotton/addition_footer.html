@@ -95,7 +95,7 @@ Ids are prefixed with addition- so a returning footer would not collide.
 	        hx-swap="outerHTML"
 	        data-loading-disable
 	        data-testid="addition-ajouter-a-la-table"
-	        {% if addition_de_table.nombre_d_articles > 0 %}hidden{% endif %}
+	        {% if addition_de_table.nombre_d_articles > 0 or addition_de_table.deja_paye_centimes %}hidden{% endif %}
 	        disabled>
 		<span class="material-symbols-outlined" aria-hidden="true">add_circle</span>
 		<span>{% translate "Ajouter et envoyer" %}</span>
