@@ -49,11 +49,17 @@ Ids are prefixed with addition- so a returning footer would not collide.
 	      data-testid="addition-total-affiche">0.00 {{ currency_data.symbol }}</span>
 </div>
 
-{# Avec une table choisie, le bouton principal devient « Ajouter a la table ».    #}
-{# Il envoie aussi le panier en preparation (_ajouter_le_panier_et_envoyer).      #}
-{# Il garde l'id #addition-bt-valider : addition.js le grise panier vide.         #}
-{# Il porte son propre hx-post : footer.js n'y branche pas le paiement.           #}
-{# / With a table, the main button adds to it and sends to preparation.           #}
+{# Avec une table choisie, le bas du ticket n'a qu'UN bouton principal, a la meme  #}
+{# place : « Ajouter et envoyer » panier en cours, « Encaisser » panier vide si la  #}
+{# table doit quelque chose (partial/_encaisser_la_table.html).                     #}
+{# addition.js:additionMajEntete() montre l'un ou l'autre (attribut hidden).        #}
+{# « Ajouter et envoyer » garde l'id #addition-bt-valider : addition.js le grise    #}
+{# panier vide. Il ajoute le panier a la table et l'envoie en preparation           #}
+{# (_ajouter_le_panier_et_envoyer). Son propre hx-post : footer.js n'y branche pas  #}
+{# le paiement. Au chargement le panier est vide : il part cache s'il y a une       #}
+{# addition, « Encaisser » est alors le bouton visible.                             #}
+{# / With a table: one primary button. Add-and-send while the cart has items, pay  #}
+{# once it is empty and the table owes something.                                  #}
 <div class="addition-actions">
     <button type="button"
             id="addition-vider"
@@ -89,10 +95,12 @@ Ids are prefixed with addition- so a returning footer would not collide.
 	        hx-swap="outerHTML"
 	        data-loading-disable
 	        data-testid="addition-ajouter-a-la-table"
+	        {% if addition_de_table.nombre_d_articles > 0 %}hidden{% endif %}
 	        disabled>
 		<span class="material-symbols-outlined" aria-hidden="true">add_circle</span>
-		<span>{% translate "Ajouter à la table" %}</span>
+		<span>{% translate "Ajouter et envoyer" %}</span>
 	</button>
+	{% include "laboutik/partial/_encaisser_la_table.html" %}
 	{% else %}
 	<button type="button"
 	        id="addition-bt-valider"

@@ -1,0 +1,42 @@
+{% load i18n laboutik_filters %}
+{% comment %}
+BOUTON « ENCAISSER » D'UNE TABLE, DANS LE BAS DU TICKET (mode restaurant)
+/ "Pay" button of a table, in the ticket bottom (restaurant mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/_encaisser_la_table.html
+STYLE : addition.css (.addition-act-valid, le bouton principal du ticket)
+INCLUS PAR : cotton/addition_footer.html (dans .addition-actions), et par
+partial/_addition_de_table.html quand hors_bande (swap hors bande apres un ajout
+a la table ou un paiement).
+
+Le bas du ticket n'a qu'UN bouton principal, a la meme place :
+- panier en cours : « Ajouter et envoyer » (#addition-bt-valider) ;
+- panier vide et la table doit quelque chose : « Encaisser » (ce bouton).
+addition.js:additionMajEntete() montre l'un ou l'autre (attribut hidden), et grise
+« Encaisser » tant que des articles attendent l'envoi en preparation.
+
+Meme chemin que VALIDER du service direct : footer.js:displayPaymentTypes()
+-> addition.js:additionDisplayPaymentTypes() -> moyens_paiement, qui compte
+l'addition et le panier en cours.
+Visible des qu'il y a un article, meme a 0 € : sinon la table ne se libere pas.
+
+La zone existe toujours (meme vide) : c'est la cible du swap hors bande.
+display: contents (addition_table.css) : le bouton reste un enfant flex de la rangee.
+
+CONTEXTE : addition_de_table (services_table.resume_de_l_addition), hors_bande.
+{% endcomment %}
+<span id="addition-table-encaisser-zone"
+      class="addition-table-encaisser-zone"
+      {% if hors_bande %}hx-swap-oob="true"{% endif %}>
+  {% if addition_de_table.nombre_d_articles > 0 %}
+    <button type="button"
+            id="addition-table-encaisser"
+            class="addition-act addition-act-valid"
+            onclick="displayPaymentTypes()"
+            {% if addition_de_table.nombre_a_envoyer %}disabled aria-describedby="addition-table-encaisser-aide"{% endif %}
+            data-testid="resto-addition-table-encaisser">
+      <span class="material-symbols-outlined" aria-hidden="true">point_of_sale</span>
+      <span class="addition-table-encaisser-libelle">{% translate "Encaisser" %} {{ addition_de_table.total_centimes|euros }}</span>
+    </button>
+  {% endif %}
+</span>

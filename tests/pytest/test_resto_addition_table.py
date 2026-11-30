@@ -480,6 +480,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertEqual(reponse.status_code, 200)
         self.assertIn('data-testid="resto-tables-screen"', html)
         self.assertNotIn('data-testid="resto-addition-table"', html)
+        # L'en-tete de la grille compte les tables par statut (plus de legende)
+        # / The grid header counts tables per status (no legend any more)
+        self.assertIn('data-testid="resto-tables-compte"', html)
+        self.assertIn('data-testid="resto-table-add"', html)
 
     def test_les_touches_du_bas_sont_cachees(self):
         """
@@ -530,7 +534,12 @@ class TestRestoAdditionTable(FastTenantTestCase):
         balise = html[html.rfind("<button", 0, position_testid) : position_testid]
         self.assertIn('onclick="displayPaymentTypes()"', balise)
         self.assertIn('id="addition-table-encaisser"', balise)
-        self.assertIn('data-testid="resto-addition-table-encaisser-aide"', html)
+        # Le bouton est le bouton principal du bas du ticket ; tout est envoye,
+        # donc pas de ligne d'aide. / It is the ticket's primary button; all sent,
+        # so no help line.
+        bas_du_ticket = html[html.index('class="addition-actions"') :]
+        self.assertIn('data-testid="resto-addition-table-encaisser"', bas_du_ticket)
+        self.assertNotIn('data-testid="resto-addition-table-encaisser-aide"', html)
 
     def test_encaisser_la_table_absent_sans_addition(self):
         """Table sans addition : pas de bouton. / No bill: no button."""

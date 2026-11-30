@@ -113,15 +113,25 @@ function additionMajEntete() {
 		eleValider.disabled = nombreArticles === 0
 	}
 
-	// « Encaisser la table » reste grise tant que le panier n'est pas vide, ou que
-	// des articles attendent « Envoi prepa » (data-a-envoyer du bandeau de table).
-	// Le bouton est dans le bandeau de table (partial/_addition_de_table.html).
-	// / "Pay the table" stays disabled until the cart is empty and everything is sent.
+	// Mode restaurant : le bas du ticket n'a qu'UN bouton principal.
+	// Panier en cours -> « Ajouter et envoyer » (#addition-bt-valider).
+	// Panier vide et la table doit quelque chose -> « Encaisser » (#addition-table-encaisser),
+	// au meme endroit. Il reste grise tant que des articles attendent l'envoi en
+	// preparation (data-a-envoyer du bandeau de table).
+	// Les deux boutons sont rendus par cotton/addition_footer.html ; « Encaisser »
+	// vient de partial/_encaisser_la_table.html, remplace hors bande apres chaque ajout.
+	// / Restaurant mode: one primary button. Cart in progress -> add and send;
+	// empty cart and a bill -> pay, at the same place, disabled while items wait.
 	const eleEncaisserLaTable = document.querySelector('#addition-table-encaisser')
-	if (eleEncaisserLaTable) {
+	if (eleEncaisserLaTable && eleValider) {
+		const panierVide = nombreArticles === 0
 		const bandeauDeTable = document.querySelector('#addition-table')
-		const articlesAEnvoyer = Number(bandeauDeTable.dataset.aEnvoyer) || 0
-		eleEncaisserLaTable.disabled = nombreArticles > 0 || articlesAEnvoyer > 0
+		const articlesAEnvoyer = bandeauDeTable ? Number(bandeauDeTable.dataset.aEnvoyer) || 0 : 0
+		eleValider.hidden = panierVide
+		eleEncaisserLaTable.hidden = !panierVide
+		eleEncaisserLaTable.disabled = articlesAEnvoyer > 0
+	} else if (eleValider) {
+		eleValider.hidden = false
 	}
 }
 
@@ -859,4 +869,16 @@ document.addEventListener('DOMContentLoaded', () => {
 	document.querySelector('#addition').addEventListener('additionReset', additionReset)
 	document.querySelector('#addition').addEventListener('additionDisplayPaymentTypes', additionDisplayPaymentTypes)
 	document.querySelector('#addition').addEventListener('additionManageForm', additionManageForm)
+
+	// Apres chaque reponse htmx (ajout a la table, paiement...), le bandeau de table
+	// et le bouton « Encaisser » ont pu etre remplaces hors bande : on recalcule quel
+	// bouton principal montrer. afterSettle part de l'element qui a fait la requete,
+	// toujours dans la page, et remonte jusqu'a body.
+	// / After each htmx answer the table banner and pay button may have been swapped
+	// out of band: recompute which primary button shows.
+	document.body.addEventListener('htmx:afterSettle', () => {
+		if (document.querySelector('#addition-table-encaisser-zone')) {
+			additionMajEntete()
+		}
+	})
 })

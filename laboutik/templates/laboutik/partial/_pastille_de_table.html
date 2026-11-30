@@ -13,7 +13,6 @@ CONTEXTE : addition_de_table (services_table.resume_de_l_addition), hors_bande.
       class="addition-table-pastille table-statut--{{ addition_de_table.statut_css }}"
       {% if hors_bande %}hx-swap-oob="true"{% endif %}
       data-testid="resto-addition-table-pastille">
-  <span class="table-statut-dot" aria-hidden="true"></span>
   <span class="addition-table-pastille-nom">{{ addition_de_table.nom }}</span>
   <span class="sr-only">{{ addition_de_table.statut_libelle }}</span>
 </span>

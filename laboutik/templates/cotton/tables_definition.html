@@ -14,12 +14,13 @@ Elle n'est affichee que si aucune table n'est choisie
 CONTEXTE LU (fourni par CaisseViewSet.point_de_vente, laboutik/views.py) :
 - tables : liste de dicts {id, name, statut}.
   statut : "L" libre, "O" occupee, "S" servie.
+- compte_des_tables : {libres, occupees, servies}, ecrit dans l'en-tete.
 - pv.id, pv.name, card.tag_id : construisent les liens.
 
 FLUX :
 1. Clic sur une table -> lien ?id_table=<uuid> -> rechargement complet
    -> views/common_user_interface.html (« Commande table X »).
-2. Clic sur « Nouvelle table » -> affiche la modale #add-table.
+2. Clic sur « Nouvelle table » (pied de la grille) -> affiche la modale #add-table.
    -> Valider -> POST du formulaire #form-nouvelle-table vers
    CaisseViewSet.ajouter_table (laboutik/views.py) : la Table est creee en base,
    puis redirection avec id_table -> la nouvelle table est choisie.
@@ -30,11 +31,11 @@ FLUX :
 ATTRIBUT COTTON :
 - avec_bouton_continuer ("oui" par defaut) : "non" cache « Continuer sans table »,
   utile quand il n'y a pas d'ecran de vente dessous (views/tables.html).
-  Dans ce cas, la grille ne propose plus que les tuiles de table.
+  Dans ce cas, le pied ne propose plus que « Nouvelle table ».
 
 ACCROCHES JS A NE PAS RENOMMER :
 #main-tables-definition (retire par « Continuer sans table »),
-#add-table (affiche par la tuile « Nouvelle table »), #new_table (focus a l'ouverture).
+#add-table (affiche par le bouton « Nouvelle table » du pied), #new_table (focus a l'ouverture).
 -->
 <section id="main-tables-definition"
          class="tables-screen"
@@ -43,30 +44,28 @@ ACCROCHES JS A NE PAS RENOMMER :
          aria-labelledby="tables-screen-title"
          data-testid="resto-tables-screen">
 
+  <!-- En-tete calme, comme celui du ticket : titre, point de vente, compte des
+  statuts. Pas de legende : chaque tuile ecrit son statut.
+  / Quiet header, like the ticket's: title, point of sale, status count.
+  No legend: each tile writes its own status. -->
   <header class="tables-screen-head">
-    <div class="tables-screen-titles">
-      <h1 id="tables-screen-title" class="tables-screen-title">{% translate "Choisir une table" %}</h1>
-      {% if pv.name %}
-        <p class="tables-screen-pv">{{ pv.name }}</p>
-      {% endif %}
-    </div>
-
-    <!-- Legende : la couleur n'est jamais seule, chaque tuile ecrit aussi son statut -->
-    <!-- / Legend: colour is never alone, each tile also writes its status -->
-    <ul class="tables-legend" aria-label="{% translate 'Légende des statuts' %}">
-      <li class="tables-legend-item table-statut--libre">
-        <span class="table-statut-dot" aria-hidden="true"></span>{% translate "Libre" %}
-      </li>
-      <li class="tables-legend-item table-statut--occupee">
-        <span class="table-statut-dot" aria-hidden="true"></span>{% translate "Occupée" %}
-      </li>
-      <li class="tables-legend-item table-statut--servie">
-        <span class="table-statut-dot" aria-hidden="true"></span>{% translate "Servie" %}
-      </li>
-    </ul>
+    <h1 id="tables-screen-title" class="tables-screen-title">{% translate "Choisir une table" %}</h1>
+    {% if pv.name %}
+      <span class="tables-screen-pv">{{ pv.name }}</span>
+    {% endif %}
+    {% if compte_des_tables %}
+      <span class="tables-screen-compte" data-testid="resto-tables-compte">
+        {% blocktrans count nombre=compte_des_tables.libres %}{{ nombre }} libre{% plural %}{{ nombre }} libres{% endblocktrans %},
+        {% blocktrans count nombre=compte_des_tables.occupees %}{{ nombre }} occupée{% plural %}{{ nombre }} occupées{% endblocktrans %},
+        {% blocktrans count nombre=compte_des_tables.servies %}{{ nombre }} servie{% plural %}{{ nombre }} servies{% endblocktrans %}
+      </span>
+    {% endif %}
   </header>
 
   <div class="tables-screen-main">
+    <!-- Une table = une touche, la meme que les tuiles articles (articles.css).
+    La couleur du statut est portee par toute la tuile, le libelle par la pastille.
+    / One table = one key, like the article tiles. -->
     <ul class="tables-grid" aria-label="{% translate 'Tables' %}">
       {% for table in tables %}
         <li>
@@ -76,24 +75,11 @@ ACCROCHES JS A NE PAS RENOMMER :
              data-testid="resto-table-tile-{{ table.id }}">
             <span class="table-tile-name">{{ table.name }}</span>
             <span class="table-tile-statut">
-              <span class="table-statut-dot" aria-hidden="true"></span>
               {% if table.statut == 'L' %}{% translate "Libre" %}{% elif table.statut == 'O' %}{% translate "Occupée" %}{% elif table.statut == 'S' %}{% translate "Servie" %}{% endif %}
             </span>
           </a>
         </li>
       {% endfor %}
-
-      <!-- Tuile d'ajout : toujours la derniere de la grille -->
-      <!-- / Add tile: always the last one in the grid -->
-      <li>
-        <button type="button"
-                class="table-tile table-tile--ajout"
-                onclick="document.querySelector('#add-table').style.display = 'flex'; document.querySelector('#new_table').focus();"
-                data-testid="resto-table-add">
-          <span class="material-symbols-outlined table-tile-ajout-icon" aria-hidden="true">add</span>
-          <span class="table-tile-name">{% translate "Nouvelle table" %}</span>
-        </button>
-      </li>
     </ul>
 
     {% if not tables %}
@@ -103,10 +89,19 @@ ACCROCHES JS A NE PAS RENOMMER :
     {% endif %}
   </div>
 
+  <!-- Pied : deux actions secondaires. L'action principale, c'est toucher une table.
+  / Foot: two secondary actions. The main action is tapping a table. -->
   <footer class="tables-screen-foot">
+    <button type="button"
+            class="tables-foot-bt"
+            onclick="document.querySelector('#add-table').style.display = 'flex'; document.querySelector('#new_table').focus();"
+            data-testid="resto-table-add">
+      <span class="material-symbols-outlined" aria-hidden="true">add</span>
+      {% translate "Nouvelle table" %}
+    </button>
     {% if avec_bouton_continuer == "oui" %}
     <button type="button"
-            class="tables-foot-bt tables-foot-bt--primaire"
+            class="tables-foot-bt"
             onclick="document.querySelector('#main-tables-definition').remove()"
             data-testid="resto-table-skip">
       <span class="material-symbols-outlined" aria-hidden="true">shopping_cart</span>

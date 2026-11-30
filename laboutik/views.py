@@ -3569,6 +3569,15 @@ class CaisseViewSet(viewsets.ViewSet):
                     }
                 )
 
+        # Compte des tables par statut, ecrit dans l'en-tete de la grille
+        # (cotton/tables_definition.html) : il remplace la legende.
+        # / Table count per status, written in the grid header instead of a legend.
+        compte_des_tables = {
+            "libres": sum(1 for table in tables_list if table["statut"] == Table.LIBRE),
+            "occupees": sum(1 for table in tables_list if table["statut"] == Table.OCCUPEE),
+            "servies": sum(1 for table in tables_list if table["statut"] == Table.SERVIE),
+        }
+
         # Couleurs de statut des tables (mode restaurant)
         # Table status colors (restaurant mode) :
         #   "S" = Servie (served) → orange
@@ -3595,6 +3604,7 @@ class CaisseViewSet(viewsets.ViewSet):
             "categories": categories,
             "categoriy_angry": CATEGORIE_PAR_DEFAUT,
             "tables": tables_list,
+            "compte_des_tables": compte_des_tables,
             "table_status_colors": couleurs_statut_tables,
             "title": titre_page,
             "currency_data": CURRENCY_DATA,
