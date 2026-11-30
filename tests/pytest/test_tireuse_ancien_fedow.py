@@ -1385,7 +1385,13 @@ def test_echec_de_l_ancien_fedow_journalise_en_erreur_avec_la_cause(tenant, capl
     assert len(erreurs) == 1, erreurs
     message_d_erreur = erreurs[0]
     assert cause_de_l_echec in message_d_erreur
-    assert carte.tag_id in message_d_erreur
+    # La carte est nommée par son numéro court, jamais par son identifiant NFC : qui le
+    # connaît peut copier la puce (TiBillet/identifiants_pour_les_logs.py).
+    # / The card is named by its short number, never by its secret NFC id.
+    from TiBillet.identifiants_pour_les_logs import carte_courte
+
+    assert carte_courte(carte.number) in message_d_erreur
+    assert carte.tag_id not in message_d_erreur
     assert "300" in message_d_erreur
 
     avertissements = _avertissements_de_la_tireuse(caplog)
