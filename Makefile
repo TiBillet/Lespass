@@ -9,7 +9,7 @@
 # goals, so they are declared as no-op targets and passed to the script.
 FAMILLES_E2E := $(shell sed -n 's/^ *\([a-z_]*\): famille E2E.*/\1/p' pytest.ini | tr '_' '-')
 FAMILLES_DEMANDEES := $(filter $(FAMILLES_E2E),$(MAKECMDGOALS))
-CIBLES := help test e2e e2e-visible coverage release env update update_nuit
+CIBLES := help test e2e e2e-visible coverage release env update update_nuit turbo-on turbo-off
 
 # Un mot inconnu arrete tout AVANT de lancer quoi que ce soit : sinon une faute de frappe
 # (make e2e-visible adhesio) lancerait d'abord toute la suite.
@@ -39,6 +39,8 @@ help:
 	@echo "  make env           PROD : cree le .env (secrets generes, A_REMPLIR), les dossiers, et controle le serveur"
 	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image)"
 	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis)"
+	@echo "  make turbo-off     BANC : coupe le turbo du processeur (sudo), avant un banc de charge"
+	@echo "  make turbo-on      BANC : remet le turbo du processeur (sudo), apres le banc"
 	@echo ""
 	@echo "  Familles E2E (avec make e2e ou make e2e-visible, cumulables) :"
 	@sed -n 's/^ *\([a-z_]*\): famille E2E — \(.*\)/\1|\2/p' pytest.ini \
@@ -66,6 +68,24 @@ e2e-visible:
 
 coverage:
 	@FICHIERS="$(FICHIERS)" $(LANCER) couverture $(ARGS)
+
+# Banc de charge (TECH_DOC/SESSIONS/CHARGE/SPEC.md §5.1) : le turbo fait varier la vitesse
+# du processeur avec la chaleur et le nombre de coeurs occupes. Coupe, deux relances du
+# banc donnent des chiffres comparables. Seul sudo est ici : le banc lui-meme n'en demande
+# jamais, il lit seulement l'etat du turbo. Le fichier n'existe que sur un processeur Intel
+# pilote par intel_pstate.
+# / Load bench: turbo off makes runs comparable. Only these targets use sudo.
+FICHIER_TURBO := /sys/devices/system/cpu/intel_pstate/no_turbo
+
+turbo-off:
+	@test -f $(FICHIER_TURBO) || { echo "Pas de $(FICHIER_TURBO) : processeur non pilote par intel_pstate."; exit 1; }
+	@echo 1 | sudo tee $(FICHIER_TURBO) > /dev/null
+	@echo "Turbo coupe (no_turbo = $$(cat $(FICHIER_TURBO))). Penser a make turbo-on apres le banc."
+
+turbo-on:
+	@test -f $(FICHIER_TURBO) || { echo "Pas de $(FICHIER_TURBO) : processeur non pilote par intel_pstate."; exit 1; }
+	@echo 0 | sudo tee $(FICHIER_TURBO) > /dev/null
+	@echo "Turbo remis (no_turbo = $$(cat $(FICHIER_TURBO)))."
 
 # Machine du mainteneur : construit l'image d'origin/main (quelle que soit la branche
 # courante) et la pousse sur Docker Hub, tags latest et $VERSION. REFAIRE_LA_BASE=1
