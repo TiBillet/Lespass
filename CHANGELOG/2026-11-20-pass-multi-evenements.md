@@ -1,8 +1,11 @@
 # Pass multi-événements / Multi-event pass
 
 **Date :** 2026-11-20
-**Migration :** Oui — `BaseBillet/migrations/0241_pass_multi_evenements.py` et `0243_proxy_pass_product.py` (proxy, aucune table) et `0244_pass_au_pluriel_invariable.py` (nom affiché, aucune requête SQL)
+**Migration :** Oui — `BaseBillet/migrations/0243_pass_multi_evenements.py` et `0245_proxy_pass_product.py` (proxy, aucune table) et `0246_pass_au_pluriel_invariable.py` (nom affiché, aucune requête SQL)
 (`docker exec lespass_django poetry run python manage.py migrate_schemas --executor=standard`)
+**Déploiement :** les tâches `send_reservation_cancellation_user` et `send_ticket_cancellation_user`
+reçoivent un argument de plus. Django et les workers Celery doivent être redéployés ensemble ;
+en dev, redémarrer le worker (`docker restart lespass_celery`), sinon le mail échoue (TypeError).
 
 ## Resume / Summary
 **Quoi / What :** Un produit billet peut devenir un « pass » qui couvre plusieurs événements.
@@ -35,10 +38,10 @@ tickets, so scan, gauge, PDF, mails and reports are unchanged.
 | Fichier / File | Changement / Change |
 |---|---|
 | `BaseBillet/models.py` | `Product.est_un_pass`, `lignes_du_pass()`, `prix_total_du_pass()`, `pass_est_vendable()` ; modèle `EvenementDuPass` ; `Ticket.pass_vendu` ; `Price.out_of_stock()` compte des passes pour un tarif pass |
-| `BaseBillet/migrations/0241_pass_multi_evenements.py` | Migration des trois ajouts |
+| `BaseBillet/migrations/0243_pass_multi_evenements.py` | Migration des trois ajouts |
 | `BaseBillet/models.py` (proxy) | Proxy `PassProduct` (manager `est_un_pass=True`) ajouté à `PROXYS_PRODUCT` pour les signaux ; le manager de `TicketProduct` exclut les passes |
-| `BaseBillet/migrations/0243_proxy_pass_product.py` | Proxy `PassProduct` (aucune table) |
-| `BaseBillet/migrations/0244_pass_au_pluriel_invariable.py` | Nom du modèle au pluriel « Pass » (aucune requête SQL) |
+| `BaseBillet/migrations/0245_proxy_pass_product.py` | Proxy `PassProduct` (aucune table) |
+| `BaseBillet/migrations/0246_pass_au_pluriel_invariable.py` | Nom du modèle au pluriel « Pass » (aucune requête SQL) |
 | `BaseBillet/services_pass.py` | Nouveau : `deplier_le_pass(produit, quantite)` |
 | `BaseBillet/validators.py` | `TicketCreator(identifiants_des_passes=...)` : prix de la ligne du pass, identifiant sur chaque billet, refus d'un pass sans identifiants ou hors de ses événements, pas de code promo sur un pass |
 | `BaseBillet/validators.py` (`ReservationValidator.validate`) | Refus d'un pass en réservation directe (et donc en API v2) : « s'achète par le panier » |
@@ -70,8 +73,9 @@ tickets, so scan, gauge, PDF, mails and reports are unchanged.
 
 ### Pas encore fait / Not done yet
 - Formulaire de l'événement : masquer « Payer maintenant » quand un pass est choisi (aujourd'hui,
-  le serveur refuse avec un message). Un visiteur non connecté, ou un événement avec
-  `panier_desactive`, ne peut donc pas acheter de pass.
+  le serveur refuse avec un message). Sur un événement avec `panier_desactive`, le pass ne
+  s'achète donc pas. (Une personne non connectée passe d'abord par le guichet de connexion, puis
+  a le panier.)
 - Chevauchement d'horaires (`allow_concurrent_bookings=False`) : vérifié seulement sur l'événement
   où le pass est ajouté, pas sur les autres événements du pass.
 - Annulation : un seul mail d'annulation part (celui du billet ou de la réservation cliqué),
@@ -84,10 +88,6 @@ tickets, so scan, gauge, PDF, mails and reports are unchanged.
 - API v2 : hors périmètre.
 
 ---
-
-**Déploiement :** les tâches `send_reservation_cancellation_user` et `send_ticket_cancellation_user`
-reçoivent un argument de plus. Django et les workers Celery doivent être redéployés ensemble ;
-en dev, redémarrer le worker (`docker restart lespass_celery`), sinon le mail échoue (TypeError).
 
 ## Comment tester (a la main) / Manual test
 

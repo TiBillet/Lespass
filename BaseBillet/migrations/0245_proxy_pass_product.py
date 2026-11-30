@@ -6,7 +6,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('BaseBillet', '0242_event_annulation_par_le_client_desactivee'),
+        ('BaseBillet', '0244_event_annulation_par_le_client_desactivee'),
     ]
 
     operations = [

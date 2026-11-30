@@ -1225,19 +1225,16 @@ class ProductAdminCustomForm(ModelForm):
                     )
                 )
 
-        # Vérification qu'il existe au moins un tarif si produit payant
-        if categorie not in [Product.FREERES, Product.BADGE]:
-            try:
-                # récupération du dictionnaire data pour vérifier qu'on a bien au moin un tarif dans le inline :
-                if int(self.data.getlist("prices-TOTAL_FORMS")[0]) > 0:
-                    return super().clean()
-                raise forms.ValidationError(
-                    _("Please add at least one rate to this product.")
-                )
-            except Exception:
-                raise forms.ValidationError(
-                    _("Please add at least one rate to this product.")
-                )
+        # Il doit rester au moins un tarif, sans compter les tarifs cochés « supprimer »
+        # (voir verifier_qu_il_reste_un_tarif). Un badge n'a pas de tarif.
+        # Les formulaires caisse (POSProductForm) et fût (FutProductForm) sautent cette
+        # méthode exprès : la caisse masque un article sans tarif, la tireuse refuse un
+        # fût sans prix au litre.
+        # / At least one non-deleted price must remain. Badges have no price. POS and
+        #   keg forms skip this method on purpose.
+        if categorie != Product.BADGE:
+            verifier_qu_il_reste_un_tarif(compter_les_tarifs_envoyes(self.data), categorie)
+        return super().clean()
 
 class ResourcePriceInlineForm(BasePriceInlineForm):
     """Formulaire inline specifique aux tarifs ressource.
@@ -1912,13 +1909,14 @@ def compter_les_tarifs_envoyes(donnees_du_formulaire):
 
 def verifier_qu_il_reste_un_tarif(tarifs_envoyes, categorie):
     """
-    Refuse d'enregistrer un produit billet sans tarif non supprimé. La règle de
-    ProductAdminCustomForm compte les tarifs affichés, même cochés « supprimer » : elle
-    laisse passer le dernier tarif supprimé. Exception : un produit gratuit qu'on crée,
-    dont le tarif à 0 € est créé par le signal post_save_Product.
-    / Refuses a ticket product without a non-deleted price (except a new free product).
+    Refuse d'enregistrer un produit sans tarif. Un tarif coché « supprimer » ne compte
+    pas : sinon on pourrait enregistrer un produit en supprimant son dernier tarif.
+    Exception : un produit gratuit qu'on crée, dont le tarif à 0 € est créé par le signal
+    post_save_Product.
+    / Refuses a product without a non-deleted price (except a new free product).
 
     LOCALISATION : Administration/admin/products.py
+    Appelée par ProductAdminCustomForm.clean (billets, pass, ressources, adhésions).
     """
     nouveau_produit_gratuit = categorie == Product.FREERES and tarifs_envoyes["deja_enregistres"] == 0
     if tarifs_envoyes["gardes"] == 0 and not nouveau_produit_gratuit:
@@ -1940,14 +1938,6 @@ class TicketProductForm(ProductAdminCustomForm):
         widget=UnfoldAdminSelectWidget(),
         label=_("Product type"),
     )
-
-    def clean(self):
-        resultat_du_formulaire_de_base = super().clean()
-        verifier_qu_il_reste_un_tarif(
-            compter_les_tarifs_envoyes(self.data),
-            self.cleaned_data.get("categorie_article"),
-        )
-        return resultat_du_formulaire_de_base
 
 
 class PassPriceInlineForm(TicketPriceInlineForm):
@@ -2072,7 +2062,6 @@ class PassProductForm(ProductAdminCustomForm):
             raise forms.ValidationError(
                 _("Un pass n'a qu'un seul tarif : son prix est la somme des prix par événement.")
             )
-        verifier_qu_il_reste_un_tarif(tarifs_envoyes, categorie)
 
         if categorie == Product.FREERES and tarifs_envoyes["a_prix_libre"] > 0:
             raise forms.ValidationError(_("Un pass gratuit ne peut pas être à prix libre."))

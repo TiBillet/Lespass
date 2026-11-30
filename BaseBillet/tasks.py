@@ -2479,8 +2479,8 @@ def send_reservation_cancellation_user(reservation_uuid: str, montant_rembourse_
 
     `montant_rembourse_en_centimes` : ce que l'annulation a vraiment rendu (donné par
     l'appelant). S'il est positif, le mail annonce le remboursement et ce montant, même
-    après le délai (l'admin peut rembourser après lui). Sinon, texte et montant d'après la
-    date (can_refund), comme avant.
+    après le délai (l'admin peut rembourser après lui). Sinon, le texte et le montant
+    dépendent de la date (can_refund).
     / The amount actually refunded; when positive, the mail announces it, whatever the date.
     """
     config = Configuration.get_solo()

@@ -562,7 +562,6 @@ class ConfigurationAdmin(SingletonAdmin):
                 'language',
                 'jauge_max',
                 'allow_concurrent_bookings',
-                'connexion_obligatoire_pour_reserver',
                 'currency_code',
             ),
         }),
@@ -4596,6 +4595,10 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         pass (Django envoie le modèle et le champ dans l'URL) : les événements de la liste
         par défaut, moins ceux déjà choisis dans le pass.
         / Event search; for a pass event: default list events, minus those already chosen.
+
+        LOCALISATION : Administration/admin_tenant.py
+        Appelée par l'autocomplétion de EvenementDuPassInline (Administration/admin/products.py),
+        avec `deja_choisis` envoyé par admin/product/evenements_du_pass_before.html.
         """
         queryset, use_distinct = super().get_search_results(request, queryset, search_term)
         demande_par_un_evenement_du_pass = (

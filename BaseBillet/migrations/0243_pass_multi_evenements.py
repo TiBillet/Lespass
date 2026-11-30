@@ -8,7 +8,7 @@ import uuid
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('BaseBillet', '0240_fuseau_horaire_sans_liste_de_choix'),
+        ('BaseBillet', '0242_federationconfiguration_autoriser_un_autre_lieu'),
     ]
 
     operations = [

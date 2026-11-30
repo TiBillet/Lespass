@@ -1,7 +1,7 @@
 # Refuser l'annulation par le client / Refuse cancellation by the customer
 
 **Date :** 2026-11-22
-**Migration :** Oui — `BaseBillet/migrations/0242_event_annulation_par_le_client_desactivee.py`
+**Migration :** Oui — `BaseBillet/migrations/0244_event_annulation_par_le_client_desactivee.py`
 (`docker exec lespass_django poetry run python manage.py migrate_schemas --executor=standard`)
 
 ## Resume / Summary
@@ -23,7 +23,7 @@ force majeure, l'organisateur annule depuis l'administration.
 | Fichier / File | Changement / Change |
 |---|---|
 | `BaseBillet/models.py` | `Event.annulation_par_le_client_desactivee`, `Event.MENTION_ANNULATION_REFUSEE` ; `Reservation.annulation_par_le_client_refusee()` et `Ticket.annulation_par_le_client_refusee()` ; refus dans `cancel_and_refund_resa` et `cancel_and_refund_ticket`, sauf pour l'admin |
-| `BaseBillet/migrations/0242_event_annulation_par_le_client_desactivee.py` | Migration du champ |
+| `BaseBillet/migrations/0244_event_annulation_par_le_client_desactivee.py` | Migration du champ |
 | `Administration/admin_tenant.py` | La case, sous le délai de remboursement (section « Bookings ») |
 | `pages/templates/pages/{classic,V2}/vues/compte/reservations.html`, `.../partials/ticket_accordion.html` | Le bouton d'annulation est remplacé par « Annulation en ligne impossible : contactez l'organisateur. » |
 | `BaseBillet/templates/commun/formulaires/reservation.html` | La mention, au-dessus des boutons |

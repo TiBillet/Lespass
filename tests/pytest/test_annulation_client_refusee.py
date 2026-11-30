@@ -280,7 +280,14 @@ def test_le_formulaire_de_reservation_affiche_la_mention(lieu, refuse_l_annulati
     if refuse_l_annulation:
         refuser_l_annulation(concert.evenement)
 
-    page = client_connecte().get(f"/event/{concert.evenement.slug}/").content.decode()
+    # Connecté : une personne anonyme n'a pas le bouton « booking-submit », seulement le
+    # lien vers le guichet de connexion.
+    # / Logged in: an anonymous person only gets the login desk link.
+    page = (
+        client_connecte(creer_utilisateur(actif=True))
+        .get(f"/event/{concert.evenement.slug}/")
+        .content.decode()
+    )
 
     assert 'data-testid="booking-submit"' in page
     assert ('data-testid="booking-no-cancellation"' in page) is refuse_l_annulation

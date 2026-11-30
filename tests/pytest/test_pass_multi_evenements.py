@@ -1010,6 +1010,53 @@ def test_formulaire_billet_gratuit_refuse_de_supprimer_son_tarif(lieu):
     assert not TicketProductForm(data=donnees).is_valid()
 
 
+def test_formulaire_ressource_refuse_de_supprimer_son_seul_tarif(lieu):
+    """La règle « au moins un tarif » vaut aussi pour une ressource (formulaire commun).
+    / The "at least one price" rule also applies to a resource (shared form)."""
+    from Administration.admin.products import ResourceProductForm
+
+    donnees = donnees_du_formulaire_de_produit_gratuit(
+        tarifs=[{"name": "Créneau", "supprimer": True}],
+        tarifs_deja_enregistres=True,
+        categorie=Product.RESOURCE,
+    )
+
+    with patch(
+        "Administration.admin.products.Configuration.get_solo",
+        return_value=SimpleNamespace(stripe_payouts_enabled=True),
+    ):
+        formulaire = ResourceProductForm(data=donnees)
+        assert not formulaire.is_valid()
+        assert message_un_tarif_au_moins_est_dans(formulaire)
+
+
+def test_formulaire_adhesion_refuse_une_ligne_vide_a_la_place_de_son_seul_tarif(lieu):
+    """Adhésion : supprimer le seul tarif et ajouter une ligne sans nom est refusé.
+    Une ligne vierge est « publiée » par défaut ; seul un tarif nommé compte.
+    / Membership: deleting the only price and adding a nameless line is refused."""
+    from Administration.admin.products import MembershipProductForm
+
+    donnees = donnees_du_formulaire_de_produit_gratuit(
+        tarifs=[{"name": "Adhésion annuelle", "supprimer": True}],
+        tarifs_deja_enregistres=True,
+        categorie=Product.ADHESION,
+    )
+    # Ligne vierge ajoutée après le tarif supprimé : publiée par défaut, sans nom.
+    # / Blank line added after the deleted price: published by default, nameless.
+    donnees["prices-TOTAL_FORMS"] = "2"
+    donnees["prices-1-name"] = ""
+    donnees["prices-1-publish"] = "on"
+    donnees["prices-0-publish"] = "on"
+
+    with patch(
+        "Administration.admin.products.Configuration.get_solo",
+        return_value=SimpleNamespace(stripe_payouts_enabled=True),
+    ):
+        formulaire = MembershipProductForm(data=donnees)
+        assert not formulaire.is_valid()
+        assert message_un_tarif_au_moins_est_dans(formulaire)
+
+
 def test_formulaire_d_un_produit_billet_n_a_pas_les_regles_du_pass(lieu):
     """Un produit billet sans événement de pass s'enregistre comme avant.
     / A ticket product without pass events is saved as before."""

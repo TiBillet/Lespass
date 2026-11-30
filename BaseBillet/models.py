@@ -690,19 +690,6 @@ class Configuration(SingletonModel):
                                     verbose_name=_("Users have to give a first and last name at registration."))
     allow_concurrent_bookings = models.BooleanField(default=True, verbose_name=_("Allow concurrent bookings"),
                                                     help_text=_("Events need start and end dates to be comparable."))
-    # Lu par les boutons « réserver » des skins (partials/reservation_declencheur.html).
-    # C'est un choix d'affichage : la réservation directe reste ouverte côté serveur.
-    # / Read by the skins' booking buttons. Display only: direct booking stays open server side.
-    connexion_obligatoire_pour_reserver = models.BooleanField(
-        default=False,
-        verbose_name=_("Se connecter avant de réserver"),
-        help_text=_(
-            "Une personne non connectée qui veut réserver doit d'abord se connecter. Après le "
-            "clic sur le lien reçu par mail, elle revient sur l'événement, avec le formulaire de "
-            "réservation ouvert et le panier."
-        ),
-    )
-
     """
     ######### MODULES GROUPWARE #########
     """
@@ -4365,8 +4352,8 @@ class Reservation(models.Model):
         for billet in billets_a_annuler:
             if billet.pk != ticket.pk:
                 billets_lies.append(billet)
-        # Un billet seul scanné reste annulable (règle d'avant) ; un pass, non, même par le
-        # billet cliqué : il est indivisible.
+        # Un billet seul déjà scanné reste annulable. Un pass, non, même par le billet
+        # cliqué : il est indivisible.
         # / A lone scanned ticket stays cancellable; a pass doesn't, even the clicked ticket.
         if ticket.pass_vendu is not None:
             verifier_qu_aucun_billet_lie_n_est_scanne(billets_a_annuler)

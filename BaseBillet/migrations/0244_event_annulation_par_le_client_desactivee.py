@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('BaseBillet', '0241_pass_multi_evenements'),
+        ('BaseBillet', '0243_pass_multi_evenements'),
     ]
 
     operations = [

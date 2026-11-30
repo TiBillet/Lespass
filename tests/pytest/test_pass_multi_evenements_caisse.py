@@ -200,9 +200,9 @@ class TestPassVenduEnCaisse(DonneesBilletterieMixin, FastTenantTestCase):
 
     def test_billet_normal_en_caisse_garde_sa_ligne(self):
         """
-        Un billet normal vendu en caisse garde le comportement d'avant : une réservation,
-        un billet sans identifiant de pass, sa ligne rattachée.
-        / A normal ticket keeps its previous behaviour.
+        Un billet normal vendu en caisse fait une réservation et un billet sans identifiant
+        de pass, avec sa ligne de vente rattachée.
+        / A normal register ticket: one reservation, no pass id, its sale line linked.
         """
         from BaseBillet.models import LigneArticle, Reservation
 

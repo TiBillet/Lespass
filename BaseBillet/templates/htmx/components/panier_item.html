@@ -15,9 +15,11 @@
             </div>
         {% endif %}
         <div class="flex-grow-1">
+        {# Pass : son nom, son prix total et la liste de ses événements (BaseBillet/context_processors.py). #}
+        {# / Pass: name, total price and its events. #}
         {% if detail.evenements_du_pass %}
             <div class="fw-semibold" data-testid="panier-item-pass">{{ detail.product.name }}</div>
-            <small class="text-muted">
+            <small class="text-muted" data-testid="panier-item-pass-prix">
                 {{ detail.price.name }} &middot; {{ detail.prix_du_pass }} €
             </small>
             <ul class="list-unstyled small text-muted mb-0" aria-label="{% translate 'Événements du pass' %}" data-testid="panier-item-pass-evenements">

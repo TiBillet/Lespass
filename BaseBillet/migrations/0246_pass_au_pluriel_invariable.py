@@ -6,7 +6,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('BaseBillet', '0243_proxy_pass_product'),
+        ('BaseBillet', '0245_proxy_pass_product'),
     ]
 
     operations = [

@@ -1,7 +1,7 @@
 # Tarif « Ne peut pas être vendu seul » / Accompanied-only price
 
 **Date :** 2026-11-27
-**Migration :** Oui — `BaseBillet/migrations/0245_tarif_vendu_seulement_accompagne.py`
+**Migration :** Oui — `BaseBillet/migrations/0247_tarif_vendu_seulement_accompagne.py`
 (`docker exec lespass_django poetry run python manage.py migrate_schemas --executor=standard`)
 
 ## Resume / Summary
@@ -25,7 +25,7 @@ acheté sans adulte.
 | Fichier / File | Changement / Change |
 |---|---|
 | `BaseBillet/models.py` | `Price.vendu_seulement_accompagne` ; cascade : `billets_annules_ensemble` (pass + billets cochés restés seuls), `verifier_qu_aucun_billet_lie_n_est_scanne` (remplace `verifier_qu_aucun_billet_du_pass_n_est_scanne`), `lignes_stripe_des_billets` (renommée, répartit plusieurs billets du même tarif), `reservations_concernees_par_l_annulation` (montant du mail), `cancel_and_refund_ticket` et `cancel_and_refund_resa` |
-| `BaseBillet/migrations/0245_tarif_vendu_seulement_accompagne.py` | Migration du champ |
+| `BaseBillet/migrations/0247_tarif_vendu_seulement_accompagne.py` | Migration du champ |
 | `BaseBillet/services_panier.py` | `tarif_vendu_seul_dans_l_achat` (la règle, par événement), `message_de_tarif_vendu_seul`, `lignes_d_achat_du_panier` (un pass donne une ligne par événement) |
 | `BaseBillet/services_commande.py` | Contrôle au paiement du panier (`materialiser`), après la revalidation : on peut ajouter l'enfant avant l'adulte |
 | `BaseBillet/validators.py` | Contrôle en réservation directe (`ReservationValidator.validate`), seulement pour le site : ni l'admin, ni l'API v2, ni la caisse |
