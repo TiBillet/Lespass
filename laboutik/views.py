@@ -149,7 +149,6 @@ from laboutik.services_table import (
     envoyer_l_addition_en_preparation,
     noms_des_imprimantes_desactivees,
     produit_demande_une_preparation,
-    quantites_reservees_des_additions,
     raison_du_refus_d_un_article_de_table,
     reprendre_la_vente_de_l_addition,
     resume_de_l_addition,
@@ -157,6 +156,8 @@ from laboutik.services_table import (
     vente_de_l_addition_de_la_table,
     vente_reglee_de_l_addition_de_la_table,
     montants_du_partage_de_la_vente,
+    additions_de_tables_non_encaissees,
+    abandonner_les_additions_ouvertes,
 )
 from laboutik.services_addition_partagee import (
     FACON_ARTICLES,
@@ -3837,6 +3838,9 @@ class CaisseViewSet(viewsets.ViewSet):
            l'operateur et le point de vente. Rien a cloturer (aucune vente reglee
            depuis la derniere J) : 400, aucun autre effet.
         3. Les deux effets du bouton : commandes ouvertes annulees, tables libres.
+           Avant la J : refus pendant un partage d'addition ; s'il reste des tables
+           non encaissees, une alerte (hx_cloture_tables_ouvertes.html) et rien n'est
+           cloture, sauf avec forcer=1 (les additions sont alors abandonnees).
         4. Les demandes au broker, chacune protegee (un echec est journalise) : le
            ticket Z, sur l'imprimante du terminal, trace (type CLOT, lien vers la J) ;
            l'e-mail automatique de la J, si le lieu l'a regle.
@@ -3896,6 +3900,29 @@ class CaisseViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=400
             )
 
+        # --- 3 ter. Des tables ne sont pas encaissees ---
+        # Leurs lignes sont deja ecrites et leur stock est sorti. Sans « forcer=1 »,
+        # on montre les tables au caissier (hx_cloture_tables_ouvertes.html) et rien
+        # n'est cloture. Avec, elles sont abandonnees a l'etape 5.
+        # / 3c. Unpaid tables: shown to the cashier unless forced; given up at step 5.
+        cloture_forcee = request.POST.get("forcer") == "1"
+        additions_non_encaissees = additions_de_tables_non_encaissees()
+        if additions_non_encaissees and not cloture_forcee:
+            reponse = render(
+                request,
+                "laboutik/partial/hx_cloture_tables_ouvertes.html",
+                {
+                    "additions": additions_non_encaissees,
+                    "uuid_pv": str(uuid_pv),
+                    "tag_id_cm": tag_id_carte_manager,
+                },
+            )
+            # Le bouton de cloture vise #ventes-zone : l'alerte va dans #messages.
+            # / The closure button targets #ventes-zone: the alert goes to #messages.
+            reponse["HX-Retarget"] = "#messages"
+            reponse["HX-Reswap"] = "outerHTML"
+            return reponse
+
         # --- 4. La J unique du lieu ---
         # HORS de toute transaction : la creation de la J prend le verrou des ventes
         # dans une transaction courte et DURABLE (`atomic(durable=True)`). Ne jamais
@@ -3921,8 +3948,17 @@ class CaisseViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=400
             )
 
-        # --- 5. Fermer les tables ouvertes (OCCUPEE ou SERVIE → LIBRE) ---
-        # --- 5. Close open tables (OCCUPIED or SERVED → FREE) ---
+        # --- 5. Abandonner les additions non encaissees (cloture forcee) ---
+        # Ventes annulees, commandes CANCEL, tables LIBRES. Le stock n'est pas remis :
+        # les articles ont ete servis (services_table.abandonner_les_additions_ouvertes).
+        # / 5. Give up unpaid table bills (forced closure). Stock is not restored.
+        if additions_non_encaissees:
+            abandonner_les_additions_ouvertes()
+
+        # --- 5 bis. Fermer les tables ouvertes (OCCUPEE ou SERVIE → LIBRE) ---
+        # Les commandes sans vente d'addition (anciennes API) ; les additions ont ete
+        # traitees juste au-dessus.
+        # --- 5b. Close open tables (OCCUPIED or SERVED → FREE) ---
         Table.objects.filter(
             statut__in=[Table.OCCUPEE, Table.SERVIE],
         ).update(statut=Table.LIBRE)
@@ -6999,6 +7035,9 @@ def _rendre_popup_paiement_client_identifie(
         moyens_paiement = _determiner_moyens_paiement(point_de_vente, articles_panier)
     else:
         moyens_paiement = moyens_paiement_du_post
+    # Addition de table : especes, CB ou cheque seulement
+    # / Table bill: cash, card or cheque only
+    moyens_paiement = _moyens_d_une_addition_de_table(moyens_paiement, request.POST)
 
     # Le panier est gratuit si le total vaut 0 et qu'il contient au moins un article.
     # Ce calcul est fait par le serveur, jamais lu depuis le formulaire.
@@ -7047,9 +7086,11 @@ def _rendre_popup_paiement_client_identifie(
         "moyens_paiement_csv": ",".join(moyens_paiement),
         # Tuile OFFRIR pour le gerant (adhesion, billet offerts).
         # / GIFT tile for the manager (gifted membership, ticket).
+        # Pas d'OFFRIR pour une addition de table / No GIFT for a table bill
         "mode_gerant": _panier_peut_etre_offert(
             articles_panier, request.POST.get("tag_id_cm", "")
-        ),
+        )
+        and "gift" in _moyens_d_une_addition_de_table(["gift"], request.POST),
         # Pas de tuile « Partager » ici : un panier qui demande le client (recharge,
         # adhesion, billet) ne se partage pas (_raison_du_refus_du_partage).
         # / No "Share" tile: a cart that needs the client cannot be shared.
@@ -7164,17 +7205,16 @@ def _valider_stock_panier(articles_panier):
     sur un stock de 100g, meme quand la vente hors stock etait interdite.
     / IMPORTANT: all lines of the same product are summed before comparing.
 
-    Le disponible n'est pas le stock reel : les articles commandes par les tables et
-    pas encore payes sont encore dedans. On les retire
-    (services_table.quantites_reservees_des_additions), pour toutes les ventes.
-    Les articles de l'addition elle-meme (`deja_commande`) ne sont jamais controles :
-    le client les a commandes, une table doit toujours pouvoir etre encaissee.
-    / Availability excludes what tables have ordered but not paid. The bill's own
-    articles are never checked: a table can always be paid.
+    Les articles d'une addition de table sortent du stock des la commande (leurs
+    lignes sont ecrites par « Ajouter et envoyer »). Ceux de l'addition elle-meme
+    (`deja_commande`) ne sont donc jamais controles : une table doit toujours
+    pouvoir etre encaissee.
+    / Table bill articles leave the stock when ordered; the bill's own articles
+    are never checked.
 
     FLUX :
     1. Pour chaque ligne, calcule la quantite demandee et l'ajoute au total du produit.
-    2. Pour chaque produit, compare le total au stock moins les reservations.
+    2. Pour chaque produit, compare le total au stock.
 
     :param articles_panier: liste de dicts retournee par _extraire_articles_du_panier()
     :return: liste de dicts {name, demande, disponible, unite}, un par produit en defaut.
@@ -7228,22 +7268,12 @@ def _valider_stock_panier(articles_panier):
             }
         total_demande_par_produit[produit.uuid]["demande"] += quantite_demandee
 
-    # --- 2. Comparer chaque total au stock, moins les reservations des tables ---
-    # / Compare each total to the stock, minus the tables' reservations
-    if not total_demande_par_produit:
-        return []
-
-    quantites_reservees = quantites_reservees_des_additions(
-        list(total_demande_par_produit.keys())
-    )
-
+    # --- 2. Comparer chaque total au stock ---
+    # / Compare each total to the stock
     erreurs = []
     for uuid_du_produit, total_du_produit in total_demande_par_produit.items():
         stock = total_du_produit["stock"]
         disponible = stock.quantite
-        quantite_reservee = quantites_reservees.get(uuid_du_produit, 0)
-        if quantite_reservee > 0:
-            disponible = max(disponible - quantite_reservee, 0)
 
         if total_du_produit["demande"] > disponible:
             erreurs.append(
@@ -7431,6 +7461,13 @@ def _creer_lignes_articles(
     produits_stock_negatif = []
 
     for article in articles_panier:
+        # Article deja sur l'addition d'une table : sa ligne est dans la vente depuis
+        # « Ajouter et envoyer » (_ecrire_les_lignes_de_la_commande), son stock est deja
+        # sorti. La reecrire doublerait la vente.
+        # / Article already on a table bill: its line was written when it was ordered.
+        if article.get("deja_commande", False) and vente is not None:
+            continue
+
         produit = article["product"]
         prix_obj = article["price"]
         quantite = article["quantite"]
@@ -8925,6 +8962,118 @@ def _addition_de_table_postee(donnees_post):
     return table, vente_de_l_addition_de_la_table(table)
 
 
+# Code du moyen passe a _creer_lignes_articles pour les lignes d'une commande de table.
+# Une ligne d'une vente ne porte pas de moyen (ce sont les reglements qui le disent) :
+# le code ne sert qu'a la regle de TVA, qui ne distingue que l'offert (FREE). Une
+# addition de table n'est jamais offerte (_moyens_d_une_addition_de_table).
+# / Method code for table order lines: only drives the VAT rule (FREE or not).
+CODE_DES_LIGNES_D_UNE_COMMANDE_DE_TABLE = "espece"
+
+# Les moyens qui paient une addition de table. La carte cashless et OFFRIR fixent des
+# montants SUR la ligne au paiement (part en jetons cadeau, part offerte) : les lignes
+# d'une addition sont deja ecrites et chainees, elles ne peuvent plus changer.
+# / Methods that pay a table bill. Cashless and GIFT would change already-written lines.
+MOYENS_D_UNE_ADDITION_DE_TABLE = ("espece", "carte_bancaire", "CH")
+
+
+def _ecrire_les_lignes_de_la_commande(commande, articles_du_panier, point_de_vente):
+    """
+    Ecrit dans la vente de l'addition les lignes d'une commande qui vient d'y entrer.
+    / Writes into the bill's sale the lines of an order that just joined it.
+
+    LOCALISATION : laboutik/views.py
+
+    A appeler DANS la transaction qui cree la commande
+    (services_table.ajouter_le_panier_a_la_table). Une ligne par article, au prix
+    fige de la commande. Le stock sort ici, pas au paiement.
+    `uuid_transaction` = l'uuid de la commande : on retrouve les lignes d'un envoi.
+    Le paiement ne les reecrit pas (articles `deja_commande`, sautes par
+    _creer_lignes_articles).
+    / Called inside the order's transaction. Stock leaves here, not at payment.
+
+    Appelee par / Called by : CommandeViewSet._ajouter_le_panier_et_envoyer,
+    PartageViewSet._payer_une_part (1re part d'une addition du comptoir)
+
+    :param commande: la `CommandeSauvegarde` creee, rattachee a sa vente EN_ATTENTE
+    :param articles_du_panier: liste de dicts au format du panier
+    :param point_de_vente: `PointDeVente` de la caisse
+    :return: liste des produits dont le stock est devenu negatif
+    """
+    _lignes_de_la_commande, produits_stock_negatif = _creer_lignes_articles(
+        articles_du_panier,
+        CODE_DES_LIGNES_D_UNE_COMMANDE_DE_TABLE,
+        uuid_transaction=commande.uuid,
+        point_de_vente=point_de_vente,
+        vente=commande.vente,
+    )
+    return produits_stock_negatif
+
+
+def _moyens_d_une_addition_de_table(moyens_paiement, donnees_post):
+    """
+    Les moyens proposes, limites a especes, CB et cheque si une table a une addition.
+    / The offered methods, limited to cash, card and cheque when a table has a bill.
+
+    LOCALISATION : laboutik/views.py
+
+    Voir MOYENS_D_UNE_ADDITION_DE_TABLE. Sans addition de table : la liste telle quelle.
+
+    Appelee par / Called by : moyens_paiement(), _rendre_popup_paiement_client_identifie()
+
+    :param moyens_paiement: liste des codes proposes (_determiner_moyens_paiement)
+    :param donnees_post: request.POST
+    :return: liste de codes
+    """
+    _table, vente_de_l_addition = _addition_de_table_postee(donnees_post)
+    if vente_de_l_addition is None:
+        return moyens_paiement
+    moyens_de_l_addition = []
+    for code_du_moyen in moyens_paiement:
+        if code_du_moyen in MOYENS_D_UNE_ADDITION_DE_TABLE:
+            moyens_de_l_addition.append(code_du_moyen)
+    return moyens_de_l_addition
+
+
+def _refus_si_moyen_interdit_pour_une_table(request, code_du_moyen, panier_gratuit=False):
+    """
+    Refuse un moyen qui ne paie pas une addition de table (cashless, OFFRIR).
+    / Refuses a method that cannot pay a table bill.
+
+    LOCALISATION : laboutik/views.py
+
+    Les tuiles ne proposent pas ces moyens pour une table
+    (_moyens_d_une_addition_de_table). Cette garde arrete un POST force, avant toute
+    ecriture et tout debit de carte.
+    Exception : une addition a 0 € se valide avec le bouton VALIDER du panier gratuit
+    (moyen « gift »). Rien n'est offert : il n'y a rien a encaisser, aucune ligne ne
+    change. Sans elle, la table ne se libererait jamais.
+    / Exception: a 0 € bill is validated with the free-cart button ("gift").
+
+    Appelee par / Called by : _executer_paiement(), _executer_paiement_complementaire()
+
+    :param request: POST de #addition-form
+    :param code_du_moyen: code du moyen recu ("nfc", "gift"...)
+    :param panier_gratuit: True si le total recalcule par le serveur vaut 0
+    :return: reponse d'erreur, ou None
+    """
+    _table, vente_de_l_addition = _addition_de_table_postee(request.POST)
+    if vente_de_l_addition is None:
+        return None
+    if code_du_moyen in MOYENS_D_UNE_ADDITION_DE_TABLE:
+        return None
+    if code_du_moyen == "gift" and panier_gratuit:
+        return None
+    context_erreur = {
+        "action": "initUrlAddition();",
+        "msg_type": "warning",
+        "msg_content": _("Une table se paie en espèces, CB ou chèque."),
+        "selector_bt_retour": "#messages",
+    }
+    return render(
+        request, "laboutik/partial/hx_messages.html", context_erreur, status=400
+    )
+
+
 def _articles_du_panier_et_de_l_addition(donnees_post, point_de_vente):
     """
     Les articles a encaisser : le panier, plus l'addition de la table s'il y en a une.
@@ -9643,6 +9792,11 @@ class PaiementViewSet(viewsets.ViewSet):
         moyens_paiement_disponibles = _determiner_moyens_paiement(
             point_de_vente, articles_panier
         )
+        # Addition de table : especes, CB ou cheque seulement
+        # / Table bill: cash, card or cheque only
+        moyens_paiement_disponibles = _moyens_d_une_addition_de_table(
+            moyens_paiement_disponibles, request.POST
+        )
 
         # Si le panier contient des recharges, le template doit demander un scan NFC client
         # If the cart contains top-ups, the template must request a client NFC scan
@@ -9680,7 +9834,11 @@ class PaiementViewSet(viewsets.ViewSet):
 
         # Tuile OFFRIR : carte primaire en mode gerant et panier offrable.
         # / GIFT tile: manager-mode primary card and giftable cart.
-        est_mode_gerant = _panier_peut_etre_offert(articles_panier, tag_id_carte_manager)
+        # Pas d'OFFRIR pour une addition de table (MOYENS_D_UNE_ADDITION_DE_TABLE).
+        # / No GIFT for a table bill.
+        est_mode_gerant = _panier_peut_etre_offert(
+            articles_panier, tag_id_carte_manager
+        ) and "gift" in _moyens_d_une_addition_de_table(["gift"], request.POST)
 
         # Tuile PARTAGER : le panier peut etre partage (_raison_du_refus_du_partage).
         # Avec une table, le panier en cours doit d'abord etre ajoute a la table :
@@ -9986,6 +10144,14 @@ class PaiementViewSet(viewsets.ViewSet):
         donnees_paiement["total"] = total_centimes
 
         moyen_paiement_code = donnees_paiement.get("moyen_paiement", "")
+
+        # --- Addition de table : especes, CB ou cheque seulement ---
+        # / Table bill: cash, card or cheque only
+        refus_du_moyen = _refus_si_moyen_interdit_pour_une_table(
+            request, moyen_paiement_code, panier_gratuit=total_centimes == 0
+        )
+        if refus_du_moyen is not None:
+            return refus_du_moyen
 
         # --- Les deux gardes de la monnaie du panier ---
         # Elles tombent AVANT l'aiguillage, donc avant toute écriture en base.
@@ -12526,6 +12692,13 @@ class PaiementViewSet(viewsets.ViewSet):
             return render(
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=404
             )
+
+        # Un complement suit toujours un paiement par carte cashless (carte 1) : une
+        # addition de table ne se paie pas ainsi (MOYENS_D_UNE_ADDITION_DE_TABLE).
+        # / A complement always follows a cashless payment: refused for a table bill.
+        refus_du_moyen = _refus_si_moyen_interdit_pour_une_table(request, "nfc")
+        if refus_du_moyen is not None:
+            return refus_du_moyen
 
         # Avec une table : le panier + l'addition de la table.
         # / With a table: the cart + the table bill.
@@ -15381,9 +15554,9 @@ class PartageViewSet(viewsets.ViewSet):
     LOCALISATION : laboutik/views.py
     REGLES : laboutik/services_addition_partagee.py (en-tete).
 
-    UNE ADDITION = UNE VENTE EN_ATTENTE. Chaque part y ajoute un reglement. La
-    derniere part (son montant vaut le reste) ecrit les lignes des articles restants,
-    son reglement, puis encaisse la vente : numero, empreinte, ticket.
+    UNE ADDITION = UNE VENTE EN_ATTENTE, dont les lignes sont ecrites a la commande.
+    Chaque part y ajoute un reglement. La derniere part (son montant vaut le reste)
+    ajoute le sien puis encaisse la vente : numero, empreinte, ticket.
 
     D'OU VIENT L'ADDITION (champs du POST) :
     - id_table : l'addition de la table (services_table.py) ;
@@ -15544,14 +15717,16 @@ class PartageViewSet(viewsets.ViewSet):
 
         parts = []
         for reglement in Reglement.objects.filter(vente=vente).order_by("datetime"):
+            # Les articles d'une part « articles » sont dans la commande PAID qui
+            # porte l'uuid de son reglement (scinder_les_unites_choisies).
+            # / An "articles" part's items sit in the PAID order named after it.
             articles_de_la_part = []
-            lignes_de_la_part = LigneArticle.objects.filter(
-                vente=vente,
-                uuid_transaction=reglement.uuid,
-            ).select_related("pricesold__productsold__product")
-            for ligne in lignes_de_la_part:
+            articles_payes = ArticleCommandeSauvegarde.objects.filter(
+                commande_id=reglement.uuid,
+            ).select_related("product")
+            for article_paye in articles_payes:
                 articles_de_la_part.append(
-                    f"{int(ligne.qty)} × {ligne.pricesold.productsold.product.name}"
+                    f"{article_paye.qty} × {article_paye.product.name}"
                 )
             parts.append(
                 {
@@ -15732,7 +15907,8 @@ class PartageViewSet(viewsets.ViewSet):
 
         Envoye par #partage-form (partial/hx_partage_addition.html).
         Une seule fois par cle d'idempotence (_executer_avec_cle_idempotence) :
-        la cle devient l'uuid du reglement, et l'uuid_transaction des lignes.
+        la cle devient l'uuid du reglement (et de la commande PAID d'une part
+        « articles »).
         """
         return _executer_avec_cle_idempotence(request, self._payer_une_part)
 
@@ -15746,15 +15922,14 @@ class PartageViewSet(viewsets.ViewSet):
         2. Serializer : facon, moyen, montants annonces. Moyen accepte par le PV.
         3. Service direct, 1re part : verification du stock du panier.
         4. Transaction :
-           a. service direct, 1re part : le panier devient l'addition ;
+           a. service direct, 1re part : le panier devient l'addition, et ses
+              lignes sont ecrites dans la vente (stock sorti) ;
            b. verrous de la table et de la vente, vente toujours EN_ATTENTE ;
            c. reste relu : il doit valoir le reste annonce par l'ecran ;
            d. montant de la part, entre 1 centime et le reste ;
-           e. part « articles » : les unites passent en commande PAID et leurs
-              lignes sont ecrites dans la vente ;
-           f. derniere part : les lignes de tous les articles restants ;
-           g. le reglement (uuid = cle de la part) ;
-           h. derniere part : encaisser la vente, cloturer l'addition.
+           e. part « articles » : les unites passent en commande PAID (uuid = cle) ;
+           f. le reglement (uuid = cle de la part) ;
+           g. derniere part : encaisser la vente, cloturer l'addition.
         5. Reponse : la page a jour, ou l'ecran de succes (derniere part).
         """
         point_de_vente = self._point_de_vente_du_post(request)
@@ -15810,11 +15985,19 @@ class PartageViewSet(viewsets.ViewSet):
             with db_transaction.atomic():
                 # a. Service direct, 1re part : le panier devient l'addition.
                 # / Direct service, 1st part: the cart becomes the bill.
+                # Ses lignes sont ecrites tout de suite, comme « Ajouter et envoyer ».
+                # / Its lines are written right away, like "Add and send".
                 vente = addition["vente"]
                 if vente is None:
-                    vente = ouvrir_l_addition_du_panier(
+                    commande_du_panier = ouvrir_l_addition_du_panier(
                         point_de_vente, addition["articles_du_panier"], operateur
                     )
+                    produits_stock_negatif = _ecrire_les_lignes_de_la_commande(
+                        commande_du_panier,
+                        addition["articles_du_panier"],
+                        point_de_vente,
+                    )
+                    vente = commande_du_panier.vente
 
                 # b. Verrous : la table, puis la vente. Meme ordre que les paiements
                 # de table (services_table.reprendre_la_vente_de_l_addition).
@@ -15866,36 +16049,16 @@ class PartageViewSet(viewsets.ViewSet):
 
                 est_la_derniere_part = montant_de_la_part == reste_en_centimes
 
-                # e. Part « articles » (pas la derniere) : les unites choisies sont
-                # payees maintenant. Elles passent en commande PAID, et leurs lignes
-                # sont ecrites dans la vente avec la cle de la part.
-                # / "Articles" part (not the last): lines written now.
+                # e. Part « articles » (pas la derniere) : les unites choisies passent
+                # dans une commande PAID dont l'uuid est la cle de la part. Leurs lignes
+                # de vente existent deja (ecrites a la commande).
+                # / "Articles" part: units move to a PAID order named after the part.
                 if facon == FACON_ARTICLES and not est_la_derniere_part:
-                    articles_de_la_part = scinder_les_unites_choisies(
-                        vente, quantites_choisies, operateur
-                    )
-                    _lignes, produits_stock_negatif = _creer_lignes_articles(
-                        articles_de_la_part,
-                        code_du_moyen,
-                        uuid_transaction=cle_de_la_part,
-                        point_de_vente=point_de_vente,
-                        vente=vente,
+                    scinder_les_unites_choisies(
+                        vente, quantites_choisies, operateur, cle_de_la_part
                     )
 
-                # f. Derniere part : les lignes de tous les articles encore dus.
-                # / Last part: lines for every article still owed.
-                if est_la_derniere_part:
-                    articles_restants = articles_panier_de_la_vente(vente)
-                    if articles_restants:
-                        _lignes, produits_stock_negatif = _creer_lignes_articles(
-                            articles_restants,
-                            code_du_moyen,
-                            uuid_transaction=cle_de_la_part,
-                            point_de_vente=point_de_vente,
-                            vente=vente,
-                        )
-
-                # g. Le reglement de la part / The part's payment
+                # f. Le reglement de la part / The part's payment
                 ajouter_reglement(
                     vente,
                     moyen=MAPPING_CODES_PAIEMENT[code_du_moyen],
@@ -15903,7 +16066,7 @@ class PartageViewSet(viewsets.ViewSet):
                     uuid=cle_de_la_part,
                 )
 
-                # h. Derniere part : la vente est encaissee, l'addition terminee.
+                # g. Derniere part : la vente est encaissee, l'addition terminee.
                 # / Last part: the sale is settled, the bill closed.
                 if est_la_derniere_part:
                     encaisser_vente(vente)
@@ -16581,7 +16744,9 @@ class CommandeViewSet(viewsets.ViewSet):
         FLUX :
         1. _lire_la_table_et_le_panier : PV, carte primaire, table, panier, refus.
         2. Panier non vide : services_table.ajouter_le_panier_a_la_table (Vente
-           EN_ATTENTE ouverte au 1er envoi, une commande, table OCCUPEE).
+           EN_ATTENTE ouverte au 1er envoi, une commande, table OCCUPEE), puis les
+           lignes de la commande dans la vente (_ecrire_les_lignes_de_la_commande) :
+           le stock sort maintenant.
         3. services_table.envoyer_l_addition_en_preparation : EN_ATTENTE → EN_COURS,
            pour les articles qui demandent une preparation.
            Rien a envoyer et panier vide → message, rien ne change.
@@ -16605,11 +16770,14 @@ class CommandeViewSet(viewsets.ViewSet):
 
         with db_transaction.atomic():
             if articles_du_panier:
-                ajouter_le_panier_a_la_table(
+                commande_ajoutee = ajouter_le_panier_a_la_table(
                     table,
                     point_de_vente,
                     articles_du_panier,
                     _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+                )
+                _ecrire_les_lignes_de_la_commande(
+                    commande_ajoutee, articles_du_panier, point_de_vente
                 )
             commandes_envoyees = envoyer_l_addition_en_preparation(table)
 

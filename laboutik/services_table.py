@@ -8,14 +8,22 @@ Une table qui commande a UNE addition : une `Vente` EN_ATTENTE, sans article ni
 reglement. Chaque envoi (« Ajouter a la table ») cree une `CommandeSauvegarde`
 rattachee a cette vente (`commande.vente`), avec ses `ArticleCommandeSauvegarde`.
 
-Les `LigneArticle` et les `Reglement` ne s'ecrivent qu'au paiement, par les flux
-de paiement de la caisse (laboutik/views.py). Ils reprennent la vente de
-l'addition au lieu d'en ouvrir une (`reprendre_la_vente_de_l_addition`).
-Ainsi la cascade NFC et les rapports ne voient rien avant le paiement.
+Les `LigneArticle` de chaque envoi sont ecrites dans la vente de l'addition des
+« Ajouter et envoyer » (laboutik/views.py:_ecrire_les_lignes_de_la_commande), avec
+`uuid_transaction` = l'uuid de la commande. Le stock sort a ce moment-la.
+Les `Reglement` s'ecrivent au paiement, qui reprend la vente de l'addition
+(`reprendre_la_vente_de_l_addition`). Il n'ecrit des lignes que pour le panier en
+cours : les articles de l'addition (`deja_commande`) sont sautes par
+views.py:_creer_lignes_articles. Les rapports ne lisent que les ventes reglees : ils
+ne voient rien avant le paiement.
 
-Le stock reel ne bouge qu'au paiement, mais les articles encore dus sont COMPTES
-comme reserves (`quantites_reservees_des_additions`) : ni une autre table, ni le
-comptoir ne peuvent vendre ce qu'une table a deja commande.
+UNE ADDITION DE TABLE SE PAIE EN ESPECES, CB OU CHEQUE (ou par le partage). La carte
+cashless et OFFRIR fixent des montants SUR la ligne au paiement (part en jetons
+cadeau, part offerte). Les lignes de l'addition sont deja ecrites et chainees (HMAC
+ligne, LNE exigence 8) : elles ne peuvent plus changer.
+TODO : OFFRIR sur une table. Pistes : marquer un article offert a « Ajouter et
+envoyer » (ligne ecrite offerte des le depart), ou une ligne de remise « offert par
+le lieu » a l'encaissement (a valider avec la compta).
 
 Le prix d'une addition est FIGE a la commande : `reste_a_payer` le garde. Un tarif
 modifie ensuite ne change pas ce que la table doit.
@@ -26,9 +34,9 @@ Sans imprimante (boisson servie au bar...), il n'y a rien a envoyer, et il n'att
 aucun « Envoi prepa ».
 
 CYCLE DE VIE :
-1. 1er envoi : ouverture de la Vente EN_ATTENTE, commande OPEN, table OCCUPEE.
-2. Envois suivants : nouvelle commande OPEN, meme vente.
-3. Paiement : lignes + reglements ecrits dans la vente, vente REGLEE.
+1. 1er envoi : ouverture de la Vente EN_ATTENTE, commande OPEN, ses lignes, table OCCUPEE.
+2. Envois suivants : nouvelle commande OPEN et ses lignes, meme vente.
+3. Paiement : reglements (et lignes du panier en cours) ecrits, vente REGLEE.
 4. `cloturer_l_addition` : commandes PAID, articles SERVI, table LIBRE.
 
 Appele par / Called by : laboutik/views.py (point_de_vente, ajouter_a_la_table,
@@ -425,6 +433,8 @@ def ajouter_le_panier_a_la_table(
     4. La table passe OCCUPEE.
 
     L'appelant a deja verifie chaque article (raison_du_refus_d_un_article_de_table).
+    L'appelant ecrit ensuite les lignes de la commande dans la vente, dans la meme
+    transaction (views.py:_ecrire_les_lignes_de_la_commande).
 
     Sans table (`table=None`) : addition du service direct, le temps d'un partage
     (services_addition_partagee.ouvrir_l_addition_du_panier). Toujours une nouvelle
@@ -501,38 +511,6 @@ def _articles_a_payer_de_la_table(table):
         .select_related("product__categorie_pos", "price")
         .annotate(demande_une_preparation=_imprimante_de_preparation_prevue())
     )
-
-
-def quantites_reservees_des_additions(uuids_des_produits):
-    """
-    Ce que les additions en attente ont commande, par produit.
-    / What pending table bills have ordered, per product.
-
-    LOCALISATION : laboutik/services_table.py
-
-    Le stock reel ne baisse qu'au paiement : ces quantites sont encore dedans.
-    La garde de stock (views.py:_valider_stock_panier) les retire du disponible.
-    On ne compte que les ventes EN_ATTENTE : une addition reglee a deja sorti son
-    stock, et une addition annulee ne reserve plus rien.
-
-    :param uuids_des_produits: liste d'uuid de `Product`
-    :return: dict {uuid du produit: quantite}, en unite de stock (quantite x contenance)
-    """
-    articles_reserves = ArticleCommandeSauvegarde.objects.filter(
-        product_id__in=uuids_des_produits,
-        commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
-        commande__vente__statut=Vente.Statut.EN_ATTENTE,
-        statut__in=STATUTS_DES_ARTICLES_A_PAYER,
-    ).select_related("price")
-
-    quantites_par_produit = {}
-    for article_reserve in articles_reserves:
-        contenance = article_reserve.price.contenance or 1
-        quantite_deja_vue = quantites_par_produit.get(article_reserve.product_id, 0)
-        quantites_par_produit[article_reserve.product_id] = (
-            quantite_deja_vue + article_reserve.qty * contenance
-        )
-    return quantites_par_produit
 
 
 def articles_panier_de_l_addition(table):
@@ -919,3 +897,79 @@ def supprimer_la_table(table):
         table.statut = Table.LIBRE
         table.archive = True
         table.save(update_fields=["statut", "archive"])
+
+
+def additions_de_tables_non_encaissees():
+    """
+    Les additions de table encore en attente : ce que la cloture laisserait derriere.
+    / Table bills still pending: what the closure would leave behind.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Leurs lignes sont deja ecrites et leur stock est sorti. La cloture de caisse les
+    montre au caissier avant de clore (views.py:CaisseViewSet.cloturer).
+
+    :return: liste de dicts (table, vente, reste_centimes), triee par nom de table
+    """
+    additions = []
+    additions_deja_vues = set()
+    commandes_en_attente = (
+        CommandeSauvegarde.objects.filter(
+            table__isnull=False,
+            statut__in=STATUTS_DES_COMMANDES_A_PAYER,
+            vente__statut=Vente.Statut.EN_ATTENTE,
+        )
+        .select_related("table", "vente")
+        .order_by("table__name")
+    )
+    for commande in commandes_en_attente:
+        cle_de_l_addition = (commande.table_id, commande.vente_id)
+        if cle_de_l_addition in additions_deja_vues:
+            continue
+        additions_deja_vues.add(cle_de_l_addition)
+        montants = montants_du_partage_de_la_vente(commande.vente)
+        additions.append(
+            {
+                "table": commande.table,
+                "vente": commande.vente,
+                "reste_centimes": montants["reste_centimes"],
+            }
+        )
+    return additions
+
+
+def abandonner_les_additions_ouvertes():
+    """
+    Cloture forcee : les additions de table non encaissees sont abandonnees.
+    / Forced closure: unpaid table bills are given up.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Pour chaque addition : la vente est annulee (ses lignes restent dans une vente
+    ANNULEE, que les rapports ne lisent pas), ses commandes passent CANCEL, la table
+    redevient LIBRE. Le stock n'est pas remis : les articles ont ete servis.
+    Une addition qui a deja des reglements (partage en cours) n'est jamais abandonnee :
+    la cloture la refuse avant (services_addition_partagee.une_addition_est_en_cours_de_partage).
+    / Each bill: sale cancelled, orders CANCEL, table FREE. Stock is not restored.
+
+    Appele par / Called by : views.py:CaisseViewSet.cloturer (forcer=1)
+
+    :return: nombre d'additions abandonnees (int)
+    """
+    nombre_d_additions_abandonnees = 0
+    with transaction.atomic():
+        for addition in additions_de_tables_non_encaissees():
+            table = addition["table"]
+            vente = addition["vente"]
+            Table.objects.select_for_update().get(pk=table.pk)
+            for commande in commandes_a_payer_de_la_vente(vente):
+                commande.articles.exclude(
+                    statut=ArticleCommandeSauvegarde.ANNULE,
+                ).update(statut=ArticleCommandeSauvegarde.ANNULE)
+                commande.statut = CommandeSauvegarde.CANCEL
+                commande.save(update_fields=["statut"])
+            annuler_vente(vente)
+            table.statut = Table.LIBRE
+            table.save(update_fields=["statut"])
+            nombre_d_additions_abandonnees += 1
+    return nombre_d_additions_abandonnees

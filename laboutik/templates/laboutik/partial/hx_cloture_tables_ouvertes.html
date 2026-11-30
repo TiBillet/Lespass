@@ -1,0 +1,72 @@
+{% load i18n laboutik_filters %}
+{% comment %}
+CLOTURE : DES TABLES NE SONT PAS ENCAISSEES
+/ Closure: some tables are not paid
+
+LOCALISATION : laboutik/templates/laboutik/partial/hx_cloture_tables_ouvertes.html
+STYLE : laboutik/static/css/overlay.css (popup V2 : .card-modal, .alerte-box,
+.card-confirm-row, .card-confirm-acts)
+RENDU PAR : CaisseViewSet.cloturer (laboutik/views.py), dans #messages
+(en-tetes HX-Retarget / HX-Reswap : le bouton de cloture vise #ventes-zone).
+
+Les lignes de ces additions sont deja ecrites et leur stock est sorti. Le caissier
+choisit :
+- « Retour » : rien n'est cloture, il encaisse les tables d'abord ;
+- « Tout clôturer quand même » : repost de la cloture avec forcer=1. Chaque addition
+  est abandonnee (vente annulee, table libre, stock non remis), puis le Z est fait.
+
+CONTEXTE : additions (liste de {table, vente, reste_centimes}), uuid_pv, tag_id_cm.
+{% endcomment %}
+<div id="messages">
+  <div class="card-modal"
+       role="alertdialog"
+       aria-modal="true"
+       aria-labelledby="cloture-tables-titre"
+       data-testid="cloture-tables-ouvertes">
+    <div class="card-modal-backdrop" onclick="hideAndEmptyElement('#messages')"></div>
+
+    <div class="card-modal-box alerte-box alerte-box--warning">
+      <span class="alerte-pastille" aria-hidden="true">
+        <svg class="ico" viewBox="0 0 24 24" focusable="false"><rect x="10.4" y="3.6" width="3.2" height="11" rx="1.6"/><circle cx="12" cy="19" r="2"/></svg>
+      </span>
+
+      <p class="alerte-messages-texte" id="cloture-tables-titre">
+        {% blocktrans count nombre=additions|length %}{{ nombre }} table n'est pas encaissée.{% plural %}{{ nombre }} tables ne sont pas encaissées.{% endblocktrans %}
+      </p>
+
+      <div class="cloture-tables-liste" data-testid="cloture-tables-liste">
+        {% for addition in additions %}
+          <div class="card-confirm-row">
+            <span>{{ addition.table.name }}</span>
+            <b>{{ addition.reste_centimes|euros }}</b>
+          </div>
+        {% endfor %}
+      </div>
+
+      <p class="cloture-tables-aide">
+        {% translate "Tout clôturer quand même annule ces additions : elles ne seront jamais encaissées, et leurs articles restent sortis du stock." %}
+      </p>
+
+      <div class="card-confirm-acts">
+        <button type="button"
+                class="card-confirm-cancel"
+                onclick="hideAndEmptyElement('#messages')"
+                autofocus
+                data-testid="cloture-retour">
+          {% translate "Retour" %}
+        </button>
+        <button type="button"
+                class="card-valider cloture-forcer"
+                hx-post="{% url 'laboutik-caisse-cloturer' %}"
+                hx-vals='{"uuid_pv": "{{ uuid_pv }}", "tag_id_cm": "{{ tag_id_cm }}", "forcer": "1"}'
+                hx-target="#ventes-zone"
+                hx-swap="innerHTML"
+                hx-on::after-request="hideAndEmptyElement('#messages')"
+                data-loading-disable
+                data-testid="cloture-forcer">
+          {% translate "Tout clôturer quand même" %}
+        </button>
+      </div>
+    </div>
+  </div>
+</div>

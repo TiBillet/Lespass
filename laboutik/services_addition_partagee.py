@@ -15,15 +15,17 @@ TROIS FACONS DE FAIRE UNE PART :
 
 AUCUN MODELE DEDIE. Tout tient dans les modeles existants :
 - une part = un `Reglement` de la vente. Son uuid est la cle d'idempotence de la part ;
-- une part « articles » ecrit tout de suite ses `LigneArticle` dans la vente, avec
-  `uuid_transaction` = l'uuid du reglement. Ses unites passent dans une
-  `CommandeSauvegarde` PAID de la meme vente (prix fige garde dans `reste_a_payer`) ;
+- les `LigneArticle` de l'addition sont deja dans la vente : elles sont ecrites a la
+  commande (« Ajouter et envoyer », ou 1re part d'une addition du comptoir). Une part
+  n'en ecrit aucune ;
+- une part « articles » deplace ses unites dans une `CommandeSauvegarde` PAID de la
+  meme vente, dont l'uuid est celui du reglement (prix fige garde dans `reste_a_payer`) ;
 - une part « montant » n'ecrit qu'un reglement ;
 - l'addition du service direct est une `CommandeSauvegarde` sans table.
 
-Ce module ne contient que des regles et des ecritures de commandes. Les lignes de
-vente, les reglements et l'encaissement sont ecrits par la vue
-(laboutik/views.py, PartageViewSet), qui reutilise les briques des paiements.
+Ce module ne contient que des regles et des ecritures de commandes. Les reglements
+et l'encaissement sont ecrits par la vue (laboutik/views.py, PartageViewSet), qui
+reutilise les briques des paiements.
 
 Appele par / Called by : laboutik/views.py (PartageViewSet, point_de_vente, cloture).
 """
@@ -202,16 +204,19 @@ def ouvrir_l_addition_du_panier(point_de_vente, articles_panier, operateur):
     Une `Vente` EN_ATTENTE et une `CommandeSauvegarde` sans table, comme l'addition
     d'une table (services_table.ajouter_le_panier_a_la_table). A appeler DANS la
     transaction de la 1re part : si la part echoue, l'addition n'existe pas.
+    L'appelant ecrit ensuite les lignes de la commande dans la vente
+    (views.py:_ecrire_les_lignes_de_la_commande), comme « Ajouter et envoyer ».
 
-    :return: la `Vente` de l'addition
+    :return: la `CommandeSauvegarde` creee (sa vente : `commande.vente`)
     """
-    commande = ajouter_le_panier_a_la_table(
+    return ajouter_le_panier_a_la_table(
         None, point_de_vente, articles_panier, operateur
     )
-    return commande.vente
 
 
-def scinder_les_unites_choisies(vente, quantites_par_cle, operateur):
+def scinder_les_unites_choisies(
+    vente, quantites_par_cle, operateur, uuid_de_la_commande_payee
+):
     """
     Deplace les unites payees par une part dans une commande PAID de la vente.
     / Moves the units paid by a part into a PAID order of the sale.
@@ -222,16 +227,18 @@ def scinder_les_unites_choisies(vente, quantites_par_cle, operateur):
     toutes les unites change de commande. Sinon elle est coupee en deux : les unites
     payees partent dans une nouvelle ligne, avec leur part du prix fige.
     Les articles payes restent dans la vente : ils comptent dans le total de
-    l'addition (services_table.montants_du_partage_de_la_vente).
+    l'addition (services_table.montants_du_partage_de_la_vente). Leurs lignes de
+    vente existent deja (ecrites a la commande) : rien n'est ecrit ici en compta.
+    La commande PAID prend l'uuid du reglement de la part : on retrouve ainsi les
+    articles payes par chaque part.
 
     :param vente: `Vente` EN_ATTENTE de l'addition (deja verrouillee)
     :param quantites_par_cle: dict {cle: quantite}, deja verifie
     :param operateur: l'utilisateur de la caisse, ou None
-    :return: liste de dicts au format du panier, pour ecrire les lignes de la part
+    :param uuid_de_la_commande_payee: uuid a donner a la commande PAID (= cle de la part)
     :raises PartRefusee: si des unites ont disparu entre-temps
     """
     commande_des_unites_payees = None
-    articles_pour_les_lignes = []
 
     for cle, quantite_choisie in quantites_par_cle.items():
         if quantite_choisie <= 0:
@@ -259,19 +266,14 @@ def scinder_les_unites_choisies(vente, quantites_par_cle, operateur):
                 lignes_du_groupe.append(ligne)
 
         unites_a_prendre = quantite_choisie
-        prix_unitaire_du_groupe = None
-        produit_du_groupe = None
-        tarif_du_groupe = None
         for ligne in lignes_du_groupe:
             if unites_a_prendre == 0:
                 break
             prix_unitaire = _prix_unitaire_fige_en_centimes(ligne)
-            prix_unitaire_du_groupe = prix_unitaire
-            produit_du_groupe = ligne.product
-            tarif_du_groupe = ligne.price
 
             if commande_des_unites_payees is None:
                 commande_des_unites_payees = CommandeSauvegarde.objects.create(
+                    uuid=uuid_de_la_commande_payee,
                     table=ligne.commande.table,
                     point_de_vente=ligne.commande.point_de_vente,
                     statut=CommandeSauvegarde.PAID,
@@ -305,28 +307,12 @@ def scinder_les_unites_choisies(vente, quantites_par_cle, operateur):
                 _("Des articles viennent d'être payés sur un autre terminal.")
             )
 
-        articles_pour_les_lignes.append(
-            {
-                "product": produit_du_groupe,
-                "price": tarif_du_groupe,
-                "quantite": quantite_choisie,
-                "prix_centimes": prix_unitaire_du_groupe,
-                "custom_amount_centimes": None,
-                "weight_amount": None,
-                "est_billet": False,
-                "event": None,
-                "deja_commande": True,
-            }
-        )
-
-    return articles_pour_les_lignes
-
 
 def articles_panier_de_la_vente(vente):
     """
     Les articles encore dus d'une addition, au format du panier de la caisse.
-    Ce sont les lignes ecrites par la derniere part.
-    / The bill's articles still owed, in POS cart format (written by the last part).
+    Sert aux refus du partage et aux moyens proposes (PartageViewSet).
+    / The bill's articles still owed, in POS cart format (sharing refusals, methods).
 
     Meme regroupement que services_table.articles_panier_de_l_addition, par vente.
 

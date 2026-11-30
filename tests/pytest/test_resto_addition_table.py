@@ -17,7 +17,8 @@ CE QUI EST COUVERT / WHAT IS COVERED :
   sont des touches ; le ticket n'a plus de boutons en mode restaurant.
 - « Envoi prepa » (CommandeViewSet.envoyer_en_preparation) : articles EN_COURS,
   un ticket par commande envoyee, rien de plus au 2e appui.
-- Stock : les tables comptent comme reservees, une addition reste encaissable.
+- Stock : il sort des « Ajouter et envoyer » (lignes ecrites dans la vente), une
+  addition reste encaissable.
 - Encaissement bloque si des articles a preparer ne sont pas envoyes. Les articles
   d'une categorie sans imprimante ne bloquent pas.
 - Prix fige a la commande, total annonce compare au total recalcule.
@@ -285,9 +286,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
     def test_le_premier_envoi_ouvre_une_vente_en_attente(self):
         """
-        1er envoi : une Vente EN_ATTENTE sans article, une commande OPEN qui la
-        porte, la table passe Occupee. La reponse met a jour le bandeau.
-        / First send: a pending sale, an open order carrying it, table occupied.
+        1er envoi : une Vente EN_ATTENTE, une commande OPEN qui la porte, et la ligne
+        de la commande dans la vente (avec l'uuid de la commande). La table passe
+        Occupee. La reponse met a jour le bandeau.
+        / First send: a pending sale with the order's line, table occupied.
         """
         reponse = self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
 
@@ -296,7 +298,9 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
         self.assertEqual(commande.vente.statut, Vente.Statut.EN_ATTENTE)
         self.assertIsNone(commande.vente.numero)
-        self.assertEqual(LigneArticle.objects.filter(vente=commande.vente).count(), 0)
+        ligne_de_la_commande = LigneArticle.objects.get(vente=commande.vente)
+        self.assertEqual(ligne_de_la_commande.uuid_transaction, commande.uuid)
+        self.assertEqual(ligne_de_la_commande.total_catalogue, 2800)
         self.assertEqual(commande.articles.get().qty, 2)
         self.table.refresh_from_db()
         self.assertEqual(self.table.statut, Table.OCCUPEE)
@@ -865,9 +869,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
     def test_la_vente_directe_compte_les_tables_en_attente(self):
         """
-        Stock 4, 3 reserves en table : direct 2 refuse, direct 1 accepte, puis la
-        table reste encaissable, sans bloquer.
-        / Stock 4, 3 reserved: direct 2 refused, direct 1 ok, the table can be paid.
+        Stock 4, 3 envoyes en table (sortis du stock a l'envoi) : direct 2 refuse,
+        direct 1 accepte, puis la table reste encaissable, sans bloquer.
+        / Stock 4, 3 sent to a table (out of stock on send): direct 2 refused, direct
+        1 ok, the table can be paid.
         """
         stock = Stock.objects.create(
             product=self.burger, quantite=4, autoriser_vente_hors_stock=False

@@ -266,10 +266,13 @@ class TestAdditionPartagee(FastTenantTestCase):
     #  Une part / One part
     # ------------------------------------------------------------------ #
 
-    def test_part_par_articles_ecrit_un_reglement_et_ses_lignes(self):
-        """1 burger en CB : un reglement de 14 €, une ligne, la vente reste en attente.
-        / 1 burger by card: a 14 € payment, one line, the sale stays pending."""
+    def test_part_par_articles_ecrit_un_reglement_sans_nouvelle_ligne(self):
+        """1 burger en CB : un reglement de 14 €, la vente reste en attente. Les lignes
+        existent depuis « Ajouter et envoyer » : la part n'en ecrit aucune.
+        / 1 burger by card: a 14 € payment, no new line (written at order time)."""
         self._table_a_34_euros()
+        vente = self._vente_de_la_table()
+        nombre_de_lignes_avant = LigneArticle.objects.filter(vente=vente).count()
         cle_de_la_part = uuid_module.uuid4()
 
         reponse = self._payer_une_part(
@@ -281,14 +284,15 @@ class TestAdditionPartagee(FastTenantTestCase):
         )
 
         self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
-        vente = self._vente_de_la_table()
+        vente.refresh_from_db()
         self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
         reglement = Reglement.objects.get(uuid=cle_de_la_part)
         self.assertEqual(reglement.vente_id, vente.pk)
         self.assertEqual(reglement.montant, 1400)
         self.assertEqual(reglement.moyen, PaymentMethod.CC)
-        lignes_de_la_part = LigneArticle.objects.filter(uuid_transaction=cle_de_la_part)
-        self.assertEqual(lignes_de_la_part.count(), 1)
+        self.assertEqual(
+            LigneArticle.objects.filter(vente=vente).count(), nombre_de_lignes_avant
+        )
         self.assertEqual(resume_de_l_addition(self.table)["reste_centimes"], 2000)
 
     def test_part_par_articles_deplace_les_unites_dans_une_commande_payee(self):
@@ -447,6 +451,44 @@ class TestAdditionPartagee(FastTenantTestCase):
         self.assertIsNone(commande.table)
         self.assertEqual(commande.point_de_vente, self.comptoir)
         self.assertIn(f'value="{vente.uuid}"', reponse.content.decode())
+
+    def test_service_direct_premiere_part_ecrit_les_lignes_du_panier(self):
+        """Comptoir : la 1re part ecrit les lignes du panier dans la vente, avec l'uuid
+        de la commande, comme « Ajouter et envoyer ».
+        / Counter: the 1st part writes the cart's lines, like "Add and send"."""
+        self._payer_une_part(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            avec_table=False,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        vente = Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
+        commande = CommandeSauvegarde.objects.get(vente=vente)
+        ligne = LigneArticle.objects.get(vente=vente)
+        self.assertEqual(ligne.uuid_transaction, commande.uuid)
+        self.assertEqual(ligne.total_catalogue, 2800)
+
+    def test_part_par_articles_liste_ses_articles(self):
+        """La commande PAID d'une part porte l'uuid de son reglement : la page liste
+        les articles payes par la part.
+        / The part's PAID order carries its payment uuid: the page lists its items."""
+        self._table_a_34_euros()
+        cle_de_la_part = uuid_module.uuid4()
+
+        reponse = self._payer_une_part(
+            "articles",
+            "carte_bancaire",
+            3400,
+            quantites={self.cle_du_burger: 1},
+            cle=cle_de_la_part,
+        )
+
+        commande_payee = CommandeSauvegarde.objects.get(uuid=cle_de_la_part)
+        self.assertEqual(commande_payee.statut, CommandeSauvegarde.PAID)
+        self.assertIn("1 × Burger test partage", reponse.content.decode())
 
     def test_service_direct_ecran_de_vente_rouvre_le_partage(self):
         """Une addition du comptoir en partie payee rouvre la page au chargement.
