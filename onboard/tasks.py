@@ -112,7 +112,10 @@ def onboard_otp_mailer(wc_uuid, otp_clair):
         mail.send()
 
     # IMPORTANT : ne JAMAIS logger otp_clair. / IMPORTANT: never log otp_clair.
-    logger.info("OTP mail sent to %s for WC %s", destinataire, wc_uuid)
+    # Jamais l'adresse entiere dans les logs : seul le domaine sert au diagnostic.
+    # / Never the full address in logs: only the domain helps the diagnosis.
+    domaine_de_l_email = str(destinataire).split("@")[-1]
+    logger.info("OTP mail sent to @%s for WC %s", domaine_de_l_email, wc_uuid)
 
 
 @shared_task(name="onboard.tasks.onboard_ready_mailer")
@@ -533,8 +536,20 @@ def create_tenant_from_draft(self, wc_uuid):
                 # par BaseBillet/validators.py:992 SI le user a saisi qqch.
                 # / Long description: override the default welcome text if
                 # the user actually wrote something.
+                # Le textarea de l'onboarding envoie du texte brut. La
+                # description est rendue en HTML (|safe) sur l'accueil du lieu :
+                # conversion, nettoyage contre le XSS et rangement, comme dans
+                # l'admin. / Plain text, rendered as HTML: convert, sanitize, tidy.
                 if wc.long_description:
-                    config.long_description = wc.long_description
+                    from Administration.utils import (
+                        clean_html,
+                        normaliser_html_editeur,
+                        texte_brut_vers_html,
+                    )
+
+                    config.long_description = normaliser_html_editeur(
+                        clean_html(texte_brut_vers_html(wc.long_description))
+                    )
                     config_fields_modifies.append("long_description")
 
                 # Logo : `wc.logo` est un FieldFile (StdImageField) qui

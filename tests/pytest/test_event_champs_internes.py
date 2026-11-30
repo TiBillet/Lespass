@@ -1,11 +1,11 @@
 """
-Champs internes de l'événement : commentaire, comm' envoyée, ressource bloquée.
-/ Event internal fields: comment, communication sent, blocked resource.
+Champs internes de l'événement : commentaire, statut de la com', ressource bloquée.
+/ Event internal fields: comment, communication status, blocked resource.
 
 LOCALISATION : tests/pytest/test_event_champs_internes.py
 
 Code testé :
-- BaseBillet/models.py : Event.commentaire_interne, communication_envoyee, ressource_bloquee
+- BaseBillet/models.py : Event.commentaire_interne, statut_communication, ressource_bloquee
 - Administration/admin_tenant.py : EventForm.clean(), EventAdmin.get_fieldsets()
 - api_v2/serializers.py, ApiBillet/serializers.py : les champs internes ne sortent jamais
 
@@ -19,7 +19,7 @@ from django.test import RequestFactory
 from django.utils import timezone
 from django_tenants.utils import tenant_context
 
-CHAMPS_INTERNES = ("commentaire_interne", "communication_envoyee", "ressource_bloquee")
+CHAMPS_INTERNES = ("commentaire_interne", "statut_communication", "ressource_bloquee")
 
 
 def test_aucun_serializer_d_api_n_expose_les_champs_internes():
@@ -109,7 +109,7 @@ def test_la_ressource_bloquee_n_apparait_dans_la_fiche_que_si_le_module_reservat
             champs_module_eteint = champs_de_la_fiche()
             assert "ressource_bloquee" not in champs_module_eteint
             assert "commentaire_interne" in champs_module_eteint
-            assert "communication_envoyee" in champs_module_eteint
+            assert "statut_communication" in champs_module_eteint
 
             configuration.module_booking = True
             configuration.save()

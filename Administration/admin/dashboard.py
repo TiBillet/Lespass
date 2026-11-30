@@ -83,7 +83,15 @@ def event_proposals_badge_callback(request):
         return memorise
 
     from BaseBillet.models import Event
-    count = Event.objects.filter(is_proposal=True, published=False).count()
+    # Une proposition archivée, ou dont la date est passée, n'attend plus de
+    # modération : elle sort du compteur.
+    # / An archived or past proposal no longer awaits moderation: it leaves the count.
+    count = Event.objects.filter(
+        is_proposal=True,
+        published=False,
+        archived=False,
+        datetime__gte=timezone.now(),
+    ).count()
     badge = f"+ {count}" if count else None
 
     try:
@@ -112,7 +120,7 @@ DOMAINES = {
     "lespass": {
         "titre": _("Espace en ligne"),
         "icone": "calendar_month",  # maquette : ti-calendar-star
-        "sous_titre": _("Ce que votre public retrouve sur votre site : billetterie, adhésions, réservations, newsletter."),
+        "sous_titre": _("Ce que votre public retrouve sur votre site : billetterie, adhésions et réservations."),
     },
     "laboutik": {
         "titre": _("Laboutik"),
@@ -122,7 +130,7 @@ DOMAINES = {
     "lerezo": {
         "titre": _("Réseau"),
         "icone": "hub",  # maquette : ti-affiliate
-        "sous_titre": _("Relier votre lieu au réseau et faire circuler les monnaies."),
+        "sous_titre": _("Relier votre lieu au réseau, faire circuler les monnaies et annoncer vos événements."),
     },
     "lekontrib": {
         "titre": _("Contributions"),
@@ -780,14 +788,6 @@ def _construire_sections_modules(request):
                         "permission": admin_permission,
                     },
                     {
-                        "title": _("Flow meters"),
-                        "icon": "speed",
-                        "link": _safe_rev(
-                            "staff_admin:controlvanne_debimetre_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
-                    {
                         "title": _("Maintenance cards"),
                         "icon": "build",
                         "link": _safe_rev(
@@ -1127,6 +1127,44 @@ def _construire_sections_modules(request):
             }
         )
 
+    # --- Réseaux sociaux : visible SEULEMENT si le module est actif ---
+    #
+    # Le module est désactivé par défaut. Tant qu'il est inactif, la section n'existe pas
+    # dans la sidebar. Comme la newsletter, c'est de la communication qui sort du lieu :
+    # le domaine (« Réseau ») est lu dans MODULE_FIELDS.
+    # / Social networks: shown ONLY when the module is active, in the domain read from
+    # MODULE_FIELDS ("Réseau").
+    if configuration.module_reseaux_sociaux:
+        navigation.append(
+            {
+                "title": MODULE_FIELDS["module_reseaux_sociaux"]["name"],
+                "_order": 5.0,  # rang dans le domaine / rank inside domain
+                "_domaine": MODULE_FIELDS["module_reseaux_sociaux"]["domaine"],
+                "_icone": MODULE_FIELDS["module_reseaux_sociaux"]["icone"],
+                "_slug": MODULE_FIELDS["module_reseaux_sociaux"]["slug"],  # identifiant de la page de module
+                "separator": True,
+                "collapsible": True,
+                "items": [
+                    {
+                        "title": _("Configuration"),
+                        "icon": "settings",
+                        "link": _safe_rev(
+                            "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+                        ),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Publications"),
+                        "icon": "history",
+                        "link": _safe_rev(
+                            "staff_admin:reseaux_sociaux_publication_changelist"
+                        ),
+                        "permission": admin_permission,
+                    },
+                ],
+            }
+        )
+
     # La section « Outils externes » de la sidebar a ete demontee :
     #   - Cle API + Webhook -> onglets de la page « Paramètres » (UNFOLD["TABS"]).
     #   - Formbricks -> retire du menu (le ModelAdmin reste enregistre).
@@ -1167,6 +1205,16 @@ def _construire_sections_modules(request):
                     "link": _safe_rev(
                         "staff_admin:root_billet_rootconfiguration_changelist"
                     ),
+                    "permission": root_permission,
+                },
+                {
+                    # Observatoire des instances : chiffres de tout le reseau.
+                    # Le menu ne fait que cacher le lien : c'est la vue qui refuse
+                    # (403) un admin de lieu (seo/views_observatoire.py).
+                    # / Network figures. The menu only hides the link; the view refuses.
+                    "title": _("Observatoire des instances"),
+                    "icon": "monitoring",
+                    "link": _safe_rev("staff_admin:observatoire"),
                     "permission": root_permission,
                 },
                 # This menu option is here only for debug purpose
@@ -1484,7 +1532,6 @@ DESCRIPTION_DES_PAGES = {
     "controlvanne.tireusebec": _("Vos becs et ce qu'ils servent."),
     "controlvanne.cartemaintenance": _("Les cartes qui ouvrent les vannes."),
     "BaseBillet.futproduct": _("Ce qui est en fût."),
-    "controlvanne.debimetre": _("Les compteurs de volume."),
     "controlvanne.configurationtireuse": _("Les réglages du serveur de tirage."),
     "controlvanne.sessioncalibration": _("L'étalonnage des débitmètres."),
     "controlvanne.rfidsession": _("Les sessions de tirage."),
@@ -1511,6 +1558,9 @@ DESCRIPTION_DES_PAGES = {
     # --- Newsletter ---
     "BaseBillet.ghostconfig": _("Votre serveur Ghost."),
     "BaseBillet.brevoconfig": _("Votre compte Brevo."),
+    # --- Reseaux sociaux ---
+    "reseaux_sociaux.configurationreseauxsociaux": _("Vos comptes, le rythme et les modèles de texte."),
+    "reseaux_sociaux.publication": _("Ce qui est prévu, publié ou en échec, avec les liens."),
 }
 
 
@@ -1558,7 +1608,6 @@ CATEGORIE_DES_PAGES = {
     "controlvanne.tireusebec": "gerer",
     "controlvanne.cartemaintenance": "gerer",
     "BaseBillet.futproduct": "configurer",
-    "controlvanne.debimetre": "configurer",
     "controlvanne.configurationtireuse": "configurer",
     "controlvanne.sessioncalibration": "configurer",
     "controlvanne.rfidsession": "analyser",
@@ -1585,6 +1634,9 @@ CATEGORIE_DES_PAGES = {
     # --- Newsletter ---
     "BaseBillet.ghostconfig": "configurer",
     "BaseBillet.brevoconfig": "configurer",
+    # --- Reseaux sociaux ---
+    "reseaux_sociaux.configurationreseauxsociaux": "configurer",
+    "reseaux_sociaux.publication": "analyser",
 }
 
 
@@ -1601,6 +1653,12 @@ def _sections_par_slug(request):
         for section in _construire_sections_modules(request)
         if section.get("_slug")
     }
+
+
+# Jusqu'a ce nombre de pages, un module n'a pas d'onglets Gerer / Configurer /
+# Analyser : une seule liste suffit. Lu par page_de_module() et get_tabs().
+# / Up to this many pages, a module has no category tabs.
+NOMBRE_DE_PAGES_SANS_ONGLETS = 2
 
 
 def page_de_module(request, slug):
@@ -1641,22 +1699,35 @@ def page_de_module(request, slug):
     pages = section.get("items") or []
     par_categorie = _categoriser_les_pages(pages, _carte_des_liens_vers_modeles())
 
-    # L'onglet demande, s'il existe et s'il contient quelque chose.
-    # / The requested tab, if it exists and holds anything.
-    onglet_demande = request.GET.get("onglet")
-    if onglet_demande not in par_categorie:
-        onglet_demande = next(iter(par_categorie), None)
+    # Un module d'au plus NOMBRE_DE_PAGES_SANS_ONGLETS pages n'a pas d'onglets :
+    # toutes ses pages sont dans une seule liste, chaque ligne gardant la couleur
+    # de sa categorie.
+    # / A module with at most NOMBRE_DE_PAGES_SANS_ONGLETS pages has no tabs: one
+    #   list, each row keeps its category colour.
+    if len(pages) <= NOMBRE_DE_PAGES_SANS_ONGLETS:
+        onglet_demande = None
+        onglets = []
+        pages_affichees = []
+        for pages_de_la_categorie in par_categorie.values():
+            pages_affichees.extend(pages_de_la_categorie)
+    else:
+        # L'onglet demande, s'il existe et s'il contient quelque chose.
+        # / The requested tab, if it exists and holds anything.
+        onglet_demande = request.GET.get("onglet")
+        if onglet_demande not in par_categorie:
+            onglet_demande = next(iter(par_categorie), None)
 
-    onglets = [
-        {
-            "cle": cle,
-            "titre": CATEGORIES[cle],
-            "lien": f"{request.path}?onglet={cle}",
-            "actif": cle == onglet_demande,
-            "nombre": len(pages_de_la_categorie),
-        }
-        for cle, pages_de_la_categorie in par_categorie.items()
-    ]
+        onglets = [
+            {
+                "cle": cle,
+                "titre": CATEGORIES[cle],
+                "lien": f"{request.path}?onglet={cle}",
+                "actif": cle == onglet_demande,
+                "nombre": len(pages_de_la_categorie),
+            }
+            for cle, pages_de_la_categorie in par_categorie.items()
+        ]
+        pages_affichees = par_categorie.get(onglet_demande, [])
 
     domaine = DOMAINES.get(section.get("_domaine")) or {}
 
@@ -1687,7 +1758,7 @@ def page_de_module(request, slug):
         # les pastilles, comme la maquette (vert / orange / bleu).
         # / The open category, used to colour the list's icon tiles.
         "categorie_ouverte": onglet_demande,
-        "pages_de_l_onglet": par_categorie.get(onglet_demande, []),
+        "pages_de_l_onglet": pages_affichees,
     }
     return render(request, "admin/module_page.html", contexte)
 
@@ -2023,6 +2094,9 @@ def _categoriser_les_pages(pages, lien_vers_modele):
         # pas de texte pour combler.
         # / A page with no description shows none: we invent nothing.
         page["description"] = DESCRIPTION_DES_PAGES.get(cle_de_recherche)
+        # La categorie colore la pastille de la ligne (static/css/tibillet-admin.css).
+        # / The category colours the row's icon tile.
+        page["categorie"] = categorie
         par_categorie[categorie].append(page)
 
     # On retire les categories vides : un module sans reglages n'a pas
@@ -2093,8 +2167,10 @@ def get_tabs(request):
         if not section.get("_domaine") or not section.get("_slug"):
             continue
 
+        # Pas de barre d'onglets pour un module sans onglets (voir page_de_module).
+        # / No tab bar for a module without tabs (see page_de_module).
         pages = section.get("items") or []
-        if len(pages) < 2:
+        if len(pages) <= NOMBRE_DE_PAGES_SANS_ONGLETS:
             continue
 
         # Les modeles sur lesquels la barre doit apparaitre : les SINGLETONS
@@ -2447,17 +2523,28 @@ MODULE_FIELDS = {
         "icone": "sports_bar",
         "slug": "tireuses",  # module correspondant dans la sidebar
     },
-    # Newsletter : hors grille principale, affichee dans la section « Outils externes ».
+    # Newsletter : affichee dans le domaine « Reseau » (« lerezo ») du tableau de bord.
     # Pilotee par un serveur Ghost ou Brevo. En acces anticipe (BETA).
-    # / Newsletter: outside the main grid, shown in the "External tools" section.
+    # / Newsletter: shown in the "Réseau" ("lerezo") dashboard domain, beta, driven by Ghost or Brevo.
     "module_newsletter": {
         "name": _("Newsletter"),
         "description": _("Envoyer à votre public les événements de l'agenda et les rappels d'adhésion"),
         "testid": "dashboard-card-newsletter",
         "beta": True,
-        "domaine": "lespass",  # groupe du tableau de bord / dashboard group
+        "domaine": "lerezo",  # groupe du tableau de bord / dashboard group
         "icone": "mail",
         "slug": "newsletter",  # module correspondant dans la sidebar
+    },
+    # Réseaux sociaux : annonces Instagram et Mastodon, copies Mobilizon, domaine « Réseau », en BETA.
+    # / Social networks: Instagram and Mastodon announcements, Mobilizon copies, "Réseau" domain, beta.
+    "module_reseaux_sociaux": {
+        "name": _("Réseaux sociaux"),
+        "description": _("Annoncer vos événements sur Instagram et Mastodon, et les copier sur Mobilizon"),
+        "testid": "dashboard-card-reseaux-sociaux",
+        "beta": True,
+        "domaine": "lerezo",  # groupe du tableau de bord / dashboard group
+        "icone": "campaign",
+        "slug": "reseaux_sociaux",  # module correspondant dans la sidebar
     },
 }
 
@@ -2796,7 +2883,6 @@ def _build_modules_context(configuration):
             }
         )
 
-    cartes.extend(_build_cartes_a_venir())
     return cartes
 
 
@@ -2851,36 +2937,6 @@ def _poser_le_lien_d_ouverture(carte, info):
         carte["libelle_externe"] = None
         carte["testid_externe"] = None
         carte["externe_nouvel_onglet"] = False
-
-
-def _build_cartes_a_venir():
-    """
-    Les modules annonces mais pas encore livres.
-    / Modules announced but not shipped yet.
-
-    LOCALISATION : Administration/admin/dashboard.py
-
-    Ils n'ont pas de champ dans la Configuration : pas d'interrupteur, juste
-    une carte grisee qui dit que ca arrive.
-    / No Configuration field, hence no toggle: just a greyed-out card.
-
-    :return: liste de cartes (dicts)
-    """
-    return [
-        {
-            # Postiz : integration reseaux sociaux, pas encore livree.
-            # / Postiz: social-network integration, not shipped yet.
-            "type": "coming_soon",
-            "name": _("Réseaux sociaux"),
-            "description": _("Postiz"),
-            "testid": "dashboard-card-postiz",
-            "domaine": "lespass",
-            "icone": "share",
-            "montre_interrupteur": False,
-            "allume": False,
-            "coming_soon_label": _("En cours de développement"),
-        },
-    ]
 
 
 def _build_pos_card_context(configuration):
@@ -3107,11 +3163,11 @@ def dashboard_callback(request, context):
             # Les cartes de module, rangees par domaine — c'est la structure de
             # la maquette : un bloc par domaine, avec son compteur.
             # La section « Outils externes » a disparu : la newsletter et les
-            # reseaux sociaux sont de la communication publique, ils vivent
-            # donc dans le domaine Lespass comme le reste.
-            # / Module cards grouped by domain, as in the mockup. The "external
-            #   tools" section is gone: newsletter and social networks are public
-            #   communication, so they live in the Lespass domain.
+            # reseaux sociaux sont de la communication qui sort du lieu, ils
+            # vivent donc dans le domaine Reseau (« lerezo »).
+            # / The "external tools" section is gone: newsletter and social
+            #   networks are outgoing communication, so they live in the
+            #   Network domain ("lerezo").
             "groupes_de_domaines": groupes_de_domaines,
             # Combien de modules restent eteints : c'est la pastille de la ligne
             # « Decouvrir plus de modules ».

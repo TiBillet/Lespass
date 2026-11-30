@@ -105,12 +105,23 @@ def test_une_fiche_n_a_pas_la_barre_du_module_et_rend_ses_onglets(lieu_et_naviga
 
 @pytest.mark.django_db
 def test_un_singleton_garde_la_barre_du_module(lieu_et_navigateur):
-    """Les reglages du site web (singleton) gardent la barre : c'est leur seul chemin
-    vers les autres pages du module.
-    / The site settings singleton keeps the bar: its only way to sibling pages."""
+    """Les reglages de la caisse (singleton d'un module de plus de deux pages) gardent
+    la barre : c'est leur seul chemin vers les autres pages du module.
+    / The POS settings singleton keeps the bar: its only way to sibling pages."""
+    _lieu, navigateur = lieu_et_navigateur
+    contenu = _contenu_de_la_page(navigateur, "/admin/laboutik/laboutikconfiguration/")
+    assert "?onglet=" in contenu
+
+
+@pytest.mark.django_db
+def test_le_singleton_d_un_module_de_deux_pages_n_a_pas_la_barre(lieu_et_navigateur):
+    """Les reglages du site web sont dans un module de deux pages : ce module n'a pas
+    d'onglets (Administration/admin/dashboard.py, NOMBRE_DE_PAGES_SANS_ONGLETS), donc
+    pas de barre. Le lien du module dans le rail mene a la liste de ses deux pages.
+    / A two-page module has no tabs, hence no bar on its singleton."""
     _lieu, navigateur = lieu_et_navigateur
     contenu = _contenu_de_la_page(navigateur, "/admin/pages/configurationsite/")
-    assert "?onglet=" in contenu
+    assert "?onglet=" not in contenu
 
 
 @pytest.mark.django_db

@@ -584,14 +584,15 @@ class Configuration(SingletonModel):
     #     (TZ_REUNION, _('Indian/Reunion')),
     #     (TZ_PARIS, _('Europe/Paris')),
     # ]
-    # `available_timezones()` renvoie un SET : le tri est indispensable, sinon
-    # l'ordre de la liste deroulante changerait a chaque demarrage.
-    # / `available_timezones()` returns a SET: sorting is required, otherwise the
-    # dropdown order would change at every startup.
-    TZ_CHOICES = [(nom_du_fuseau, nom_du_fuseau) for nom_du_fuseau in sorted(zoneinfo.available_timezones())]
+    # PAS de `choices=` ici. La liste des fuseaux depend des fichiers installes
+    # sur la machine (paquets `tzdata`). Django recopie les `choices` dans la
+    # migration : sur une machine dont la liste differe, `migrate` signale un
+    # changement de modele. Le menu deroulant et la validation sont faits par
+    # ConfigurationAdmin.formfield_for_dbfield (Administration/admin_tenant.py).
+    # / NO choices here: the timezone list depends on the machine and would be
+    # copied into migrations. The admin form builds and validates the list.
     fuseau_horaire = models.CharField(default="Europe/Paris",
                                       max_length=50,
-                                      choices=TZ_CHOICES,
                                       verbose_name=_("Timezone"),
                                       )
 
@@ -731,6 +732,14 @@ class Configuration(SingletonModel):
     module_newsletter = models.BooleanField(
         default=False,
         verbose_name=_("Newsletter module"),
+    )
+
+    # Réseaux sociaux : annonce les événements sur Instagram et Mastodon.
+    # Éteint par défaut, activable depuis le tableau de bord des modules.
+    # / Social networks: announces events on Instagram and Mastodon. Off by default.
+    module_reseaux_sociaux = models.BooleanField(
+        default=False,
+        verbose_name=_("Module réseaux sociaux"),
     )
 
     # NOTE : tout l'agenda participatif (activation + propositions anonymes +
@@ -2319,6 +2328,15 @@ class Event(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
                                    verbose_name=_("Created by"))
 
+    # Plus grande jauge que la base de donnees peut stocker.
+    # jauge_max est un PositiveSmallIntegerField : en PostgreSQL c'est un « smallint »,
+    # qui va de 0 a 32767. Au-dela, PostgreSQL refuse l'enregistrement et le
+    # visiteur voit une erreur 500. Chaque serializer qui recoit une jauge doit
+    # donc refuser une valeur plus grande AVANT d'enregistrer.
+    # / Largest gauge the DB can store (PostgreSQL smallint: 0..32767). Every
+    # serializer receiving a gauge must reject a bigger value before saving.
+    JAUGE_MAXIMALE_POSSIBLE = 32767
+
     jauge_max = models.PositiveSmallIntegerField(default=50, verbose_name=_("Maximum capacity"))
     show_gauge = models.BooleanField(default=False, verbose_name=_("Show gauge"))
 
@@ -2350,19 +2368,41 @@ class Event(models.Model):
 
     # Champs INTERNES : affichés seulement dans l'admin, jamais publiés.
     # Les serializers d'API et l'export CSV listent leurs champs un par un :
-    # ne pas ajouter ces deux champs à ces listes.
+    # ne pas ajouter commentaire_interne ni statut_communication à ces listes.
     # / INTERNAL fields: admin only, never published. API serializers and the
-    # CSV export list their fields explicitly: do not add these two there.
+    # CSV export list their fields explicitly: do not add commentaire_interne
+    # or statut_communication there.
     commentaire_interne = models.TextField(
         blank=True,
         default="",
         verbose_name=_("Commentaire interne"),
         help_text=_("Notes pour l'équipe. Jamais publiées : visibles seulement dans l'administration."),
     )
-    communication_envoyee = models.BooleanField(
-        default=False,
-        verbose_name=_("Comm' envoyée"),
-        help_text=_("Cocher quand la communication de l'événement est partie."),
+
+    # Le statut de la communication de l'événement sur les réseaux sociaux.
+    # N : pas besoin de com' (valeur par défaut).
+    # A : com' à faire. L'admin le pose quand les textes sont prêts.
+    # P : programmée. Lespass le pose quand les publications sont créées.
+    # F : faite.
+    # Sans le module « Réseaux sociaux », l'admin propose N, A et F (pas P) :
+    # voir EventAdmin.formfield_for_choice_field (Administration/admin_tenant.py).
+    # / Communication status on social networks. Without the social networks
+    # module, the admin offers N, A and F (not P).
+    COMMUNICATION_PAS_BESOIN = "N"
+    COMMUNICATION_A_FAIRE = "A"
+    COMMUNICATION_PROGRAMMEE = "P"
+    COMMUNICATION_FAITE = "F"
+    CHOIX_DU_STATUT_DE_COMMUNICATION = [
+        (COMMUNICATION_PAS_BESOIN, _("Pas besoin de com'")),
+        (COMMUNICATION_A_FAIRE, _("Com' à faire")),
+        (COMMUNICATION_PROGRAMMEE, _("Programmée")),
+        (COMMUNICATION_FAITE, _("Faite")),
+    ]
+    statut_communication = models.CharField(
+        max_length=1,
+        choices=CHOIX_DU_STATUT_DE_COMMUNICATION,
+        default=COMMUNICATION_PAS_BESOIN,
+        verbose_name=_("Statut de la com'"),
     )
 
     # Ressource du module réservation occupée par l'événement (ex : la salle de
@@ -4398,7 +4438,10 @@ class Paiement_stripe(models.Model):
         # grace au post_save BaseBillet.models.check_status_stripe
 
         # Reservation.VALID lorsque le mail est envoyé et non en erreur
-        logger.info(f"Update status stripe metadata : {metadata}")
+        # dict() et json.dumps sans indent : str() d'un objet Stripe est un JSON indente,
+        # sur plusieurs lignes, que la supervision coupe en morceaux.
+        # / dict() and json.dumps without indent: str() of a Stripe object is multi-line.
+        logger.info(f"Update status stripe metadata : {json.dumps(dict(metadata))}")
         self.save()
         return self.status
 
@@ -4408,7 +4451,13 @@ class Paiement_stripe(models.Model):
 
 
 class LigneArticle(models.Model):
-    uuid = models.UUIDField(primary_key=True, db_index=True, default=uuid.uuid4)
+    # editable=False est INDISPENSABLE à l'admin : les tableaux de lignes (fiches
+    # adhésion et vente) sont en lecture seule. Django n'y écrit l'identifiant caché
+    # de chaque ligne que si la clé n'est pas éditable. Sans lui, une fiche réaffichée
+    # après une erreur de saisie fabrique des lignes vides et plante.
+    # / editable=False is REQUIRED by the admin: read-only inlines only write each
+    # line's hidden id when the pk is not editable.
+    uuid = models.UUIDField(primary_key=True, db_index=True, default=uuid.uuid4, editable=False)
     datetime = models.DateTimeField(auto_now_add=True, verbose_name=_("Date et heure"))
 
     # L'objet price sold. Contient l'id Stripe
@@ -5635,6 +5684,22 @@ class FederationConfiguration(SingletonModel):
         verbose_name=_("Autoriser les propositions anonymes"),
         help_text=_("Si activé, les visiteurs non connectés peuvent proposer des évènements "
                     "(nécessite l'agenda participatif)."),
+    )
+    # Formulaire d'evenement (wizard) : les evenements prennent l'adresse du lieu
+    # (Configuration.postal_address). Coche : le lien « Modifier » ouvre le formulaire
+    # de selection ou de creation d'un autre lieu. Decoche : l'adresse du lieu est
+    # imposee. Meme regle pour le staff et le public (BaseBillet/views.py, EventWizard).
+    # / Event form: events get the venue's address. Checked: "Modifier" opens the
+    # select/create place form. Unchecked: the venue's address is imposed. Same rule
+    # for staff and public.
+    autoriser_un_autre_lieu = models.BooleanField(
+        default=False,
+        verbose_name=_("Permettre de choisir ou de créer un autre lieu"),
+        help_text=_(
+            "Si coché, le formulaire d'évènement permet de choisir une autre adresse ou "
+            "de créer un nouveau lieu. Si décoché, les évènements prennent l'adresse "
+            "de votre lieu."
+        ),
     )
     # Tag ajoute automatiquement aux evenements PROPOSES (is_proposal=True).
     # / Tag automatically added to PROPOSED events.

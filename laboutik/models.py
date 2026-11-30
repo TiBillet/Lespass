@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from solo.models import SingletonModel
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import CategorieProduct, Price, Product
+from BaseBillet.models import Price, Product
 from QrcodeCashless.models import CarteCashless
 from root_billet.utils import fernet_encrypt, fernet_decrypt
 
@@ -808,11 +808,10 @@ class TPEBancaire(models.Model):
 class PointDeVente(models.Model):
     """
     Un point de vente physique ou virtuel (bar, restaurant, billetterie, etc.).
-    Le type du PV (comportement) determine le chargement automatique des articles.
-    Les articles du M2M products sont toujours charges en plus.
-    / A physical or virtual point of sale (bar, restaurant, ticketing, etc.).
-    The POS type (comportement) determines automatic article loading.
-    M2M products are always loaded in addition.
+    La caisse affiche les articles du M2M products. Seul le type BILLETTERIE
+    ajoute d'autres articles : les tarifs des evenements a venir.
+    / A physical or virtual point of sale. The POS shows the M2M products.
+    Only the BILLETTERIE type adds other articles: upcoming event prices.
 
     LOCALISATION : laboutik/models.py
     """
@@ -830,20 +829,21 @@ class PointDeVente(models.Model):
         help_text=_("Icon name (e.g. Bootstrap Icons class)."),
     )
 
-    # Type du point de vente — determine le chargement automatique des articles.
-    # DIRECT : articles du M2M products uniquement (bar, restaurant, etc.)
-    # ADHESION : charge automatiquement tous les Product(categorie_article=ADHESION)
-    # CASHLESS : charge automatiquement toutes les recharges
-    # BILLETTERIE : construit les articles depuis les evenements futurs
-    # AVANCE : mode commande restaurant (reserve, pas code)
-    # Les articles du M2M products sont toujours charges EN PLUS du chargement automatique.
-    # / POS type — determines automatic article loading.
-    # DIRECT: M2M products only (bar, restaurant, etc.)
-    # ADHESION: auto-loads all Product(categorie_article=ADHESION)
-    # CASHLESS: auto-loads all top-up products
-    # BILLETTERIE: builds articles from future events
-    # AVANCE: restaurant order mode (reserved, not coded)
-    # M2M products are always loaded IN ADDITION to automatic loading.
+    # Type du point de vente. Tous les types affichent les articles du M2M products.
+    # DIRECT : rien de plus (bar, restaurant, boutique, accueil...).
+    # ADHESION : se comporte comme DIRECT. N'est plus propose dans l'admin.
+    # CASHLESS : comme DIRECT, mais la caisse demande la carte du client avant le
+    #            paiement (hx_display_type_payment.html). Une nouvelle monnaie ajoute
+    #            sa recharge au M2M de ces points de vente (fedow_core/signals.py).
+    #            Les tuiles de recharge ne s'affichent que pour une carte primaire en
+    #            « mode recharge ».
+    # BILLETTERIE : ajoute les tarifs des evenements a venir.
+    # AVANCE : mode commande restaurant, pas code. N'est plus propose dans l'admin.
+    # TIREUSE : cree tout seul avec une tireuse (controlvanne/signals.py).
+    # / POS type. Every type shows the M2M products.
+    # DIRECT: nothing more. ADHESION: same as DIRECT, no longer offered.
+    # CASHLESS: asks the client card before payment; new currencies add their top-up.
+    # BILLETTERIE: adds upcoming event prices. AVANCE: not coded. TIREUSE: auto-created.
     DIRECT = 'D'
     ADHESION = 'A'
     CASHLESS = 'C'
@@ -944,19 +944,16 @@ class PointDeVente(models.Model):
     # imprimante. C'est le Terminal qui porte l'imprimante, pas le point de vente.
     # / A point of sale carries NO printer: many terminals share one point of sale.
 
-    # Produits et categories disponibles a ce point de vente
-    # / Products and categories available at this point of sale
+    # Produits vendus a ce point de vente.
+    # Les boutons de categorie de la caisse se deduisent de leur categorie_pos
+    # (laboutik/views.py, _construire_donnees_categories) : pas de M2M categories.
+    # / Products sold at this point of sale. Category buttons are derived from
+    #   their categorie_pos: no categories M2M.
     products = models.ManyToManyField(
         Product, blank=True,
         related_name='points_de_vente',
         verbose_name=_("Products"),
         help_text=_("Products available at this point of sale."),
-    )
-    categories = models.ManyToManyField(
-        CategorieProduct, blank=True,
-        related_name='points_de_vente',
-        verbose_name=_("Categories"),
-        help_text=_("Product categories available at this point of sale."),
     )
 
     def __str__(self):
@@ -1007,10 +1004,29 @@ class CartePrimaire(models.Model):
         verbose_name=_("Edit mode"),
         help_text=_("Allow this operator to modify products and prices from the POS interface."),
     )
+    # Mode recharge : autorise ce caissier à recharger une carte cashless.
+    # Sans lui, la zone « Recharger » du check carte et les tuiles de recharge de la
+    # grille sont cachées, et le serveur refuse toute recharge.
+    # Il est indépendant du mode gérant : un bénévole peut recharger sans modifier les prix.
+    # / Top-up mode: allows this cashier to top up a cashless card. Independent of edit mode.
+    mode_recharge = models.BooleanField(
+        default=False,
+        verbose_name=_("Mode recharge"),
+        help_text=_(
+            "Autorise ce caissier à recharger les cartes cashless, depuis le check "
+            "carte et depuis les tuiles de recharge."
+        ),
+    )
     datetime = models.DateTimeField(
         auto_now_add=True,
         verbose_name=_("Creation date"),
     )
+
+    @property
+    def associated_user(self):
+        if self.carte.user:
+            return self.carte.user
+        return None
 
     def __str__(self):
         return f"{self.carte} (primary)"

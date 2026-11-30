@@ -450,11 +450,16 @@ def test_la_tache_mail_journalise_une_erreur_si_le_mail_n_est_pas_parti(tenant, 
 
     envoi_patche.assert_called_once()
     assert envoi_patche.call_args.args == (email, "123456")
-    erreurs_avec_l_email = []
+    # Le log d'erreur ne porte que le domaine de l'adresse, jamais l'adresse entière.
+    # / The error log holds only the address domain, never the full address.
+    erreurs_du_mail_non_parti = []
     for enregistrement in caplog.records:
+        message = enregistrement.getMessage()
+        assert email not in message
         if (
             enregistrement.levelno == logging.ERROR
-            and email in enregistrement.getMessage()
+            and "NON envoyé" in message
+            and "@test.local" in message
         ):
-            erreurs_avec_l_email.append(enregistrement)
-    assert len(erreurs_avec_l_email) == 1
+            erreurs_du_mail_non_parti.append(enregistrement)
+    assert len(erreurs_du_mail_non_parti) == 1

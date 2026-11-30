@@ -1,0 +1,24 @@
+<!--
+FORMULAIRE « CRÉER LE GROUPE MOBILIZON »
+/ "Create the Mobilizon group" form
+
+LOCALISATION : Administration/templates/admin/reseaux_sociaux/formulaire_creer_groupe_mobilizon.html
+
+Inclus par ConfigurationReseauxSociauxAdmin (change_form_outer_after_template), donc
+rendu APRÈS le </form> de la page de configuration. Il est vide : le bouton « Créer le
+groupe » reste à sa place dans l'onglet « Mobilizon » et s'y rattache par
+form="formulaire-creer-groupe-mobilizon".
+INDISPENSABLE : ce formulaire doit rester HORS du formulaire de l'admin. Un bouton submit
+dans le formulaire de l'admin deviendrait son bouton par défaut : la touche Entrée dans
+n'importe quel champ créerait un groupe sur Mobilizon.
+/ Rendered after the admin </form>; the button joins it through its `form` attribute.
+It must stay OUTSIDE the admin form, or Enter in any field would create a group.
+
+FLUX : clic sur le bouton -> POST vers creer_groupe_mobilizon
+(Administration/admin/reseaux_sociaux.py), avec le jeton CSRF.
+-->
+<form id="formulaire-creer-groupe-mobilizon" method="post"
+      action="{% url 'staff_admin:reseaux_sociaux_configurationreseauxsociaux_creer_groupe_mobilizon' %}"
+      data-testid="reseaux-sociaux-formulaire-creer-groupe-mobilizon">
+    {% csrf_token %}
+</form>

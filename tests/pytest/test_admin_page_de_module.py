@@ -132,6 +132,34 @@ def test_un_onglet_inconnu_retombe_sur_le_premier(navigateur, lieu_et_superadmin
 
 
 @pytest.mark.django_db
+def test_un_module_de_deux_pages_n_a_pas_d_onglets(navigateur, lieu_et_superadmin):
+    """
+    Le module « Fédération et agenda participatif » a deux pages : pas d'onglets,
+    une seule liste. Chaque ligne garde la couleur de sa catégorie (data-categorie).
+    / A two-page module has no tabs: one list, each row keeps its category.
+    """
+    tenant, _domaine, _utilisateur = lieu_et_superadmin
+    with tenant_context(tenant):
+        configuration = Configuration.get_solo()
+        module_avant = configuration.module_federation
+        configuration.module_federation = True
+        configuration.save()
+    try:
+        reponse = navigateur.get(reverse("staff_admin:page_de_module", args=["federation"]))
+        assert reponse.status_code == 200
+        contenu = reponse.content.decode()
+        assert 'data-testid="module-tab-categories"' not in contenu
+        assert contenu.count('data-testid="module-page-row"') == 2
+        assert '<li data-categorie="configurer">' in contenu
+        assert '<li data-categorie="gerer">' in contenu
+    finally:
+        with tenant_context(tenant):
+            configuration = Configuration.get_solo()
+            configuration.module_federation = module_avant
+            configuration.save()
+
+
+@pytest.mark.django_db
 def test_aucune_page_d_admin_ne_devient_inatteignable(lieu_et_superadmin):
     """
     LE test important de ce fichier.

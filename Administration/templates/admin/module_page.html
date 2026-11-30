@@ -81,16 +81,17 @@ de fil d'Ariane. L'onglet du navigateur, lui, doit porter le nom du module.
     {# La liste des admins de l'onglet ouvert : une ligne par page. #}
     {# / The open tab's admin pages: one row each. #}
     {% if pages_de_l_onglet %}
-        {# La categorie ouverte est posee sur la LISTE : c'est elle qui   #}
-        {# donne sa couleur aux pastilles, comme dans la maquette ou une   #}
-        {# ligne de « Configurer » est orange et une de « Analyser » bleue.#}
-        {# / The open category colours the whole list's icon tiles.        #}
+        {# Chaque ligne porte sa categorie : elle donne sa couleur a la    #}
+        {# pastille, comme dans la maquette ou une ligne de « Configurer »  #}
+        {# est orange et une de « Analyser » bleue. La liste porte aussi la #}
+        {# categorie ouverte (vide pour un module sans onglets).            #}
+        {# / Each row carries its category, which colours its icon tile.    #}
         <ul class="tb-pagelist"
             data-categorie="{{ categorie_ouverte }}"
             aria-live="polite"
             data-testid="module-page-list">
             {% for page in pages_de_l_onglet %}
-                <li>
+                <li data-categorie="{{ page.categorie }}">
                     <a href="{{ page.link }}" data-testid="module-page-row">
                         <span class="tb-prow-icone" aria-hidden="true">
                             <span class="material-symbols-outlined">{{ page.icon|default:"list" }}</span>

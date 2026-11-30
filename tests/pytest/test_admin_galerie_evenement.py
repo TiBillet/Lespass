@@ -70,6 +70,9 @@ def _donnees_du_formulaire(evenement, images_cochees):
         "datetime_1": debut_local.strftime("%H:%M:%S"),
         "jauge_max": 50,
         "refund_deadline": 7,
+        # Le statut de la com' est un champ obligatoire de la fiche.
+        # / The communication status is a required field of the form.
+        "statut_communication": "N",
         "carrousel": [str(image.pk) for image in images_cochees],
     }
 

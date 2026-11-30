@@ -19,10 +19,10 @@ Regles :
    est atteignable depuis ce module (elle a demenage hors de « Outils externes »).
 
    Depuis le passage aux domaines, la sidebar affiche UN lien par module : « Newsletter »
-   est donc un lien du domaine « Lespass », et non plus un groupe. Ses pages (Serveur
+   est donc un lien du domaine « Réseau », et non plus un groupe. Ses pages (Serveur
    Ghost, Brevo) sont devenues les onglets du module, construits par get_tabs().
    / Since the move to domains, the sidebar shows one link per module: "Newsletter" is a
-     link inside the "Lespass" domain, and its pages are the module's tabs.
+     link inside the "Réseau" domain, and its pages are the module's tabs.
 
 Tests d'integration sur la base de DEV. Ils remettent le module dans son etat initial a la
 fin de chaque test (fixture `remettre_le_module_comme_avant`).
@@ -213,9 +213,9 @@ class TestSidebar:
         Le lien « Newsletter » n'existe dans la sidebar que module actif.
 
         Depuis le passage aux domaines, « Newsletter » est un LIEN du domaine
-        « Lespass », et non plus un groupe : on cherche donc parmi les libelles
+        « Réseau », et non plus un groupe : on cherche donc parmi les libelles
         d'items, tous groupes confondus.
-        / "Newsletter" is now a link inside the "Lespass" domain, not a group.
+        / "Newsletter" is now a link inside the "Réseau" domain, not a group.
         """
         from Administration.admin.dashboard import get_sidebar_navigation
 
@@ -242,18 +242,24 @@ class TestSidebar:
             _poser_letat_du_module(True)
         assert str(_("Newsletter")) in _liens_de_la_sidebar()
 
-    def test_newsletter_est_rangee_dans_le_domaine_lespass(
+    def test_newsletter_est_rangee_dans_le_domaine_reseau(
         self, tenant, remettre_le_module_comme_avant
     ):
         """
         La sidebar est rangee par domaine. Newsletter parle au public : elle
-        appartient donc a « Lespass », comme l'agenda et l'adhesion.
-        / The sidebar is grouped by domain; Newsletter belongs to "Lespass".
+        appartient donc a « Réseau », avec la communication du lieu.
+        / The sidebar is grouped by domain; Newsletter belongs to "Réseau".
         """
-        from Administration.admin.dashboard import DOMAINES, get_sidebar_navigation
+        from Administration.admin.dashboard import (
+            DOMAINES,
+            MODULE_FIELDS,
+            get_sidebar_navigation,
+        )
 
         client = _client_http(tenant, _superadmin(tenant))
         requete = client.get("/admin/").wsgi_request
+
+        assert MODULE_FIELDS["module_newsletter"]["domaine"] == "lerezo"
 
         with tenant_context(tenant):
             _poser_letat_du_module(True)
@@ -267,7 +273,7 @@ class TestSidebar:
         ]
 
         assert groupes_contenant_newsletter, "Le lien Newsletter est introuvable."
-        assert groupes_contenant_newsletter[0] == str(DOMAINES["lespass"]["titre"])
+        assert groupes_contenant_newsletter[0] == str(DOMAINES["lerezo"]["titre"])
 
     def test_ghost_a_bien_demenage_hors_de_outils_externes(
         self, tenant, remettre_le_module_comme_avant

@@ -39,6 +39,7 @@ from django_tenants.utils import get_public_schema_name
 
 from AuthBillet.models import TibilletUser
 from Customers.models import Client, Domain
+from TiBillet.identifiants_pour_les_logs import uuid_court
 
 logger = logging.getLogger(__name__)
 
@@ -196,7 +197,7 @@ def lire_un_ticket(ticket: str, domaine_attendu: str):
     )
     if not premiere_utilisation:
         logger.warning(
-            f"SSO : ticket déjà servi (rejeu), compte {contenu_du_ticket.get('compte')}."
+            f"SSO : ticket déjà servi (rejeu), compte {uuid_court(contenu_du_ticket.get('compte'))}."
         )
         return None
 

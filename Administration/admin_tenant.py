@@ -14,12 +14,9 @@ from Administration.admin.resources import (  # noqa: F401
 from Administration.admin.benevolat import (  # noqa: F401
     TacheBenevoleAdmin, PlanningBenevoleAdmin, InscriptionBenevoleAdmin
 )
-from Administration.admin import (
-    products,
-    prices
-)
 from Administration.admin.help_messages_dictionnary import HELP_MESSAGES_DICT
 from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, HelpDisplayMixin
+from Administration.utils import clean_html, normaliser_html_editeur, texte_brut_vers_html
 
 from Administration.admin.site import staff_admin_site, sanitize_textfields
 
@@ -40,7 +37,14 @@ from Administration.admin import (  # noqa: F401
     prices,
     laboutik,
     inventaire,
+    reseaux_sociaux,
 )
+# L'onglet « Réseaux sociaux » de la fiche événement (EventAdmin.get_inlines).
+# / The event page's "Réseaux sociaux" tab (EventAdmin.get_inlines).
+from Administration.admin.reseaux_sociaux import PreparationCommunicationInline
+from reseaux_sociaux.models import ConfigurationReseauxSociaux, PreparationCommunication
+from reseaux_sociaux.programmation import synchroniser_les_publications
+from reseaux_sociaux.textes import textes_depuis_les_modeles
 
 # Meme mecanisme pour l'app pages : le projet n'utilise pas l'autodiscover admin,
 # il faut importer le module pour declencher les @admin.register.
@@ -48,7 +52,8 @@ from Administration.admin import (  # noqa: F401
 # autodiscover, importing the module triggers the @admin.register calls.
 import pages.admin  # noqa: F401
 import datetime
-
+import io
+import zipfile
 import hmac
 import json
 from functools import partial
@@ -65,10 +70,13 @@ from django.urls import path, reverse, NoReverseMatch
 
 from django.contrib import admin
 from django.contrib.admin.options import ModelAdmin
-from django.db.models import Model
+from django.contrib.admin.utils import unquote
+from django.db.models import Model, F, ExpressionWrapper, FloatField
 from django.forms import ValidationError
 from django.http import HttpRequest
 
+
+import zoneinfo
 
 import requests
 import segno
@@ -78,6 +86,7 @@ from django.core.exceptions import ValidationError
 from django.core.signing import TimestampSigner
 from django.db import models, connection, IntegrityError, transaction as db_transaction
 from django.db.models import Count, Q, Prefetch, F, Exists, OuterRef, Subquery, Sum
+from django.db.models.functions import NullIf
 from django.db import OperationalError
 from django.forms import ModelForm, Form
 from django.http import HttpResponse
@@ -99,13 +108,12 @@ from import_export.admin import ImportExportModelAdmin, ExportActionModelAdmin
 from import_export import resources, fields
 from import_export.widgets import ForeignKeyWidget
 from rest_framework_api_key.models import APIKey
-from solo.admin import SingletonModelAdmin
 from django.core.cache import cache
 from root_billet.models import RootConfiguration
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
-from Administration.admin.base import ModelAdmin
+from Administration.admin.base import ModelAdmin, SingletonAdmin
 from unfold.admin import TabularInline
 from unfold.components import register_component, BaseComponent
 from unfold.contrib.filters.admin import (
@@ -203,6 +211,8 @@ from comptabilite.presentation import (
 from comptabilite.rapport import nom_du_moyen_de_paiement, unite_d_une_vente_au_poids
 
 # from simple_history.admin import SimpleHistoryAdmin
+
+from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
 
 logger = logging.getLogger(__name__)
 
@@ -493,7 +503,7 @@ class WebhookAdmin(ModelAdmin):
 
 
 @admin.register(Configuration, site=staff_admin_site)
-class ConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
+class ConfigurationAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 
@@ -599,6 +609,40 @@ class ConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
             "widget": WysiwygWidget,
         }
     }
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        """
+        Construit le menu deroulant des fuseaux horaires.
+        / Builds the timezone dropdown.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        INDISPENSABLE : le champ `Configuration.fuseau_horaire` n'a pas de
+        `choices` (voir BaseBillet/models.py). Sans cette methode, l'admin
+        afficherait un champ texte libre, et un nom de fuseau faux serait
+        enregistre. `Configuration.get_tzinfo()` planterait ensuite.
+
+        La liste est calculee a chaque affichage, depuis les fuseaux connus de
+        la machine. `available_timezones()` renvoie un SET : le tri garde le
+        meme ordre a chaque affichage.
+        / The model field has no choices: this method provides the dropdown and
+        the validation. The list is computed at display time, sorted.
+        """
+        if db_field.name == "fuseau_horaire":
+            fuseaux_connus_de_la_machine = sorted(zoneinfo.available_timezones())
+            choix_des_fuseaux = []
+            for nom_du_fuseau in fuseaux_connus_de_la_machine:
+                choix_des_fuseaux.append((nom_du_fuseau, nom_du_fuseau))
+
+            return forms.ChoiceField(
+                choices=choix_des_fuseaux,
+                initial=db_field.default,
+                label=db_field.verbose_name,
+                help_text=db_field.help_text,
+                widget=UnfoldAdminSelectWidget(),
+            )
+
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     def get_urls(self):
         urls = super().get_urls()
@@ -1469,6 +1513,12 @@ class HumanUserAdmin(ModelAdmin):
                     })
                 extra_context['adhesions_en_cours'] = adhesions_en_cours
                 extra_context['adhesions_passees'] = adhesions_passees
+            except ValidationError:
+                # object_id n'est pas un UUID (ex : /humanuser/export/, cet admin n'a
+                # pas de page d'export). Django affiche « n'existe pas » et redirige :
+                # il n'y a aucun encart à préparer, et ce n'est pas une erreur.
+                # / object_id is not a UUID: Django redirects, nothing to prepare.
+                pass
             except Exception as erreur_encarts:
                 logger.error(
                     f"HumanUserAdmin : encarts évènements/adhésions indisponibles "
@@ -1573,7 +1623,7 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
         try:
             carte_chez_fedow = fedow_api.NFCcard.card_number_retrieve(numero_carte)
         except Exception as erreur_lecture:
-            logger.warning(f"Adhesion admin : lecture de la carte {numero_carte} impossible : {erreur_lecture}")
+            logger.warning(f"Adhesion admin : lecture de la carte {carte_courte(numero_carte)} impossible : {erreur_lecture}")
 
         wallet_de_l_adherent = utilisateur.wallet
         carte_deja_sur_le_wallet_de_l_adherent = (
@@ -1583,14 +1633,14 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
         )
         if carte_deja_sur_le_wallet_de_l_adherent:
             logger.warning(
-                f"Adhesion admin : carte {numero_carte} deja liee a {utilisateur.email} "
+                f"Adhesion admin : carte {carte_courte(numero_carte)} deja liee a {uuid_court(utilisateur.pk)} "
                 f"(double envoi du formulaire) : {erreur_liaison}"
             )
             return
 
         logger.error(
-            f"Adhesion admin enregistree, mais carte {numero_carte} NON liee chez Fedow "
-            f"pour {utilisateur.email} : {erreur_liaison}"
+            f"Adhesion admin enregistree, mais carte {carte_courte(numero_carte)} NON liee chez Fedow "
+            f"pour {uuid_court(utilisateur.pk)} : {erreur_liaison}"
         )
         return
 
@@ -1603,9 +1653,27 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
         # proprietaire, et la caisse lit la version LOCALE. A traiter a la main.
         # / Fedow linked the card, the local base refuses: they diverge. Manual fix.
         logger.error(
-            f"Adhesion admin : carte {numero_carte} liee chez Fedow pour "
-            f"{utilisateur.email}, copie locale non mise d'accord : {erreur_liaison_locale}"
+            f"Adhesion admin : carte {carte_courte(numero_carte)} liee chez Fedow pour "
+            f"{uuid_court(utilisateur.pk)}, copie locale non mise d'accord : {erreur_liaison_locale}"
         )
+
+
+class CardNumberQrScanWidget(UnfoldAdminTextInputWidget):
+    """
+    Champ texte Unfold « Numéro de carte », avec un bouton qui lit le QR code
+    de la carte à la caméra.
+    / Unfold text input for the card number, plus a camera QR code reader button.
+
+    LOCALISATION : Administration/admin_tenant.py
+
+    Le gabarit affiche le champ Unfold d'origine, puis le bouton, la vidéo et le
+    script. Tout se passe dans le navigateur : aucune requête serveur au scan.
+    Le serveur vérifie la carte à l'enregistrement (MembershipAddForm.clean_card_number).
+
+    Utilisé par : MembershipAddForm.card_number
+    Gabarit : Administration/templates/admin/widgets/card_number_qr_scan.html
+    """
+    template_name = "admin/widgets/card_number_qr_scan.html"
 
 
 class MembershipAddForm(ModelForm):
@@ -1655,7 +1723,7 @@ class MembershipAddForm(ModelForm):
         max_length=8,
         label=_("Card number"),
         # validators=[validate_hex8],
-        widget=UnfoldAdminTextInputWidget(),
+        widget=CardNumberQrScanWidget(),
     )
 
     class Meta:
@@ -4290,6 +4358,21 @@ class EventResource(resources.ModelResource):
         # Show a diff of changes before import
         report_skipped = True
 
+    def before_save_instance(self, instance, row, **kwargs):
+        """
+        Nettoie la description longue avant l'enregistrement.
+        / Sanitizes the long description before saving.
+
+        L'import ne passe pas par EventAdmin.save_model, donc pas par
+        sanitize_textfields. La description est rendue en HTML (|safe) sur la
+        page de l'évènement : même conversion (texte brut d'un tableur), même
+        nettoyage contre le XSS et même rangement que dans l'admin.
+        """
+        if instance.long_description:
+            instance.long_description = normaliser_html_editeur(
+                clean_html(texte_brut_vers_html(instance.long_description))
+            )
+
 class EventDateFilter(admin.SimpleListFilter):
     """
     Filter sidebar unfold pour filter les évènement comparé à la date actuelle
@@ -4424,7 +4507,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         (_('Interne (non publié)'), {
             'fields': (
                 'commentaire_interne',
-                'communication_envoyee',
+                'statut_communication',
                 'ressource_bloquee',
             ),
         }),
@@ -4434,14 +4517,15 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         'name',
         # 'categorie',
         'display_valid_tickets_count',
+        'display_valid_tickets_percentage',
         'display_datetime_with_weekday',
         'published',
-        'communication_envoyee',
+        'statut_communication',
         'display_ressource_utilisee',
         'event_detail_page_button',
     ]
 
-    list_editable = ['published', 'communication_envoyee', ]
+    list_editable = ['published', 'statut_communication', ]
     readonly_fields = (
         'display_valid_tickets_count',
         'event_detail_page_button',
@@ -4455,6 +4539,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         EventDateFilter,
         IsProposalFilter,
         EventArchiveFilter,
+        ('postal_address', RelatedDropdownFilter),
         ('datetime', RangeDateTimeFilterWithTimeZone),
         'published',
     ]
@@ -4509,9 +4594,56 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 #   renders every section of every row on every page load.
                 section_children_count=Count('children', distinct=True),
             )
+            .annotate(
+                # NullIf transforme une jauge à 0 en NULL. Diviser par NULL donne NULL :
+                # pas de pourcentage. Sans NullIf, PostgreSQL lève « division by zero »
+                # et toute la liste des événements du lieu tombe en erreur 500.
+                # / NullIf turns a zero capacity into NULL: no percentage instead of an SQL error.
+                valid_tickets_percentage=ExpressionWrapper(
+                    100.0 * F("valid_tickets_count_annotated") / NullIf(F("jauge_max"), 0),
+                    output_field=FloatField()
+                ),
+            )
         )
 
+    def get_inlines(self, request, obj):
+        """
+        Les onglets en plus de la fiche. L'onglet « Réseaux sociaux » n'apparaît que
+        sur un événement déjà enregistré, et si le module « Réseaux sociaux » est allumé.
+        / The "Réseaux sociaux" tab only shows on a saved event, with the module on.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        inlines_de_la_fiche = list(super().get_inlines(request, obj))
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if obj is not None and module_reseaux_sociaux_actif:
+            inlines_de_la_fiche.append(PreparationCommunicationInline)
+        return inlines_de_la_fiche
+
     def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
+        # À l'ouverture d'un événement existant, module « Réseaux sociaux » allumé :
+        # la préparation de communication est créée si elle n'existe pas, textes
+        # remplis depuis les modèles du lieu. AVANT super() : l'onglet lit cette
+        # préparation. La programmation ne la crée jamais (programmation.py).
+        # / Opening an existing event with the module on creates the preparation,
+        # texts filled from the templates. BEFORE super(): the tab reads it.
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if object_id and module_reseaux_sociaux_actif:
+            evenement_ouvert = self.get_object(request, unquote(object_id))
+            if evenement_ouvert is not None:
+                configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+                valeurs_de_depart = textes_depuis_les_modeles(
+                    evenement_ouvert, configuration_reseaux
+                )
+                # La mise en forme des images part du choix par défaut du lieu.
+                # / The image layout starts from the venue's default.
+                valeurs_de_depart["mode_image_post"] = configuration_reseaux.mode_des_images
+                valeurs_de_depart["mode_image_story"] = configuration_reseaux.mode_des_images
+                PreparationCommunication.objects.get_or_create(
+                    event=evenement_ouvert,
+                    defaults=valeurs_de_depart,
+                )
+
         # On enveloppe la vue d'ajout/édition pour transformer une IntegrityError
         # (contrainte unique name+datetime) en message propre plutôt qu'une 500.
         # Cas typique : double-clic sur "Enregistrer" / double soumission. La
@@ -4661,6 +4793,20 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             for price in product.prices.filter(archived=False):
                 get_or_create_price_sold(price=price, event=obj)
 
+        # Module « Réseaux sociaux » : les annonces suivent le statut de communication
+        # (programmer, reprogrammer, annuler). APRÈS super() : l'onglet « Réseaux
+        # sociaux » y a enregistré les textes et les comptes à mentionner.
+        # save_related() est aussi appelé par la colonne éditable de la liste
+        # (list_editable) : c'est l'unique point d'entrée des deux chemins.
+        # / Social networks module: announcements follow the communication status.
+        # AFTER super(): the tab's texts are saved. Also called by list_editable.
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if module_reseaux_sociaux_actif:
+            la_date_a_change = "datetime" in form.changed_data
+            erreurs_de_programmation = synchroniser_les_publications(obj, la_date_a_change)
+            for message_d_erreur in erreurs_de_programmation:
+                messages.error(request, message_d_erreur)
+
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 
@@ -4683,6 +4829,17 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         if count is None:
             count = instance.valid_tickets_count()
         return f"{count} / {instance.jauge_max}"
+
+    @display(description=_("Pourcentage de ticket valide"))
+    def display_valid_tickets_percentage(self, instance: Event):
+        # Use annotated value to avoid N+1; fallback to method if not present (e.g., detail page)
+        valid_tickets_percentage = getattr(instance, 'valid_tickets_percentage', None)
+        # None quand la jauge vaut 0 : un pourcentage n'a pas de sens, on affiche un tiret.
+        # / None when the capacity is 0: a percentage is meaningless, show a dash.
+        if valid_tickets_percentage is None:
+            return "—"
+        return f"{round(valid_tickets_percentage, 1)}%"
+    display_valid_tickets_percentage.admin_order_field = "valid_tickets_percentage"
 
     @display(description=_("Ressource utilisée"), boolean=True, ordering="ressource_bloquee")
     def display_ressource_utilisee(self, instance: Event):
@@ -4709,6 +4866,42 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             if nom_de_la_colonne != "display_ressource_utilisee":
                 colonnes_sans_ressource.append(nom_de_la_colonne)
         return colonnes_sans_ressource
+
+    def formfield_for_choice_field(self, db_field, request, **kwargs):
+        """
+        Restreint les choix du « Statut de la com' » quand le module
+        « Réseaux sociaux » est éteint : « Pas besoin », « À faire » et « Faite ».
+        « Programmée » n'a pas de sens sans le module : rien ne publie.
+        Avec le module, les quatre statuts sont proposés.
+        / Without the social networks module, "No need", "To do" and "Done" are
+        offered: "Scheduled" means nothing without the module.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Cette méthode sert à la fiche ET à la colonne éditable de la liste
+        (list_editable) : Django construit les deux formulaires avec elle.
+        / Used by both the change form and the list_editable column.
+        """
+        champ_est_le_statut_de_communication = db_field.name == "statut_communication"
+        if champ_est_le_statut_de_communication:
+            module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+
+            # Si un événement du lieu est déjà « Programmée », « Programmée » reste
+            # proposé. Sinon son menu n'aurait pas sa valeur : le navigateur enverrait
+            # le premier choix et l'enregistrement effacerait le statut sans prévenir.
+            # / If an event is already scheduled, keep "Scheduled": otherwise saving
+            # would silently reset its status.
+            un_evenement_est_programme = Event.objects.filter(
+                statut_communication=Event.COMMUNICATION_PROGRAMMEE
+            ).exists()
+
+            if not module_reseaux_sociaux_actif and not un_evenement_est_programme:
+                choix_sans_le_module = []
+                for valeur_du_choix, libelle_du_choix in Event.CHOIX_DU_STATUT_DE_COMMUNICATION:
+                    if valeur_du_choix != Event.COMMUNICATION_PROGRAMMEE:
+                        choix_sans_le_module.append((valeur_du_choix, libelle_du_choix))
+                kwargs["choices"] = choix_sans_le_module
+        return super().formfield_for_choice_field(db_field, request, **kwargs)
 
     def get_fieldsets(self, request, obj=None):
         """
@@ -4873,6 +5066,11 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         # Set published to False
         duplicate.published = False
 
+        # Le doublon n'a encore aucune publication : il repart à « Pas besoin de
+        # com' ». Sinon il hériterait d'un statut « Programmée » sans rien derrière.
+        # / The duplicate has no publication yet: reset its communication status.
+        duplicate.statut_communication = Event.COMMUNICATION_PAS_BESOIN
+
         # Adjust the date based on the date_adjustment parameter
         if date_adjustment == "day":
             # Add 1 day to the date
@@ -4905,6 +5103,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         # duplicate.options_radio.set(obj.options_radio.all())
         # duplicate.options_checkbox.set(obj.options_checkbox.all())
         duplicate.carrousel.set(obj.carrousel.all())
+        self._dupliquer_la_preparation_de_communication(obj, duplicate)
 
         # Duplicate child events of type ACTION
         for child in obj.children.filter(categorie=Event.ACTION):
@@ -4916,6 +5115,10 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
 
             # Child events should be published
             child_duplicate.published = True
+
+            # Le doublon d'un enfant repart lui aussi à « Pas besoin de com' ».
+            # / The child's duplicate also resets its communication status.
+            child_duplicate.statut_communication = Event.COMMUNICATION_PAS_BESOIN
 
             # Adjust the date based on the date_adjustment parameter
             if date_adjustment == "day":
@@ -4948,8 +5151,46 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             # child_duplicate.options_radio.set(child.options_radio.all())
             # child_duplicate.options_checkbox.set(child.options_checkbox.all())
             child_duplicate.carrousel.set(child.carrousel.all())
+            self._dupliquer_la_preparation_de_communication(child, child_duplicate)
 
         return duplicate
+
+    def _dupliquer_la_preparation_de_communication(self, evenement_original, evenement_doublon):
+        """
+        Donne au doublon la préparation de com' de l'original (onglet « Réseaux sociaux »).
+        / Gives the duplicate the original's social networks preparation.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Sont recopiés : les comptes à mentionner, la mise en forme des images et les images de remplacement (le
+        doublon pointe vers les mêmes fichiers). Les textes sont régénérés depuis les
+        modèles du lieu : ils reprennent la date du doublon. Les publications ne sont
+        jamais recopiées : elles appartiennent à l'original.
+        Sans préparation sur l'original, rien n'est créé : la fiche du doublon la
+        créera à sa première ouverture (EventAdmin.changeform_view).
+        / Mentions and images are copied, texts regenerated, publications never copied.
+        """
+        preparation_originale = PreparationCommunication.objects.filter(
+            event=evenement_original
+        ).first()
+        if preparation_originale is None:
+            return
+
+        textes_du_doublon = textes_depuis_les_modeles(
+            evenement_doublon, ConfigurationReseauxSociaux.get_solo()
+        )
+        PreparationCommunication.objects.create(
+            event=evenement_doublon,
+            texte_instagram=textes_du_doublon["texte_instagram"],
+            texte_mastodon=textes_du_doublon["texte_mastodon"],
+            texte_relance_mastodon=textes_du_doublon["texte_relance_mastodon"],
+            mentions_instagram=preparation_originale.mentions_instagram,
+            mentions_mastodon=preparation_originale.mentions_mastodon,
+            image_post=preparation_originale.image_post,
+            image_story=preparation_originale.image_story,
+            mode_image_post=preparation_originale.mode_image_post,
+            mode_image_story=preparation_originale.mode_image_story,
+        )
 
     @action(
         description=_("Approuver et publier la proposition"),
@@ -5842,11 +6083,37 @@ class TicketCustomFormSection(TemplateSection):
     verbose_name = _("Custom form answers")
 
 
+class TicketFilterPrice(DropdownFilter):
+    # Liste déroulante avec recherche (Unfold)
+    title = _("-> Prix vendu")
+    parameter_name = 'price_sold'
+
+    def lookups(self, request, model_admin):
+        event_future = request.GET.get("event_future",None)
+
+        # Filtre seulement les prix lié à des produit de type billet,
+        # qui sont publié et qui ne sont PAS archivé
+        prices = Price.objects.filter(archived=False, publish=True, product__categorie_article__in=[Product.BILLET,Product.FREERES])
+
+        # Si on filtre aussi les billets sur l'évenement, affiche seulement les prix qui y sont lié
+        if event_future:
+            prices = prices.filter(product__event=event_future)
+
+        return [(str(p.pk), str(p)) for p in prices]
+
+    def queryset(self, request, queryset):
+        if self.value():
+            if queryset.model == Ticket:
+                return queryset.filter(pricesold__price=self.value())
+        return queryset
+
+
 @admin.register(Ticket, site=staff_admin_site)
 class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdmin):
     ordering = ('-reservation__datetime',)
     list_filter = [
         EventFutureFilter,
+        TicketFilterPrice,
         EventPastFilter,
         TicketValidFilter,
         "reservation__datetime",
@@ -5877,7 +6144,7 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
     resource_classes = [TicketExportResource]
     export_form_class = ExportForm
 
-    actions = ["action_unscan_selected", "action_cancel_refund_selected"]
+    actions = ["action_unscan_selected", "action_cancel_refund_selected", "export_pdf_selected"]
 
     # Expandable section to display parent reservation custom form answers
     list_sections = [TicketCustomFormSection]
@@ -5887,6 +6154,30 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
 
     # Formulaire de modification
     form = TicketChangeAdmin
+
+    @admin.action(description=_("Exporter les billets sélectionnés en PDF"))
+    def export_pdf_selected(self, request, queryset):
+        files = []
+        # Parcours tout les billets et les convertis en dictionnaire
+        # {pdf : LE_PDF_EN_BINAIRE, name : LE_NOM_DU_FICHIER_PDF}
+        for billet in queryset:
+            pdf_binary = create_ticket_pdf(billet)
+            files.append({"pdf":pdf_binary, "name":billet.pdf_filename()})
+
+        # Crée un fichier ZIP
+        outfile = io.BytesIO()
+        with zipfile.ZipFile(outfile, 'w') as zf:
+            # Parcours les fichiers et les ajoute au ZIP
+            for file in files:
+                zf.writestr("{}.pdf".format(file["name"]), file["pdf"])
+
+
+        # Create the HTTP response and return the zip
+        response = HttpResponse(outfile.getvalue(), content_type='application/octet-stream')
+        response['Content-Disposition'] = f'attachment; filename={_("billets")}.zip'
+
+        return response
+
 
     @admin.action(description=_("Unscan selected tickets"))
     def action_unscan_selected(self, request, queryset):
@@ -6421,7 +6712,7 @@ class TenantAdmin(ModelAdmin):
 
 
 @admin.register(RootConfiguration, site=staff_admin_site)
-class RootConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
+class RootConfigurationAdmin(SingletonAdmin):
     """
     Config ROOT — ici on n'expose QUE la whitelist des domaines d'integration
     iframe (bloc IFRAME de l'app pages). JAMAIS les cles Stripe/Fedow. Reserve au
@@ -6465,7 +6756,7 @@ class RootConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
 ### Connect
 
 @admin.register(FederationConfiguration, site=staff_admin_site)
-class FederationConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
+class FederationConfigurationAdmin(SingletonAdmin):
     compressed_fields = True
     warn_unsaved_form = True
 
@@ -6495,6 +6786,7 @@ class FederationConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
         (_("Agenda participatif"), {"fields": (
             "module_agenda_participatif",
             "proposition_anonyme_autorisee",
+            "autoriser_un_autre_lieu",
             "tag_auto_proposition",
         )}),
     )
@@ -6596,7 +6888,7 @@ class GhostConfigAddform(ModelForm):
 
 
 @admin.register(GhostConfig, site=staff_admin_site)
-class GhostConfigAdmin(SingletonModelAdmin, ModelAdmin):
+class GhostConfigAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 
@@ -6730,7 +7022,7 @@ class FormbricksConfigAddform(ModelForm):
 
 
 @admin.register(FormbricksConfig, site=staff_admin_site)
-class FormbricksConfigAdmin(SingletonModelAdmin, ModelAdmin):
+class FormbricksConfigAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 
@@ -6858,7 +7150,7 @@ class BrevoConfigAddform(ModelForm):
 
 
 @admin.register(BrevoConfig, site=staff_admin_site)
-class BrevoConfigAdmin(SingletonModelAdmin, ModelAdmin):
+class BrevoConfigAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 
@@ -6908,11 +7200,11 @@ class BrevoConfigAdmin(SingletonModelAdmin, ModelAdmin):
             messages.success(request, _("Api OK"))
         except ApiException as e:
             brevo_config.last_log = f"{e}"
-            logger.warning("ApiException when calling AccountApi->get_account: %s\n" % e)
+            logger.warning("ApiException when calling AccountApi->get_account: %s" % e)
             messages.error(request, _(f"Api not OK : {e}"))
         except Exception as e:
             brevo_config.last_log = f"{type(e)} - {e}"
-            logger.error("Exception when calling AccountApi->get_account: %s\n" % e)
+            logger.error("Exception when calling AccountApi->get_account: %s" % e)
             messages.error(request, f"Error : {type(e)} - {e}")
 
         brevo_config.save()
@@ -6999,7 +7291,7 @@ class AssetAdmin(ModelAdmin):
 
     # On affiche que les assets non adhésions + origin + fédéré
     def get_queryset(self, request):
-        logger.info(f"get_queryset AssetAdmin : {request.user}")
+        logger.info(f"get_queryset AssetAdmin : user {uuid_court(request.user.pk)}")
         # Synchronise les assets acceptes depuis Fedow, seulement si le lieu y est
         # relie. Sinon, instancier FedowAPI lance create_place() (handshake reseau
         # involontaire) et plante sur un lieu sans admin, comme `meta` : la page
@@ -7275,7 +7567,7 @@ class AssetAdmin(ModelAdmin):
 
 
 @admin.register(CrowdConfig, site=staff_admin_site)
-class CrowdConfigAdmin(SingletonModelAdmin, ModelAdmin):
+class CrowdConfigAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 

@@ -550,28 +550,28 @@ html.dark .tb-retour:hover {
 /* --- Les pastilles d'icone prennent la couleur de leur categorie ----------
    Comme la maquette : une ligne de « Gérer » est verte, une de
    « Configurer » orange, une d'« Analyser » bleue. La categorie est posee
-   sur la LISTE (data-categorie), pas sur chaque ligne : toutes les lignes
-   affichees appartiennent au meme onglet.
-   / One colour per category, as in the mockup. The category sits on the
-     list, not on each row: every visible row belongs to the same tab.
+   sur chaque LIGNE (data-categorie) : un module sans onglets melange les
+   categories dans une seule liste.
+   / One colour per category, as in the mockup. The category sits on each
+     row: a module without tabs mixes categories in one list.
    -------------------------------------------------------------------------- */
 
-.tb-pagelist[data-categorie="configurer"] .tb-prow-icone {
+.tb-pagelist li[data-categorie="configurer"] .tb-prow-icone {
   background-color: var(--color-orange-100);
   color: var(--color-orange-700);
 }
 
-.tb-pagelist[data-categorie="analyser"] .tb-prow-icone {
+.tb-pagelist li[data-categorie="analyser"] .tb-prow-icone {
   background-color: var(--color-blue-100);
   color: var(--color-blue-700);
 }
 
-html.dark .tb-pagelist[data-categorie="configurer"] .tb-prow-icone {
+html.dark .tb-pagelist li[data-categorie="configurer"] .tb-prow-icone {
   background-color: rgb(239 159 39 / 0.18);
   color: var(--color-orange-400);
 }
 
-html.dark .tb-pagelist[data-categorie="analyser"] .tb-prow-icone {
+html.dark .tb-pagelist li[data-categorie="analyser"] .tb-prow-icone {
   background-color: rgb(55 138 221 / 0.18);
   color: var(--color-blue-400);
 }

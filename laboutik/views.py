@@ -24,6 +24,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 from django.views.decorators.csrf import csrf_exempt
 from django_htmx.http import HttpResponseClientRedirect
 import segno
@@ -77,6 +78,7 @@ from django.utils import timezone as dj_timezone
 
 from BaseBillet.models import (
     DUREE_D_UN_PAIEMENT_EN_COURS,
+    CategorieProduct,
     Configuration,
     Event,
     LigneArticle,
@@ -177,6 +179,7 @@ from laboutik.integrity import (
     calculer_total_ht,
     vente_couverte_par_cloture,
 )
+from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
 
 
 # --------------------------------------------------------------------------- #
@@ -198,12 +201,26 @@ PAYMENT_METHOD_TRANSLATIONS = {
     "": _("inconnu"),
 }
 
-# Catégorie par défaut quand un produit n'a pas de categorie_pos
-# Default category when a product has no categorie_pos
+# Catégories de repli quand un produit n'a pas de categorie_pos.
+# Une adhesion sans categorie va dans « Adhésions », le reste dans « Divers ».
+# Chacune a son bouton de filtre dans la caisse, s'il y a des articles dedans
+# (voir _construire_donnees_categories).
+# gettext_lazy et pas _ : ces dicts sont crees au chargement du module.
+# _ (gettext) figerait la langue du demarrage.
+# / Fallback categories for products without categorie_pos. Lazy translation:
+#   these dicts are built at import time.
 CATEGORIE_PAR_DEFAUT = {
     "id": "default",
-    "name": "Divers",
+    "name": gettext_lazy("Divers"),
     "icon": "category",
+    "icone_type": "ms",
+    "couleur_backgr": "#FFFFFF",
+    "couleur_texte": "#333333",
+}
+CATEGORIE_ADHESIONS_PAR_DEFAUT = {
+    "id": "adhesions",
+    "name": gettext_lazy("Adhésions"),
+    "icon": "card_membership",
     "icone_type": "ms",
     "couleur_backgr": "#FFFFFF",
     "couleur_texte": "#333333",
@@ -670,7 +687,9 @@ def _retirer_les_tarifs_en_points_non_vendables(produit):
     produit.prix_euros = tarifs_en_euros_seulement
 
 
-def _construire_donnees_articles(point_de_vente_instance, events_billetterie=None):
+def _construire_donnees_articles(
+    point_de_vente_instance, events_billetterie=None, afficher_les_recharges=False
+):
     """
     Construit la liste de dicts articles au format attendu par les templates.
     Builds the list of article dicts in the format expected by templates.
@@ -681,6 +700,10 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
     _tarifs_vendables_a_la_caisse). Les produits sans tarif sont ignorés.
     Each product must have at least one POS-sellable price. Products without a
     price are skipped.
+
+    :param afficher_les_recharges: True si la carte primaire du caissier est en
+        « mode recharge ». Sinon, les tuiles de recharge ne sont pas construites.
+        / True when the cashier's primary card is in top-up mode.
 
     """
     # Prefetch filtré : les tarifs vendables a la caisse, les euros d'abord.
@@ -719,9 +742,13 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
         if product.methode_caisse == Product.RECHARGE_TEMPS:
             continue
 
-        # Produits de recharge sans Asset lie, ou Asset archive/inactif → ne pas afficher
-        # / Top-up products without linked Asset, or archived/inactive Asset → skip
+        # Produits de recharge : pas de tuile si le caissier n'a pas le droit de
+        # recharger, ou si l'Asset lie manque, est archive ou inactif.
+        # / Top-up products: no tile without the top-up right, or without an
+        #   active, non-archived linked Asset.
         if product.methode_caisse in METHODES_RECHARGE:
+            if not afficher_les_recharges:
+                continue
             if (
                 product.asset is None
                 or product.asset.archive
@@ -774,6 +801,8 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
                 "couleur_backgr": categorie_pos.couleur_fond or "#17a2b8",
                 "couleur_texte": categorie_pos.couleur_texte,
             }
+        elif product.categorie_article == Product.ADHESION:
+            categorie_dict = CATEGORIE_ADHESIONS_PAR_DEFAUT
         else:
             categorie_dict = CATEGORIE_PAR_DEFAUT
 
@@ -1116,20 +1145,57 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
     return articles
 
 
-def _construire_donnees_categories(point_de_vente_instance, events_billetterie=None):
+def _construire_donnees_categories(
+    point_de_vente_instance, articles, events_billetterie=None
+):
     """
-    Construit la liste de dicts catégories au format attendu par les templates.
-    Pour un PV BILLETTERIE, ajoute les events futurs comme pseudo-catégories
-    avec date et mini-jauge (filtre CSS cat-{event_uuid}).
-    / Builds the list of category dicts in the format expected by templates.
-    For a BILLETTERIE POS, adds future events as pseudo-categories
-    with date and mini-gauge (CSS filter cat-{event_uuid}).
+    Construit les boutons de filtre a gauche de la caisse (« Tous » est dans le template).
+    / Builds the filter buttons on the left of the POS ("All" is in the template).
 
     LOCALISATION : laboutik/views.py
+
+    Les boutons viennent des categories des ARTICLES AFFICHES, deja construits par
+    _construire_donnees_articles(). Une tuile masquee (recharge sans « mode
+    recharge », produit sans tarif vendable...) ne cree donc pas de bouton vide.
+    / Buttons come from the categories of the DISPLAYED articles, so a hidden tile
+    never creates an empty button.
+
+    Ordre des boutons :
+    1. les categories des articles, triees par poid_liste puis nom ;
+    2. « Adhésions » puis « Divers » : articles sans categorie, s'il y en a ;
+    3. PV BILLETTERIE : les evenements a venir, avec date et mini-jauge.
+    Le filtre se fait cote navigateur sur la classe CSS cat-<id> de chaque tuile
+    (laboutik/static/js/articles.js).
+    / Order: real categories, then fallback buttons, then events.
+
+    :param point_de_vente_instance: le PointDeVente affiche
+    :param articles: la liste rendue par _construire_donnees_articles()
+    :param events_billetterie: le resultat de _charger_events_billetterie(), ou None
+    :return: list de dicts {id, name, icon, icone_type, ...}
     """
-    # Catégories classiques du M2M (Bar, etc.) — toujours chargées
-    # / Classic M2M categories (Bar, etc.) — always loaded
-    categories_qs = point_de_vente_instance.categories.order_by("poid_liste", "name")
+    # --- 1. Lire les categories des articles affiches ---
+    # / Read the categories of the displayed articles
+    identifiants_des_categories_des_articles = set()
+    il_y_a_des_adhesions_sans_categorie = False
+    il_y_a_des_articles_sans_categorie = False
+    # Une tuile billet porte l'uuid de son evenement comme categorie. Aucune
+    # CategorieProduct n'a cet uuid : la requete plus bas l'ignore. Le bouton de
+    # l'evenement est ajoute a l'etape 3.
+    # / A ticket tile carries its event uuid as category: the query ignores it.
+    for article in articles:
+        identifiant_de_la_categorie = article["categorie"]["id"]
+        if identifiant_de_la_categorie == CATEGORIE_ADHESIONS_PAR_DEFAUT["id"]:
+            il_y_a_des_adhesions_sans_categorie = True
+        elif identifiant_de_la_categorie == CATEGORIE_PAR_DEFAUT["id"]:
+            il_y_a_des_articles_sans_categorie = True
+        else:
+            identifiants_des_categories_des_articles.add(identifiant_de_la_categorie)
+
+    # Une seule requete, pour avoir l'ordre choisi dans l'admin (poid_liste).
+    # / One query, to get the admin-chosen order (poid_liste).
+    categories_qs = CategorieProduct.objects.filter(
+        uuid__in=identifiants_des_categories_des_articles
+    ).order_by("poid_liste", "name")
     categories = []
     for categorie in categories_qs:
         # Icone Material (defaut : grille) / Material icon (default: grid)
@@ -1144,7 +1210,14 @@ def _construire_donnees_categories(point_de_vente_instance, events_billetterie=N
             }
         )
 
-    # PV BILLETTERIE : ajouter les events futurs comme pseudo-catégories
+    # --- 2. Les boutons de repli, pour les articles sans categorie ---
+    # / Fallback buttons, for articles without a category
+    if il_y_a_des_adhesions_sans_categorie:
+        categories.append(CATEGORIE_ADHESIONS_PAR_DEFAUT)
+    if il_y_a_des_articles_sans_categorie:
+        categories.append(CATEGORIE_PAR_DEFAUT)
+
+    # --- 3. PV BILLETTERIE : les evenements a venir, comme pseudo-categories ---
     # La jauge event dans la sidebar = jauge globale (toutes catégories confondues)
     # / BILLETTERIE POS: add future events as pseudo-categories
     # Event gauge in sidebar = global gauge (all rates combined)
@@ -1242,7 +1315,7 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
     lieu_relie_a_l_ancien_fedow = FedowConfig.get_solo().can_fedow()
     if not lieu_relie_a_l_ancien_fedow:
         logger.error(
-            f"carte_primaire : ouverture refusée pour la carte {tag_id_de_la_carte}, "
+            f"carte_primaire : ouverture refusée pour la carte {carte_courte(tag_id_de_la_carte)}, "
             f"le lieu n'est pas relié à l'ancien Fedow."
         )
         return _("Ce lieu n'est pas relié à Fedow : prévenez un responsable.")
@@ -1261,14 +1334,14 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
     # / Separate branch for a clearer log: the manager reads "unknown card".
     except CarteInconnueDeFedow as erreur_carte_inconnue:
         logger.error(
-            f"carte_primaire : ouverture refusée, carte {tag_id_de_la_carte} "
+            f"carte_primaire : ouverture refusée, carte {carte_courte(tag_id_de_la_carte)} "
             f"inconnue de l'ancien Fedow : {erreur_carte_inconnue}"
         )
         return message_verification_impossible
     except Exception as erreur_de_l_ancien_fedow:
         logger.error(
             f"carte_primaire : ouverture refusée, lecture de la carte "
-            f"{tag_id_de_la_carte} sur l'ancien Fedow en échec : "
+            f"{carte_courte(tag_id_de_la_carte)} sur l'ancien Fedow en échec : "
             f"{type(erreur_de_l_ancien_fedow).__name__} {erreur_de_l_ancien_fedow}"
         )
         return message_verification_impossible
@@ -1276,7 +1349,7 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
     carte_encore_primaire = fiche_de_la_carte["is_primary"]
     if not carte_encore_primaire:
         logger.warning(
-            f"carte_primaire : la carte {tag_id_de_la_carte} n'est plus primaire pour "
+            f"carte_primaire : la carte {carte_courte(tag_id_de_la_carte)} n'est plus primaire pour "
             f"ce lieu sur l'ancien Fedow. Carte primaire locale supprimée."
         )
         carte_primaire_obj.delete()
@@ -1288,21 +1361,24 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
     return None
 
 
-def _carte_primaire_a_un_point_de_vente_cashless(tag_id_carte_primaire):
+def _carte_primaire_peut_recharger(tag_id_carte_primaire):
     """
-    La carte primaire du caissier donne-t-elle acces a un point de vente cashless ?
-    / Does the cashier's primary card give access to a cashless POS?
+    La carte primaire du caissier a-t-elle le droit de recharger une carte cashless ?
+    / May the cashier's primary card top up a cashless card?
 
     LOCALISATION : laboutik/views.py
 
-    Regle metier : la zone « Recharger » de la popup check carte ne s'affiche
-    que si la carte primaire a au moins un point de vente CASHLESS.
-    Un caissier de bar sans PV cashless ne voit donc pas la recharge.
-    Sans carte primaire (acces admin par session), pas de recharge non plus.
-    / Business rule: the check card "Top up" zone only shows when the primary
-    card has at least one CASHLESS POS. No primary card: no top-up either.
+    Regle metier : le droit vient de la case « Mode recharge » de la carte
+    primaire (CartePrimaire.mode_recharge), lue EN BASE. Un point de vente
+    Cashless sur la carte ne donne pas ce droit.
+    Sans le droit : pas de zone « Recharger » au check carte, pas de tuile de
+    recharge sur la grille, et le serveur refuse toute recharge.
+    Sans carte primaire, ou carte inconnue : pas de droit.
+    / Business rule: the right comes from the primary card's "top-up mode" box,
+    read from the database. No primary card: no right.
 
-    Utilise par / Used by : PaiementViewSet.retour_carte()
+    Utilise par / Used by : PaiementViewSet.retour_carte(),
+    _extraire_articles_du_panier()
 
     :param tag_id_carte_primaire: tag_id de la carte primaire (str, peut etre vide)
     :return: bool
@@ -1314,9 +1390,7 @@ def _carte_primaire_a_un_point_de_vente_cashless(tag_id_carte_primaire):
     if erreur is not None:
         return False
 
-    return carte_primaire_obj.points_de_vente.filter(
-        comportement=PointDeVente.CASHLESS,
-    ).exists()
+    return carte_primaire_obj.mode_recharge
 
 
 def obtenir_wallet_carte_depuis_fedow(carte):
@@ -1369,7 +1443,7 @@ def obtenir_wallet_carte_depuis_fedow(carte):
         # PAS de wallet local, sinon on creerait un doublon deconnecte de Fedow.
         # / Fedow doesn't know the card / is down: do NOT create a local wallet.
         logger.warning(
-            f"obtenir_wallet_carte_depuis_fedow : carte {carte.tag_id} inconnue de Fedow"
+            f"obtenir_wallet_carte_depuis_fedow : carte {carte_courte(carte.tag_id)} inconnue de Fedow"
         )
         return None
 
@@ -1426,7 +1500,7 @@ def _obtenir_ou_creer_wallet(carte):
     wallet = obtenir_wallet_carte_depuis_fedow(carte)
     if wallet is None:
         raise Exception(
-            f"Carte {carte.tag_id} inconnue de Fedow (ou Fedow indisponible). "
+            f"Carte {carte_courte(carte.tag_id)} inconnue de Fedow (ou Fedow indisponible). "
             f"Elle doit etre provisionnee dans Fedow avant usage."
         )
     return wallet
@@ -1972,7 +2046,7 @@ def _debiter_legacy(carte, tag_id_carte_primaire, montant_centimes, uuid_transac
     jeton_fed = _jeton_fed_de_la_fiche(fiche_de_la_carte)
     if jeton_fed is None or jeton_fed["value"] < montant_centimes:
         raise Exception(
-            f"Débit legacy : FED insuffisant sur la carte {carte.tag_id} "
+            f"Débit legacy : FED insuffisant sur la carte {carte_courte(carte.tag_id)} "
             f"pour {montant_centimes} centimes"
         )
 
@@ -2123,12 +2197,12 @@ def _vider_la_carte_sur_l_ancien_fedow(carte_client, tag_id_carte_primaire, vide
             uuids_des_transactions.append(str(transaction_rendue["uuid"]))
         logger.error(
             f"INCIDENT ancien Fedow vidé, catégories illisibles — "
-            f"carte={carte_client.tag_id} "
+            f"carte={carte_courte(carte_client.tag_id)} "
             f"transactions_ancien_fedow={', '.join(uuids_des_transactions)} : "
             f"régularisation manuelle requise. ({erreur_de_lecture})"
         )
         raise CarteVideeSurLAncienFedowReponseIllisible(
-            f"Carte {carte_client.tag_id} vidée sur l'ancien Fedow, réponse illisible."
+            f"Carte {carte_courte(carte_client.tag_id)} vidée sur l'ancien Fedow, réponse illisible."
         ) from erreur_de_lecture
 
     return transactions_de_l_ancien_fedow
@@ -2378,7 +2452,7 @@ def _lire_la_carte_sur_l_ancien_fedow(carte_client):
     except Exception as erreur_de_lecture:
         logger.warning(
             f"Aperçu du vidage : ancien Fedow injoignable pour la carte "
-            f"{carte_client.tag_id} : {erreur_de_lecture}"
+            f"{carte_courte(carte_client.tag_id)} : {erreur_de_lecture}"
         )
         return SimpleNamespace(statut="injoignable", jetons=[])
 
@@ -2446,7 +2520,7 @@ def _lire_les_soldes_restants_sur_l_ancien_fedow(carte_client):
     except Exception as erreur_de_lecture:
         logger.warning(
             f"Nouveau solde après vidage : ancien Fedow injoignable pour la carte "
-            f"{carte_client.tag_id} : {erreur_de_lecture}"
+            f"{carte_courte(carte_client.tag_id)} : {erreur_de_lecture}"
         )
         return SimpleNamespace(statut="injoignable", lignes=[])
 
@@ -2574,7 +2648,7 @@ def _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv):
     pv_autorise = carte_primaire_obj.points_de_vente.filter(uuid=uuid_pv).exists()
     if not pv_autorise:
         logger.warning(
-            f"Carte primaire {tag_id_carte_manager} n'a pas accès au PV {uuid_pv}"
+            f"Carte primaire {carte_courte(tag_id_carte_manager)} n'a pas accès au PV {uuid_pv}"
         )
         raise PermissionDenied(_("Accès non autorisé à ce point de vente"))
 
@@ -2626,12 +2700,10 @@ def _produits_de_recharge_du_lieu():
     REGLE (decision du 2026-09-18) : la recharge est possible depuis TOUS les
     points de vente, pas seulement ceux qui contiennent le produit (Cashless).
     La vente reste enregistree sur le point de vente ou elle a lieu.
-    MAIS (decision du 2026-09-29) : le check carte ne propose la zone
-    « Recharger » que si la carte primaire du caissier a au moins un point
-    de vente cashless (voir _carte_primaire_a_un_point_de_vente_cashless).
-    / Top-ups are allowed from EVERY POS, not only those holding the product.
-    BUT the check card only shows the "Top up" zone when the primary card
-    has a cashless POS.
+    MAIS : seul un caissier en « mode recharge » peut recharger (voir
+    _carte_primaire_peut_recharger).
+    / Top-ups are allowed from EVERY POS, not only those holding the product,
+    but only for a cashier in top-up mode.
 
     Un produit est retenu s'il est publie, non archive, et lie a un Asset
     actif et non archive (meme regle que l'ecran de vente).
@@ -2682,7 +2754,7 @@ def _construire_contexte_recharge(
     recalculee ici (HTMX, pas d'etat cote JS) :
     1. Choisir QUOI : une tuile par produit de recharge du lieu
        (monnaie locale RE, cadeau RC, temps TM), depuis n'importe quel PV,
-       si la carte primaire a un PV cashless (sinon retour_carte passe None).
+       si la carte primaire est en mode recharge (sinon retour_carte passe None).
     2. Choisir COMBIEN : les tarifs du produit (1, 5, 10, Libre...).
     3. Montant libre : un champ de saisie (seulement si le tarif est libre).
     4. Confirmer : le montant, le solde apres recharge, puis
@@ -2698,8 +2770,8 @@ def _construire_contexte_recharge(
 
     :param carte: CarteCashless scannee
     :param point_de_vente: PointDeVente courant, ou None (pas de recharge alors).
-        retour_carte() passe None si la carte primaire n'a aucun PV cashless
-        (voir _carte_primaire_a_un_point_de_vente_cashless).
+        retour_carte() passe None si la carte primaire n'est pas en mode recharge
+        (voir _carte_primaire_peut_recharger).
     :param uuid_produit_choisi: uuid (str) du produit choisi a l'etape 1
     :param uuid_prix_choisi: uuid (str) du tarif choisi a l'etape 2
     :param montant_libre_saisi: centimes (int) valides par le serializer, ou None
@@ -3466,7 +3538,7 @@ class CaisseViewSet(viewsets.ViewSet):
             )
 
         tag_id_carte_manager = serializer.validated_data["tag_id"]
-        logger.debug(f"carte_primaire: tag_id reçu = {tag_id_carte_manager}")
+        logger.debug(f"carte_primaire: tag_id reçu = {carte_courte(tag_id_carte_manager)}")
 
         # TODO: à faire valider par le "serializer" ?
         # "cordova" / "pi" / "desktop"
@@ -3613,11 +3685,21 @@ class CaisseViewSet(viewsets.ViewSet):
 
         # --- Construire les données articles et catégories ---
         # --- Build article and category data ---
-        articles = _construire_donnees_articles(
-            pv, events_billetterie=events_billetterie
+        # Les tuiles de recharge ne s'affichent que pour une carte primaire en
+        # « mode recharge ». La carte est deja chargee : pas de requete en plus.
+        # / Top-up tiles only show for a primary card in top-up mode.
+        la_carte_primaire_peut_recharger = (
+            carte_primaire_obj is not None and carte_primaire_obj.mode_recharge
         )
+        articles = _construire_donnees_articles(
+            pv,
+            events_billetterie=events_billetterie,
+            afficher_les_recharges=la_carte_primaire_peut_recharger,
+        )
+        # Les boutons de categorie viennent des articles affiches.
+        # / Category buttons come from the displayed articles.
         categories = _construire_donnees_categories(
-            pv, events_billetterie=events_billetterie
+            pv, articles, events_billetterie=events_billetterie
         )
 
         # --- Construire le state (enrichi avec PV + carte primaire) ---
@@ -3858,7 +3940,7 @@ class CaisseViewSet(viewsets.ViewSet):
             )
             if not carte_en_mode_gerant:
                 logger.warning(
-                    f"Cloture refusee : la carte {tag_id_carte_manager} "
+                    f"Cloture refusee : la carte {carte_courte(tag_id_carte_manager)} "
                     f"n'est pas une carte primaire en mode gerant."
                 )
                 if erreur_de_carte is not None:
@@ -6713,6 +6795,18 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
             )
             continue
 
+        # Une recharge n'est acceptee que si la carte primaire du caissier est en
+        # « mode recharge », LU EN BASE. Sans ce controle, un POST force rechargerait
+        # une carte sans le droit : l'ecran cache la recharge, il ne l'interdit pas.
+        # Le controle est dans la boucle : un panier sans recharge ne fait aucune
+        # requete de plus.
+        # / A top-up is accepted only when the cashier's primary card is in top-up
+        #   mode, read from the database.
+        if produit.methode_caisse in METHODES_RECHARGE:
+            tag_id_carte_primaire = donnees_post.get("tag_id_cm", "")
+            if not _carte_primaire_peut_recharger(tag_id_carte_primaire):
+                raise ValueError(_("Cette carte primaire n'a pas le droit de recharger."))
+
         _retirer_les_tarifs_en_points_non_vendables(produit)
 
         if not produit.prix_euros:
@@ -8111,7 +8205,7 @@ def _fedow_a_deja_lie_la_carte(carte, user):
         carte_chez_fedow = FedowAPI().NFCcard.card_tag_id_retrieve(carte.tag_id)
     except Exception as erreur_lecture:
         logger.warning(
-            f"Verification post-echec impossible pour la carte {carte.tag_id} : "
+            f"Verification post-echec impossible pour la carte {carte_courte(carte.tag_id)} : "
             f"{erreur_lecture}"
         )
         return False
@@ -8169,7 +8263,7 @@ def _identifier_adherent(request, articles_panier, tag_id_de_la_carte=None):
             user_adhesion = carte_client.user
         except (CarteCashless.DoesNotExist, FedowInjoignable, CarteDUnLieuNonMigre) as carte_non_trouvee:
             logger.warning(
-                f"Carte NFC {tag_id_client} introuvable pour adhesion : {carte_non_trouvee}"
+                f"Carte NFC {carte_courte(tag_id_client)} introuvable pour adhesion : {carte_non_trouvee}"
             )
 
     # --- Identification 2 : l'email saisi au comptoir ---
@@ -8258,7 +8352,7 @@ def _declarer_adherent_au_reseau(user_adhesion, carte_client, ip_du_client):
         )
     except Exception as erreur_declaration:
         logger.error(
-            f"Adhesion POS : declaration de {user_adhesion.email} a Fedow impossible : "
+            f"Adhesion POS : declaration de {uuid_court(user_adhesion.pk)} a Fedow impossible : "
             f"{erreur_declaration}"
         )
         raise ValueError(_(
@@ -8288,7 +8382,7 @@ def _declarer_adherent_au_reseau(user_adhesion, carte_client, ip_du_client):
                 #   under another owner. Merge nothing locally, but the membership is still
                 #   owed and needs no wallet. The card's balance stays untouched.
                 logger.warning(
-                    f"Adhesion POS : liaison de la carte {carte_a_lier.tag_id} refusee "
+                    f"Adhesion POS : liaison de la carte {carte_courte(carte_a_lier.tag_id)} refusee "
                     f"par le reseau : {erreur_liaison}"
                 )
                 avertissements.append(_(
@@ -8301,8 +8395,8 @@ def _declarer_adherent_au_reseau(user_adhesion, carte_client, ip_du_client):
                 # caisse) : le refus est un faux negatif, la fusion locale doit avoir lieu.
                 # / The network had ALREADY linked it to this member: false negative.
                 logger.info(
-                    f"Adhesion POS : carte {carte_a_lier.tag_id} deja liee a "
-                    f"{user_adhesion.email} sur le reseau, on poursuit la fusion locale."
+                    f"Adhesion POS : carte {carte_courte(carte_a_lier.tag_id)} deja liee a "
+                    f"{uuid_court(user_adhesion.pk)} sur le reseau, on poursuit la fusion locale."
                 )
 
     return {
@@ -8415,7 +8509,7 @@ def _rattacher_la_carte_a_l_adherent(adherent, ip_du_client):
     ) as erreur_liaison:
         logger.warning(
             f"Adhesion POS complement : fusion locale de la carte "
-            f"{carte_de_l_adherent.tag_id} impossible : {erreur_liaison}"
+            f"{carte_courte(carte_de_l_adherent.tag_id)} impossible : {erreur_liaison}"
         )
         adherent["avertissements"].append(_(
             "La carte n'a pas pu etre rattachee au membre. L'adhesion "
@@ -8522,7 +8616,7 @@ def _creer_adhesions_depuis_panier(
             # / Race between two tills, or a balance moving under our feet. No merge, but
             #   the membership is still owed: create it and warn the cashier.
             logger.warning(
-                f"Adhesion POS : fusion locale de la carte {carte_client.tag_id} "
+                f"Adhesion POS : fusion locale de la carte {carte_courte(carte_client.tag_id)} "
                 f"impossible : {erreur_liaison}"
             )
             adherent["avertissements"].append(_(
@@ -8705,7 +8799,7 @@ def _creer_billets_depuis_panier(request, articles_panier, lignes_articles=None)
             carte_client = CarteCashless.objects.get(tag_id=tag_id_client)
             user_billet = carte_client.user
         except CarteCashless.DoesNotExist:
-            logger.warning(f"Carte NFC {tag_id_client} introuvable pour billetterie")
+            logger.warning(f"Carte NFC {carte_courte(tag_id_client)} introuvable pour billetterie")
 
     email_client = request.POST.get("email_adhesion", "").strip().lower()
     if email_client and user_billet is None:
@@ -11114,7 +11208,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 uuids_des_transactions_legacy.append(str(transaction_legacy[3]))
             message_d_incident_legacy = (
                 f"INCIDENT legacy débité sans LigneArticle — "
-                f"uuid_transaction={uuid_transaction} carte={carte_client.tag_id} "
+                f"uuid_transaction={uuid_transaction} carte={carte_courte(carte_client.tag_id)} "
                 f"montant_legacy={montant_legacy} "
                 f"transactions_legacy={', '.join(uuids_des_transactions_legacy)} : "
                 f"régularisation manuelle requise."
@@ -11388,7 +11482,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         ) as erreur_liaison:
                             logger.warning(
                                 f"Adhesion POS NFC : fusion locale de la carte "
-                                f"{carte_client.tag_id} impossible : {erreur_liaison}"
+                                f"{carte_courte(carte_client.tag_id)} impossible : {erreur_liaison}"
                             )
                             adherent["avertissements"].append(_(
                                 "La carte n'a pas pu etre rattachee au membre. L'adhesion "
@@ -11487,7 +11581,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 )
             logger.error(
                 f"Vente NFC refusée (égalité rompue) — uuid_transaction={uuid_transaction} "
-                f"carte={carte_client.tag_id} : {erreur_d_egalite}"
+                f"carte={carte_courte(carte_client.tag_id)} : {erreur_d_egalite}"
             )
             context_erreur = {
                 "action": "initUrlAddition();",
@@ -12525,7 +12619,7 @@ class PaiementViewSet(viewsets.ViewSet):
             if lignes_legacy:
                 message_d_incident_legacy = (
                     f"INCIDENT legacy débité sans LigneArticle (complément, atomic échoué) — "
-                    f"uuid_transaction={uuid_transaction} carte={carte1.tag_id} "
+                    f"uuid_transaction={uuid_transaction} carte={carte_courte(carte1.tag_id)} "
                     f"montant_legacy={montant_legacy} "
                     f"transactions_legacy={', '.join(uuids_des_transactions_legacy)} : "
                     f"régularisation manuelle requise."
@@ -12816,7 +12910,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     logger.error(message_d_incident_legacy)
                 logger.error(
                     f"Vente complément refusée (égalité rompue) — "
-                    f"uuid_transaction={uuid_transaction} carte={carte1.tag_id} : "
+                    f"uuid_transaction={uuid_transaction} carte={carte_courte(carte1.tag_id)} : "
                     f"{erreur_d_egalite}"
                 )
                 context_erreur = {
@@ -12848,7 +12942,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 if lignes_legacy:
                     logger.error(
                         f"INCIDENT : débit legacy orphelin (complément, exception atomic) — "
-                        f"carte={carte1.tag_id} montant_legacy_centimes={montant_legacy} "
+                        f"carte={carte_courte(carte1.tag_id)} montant_legacy_centimes={montant_legacy} "
                         f"transactions_legacy={', '.join(uuids_des_transactions_legacy)} "
                         f"uuid_transaction={uuid_transaction} exception={e}"
                     )
@@ -13284,7 +13378,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             f"INCIDENT legacy débité sans LigneArticle (2ème carte, "
                             f"débit legacy de la carte 1 échoué) — "
                             f"uuid_transaction={uuid_transaction} "
-                            f"carte2={carte2.tag_id} "
+                            f"carte2={carte_courte(carte2.tag_id)} "
                             f"montant_legacy={montant_legacy_c2} "
                             f"transactions_legacy="
                             f"{', '.join(uuids_des_transactions_legacy_c2)} : "
@@ -13328,12 +13422,12 @@ class PaiementViewSet(viewsets.ViewSet):
             debits_legacy_a_journaliser = []
             if transactions_legacy_c1:
                 debits_legacy_a_journaliser.append(
-                    f"carte1={carte1.tag_id} montant_legacy={montant_legacy_c1} "
+                    f"carte1={carte_courte(carte1.tag_id)} montant_legacy={montant_legacy_c1} "
                     f"transactions_legacy={', '.join(uuids_des_transactions_legacy_c1)}"
                 )
             if transactions_legacy_c2:
                 debits_legacy_a_journaliser.append(
-                    f"carte2={carte2.tag_id} montant_legacy={montant_legacy_c2} "
+                    f"carte2={carte_courte(carte2.tag_id)} montant_legacy={montant_legacy_c2} "
                     f"transactions_legacy={', '.join(uuids_des_transactions_legacy_c2)}"
                 )
             message_d_incident_legacy = ""
@@ -13693,8 +13787,8 @@ class PaiementViewSet(viewsets.ViewSet):
                     logger.error(message_d_incident_legacy)
                 logger.error(
                     f"Vente 2ème carte refusée (égalité rompue) — "
-                    f"uuid_transaction={uuid_transaction} carte1={carte1.tag_id} "
-                    f"carte2={carte2.tag_id} : {erreur_d_egalite}"
+                    f"uuid_transaction={uuid_transaction} carte1={carte_courte(carte1.tag_id)} "
+                    f"carte2={carte_courte(carte2.tag_id)} : {erreur_d_egalite}"
                 )
                 context_erreur = {
                     "action": "initUrlAddition();",
@@ -13889,13 +13983,13 @@ class PaiementViewSet(viewsets.ViewSet):
         # 6. Zone « Recharger » : les produits de recharge du point de vente courant.
         #    uuid_pv et tag_id_cm viennent de #addition-form (hx-include sur
         #    #form-check-nfc, voir hx_check_card.html).
-        #    La zone ne s'affiche que si la carte primaire a un PV cashless,
+        #    La zone ne s'affiche que si la carte primaire est en mode recharge,
         #    et seulement avec un PV valide.
         # 6. "Top up" zone: the current POS top-up products. uuid_pv and tag_id_cm
-        #    come from #addition-form. Shown only if the primary card has a
-        #    cashless POS, and only with a valid POS.
+        #    come from #addition-form. Shown only if the primary card is in
+        #    top-up mode, and only with a valid POS.
         tag_id_carte_primaire = request.POST.get("tag_id_cm", "").strip().upper()
-        la_recharge_est_permise = _carte_primaire_a_un_point_de_vente_cashless(
+        la_recharge_est_permise = _carte_primaire_peut_recharger(
             tag_id_carte_primaire
         )
 
@@ -14276,7 +14370,7 @@ class PaiementViewSet(viewsets.ViewSet):
             )
         except Exception as erreur_ancien_fedow:
             logger.warning(
-                f"Vidage de la carte {carte_client.tag_id} sur l'ancien Fedow échoué, "
+                f"Vidage de la carte {carte_courte(carte_client.tag_id)} sur l'ancien Fedow échoué, "
                 f"rien n'est fait : {erreur_ancien_fedow}"
             )
             return _render_erreur_toast(
@@ -14315,7 +14409,7 @@ class PaiementViewSet(viewsets.ViewSet):
         if carte_videe_sur_l_ancien_fedow:
             message_d_incident_ancien_fedow = (
                 f"INCIDENT ancien Fedow vidé sans vidage local (atomic local échoué) — "
-                f"carte={carte_client.tag_id} "
+                f"carte={carte_courte(carte_client.tag_id)} "
                 f"montant_argent={total_tlf_ancien_fedow + total_fed_ancien_fedow} "
                 f"transactions_ancien_fedow="
                 f"{', '.join(uuids_des_transactions_de_l_ancien_fedow)} : "
@@ -15191,6 +15285,26 @@ class CommandeViewSet(viewsets.ViewSet):
                     status=400,
                 )
 
+            # Une recharge se fait au comptoir, carte du client en main : une
+            # commande de table ne la porte jamais. payer_commande ne passe pas par
+            # la garde du « mode recharge » (_extraire_articles_du_panier) : sans ce
+            # refus, une recharge entrerait par la table.
+            # / A top-up is done at the counter, never via a table order.
+            if produit.methode_caisse in METHODES_RECHARGE:
+                context_erreur = {
+                    "msg_type": "warning",
+                    "msg_content": _(
+                        "Une recharge se fait au comptoir, pas depuis une commande."
+                    ),
+                    "selector_bt_retour": "#messages",
+                }
+                return render(
+                    request,
+                    "laboutik/partial/hx_messages.html",
+                    context_erreur,
+                    status=400,
+                )
+
             # Un tarif au poids, au volume ou à prix libre a besoin d'une saisie (le
             # poids, le montant) qu'une commande de table ne porte pas : refus.
             # / A weight / volume / free price needs an input an order does not carry.
@@ -15375,6 +15489,25 @@ class CommandeViewSet(viewsets.ViewSet):
                 "msg_type": "warning",
                 "msg_content": _(
                     "Un retour de consigne se règle au comptoir, pas depuis une commande."
+                ),
+                "selector_bt_retour": "#messages",
+            }
+            return render(
+                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
+            )
+
+        # Une recharge se fait au comptoir : elle n'entre jamais dans une commande
+        # (meme regle que ouvrir_commande). Refus AVANT toute ecriture.
+        # / A top-up never enters an order: refused before any write.
+        un_produit_est_une_recharge = Product.objects.filter(
+            uuid__in=uuids_des_produits_demandes,
+            methode_caisse__in=METHODES_RECHARGE,
+        ).exists()
+        if un_produit_est_une_recharge:
+            context_erreur = {
+                "msg_type": "warning",
+                "msg_content": _(
+                    "Une recharge se fait au comptoir, pas depuis une commande."
                 ),
                 "selector_bt_retour": "#messages",
             }

@@ -57,6 +57,22 @@ DEBUG = os.environ.get('DEBUG') == '1'
 
 TEST = os.environ.get('TEST') == '1'
 
+# Mobilizon en dev : le navigateur joint l'instance locale par son adresse publique
+# (https://mobilizon.tibillet.localhost), mais le conteneur Django ne la joint que par
+# le réseau Docker (http://mobilizon:4000). Ce dictionnaire donne, pour une adresse
+# publique, l'adresse à utiliser depuis le conteneur.
+# Format de la variable : "adresse_publique=adresse_interne".
+# Toujours vide hors DEBUG : en production, l'adresse publique sert.
+# / Mobilizon in dev: maps the public instance address to the address reachable from
+#   the Django container. Format "public=internal". Empty unless DEBUG.
+MOBILIZON_ADRESSE_INTERNE_EN_DEV = {}
+paire_d_adresses_mobilizon = os.environ.get('MOBILIZON_ADRESSE_INTERNE_EN_DEV', '').strip()
+if DEBUG and '=' in paire_d_adresses_mobilizon:
+    adresse_publique_mobilizon, adresse_interne_mobilizon = paire_d_adresses_mobilizon.split('=', 1)
+    MOBILIZON_ADRESSE_INTERNE_EN_DEV[adresse_publique_mobilizon.strip().rstrip('/')] = (
+        adresse_interne_mobilizon.strip().rstrip('/')
+    )
+
 # Age of cookie, in seconds (default: 2 weeks).
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 7 * 12  # 12 weeks (3 month)
 SESSION_SAVE_EVERY_REQUEST = True
@@ -132,13 +148,78 @@ if not DEBUG and os.environ.get('SENTRY_DNS'):
             tache_celery["kwargs"] = "[retiré : contient le code de connexion]"
         return event
 
+    # Sentry envoie les variables locales de la pile d'appels. Sa liste de noms
+    # masques ne connait que des noms exacts en anglais (`token`, `password`...).
+    # Les noms des variables qui portent un jeton des reseaux sociaux en clair
+    # (reseaux_sociaux/, Administration/admin/reseaux_sociaux.py) sont ajoutes ici :
+    # un nouveau nom de variable de jeton doit l'etre aussi. `entetes` porte
+    # l'en-tete « Authorization: Bearer <jeton> » (reseaux_sociaux/mastodon.py).
+    # / Sentry sends frame locals; its denylist only knows exact English names.
+    #   The social network token variable names are added here.
+    noms_des_variables_masquees_dans_sentry = DEFAULT_DENYLIST + [
+        "jeton",
+        "jeton_en_clair",
+        "nouveau_jeton",
+        "nouveau_jeton_mastodon",
+        "mastodon_jeton",
+        "instagram_jeton",
+        "nouvelle_cle_secrete",
+        "nouvelle_cle_secrete_instagram",
+        "cle_secrete_en_clair",
+        "cle_secrete_de_l_app",
+        "instagram_cle_secrete_de_l_app",
+        "entetes",
+        # Instagram (reseaux_sociaux/instagram.py, reseaux_sociaux/views.py) : le
+        # jeton, le secret de l'app et le code voyagent dans les parametres de la
+        # requete. `erreur_reseau` est une erreur de `requests`, dont le message
+        # contient l'adresse complete avec ses parametres.
+        # Les jetons et le secret de l'app voyagent dans la query string : le fil
+        # d'Ariane (breadcrumbs `httplib`) de Sentry la garde sous la cle `http.query`.
+        # / Instagram: token, app secret and code travel in the request parameters;
+        #   a requests error message holds the full URL with them; Sentry's httplib
+        #   breadcrumbs keep the query string under the `http.query` key.
+        "access_token",
+        "client_secret",
+        "code",
+        "code_d_autorisation",
+        "parametres",
+        "contenu_de_la_reponse",
+        "reponse_du_jeton_court",
+        "reponse_du_jeton_long",
+        "reponse_du_renouvellement",
+        "jeton_court",
+        "jeton_long",
+        "compte_instagram",
+        "erreur_reseau",
+        "liste_data",
+        "http.query",
+        # Mobilizon (reseaux_sociaux/) : Sentry masque les variables locales et les
+        # paramètres qui portent exactement ces noms. Le masquage n'est pas récursif :
+        # un dictionnaire local qui contient un jeton n'est pas masqué. Ne jamais garder
+        # un corps de requête ou une réponse brute contenant un jeton dans une variable
+        # locale d'un autre nom.
+        # / Mobilizon: Sentry masks locals and parameters with exactly these names. Not
+        #   recursive: never keep a raw body or response holding a token under another name.
+        "refresh_token",
+        "refreshToken",
+        "accessToken",
+        "variables",
+        "jeton_de_renouvellement",
+        "mobilizon_jeton",
+        "mobilizon_jeton_de_renouvellement",
+        "mobilizon_client_secret",
+        "client_secret_mobilizon",
+        "reponse_de_l_echange_du_code",
+        # Connexion par code (AuthBillet, vue /sso/code/verifier/, tache mail) :
+        # le code a 6 chiffres voyage sous les noms `code` (deja plus haut) et `code_saisi`.
+        # / Login code: travels as `code` (above) and `code_saisi`.
+        "code_saisi",
+    ]
+
     sentry_sdk.init(
         before_send=retirer_le_code_de_connexion_des_evenements,
-        # Masque aussi les variables locales et les champs POST nommés « code »
-        # (tâche mail, vue /sso/code/verifier/), en plus de la liste par défaut.
-        # / Also masks local variables and POST fields named "code".
-        event_scrubber=EventScrubber(denylist=DEFAULT_DENYLIST + ["code", "code_saisi"]),
         dsn=os.environ.get('SENTRY_DNS'),
+        event_scrubber=EventScrubber(denylist=noms_des_variables_masquees_dans_sentry),
         # Tracing DESACTIVE (0.0) : le volume festival (4000 users + taches Celery)
         # saturait le budget de spans Sentry. Les events d'erreur (issues) restent
         # captures normalement ; seul le performance monitoring (spans/transactions)
@@ -328,6 +409,9 @@ TENANT_APPS = (
     # Newsletter : pilote une instance Ghost auto-hebergee depuis TiBillet.
     # / Newsletter: drives a self-hosted Ghost instance from TiBillet.
     'newsletter',
+    # Réseaux sociaux : annonce les événements sur Instagram et Mastodon.
+    # / Social networks: announces events on Instagram and Mastodon.
+    'reseaux_sociaux',
 )
 
 INSTALLED_APPS = list(SHARED_APPS) + [app for app in TENANT_APPS if app not in SHARED_APPS]
@@ -625,6 +709,13 @@ LANGUAGE_CODE = os.environ.get('LANGUAGE_CODE', 'fr')
 
 TIME_ZONE = os.environ.get('TIME_ZONE', 'UTC')
 
+FORMAT_MODULE_PATH = ["TiBillet.formats"]
+
+LANGUAGES = (
+    ("fr", "Français"),
+    ("en", "English"),
+)
+
 USE_I18N = True
 USE_L10N = True
 USE_TZ = True
@@ -710,7 +801,16 @@ CHANNEL_LAYERS = {
     'default': {
         'BACKEND': 'channels_redis.core.RedisChannelLayer',
         'CONFIG': {
-            "hosts": [('redis', 6379)],
+            # socket_timeout est OBLIGATOIRE et doit rester plus grand que 5.
+            # channels_redis attend les messages avec BZPOPMIN : Redis garde la
+            # demande ouverte 5 s (brpop_timeout), puis repond « rien ».
+            # Depuis redis-py 8, le client abandonne aussi la lecture apres 5 s par
+            # defaut. Il abandonne avant la reponse de Redis : le consumer plante et
+            # chaque websocket inactif (caisse, imprimante, kiosque) se coupe.
+            # 15 s laisse Redis repondre, et borne quand meme une connexion morte.
+            # / Must stay above channels_redis brpop_timeout (5 s): redis-py 8
+            # defaults socket_timeout to 5 s, which kills idle websockets.
+            "hosts": [{"host": "redis", "port": 6379, "socket_timeout": 15}],
         },
     },
 }
@@ -731,11 +831,23 @@ LOGGING = {
         'tenant_context': {
             '()': 'django_tenants.log.TenantContextFilter'
         },
+        # Retire les lignes de routine des taches Celery lancees en boucle.
+        # / Drops routine lines of looping Celery tasks.
+        'sans_routine_celery': {
+            '()': 'TiBillet.logging_filters.RetireLesLogsDeRoutineDesTachesCelery'
+        },
     },
     'formatters': {
         'simple': {
             'format': '%(levelname)s %(message)s',
             'datefmt': '%y %b %d, %H:%M:%S',
+        },
+        # Format de la console, lue par la supervision (OpenObserve).
+        # Pas d'heure : Docker et la supervision horodatent deja chaque ligne.
+        # Le schema dit de quel lieu vient la ligne, le nom dit quel module l'ecrit.
+        # / Console format read by the monitoring. No time: Docker already stamps lines.
+        'console': {
+            'format': '%(levelname)s [%(schema_name)s] %(name)s : %(message)s',
         },
         'tenant_context': {
             'format': '[%(schema_name)s:%(domain_url)s] '
@@ -746,8 +858,8 @@ LOGGING = {
         'console': {
             'level': LOGGING_LVL,
             'class': 'logging.StreamHandler',
-            'formatter': 'simple',
-            'filters': ['tenant_context'],
+            'formatter': 'console',
+            'filters': ['tenant_context', 'sans_routine_celery'],
         },
         'logfile': {
             'level': LOGGING_LVL,
@@ -770,6 +882,20 @@ LOGGING = {
         "handlers": ["console", "logfile"],
         "level": "INFO",
     },
+    'loggers': {
+        # weasyprint ecrit un avertissement pour chaque regle CSS qu'il ne connait
+        # pas (des milliers par jour, a chaque PDF). Seules ses erreurs comptent.
+        # Le handler est OBLIGATOIRE : a l'import, weasyprint remet son niveau a
+        # WARNING si son logger n'a aucun handler (weasyprint/logger.py).
+        # propagate False : sinon la ligne sortirait deux fois (ici et par root).
+        # / weasyprint warns on every unknown CSS rule. The handler is REQUIRED:
+        #   without one, weasyprint resets its level to WARNING on import.
+        'weasyprint': {
+            'level': 'ERROR',
+            'handlers': ['console'],
+            'propagate': False,
+        },
+    },
     'root': {
         'level': 'INFO',
         # 'handlers': ['console', 'logfile', 'weasyprint']
@@ -781,6 +907,7 @@ UNFOLD = {
     "ENVIRONMENT": "Administration.admin_tenant.environment_callback",  # environment name in header
     "DASHBOARD_CALLBACK": "Administration.admin_tenant.dashboard_callback",
     "SHOW_HISTORY": False,  # show/hide "History" button, default: True
+    "SHOW_LANGUAGES": True,
     "SITE_TITLE": "TiBillet",
     "THEME": "light",  # Force theme disable theme switcher
     # En haut du rail : le nom du lieu, puis une ligne de contexte.
@@ -988,6 +1115,15 @@ UNFOLD = {
 
         # Force le theme clair pour le style de l'admin
         lambda request: static("js/reset_unfold_theme.js"),
+
+        # Refuse un fichier trop lourd pour nginx avant l'envoi (sinon : page 413
+        # de nginx et formulaire perdu).
+        # / Rejects a file too heavy for nginx before sending (otherwise: nginx 413).
+        lambda request: static("js/admin_limite_upload.js"),
+
+        # Éditeur de texte (Trix) : empêche la fusion des paragraphes <p> voisins.
+        # / Text editor (Trix): stops neighbouring <p> paragraphs from merging.
+        lambda request: static("js/trix_paragraphes.js"),
     ],
 }
 

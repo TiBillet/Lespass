@@ -43,6 +43,8 @@ from Administration.admin.resources import BookingAdmin  # noqa: E402
 from Administration.admin.site import staff_admin_site  # noqa: E402
 from Administration.recap_quotidien import (  # noqa: E402
     _nom_de_l_objet_rembourse,
+    _rubrique_communication_programmee,
+    _rubrique_communication_publiee,
     clotures_j_a_joindre,
     compteurs_de_la_periode,
     destinataires_du_recap,
@@ -97,6 +99,7 @@ from fabriques_vente import (  # noqa: E402
 from comptabilite.models import ClotureCaisse, ConfigurationDesRapports  # noqa: E402
 from inventaire.models import MouvementStock, Stock, TypeMouvement  # noqa: E402
 from laboutik.models import LaboutikConfiguration  # noqa: E402
+from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication  # noqa: E402
 import comptabilite.tasks  # noqa: E402
 from django.core.management import call_command  # noqa: E402
 from io import StringIO  # noqa: E402
@@ -150,7 +153,16 @@ class RecapQuotidienTestCase(FastTenantTestCase):
         configuration.heure_de_fermeture = time(2, 0)
         configuration.language = "fr"
         configuration.email = "lieu@example.org"
+        configuration.module_reseaux_sociaux = False
         configuration.save()
+
+        # Les dates d'échec des jetons sont lues par la rubrique « Communication
+        # publiée » : on les remet à vide.
+        # / The token failure dates are read by the published communication section.
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        configuration_reseaux.instagram_renouvellement_echoue_le = None
+        configuration_reseaux.mobilizon_renouvellement_echoue_le = None
+        configuration_reseaux.save()
 
         # Les réglages des envois : tout coché, aucun destinataire. Les cases sont
         # réécrites ici, leur cache survit au rollback (comme celui de la configuration).
@@ -653,9 +665,18 @@ class TestLesRubriques(RecapQuotidienTestCase):
         self._inscription(self.aujourd_hui)
         rubrique = self._rubrique("nouvelles_inscriptions_benevoles")
         assert rubrique["nombre"] == 1
-        assert rubrique["lien"] == (
-            f"https://{self.DOMAINE}/admin/booking/inscriptionbenevole/"
+        # Le lien ouvre la liste publique des plannings, pas l'admin.
+        # / The link opens the public plannings list, not the admin.
+        assert rubrique["lien"] == f"https://{self.DOMAINE}/booking/benevolat/"
+
+    def test_chaque_inscription_mene_a_la_page_publique_de_son_planning(self):
+        inscription = self._inscription(self.hier)
+        ligne = self._rubrique("nouvelles_inscriptions_benevoles")["lignes"][0]
+        slug_du_planning = inscription.besoin.planning.slug
+        assert ligne["lien"] == (
+            f"https://{self.DOMAINE}/booking/benevolat/{slug_du_planning}/"
         )
+        assert inscription.besoin.tache.name in ligne["texte"]
 
     # --- Nouveaux événements ---
 
@@ -672,15 +693,22 @@ class TestLesRubriques(RecapQuotidienTestCase):
         self._evenement(self.hier, published=False, is_proposal=False)
         with translation.override("fr"):
             lignes = self._rubrique("nouveaux_evenements")["lignes"]
-        assert any("proposition en attente" in ligne for ligne in lignes)
-        assert any("brouillon" in ligne for ligne in lignes)
+        assert any("proposition en attente" in ligne["texte"] for ligne in lignes)
+        assert any("brouillon" in ligne["texte"] for ligne in lignes)
 
     def test_une_proposition_creee_et_validee_hier_est_dans_les_nouveaux_evenements(self):
         # Publié est l'état normal : la ligne ne porte que le nom.
         evenement = self._evenement(self.hier, published=True, is_proposal=False)
         rubrique = self._rubrique("nouveaux_evenements")
         assert rubrique["nombre"] == 1
-        assert rubrique["lignes"][0] == evenement.name
+        assert rubrique["lignes"][0]["texte"] == evenement.name
+
+    def test_chaque_evenement_mene_a_sa_fiche_admin(self):
+        evenement = self._evenement(self.hier)
+        ligne = self._rubrique("nouveaux_evenements")["lignes"][0]
+        assert ligne["lien"] == (
+            f"https://{self.DOMAINE}/admin/BaseBillet/event/{evenement.pk}/change/"
+        )
 
     def test_une_proposition_d_hier_n_a_pas_de_rubrique_a_part(self):
         # Elle est dans « Nouveaux événements », marquée « proposition en attente ».
@@ -1848,6 +1876,49 @@ class TestEnvoiDuRecap(RecapQuotidienTestCase):
             )
 
         assert "&lt;b&gt;x&lt;/b&gt;" in pages_rendues[0]
+
+    def test_le_gabarit_fait_un_lien_d_une_ligne_qui_porte_un_lien(self):
+        # Une ligne {texte, lien} devient un lien ; une ligne texte reste du texte.
+        # / A {texte, lien} line becomes a link; a text line stays text.
+        self._faire_un_z_hier_soir()
+        rubrique_de_test = {
+            "cle": "nouveaux_evenements",
+            "titre": "Nouveaux événements",
+            "nombre": 2,
+            "lignes": [
+                {
+                    "texte": "Concert du jeudi",
+                    "lien": "https://exemple.test/admin/BaseBillet/event/abc/change/",
+                },
+                "Bal du samedi — brouillon",
+            ],
+            "nombre_de_lignes_cachees": 0,
+            "lien": "https://exemple.test/admin/BaseBillet/event/",
+        }
+        pages_rendues = []
+
+        def construire_le_mailer(**arguments):
+            pages_rendues.append(
+                render_to_string(arguments["template"], arguments["context"])
+            )
+            return SimpleNamespace(send=lambda: True)
+
+        with patch(
+            "Administration.recap_quotidien.rubriques_de_la_veille",
+            return_value=[rubrique_de_test],
+        ):
+            self._appeler_a(
+                heure_de_paris(2026, 10, 13, 7, 10),
+                effet_du_mailer=construire_le_mailer,
+            )
+
+        page = pages_rendues[0]
+        assert (
+            '<a href="https://exemple.test/admin/BaseBillet/event/abc/change/" '
+            'target="_blank" style="color:#1f5172;">Concert du jeudi</a>'
+        ) in page
+        assert "Bal du samedi — brouillon" in page
+        assert "{&#x27;texte&#x27;" not in page
         assert "<b>x</b>" not in pages_rendues[0]
 
 
@@ -2206,3 +2277,305 @@ class TestPageDesReglagesDesEnvois(RecapQuotidienTestCase):
         for resultat in reponse.json()["results"]:
             identifiants_proposes.append(resultat["id"])
         assert identifiants_proposes == [str(personne_du_lieu.pk)]
+
+    def _enregistrer_les_reglages_avec_l_email(self, email_a_ajouter):
+        """
+        Poste le formulaire des réglages avec un e-mail dans le champ d'ajout.
+        `sender_mail_connect` est remplacé : on vérifie qu'aucun mail ne part.
+        / Posts the settings form with an e-mail in the add field. The mail sender
+        is mocked to check that no mail is sent.
+        """
+        with patch("AuthBillet.utils.sender_mail_connect") as envoi_du_mail:
+            reponse = self.client_de_l_admin.post(
+                reverse("staff_admin:comptabilite_configurationdesrapports_changelist"),
+                {
+                    "envoyer_le_recap_quotidien": "on",
+                    "ajouter_un_destinataire_par_email": email_a_ajouter,
+                },
+            )
+        return reponse, envoi_du_mail
+
+    def test_un_email_inconnu_cree_le_compte_et_l_ajoute_sans_mail(self):
+        ConfigurationDesRapports.get_solo().destinataires.clear()
+
+        reponse, envoi_du_mail = self._enregistrer_les_reglages_avec_l_email(
+            "Nouvelle-Compta@Example.org"
+        )
+
+        assert reponse.status_code == 302
+        envoi_du_mail.assert_not_called()
+        compte_cree = TibilletUser.objects.get(email="nouvelle-compta@example.org")
+        assert compte_cree.is_active is False
+        assert self.tenant in compte_cree.client_achat.all()
+        assert destinataires_du_recap() == ["nouvelle-compta@example.org"]
+
+    def test_un_email_d_un_autre_lieu_est_rattache_au_lieu_et_ajoute(self):
+        ConfigurationDesRapports.get_solo().destinataires.clear()
+        TibilletUser.objects.create(
+            email="compta-ailleurs@example.org",
+            username="compta-ailleurs@example.org",
+        )
+
+        reponse, envoi_du_mail = self._enregistrer_les_reglages_avec_l_email(
+            "compta-ailleurs@example.org"
+        )
+
+        assert reponse.status_code == 302
+        envoi_du_mail.assert_not_called()
+        assert destinataires_du_recap() == ["compta-ailleurs@example.org"]
+
+    def test_une_adresse_en_erreur_n_est_pas_ajoutee(self):
+        ConfigurationDesRapports.get_solo().destinataires.clear()
+        compte_en_erreur = TibilletUser.objects.create(
+            email="rebond@example.org",
+            username="rebond@example.org",
+            email_error=True,
+        )
+        compte_en_erreur.client_achat.add(self.tenant)
+
+        reponse, _envoi_du_mail = self._enregistrer_les_reglages_avec_l_email(
+            "rebond@example.org"
+        )
+
+        assert reponse.status_code == 302
+        assert destinataires_du_recap() == []
+
+
+class TestLesRubriquesDesReseauxSociaux(RecapQuotidienTestCase):
+    """
+    Les deux rubriques du module réseaux sociaux : « Communication programmée »
+    (les annonces créées hier, une ligne par événement) et « Communication publiée »
+    (les annonces publiées ou en échec hier, et le jeton Instagram non renouvelé).
+    / The two social-network sections: scheduled communication (one line per event)
+    and published communication (published or failed yesterday, plus the Instagram
+    token renewal failure).
+
+    LOCALISATION : tests/pytest/test_recap_quotidien.py
+    """
+
+    DOMAINE = "test-recap-quotidien.tibillet.localhost"
+
+    def setUp(self):
+        super().setUp()
+        configuration = Configuration.get_solo()
+        configuration.module_reseaux_sociaux = True
+        configuration.save()
+
+        # Le cache du singleton survit au rollback : on remet la date d'échec à vide.
+        # / The singleton cache survives the rollback: the failure date is reset.
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        configuration_reseaux.instagram_renouvellement_echoue_le = None
+        configuration_reseaux.mobilizon_renouvellement_echoue_le = None
+        configuration_reseaux.save()
+
+        # La veille de référence : lundi 12 octobre 2026, heure de Paris.
+        # / Reference "yesterday": Monday 12 October 2026, Paris time.
+        self.debut, self.fin = fenetre_de_la_veille(
+            heure_de_paris(2026, 10, 13, 7, 10), FUSEAU_DE_PARIS
+        )
+        self.hier = heure_de_paris(2026, 10, 12, 14, 10)
+
+    # --- Outils / Helpers ---
+
+    def _evenement(self):
+        return Event.objects.create(
+            name=f"TEST_recap reseaux {identifiant_unique()}",
+            datetime=self.hier + timedelta(days=10),
+            published=True,
+        )
+
+    def _publication(
+        self,
+        evenement,
+        creee_le,
+        reseau=Publication.RESEAU_MASTODON,
+        etat=Publication.ETAT_PREVUE,
+        traitee_le=None,
+        url="",
+        message_d_erreur="",
+        jours_avant_l_evenement=3,
+    ):
+        """
+        Une annonce. `creee_le` est en auto_now_add : on la réécrit par un update().
+        / One announcement. `creee_le` is auto_now_add: rewritten through update().
+        """
+        publication = Publication.objects.create(
+            event=evenement,
+            reseau=reseau,
+            format=Publication.FORMAT_POST,
+            moment=Publication.MOMENT_AVANT,
+            date_prevue=evenement.datetime - timedelta(days=jours_avant_l_evenement),
+            etat=etat,
+            traitee_le=traitee_le,
+            url=url,
+            message_d_erreur=message_d_erreur,
+        )
+        Publication.objects.filter(pk=publication.pk).update(creee_le=creee_le)
+        return publication
+
+    def _lien_de_l_onglet_reseaux_sociaux(self, evenement):
+        """
+        La fiche admin de l'événement, ouverte sur l'onglet « Réseaux sociaux ».
+        / The event's admin page, opened on the "Réseaux sociaux" tab.
+        """
+        return (
+            f"https://{self.DOMAINE}/admin/BaseBillet/event/{evenement.pk}/change/"
+            "#preparation_communication"
+        )
+
+    # --- Communication programmée / Scheduled communication ---
+
+    def test_les_annonces_programmees_hier_sont_listees_une_fois_par_evenement(self):
+        evenement = self._evenement()
+        self._publication(evenement, self.hier, jours_avant_l_evenement=3)
+        self._publication(evenement, self.hier, jours_avant_l_evenement=1)
+        self._publication(
+            evenement,
+            self.hier,
+            reseau=Publication.RESEAU_INSTAGRAM,
+            jours_avant_l_evenement=0,
+        )
+
+        rubrique = _rubrique_communication_programmee(
+            self.debut, self.fin, self.DOMAINE
+        )
+
+        assert rubrique["cle"] == "communication_programmee"
+        assert rubrique["nombre"] == 1
+        assert len(rubrique["lignes"]) == 1
+        ligne = rubrique["lignes"][0]
+        assert ligne["texte"].startswith(evenement.name)
+        assert ligne["lien"] == self._lien_de_l_onglet_reseaux_sociaux(evenement)
+
+    def test_la_date_d_une_annonce_programmee_est_a_l_heure_du_lieu(self):
+        evenement = self._evenement()
+        publication = self._publication(evenement, self.hier)
+        # 16 h UTC le 20 octobre = 18 h à Paris (heure d'été, UTC+2).
+        # / 4 pm UTC on 20 October = 6 pm in Paris (summer time).
+        Publication.objects.filter(pk=publication.pk).update(
+            date_prevue=heure_utc(2026, 10, 20, 16, 0)
+        )
+
+        with translation.override("fr"):
+            rubrique = _rubrique_communication_programmee(
+                self.debut, self.fin, self.DOMAINE
+            )
+
+        texte = rubrique["lignes"][0]["texte"]
+        assert "18:00" in texte
+        assert "16:00" not in texte
+
+    def test_une_copie_mobilizon_programmee_hier_n_est_pas_listee(self):
+        # Une copie Mobilizon n'est pas une annonce de com' : la rubrique l'ignore.
+        # / A Mobilizon copy is not an announcement: the section ignores it.
+        evenement = self._evenement()
+        self._publication(evenement, self.hier, reseau=Publication.RESEAU_MOBILIZON)
+
+        rubrique = _rubrique_communication_programmee(
+            self.debut, self.fin, self.DOMAINE
+        )
+
+        assert rubrique is None
+
+    # --- Communication publiée / Published communication ---
+
+    def test_une_annonce_publiee_hier_renvoie_vers_le_reseau(self):
+        evenement = self._evenement()
+        publication = self._publication(
+            evenement,
+            self.hier - timedelta(days=5),
+            etat=Publication.ETAT_PUBLIEE,
+            traitee_le=self.hier,
+            url="https://mastodon.example.org/@lieu/123",
+        )
+
+        rubrique = _rubrique_communication_publiee(self.debut, self.fin, self.DOMAINE)
+
+        assert rubrique["cle"] == "communication_publiee"
+        assert rubrique["nombre"] == 1
+        assert rubrique["lignes"][0]["lien"] == publication.url
+
+    def test_une_annonce_publiee_sans_lien_renvoie_vers_la_fiche_de_l_evenement(self):
+        evenement = self._evenement()
+        self._publication(
+            evenement,
+            self.hier - timedelta(days=5),
+            reseau=Publication.RESEAU_INSTAGRAM,
+            etat=Publication.ETAT_PUBLIEE,
+            traitee_le=self.hier,
+            url="",
+        )
+
+        rubrique = _rubrique_communication_publiee(self.debut, self.fin, self.DOMAINE)
+
+        ligne = rubrique["lignes"][0]
+        assert ligne["lien"] == self._lien_de_l_onglet_reseaux_sociaux(evenement)
+
+    def test_un_echec_d_hier_montre_son_message(self):
+        evenement = self._evenement()
+        self._publication(
+            evenement,
+            self.hier - timedelta(days=5),
+            etat=Publication.ETAT_ECHEC,
+            traitee_le=self.hier,
+            message_d_erreur="Le jeton Mastodon est refusé.",
+        )
+
+        rubrique = _rubrique_communication_publiee(self.debut, self.fin, self.DOMAINE)
+
+        ligne = rubrique["lignes"][0]
+        assert "Le jeton Mastodon est refusé." in ligne["texte"]
+        assert ligne["lien"] == self._lien_de_l_onglet_reseaux_sociaux(evenement)
+
+    def test_un_jeton_instagram_non_renouvele_est_signale(self):
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        configuration_reseaux.instagram_renouvellement_echoue_le = self.hier
+        configuration_reseaux.save()
+
+        rubrique = _rubrique_communication_publiee(self.debut, self.fin, self.DOMAINE)
+
+        assert rubrique["nombre"] == 1
+        ligne = rubrique["lignes"][0]
+        assert "Le jeton Instagram n'a pas pu être renouvelé" in ligne["texte"]
+        assert ligne["lien"] == (
+            f"https://{self.DOMAINE}/admin/reseaux_sociaux/configurationreseauxsociaux/"
+        )
+
+    def test_le_recap_signale_le_renouvellement_mobilizon_rate(self):
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        configuration_reseaux.mobilizon_renouvellement_echoue_le = self.hier
+        configuration_reseaux.save()
+
+        rubrique = _rubrique_communication_publiee(self.debut, self.fin, self.DOMAINE)
+
+        assert rubrique["nombre"] == 1
+        ligne = rubrique["lignes"][0]
+        assert ligne["texte"] == (
+            "Le jeton Mobilizon n'a pas pu être renouvelé : reconnectez Mobilizon."
+        )
+        assert ligne["lien"] == (
+            f"https://{self.DOMAINE}/admin/reseaux_sociaux/configurationreseauxsociaux/"
+        )
+
+    # --- Le module éteint / Module off ---
+
+    def test_sans_le_module_les_rubriques_sont_absentes(self):
+        evenement = self._evenement()
+        self._publication(
+            evenement,
+            self.hier,
+            etat=Publication.ETAT_PUBLIEE,
+            traitee_le=self.hier,
+            url="https://mastodon.example.org/@lieu/124",
+        )
+        configuration = Configuration.get_solo()
+        configuration.module_reseaux_sociaux = False
+        configuration.save()
+
+        assert (
+            _rubrique_communication_programmee(self.debut, self.fin, self.DOMAINE)
+            is None
+        )
+        assert (
+            _rubrique_communication_publiee(self.debut, self.fin, self.DOMAINE) is None
+        )

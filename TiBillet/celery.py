@@ -136,6 +136,53 @@ def setup_periodic_tasks(sender, **kwargs):
         name="cron_besoins_des_semaines_types",
     )
 
+    # Observatoire des instances : chaque nuit a 2 h 30 (heure de CELERY_TIMEZONE).
+    # Creneau libre : a 3 h tournent les besoins de benevolat et la purge
+    # d'onboarding, toutes les 4 h le cache SEO. Les chiffres sont mensuels, un
+    # calcul par nuit suffit. Wrapper @app.task local, pour eviter la course entre
+    # on_after_configure et autodiscover_tasks (meme pattern que
+    # cron_refresh_seo_cache). Cf. TECH_DOC/SESSIONS/OBSERVATOIRE/SPEC.md.
+    # / Instance observatory: every night at 2:30. Local @app.task wrapper, same
+    #   reason as cron_refresh_seo_cache.
+    logger.info("setup_periodic_tasks cron_refresh_observatoire at 2:30")
+    sender.add_periodic_task(
+        crontab(hour=2, minute=30),
+        cron_refresh_observatoire.s(),
+        name="cron_refresh_observatoire",
+    )
+
+    # Réseaux sociaux : toutes les 10 minutes, les annonces dont la date est passée
+    # partent sur Mastodon et Instagram (reseaux_sociaux/tasks.py). Seuls les lieux qui ont le
+    # module « Réseaux sociaux » sont traités.
+    # / Social networks: every 10 minutes, the due announcements are published.
+    logger.info("setup_periodic_tasks cron_publier_les_annonces every 10 minutes")
+    sender.add_periodic_task(
+        crontab(minute="*/10"),
+        cron_publier_les_annonces.s(),
+        name="cron_publier_les_annonces",
+    )
+
+    # Réseaux sociaux : chaque jour à 4 h UTC, les jetons Instagram de plus de 30 jours
+    # sont renouvelés (un jeton long dure 60 jours, reseaux_sociaux/tasks.py).
+    # / Social networks: every day at 4 UTC, Instagram tokens older than 30 days are renewed.
+    logger.info("setup_periodic_tasks cron_renouveler_les_jetons_instagram at 4 UTC")
+    sender.add_periodic_task(
+        crontab(hour=4, minute=0),
+        cron_renouveler_les_jetons_instagram.s(),
+        name="cron_renouveler_les_jetons_instagram",
+    )
+
+    # Réseaux sociaux : chaque jour à 4 h 15 UTC, les jetons Mobilizon des lieux connectés
+    # sont renouvelés (un jeton de renouvellement inutilisé expire au bout de 3 mois,
+    # reseaux_sociaux/tasks.py).
+    # / Social networks: every day at 4:15 UTC, Mobilizon tokens are renewed.
+    logger.info("setup_periodic_tasks cron_renouveler_les_jetons_mobilizon at 4:15 UTC")
+    sender.add_periodic_task(
+        crontab(hour=4, minute=15),
+        cron_renouveler_les_jetons_mobilizon.s(),
+        name="cron_renouveler_les_jetons_mobilizon",
+    )
+
     logger.info(f'setup_periodic_tasks DONE')
 
 
@@ -167,6 +214,22 @@ def cron_refresh_seo_cache():
     logger.info(f'call_command refresh_seo_cache START')
     call_command('refresh_seo_cache')
     logger.info(f'call_command refresh_seo_cache END')
+
+
+@app.task
+def cron_refresh_observatoire():
+    """
+    Calcule l'observatoire des instances, chaque nuit.
+    / Computes the instance observatory, every night.
+
+    FLUX : celery beat (crontab 2 h 30) -> CETTE TACHE ->
+    seo/management/commands/refresh_observatoire.py -> seo/observatoire.py.
+    C'est, avec manage.py, le seul chemin qui lance ce calcul : aucune vue ne le fait.
+    / With manage.py, the only way to run this computation: no view does it.
+    """
+    logger.info("call_command refresh_observatoire START")
+    call_command("refresh_observatoire", par="cron")
+    logger.info("call_command refresh_observatoire END")
 
 
 @app.task
@@ -246,3 +309,57 @@ def cron_besoins_des_semaines_types():
     logger.info("creer_les_besoins_des_semaines_types START")
     creer_les_besoins_des_semaines_types()
     logger.info("creer_les_besoins_des_semaines_types END")
+
+
+@app.task
+def cron_publier_les_annonces():
+    """
+    Les annonces dues sur les réseaux sociaux, dans tous les lieux. Wrapper @app.task
+    local, comme cron_rappel_des_benevoles.
+    / Due social network announcements of every venue. Local wrapper.
+
+    FLUX : celery beat (crontab toutes les 10 minutes) -> CETTE TACHE ->
+    reseaux_sociaux/tasks.py publier_les_annonces_dues -> un passage par lieu.
+    """
+    # Import local : ce module se charge très tôt dans le démarrage de Django.
+    # / Local import: this module loads very early in Django's boot.
+    from reseaux_sociaux.tasks import publier_les_annonces_dues
+    logger.info("publier_les_annonces_dues START")
+    publier_les_annonces_dues()
+    logger.info("publier_les_annonces_dues END")
+
+
+@app.task
+def cron_renouveler_les_jetons_instagram():
+    """
+    Le renouvellement des jetons Instagram, dans tous les lieux. Wrapper @app.task
+    local, comme cron_publier_les_annonces.
+    / Instagram token renewal of every venue. Local wrapper.
+
+    FLUX : celery beat (crontab 4 h UTC) -> CETTE TACHE ->
+    reseaux_sociaux/tasks.py renouveler_les_jetons_instagram -> un passage par lieu.
+    """
+    # Import local : ce module se charge très tôt dans le démarrage de Django.
+    # / Local import: this module loads very early in Django's boot.
+    from reseaux_sociaux.tasks import renouveler_les_jetons_instagram
+    logger.info("renouveler_les_jetons_instagram START")
+    renouveler_les_jetons_instagram()
+    logger.info("renouveler_les_jetons_instagram END")
+
+
+@app.task
+def cron_renouveler_les_jetons_mobilizon():
+    """
+    Le renouvellement des jetons Mobilizon, dans tous les lieux. Wrapper @app.task
+    local, comme cron_renouveler_les_jetons_instagram.
+    / Mobilizon token renewal of every venue. Local wrapper.
+
+    FLUX : celery beat (crontab 4 h 15 UTC) -> CETTE TACHE ->
+    reseaux_sociaux/tasks.py renouveler_les_jetons_mobilizon -> un passage par lieu.
+    """
+    # Import local : ce module se charge très tôt dans le démarrage de Django.
+    # / Local import: this module loads very early in Django's boot.
+    from reseaux_sociaux.tasks import renouveler_les_jetons_mobilizon
+    logger.info("renouveler_les_jetons_mobilizon START")
+    renouveler_les_jetons_mobilizon()
+    logger.info("renouveler_les_jetons_mobilizon END")

@@ -19,7 +19,9 @@ from django.contrib.auth import logout, login
 from django.contrib.messages import MessageFailure
 from django.core import signing
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.paginator import Paginator
+from django.core.validators import validate_email
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection, IntegrityError, transaction as db_transaction
 from django.db.models import Count, Q, Sum, Prefetch
@@ -82,6 +84,7 @@ from BaseBillet.services_vente import (
     ouvrir_vente,
 )
 from Administration.utils import clean_html as admin_clean_html
+from Administration.utils import normaliser_html_editeur, texte_brut_vers_html
 from Customers.models import Client, Domain, lieu_en_moteur_legacy
 from TiBillet import settings
 from TiBillet.maptiler import cle_maptiler_a_exposer
@@ -100,8 +103,12 @@ from fedow_connect.utils import dround
 from fedow_connect.validators import TransactionSimpleValidator
 from laboutik.views import _taux_tva_de_la_ligne_de_caisse
 from pages.models import ConfigurationSite
+from reseaux_sociaux.models import ConfigurationReseauxSociaux, PreparationCommunication
+from reseaux_sociaux.textes import textes_depuis_les_modeles
 from root_billet.models import RootConfiguration
 from django.utils.dateparse import parse_datetime
+
+from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +119,6 @@ class SmallAnonRateThrottle(UserRateThrottle):
 """
 
 
-@requires_csrf_token
 def _contexte_page_erreur(request):
     """
     Contexte pour les pages d'erreur 404/500 : celui de get_context, qui
@@ -174,6 +180,11 @@ def _contexte_page_erreur(request):
         return {"base_template": "pages/classic/shell.html", "main_nav": []}
 
 
+# @requires_csrf_token pose le cookie CSRF sur la RÉPONSE : il décore les handlers,
+# qui renvoient une réponse HTTP, jamais _contexte_page_erreur, qui renvoie un dict
+# (set_cookie sur un dict plante, et la page 500 plante à son tour).
+# / The decorator sets the CSRF cookie on the RESPONSE: it belongs on the handlers.
+@requires_csrf_token
 def handler404(request, exception=None):
     """
     404 personnalisée, consciente du skin et d'HTMX (actif quand DEBUG=0).
@@ -185,6 +196,7 @@ def handler404(request, exception=None):
     return render(request, '404.html', template_context, status=404)
 
 
+@requires_csrf_token
 def handler500(request, exception=None):
     """
     Custom 500 error handler that passes the exception to the template.
@@ -734,7 +746,7 @@ def connexion_retour(request):
         and user.espece == TibilletUser.TYPE_HUM
     )
     if not compte_utilisable:
-        logger.warning(f"connexion_retour : compte {contenu_du_ticket['compte']} absent, non activé ou non humain.")
+        logger.warning(f"connexion_retour : compte {uuid_court(contenu_du_ticket['compte'])} absent, non activé ou non humain.")
         messages.add_message(request, messages.ERROR, message_lien_expire)
         return redirect(adresse_de_retour)
 
@@ -749,7 +761,7 @@ def connexion_retour(request):
             fedow_api = FedowAPI()
             fedow_api.wallet.get_or_create_wallet(user)
         except Exception as erreur_fedow:
-            logger.error(f"connexion_retour : portefeuille Fedow non créé pour {user.email} : {erreur_fedow}")
+            logger.error(f"connexion_retour : portefeuille Fedow non créé pour {uuid_court(user.pk)} : {erreur_fedow}")
 
     # 7. Connexion sur le lieu. / 7. Log in on the venue.
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
@@ -896,6 +908,7 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
 
         # 5. Carte vierge : la page de confirmation, avec le bouton « Lier ».
         # / 5. Blank card: the confirmation page, with the "Link" button.
+        logger.info(f"evenement=carte_scannee_sans_compte qrcode={carte_courte(qrcode_uuid)}")
         template_context = get_context(request)
         template_context['qrcode_uuid'] = qrcode_uuid
         template_context['base_template'] = 'fonctionnel/blank_base.html'
@@ -977,7 +990,7 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
             )
         except Exception as erreur_alignement:
             logger.error(
-                f"Divergence Fedow/Lespass sur les cartes de {user.email} : "
+                f"Divergence Fedow/Lespass sur les cartes de {uuid_court(user.pk)} : "
                 f"alignement local impossible ({erreur_alignement})."
             )
 
@@ -992,8 +1005,8 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
             # point de vente lit la version LOCALE : à remonter, pas seulement à journaliser.
             # / INCONSISTENCY: Fedow accepted, local refused. The POS reads the local one.
             logger.error(
-                f"Divergence Fedow/Lespass sur la carte {qrcode_uuid} : liee cote Fedow "
-                f"pour {user.email}, refusee cote Lespass ({erreur_liaison_locale}). "
+                f"Divergence Fedow/Lespass sur la carte {carte_courte(qrcode_uuid)} : liee cote Fedow "
+                f"pour {uuid_court(user.pk)}, refusee cote Lespass ({erreur_liaison_locale}). "
                 f"Le point de vente utilisera le proprietaire LOCAL."
             )
 
@@ -1007,7 +1020,7 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
                 adhesion.last_name = user.last_name
                 adhesion.save()
 
-        logger.info(f"SCAN QRCODE LIER : carte {qrcode_uuid} liee au portefeuille {portefeuille} de {user.email}")
+        logger.info(f"SCAN QRCODE LIER : carte {carte_courte(qrcode_uuid)} liee au portefeuille {uuid_court(portefeuille.uuid)} de {uuid_court(user.pk)}")
         messages.add_message(request, messages.SUCCESS, _("Votre carte est liée à votre compte."))
         return redirect("/my_account/")
 
@@ -1402,14 +1415,14 @@ def declarer_la_carte_perdue(porteur, numero_carte, declarant):
         issue_de_la_declaration = CARTE_DETACHEE
     except CarteNonLieeAuPorteurChezFedow:
         logger.warning(
-            f"Carte perdue : carte {numero_carte} deja detachee de {porteur.email} chez Fedow "
-            f"(demande par {declarant.email}). On aligne la base Lespass."
+            f"Carte perdue : carte {carte_courte(numero_carte)} deja detachee de {uuid_court(porteur.pk)} chez Fedow "
+            f"(demande par {uuid_court(declarant.pk)}). On aligne la base Lespass."
         )
         issue_de_la_declaration = CARTE_DEJA_DETACHEE_CHEZ_FEDOW
     except Exception as erreur_fedow:
         logger.error(
-            f"Carte perdue : Fedow refuse de detacher la carte {numero_carte} de "
-            f"{porteur.email} (demande par {declarant.email}) : {erreur_fedow}"
+            f"Carte perdue : Fedow refuse de detacher la carte {carte_courte(numero_carte)} de "
+            f"{uuid_court(porteur.pk)} (demande par {uuid_court(declarant.pk)}) : {erreur_fedow}"
         )
         return CARTE_REFUSEE_PAR_FEDOW
 
@@ -1430,24 +1443,24 @@ def declarer_la_carte_perdue(porteur, numero_carte, declarant):
             # le portefeuille de cette autre personne. A traiter a la main.
             # / INCONSISTENCY: Lespass links the card to someone else. Fix by hand.
             logger.error(
-                f"Divergence Fedow/Lespass sur la carte {numero_carte} : perte declaree pour "
-                f"{porteur.email}, mais la carte est liee a un AUTRE usager dans Lespass."
+                f"Divergence Fedow/Lespass sur la carte {carte_courte(numero_carte)} : perte declaree pour "
+                f"{uuid_court(porteur.pk)}, mais la carte est liee a un AUTRE usager dans Lespass."
             )
         else:
             # ATTENDU : la carte n'est pas dans cette base (lieu V1), ou n'y est deja plus
             # liee. Rien a reparer.
             # / EXPECTED: the card is not here (V1 venue) or already unlinked.
             logger.warning(
-                f"Carte perdue : carte {numero_carte} absente ou deja libre dans la base "
-                f"Lespass pour {porteur.email}."
+                f"Carte perdue : carte {carte_courte(numero_carte)} absente ou deja libre dans la base "
+                f"Lespass pour {uuid_court(porteur.pk)}."
             )
     except Exception as erreur_detachement_local:
         # INCOHERENCE : Fedow a detache la carte, Lespass n'y arrive pas. La caisse V2
         # ouvrira encore le portefeuille de l'ancien porteur.
         # / INCONSISTENCY: Fedow detached it, Lespass could not.
         logger.error(
-            f"Divergence Fedow/Lespass sur la carte {numero_carte} : detachee chez Fedow "
-            f"pour {porteur.email}, TOUJOURS liee dans Lespass ({erreur_detachement_local}). "
+            f"Divergence Fedow/Lespass sur la carte {carte_courte(numero_carte)} : detachee chez Fedow "
+            f"pour {uuid_court(porteur.pk)}, TOUJOURS liee dans Lespass ({erreur_detachement_local}). "
             f"Carte perdue encore depensable en caisse V2."
         )
 
@@ -1458,8 +1471,8 @@ def declarer_la_carte_perdue(porteur, numero_carte, declarant):
         retirer_la_carte_des_cartes_primaires(carte_detachee_en_local)
 
     logger.info(
-        f"Carte perdue : carte {numero_carte} de {porteur.email}, declaree par "
-        f"{declarant.email} : {issue_de_la_declaration}."
+        f"Carte perdue : carte {carte_courte(numero_carte)} de {uuid_court(porteur.pk)}, declaree par "
+        f"{uuid_court(declarant.pk)} : {issue_de_la_declaration}."
     )
     return issue_de_la_declaration
 
@@ -1554,7 +1567,7 @@ class MyAccount(viewsets.ViewSet):
         try:
             cartes_chez_fedow = FedowAPI().NFCcard.retrieve_card_by_signature(user)
         except Exception as erreur_fedow:
-            logger.warning(f"Mon compte : cartes de {user.email} illisibles chez Fedow : {erreur_fedow}")
+            logger.warning(f"Mon compte : cartes de {uuid_court(user.pk)} illisibles chez Fedow : {erreur_fedow}")
 
         if cartes_chez_fedow is not None:
             try:
@@ -1565,7 +1578,7 @@ class MyAccount(viewsets.ViewSet):
                 )
             except Exception as erreur_alignement:
                 logger.error(
-                    f"Divergence Fedow/Lespass sur les cartes de {user.email} : "
+                    f"Divergence Fedow/Lespass sur les cartes de {uuid_court(user.pk)} : "
                     f"alignement local impossible ({erreur_alignement})."
                 )
 
@@ -1744,7 +1757,7 @@ class MyAccount(viewsets.ViewSet):
             wallet = fedowAPI.wallet.cached_retrieve_by_signature(user).validated_data
             tokens = [token for token in wallet.get('tokens', []) if token.get('asset_category') not in ['SUB', 'BDG']]
         except Exception as erreur_fedow_distant:
-            logger.error(f"admin_my_cards : Fedow distant indisponible pour {user} : {erreur_fedow_distant}")
+            logger.error(f"admin_my_cards : Fedow distant indisponible pour user {uuid_court(user.pk)} : {erreur_fedow_distant}")
 
         # Agrege les tokens LOCAUX (fedow_core) si tenant V2 (cf. helper module).
         # Lecture pure (pas d'ecriture, vue GET, pas d'atomic) : encadree pour que,
@@ -1765,21 +1778,29 @@ class MyAccount(viewsets.ViewSet):
                     f"pour {user} : {erreur_tokens_locaux}"
                 )
 
-        # Transactions des 72 dernieres heures, via la signature de l'user de la fiche.
+        # TOUTES les transactions du wallet, via la signature de l'user de la fiche.
         # La signature retrouve tout l'historique du wallet (y compris les transactions
         # d'un ancien wallet ephemere fusionne : elles apparaissent via les actions FUS).
+        # Fedow pagine (plus recentes d'abord) : on lit les pages de 100 jusqu'a la derniere.
         # On encadre l'appel Fedow : s'il echoue, on n'affiche rien plutot que de casser la page.
-        # / Last 72h transactions via the profile user's signature. The signature returns the
+        # / ALL wallet transactions via the profile user's signature. The signature returns the
         # full wallet history (including a merged ephemeral wallet, shown as FUS actions).
+        # Fedow paginates (newest first): we read pages of 100 until the last one.
         # The Fedow call is wrapped: on failure we show nothing instead of breaking the page.
         transactions_recentes = []
         try:
-            transactions_paginees = fedowAPI.transaction.paginated_list_by_wallet_signature(user).validated_data
-            limite_72h = timezone.now() - timedelta(hours=72)
-            for transaction in transactions_paginees.get('results', []):
-                date_transaction = transaction.get('datetime')
-                if not (date_transaction and date_transaction >= limite_72h):
-                    continue
+            toutes_les_transactions = []
+            numero_de_page = 1
+            while True:
+                transactions_paginees = fedowAPI.transaction.paginated_list_by_wallet_signature(
+                    user, page=numero_de_page, page_size=100,
+                ).validated_data
+                toutes_les_transactions.extend(transactions_paginees.get('results', []))
+                if not transactions_paginees.get('next'):
+                    break
+                numero_de_page += 1
+
+            for transaction in toutes_les_transactions:
                 # On exclut les transactions d'adhesion (asset de categorie SUBSCRIPTION),
                 # comme on exclut deja les adhesions du solde de tokens plus haut.
                 # / Skip membership transactions (SUBSCRIPTION asset category), as we
@@ -1789,7 +1810,7 @@ class MyAccount(viewsets.ViewSet):
                     continue
                 transactions_recentes.append(transaction)
         except Exception as erreur_fedow:
-            logger.error(f"admin_my_cards : transactions Fedow indisponibles pour {user} : {erreur_fedow}")
+            logger.error(f"admin_my_cards : transactions Fedow indisponibles pour user {uuid_court(user.pk)} : {erreur_fedow}")
 
         context = {
             'cards': cards,
@@ -1797,6 +1818,11 @@ class MyAccount(viewsets.ViewSet):
             'transactions': transactions_recentes,
             'actions_choices': TransactionSimpleValidator.TYPE_ACTION,
             'user_pk': pk,
+            # Le wallet de l'user de la fiche (pas celui de l'admin connecte) : le gabarit
+            # en deduit l'autre partie de chaque transaction (le lieu).
+            # / The profile user's wallet (not the logged-in admin's): the template uses it
+            #   to find the other party of each transaction (the venue).
+            'wallet_uuid_de_la_fiche': user.wallet.uuid if user.wallet else None,
         }
         return render(request, "admin/membership/wallet_info.html", context=context)
 
@@ -2608,7 +2634,32 @@ class QrCodeScanPay(viewsets.ViewSet):
     def process_with_nfc(self, request):
         nfc_validator = QrCodeScanPayNfcValidator(data=request.data, context={'request': request})
         if not nfc_validator.is_valid():
-            logger.info(f"NFC validation failed: {nfc_validator.errors}")
+            # Ligne d'evenement : une ligne par refus, cherchable dans la supervision avec
+            # str_match(message, 'evenement=paiement_nfc'). Le validateur s'arrete a la
+            # premiere erreur : la carte, le wallet ou le solde peuvent manquer.
+            # / Event line: one per refusal, searchable in the monitoring. The validator
+            #   stops at the first error: card, wallet or balance may be missing.
+            erreurs_du_validateur = nfc_validator.errors
+            if 'tagSerial' in erreurs_du_validateur:
+                raison_du_refus = 'carte'
+            elif 'ligne_article_uuid_hex' in erreurs_du_validateur:
+                raison_du_refus = 'paiement_introuvable'
+            else:
+                raison_du_refus = 'solde_insuffisant'
+
+            tag_lu = getattr(nfc_validator, 'tag_id', None) or str(request.data.get('tagSerial', '')).replace(':', '')
+            wallet_lu = getattr(nfc_validator, 'wallet', None)
+            user_du_wallet_lu = wallet_lu.user if wallet_lu else None
+            ligne_lue = getattr(nfc_validator, 'ligne_article', None)
+            montant_demande = ligne_lue.amount if ligne_lue else 'inconnu'
+            solde_lu = getattr(nfc_validator, 'user_balance', 'inconnu')
+            logger.info(
+                f"evenement=paiement_nfc resultat=refuse raison={raison_du_refus} "
+                f"carte={carte_courte(tag_lu)} user={uuid_court(user_du_wallet_lu.pk if user_du_wallet_lu else None)} "
+                f"wallet={uuid_court(wallet_lu.uuid if wallet_lu else None)} "
+                f"montant_centimes={montant_demande} solde_centimes={solde_lu} "
+                f"lecteur={uuid_court(request.user.pk)} erreurs={dict(erreurs_du_validateur)}"
+            )
             return Response(nfc_validator.errors, status=status.HTTP_400_BAD_REQUEST)
 
         # Si c'est valid, alors tout est passé, même la vérification du solde du portefeuille.
@@ -2628,6 +2679,11 @@ class QrCodeScanPay(viewsets.ViewSet):
             sale_origin=SaleOrigin.QRCODE_MA,
         ).update(status=LigneArticle.UNPAID)
         if nombre_de_lignes_reservees == 0:
+            logger.info(
+                f"evenement=paiement_nfc resultat=refuse raison=deja_traite "
+                f"carte={carte_courte(tag_id)} user={uuid_court(wallet.user.pk)} "
+                f"ligne={uuid_court(ligne_article.uuid)} lecteur={uuid_court(request.user.pk)}"
+            )
             return Response(
                 {'detail': _("This payment has already been processed")},
                 status=status.HTTP_409_CONFLICT,
@@ -2663,8 +2719,9 @@ class QrCodeScanPay(viewsets.ViewSet):
             # plus jamais payable. Le lieu verifie dans Fedow.
             # / We do not know whether Fedow debited: the line fails for good.
             logger.error(
+                f"evenement=paiement_nfc resultat=echec raison=debit_incertain carte={carte_courte(tag_id)} "
                 f"Paiement NFC : debit Fedow incertain, ligne {ligne_article.uuid} en echec "
-                f"(montant {ligne_article.amount}, payeur {wallet.user.email}) : {erreur_fedow}"
+                f"(montant {ligne_article.amount}, payeur {uuid_court(wallet.user.pk)}) : {erreur_fedow}"
             )
             LigneArticle.objects.filter(uuid=ligne_article.uuid).update(status=LigneArticle.FAILED)
             return Response(
@@ -2686,8 +2743,9 @@ class QrCodeScanPay(viewsets.ViewSet):
             moyens_par_monnaie = self._moyens_des_monnaies_debitees(fedowAPI, transactions)
         except Exception as erreur_apres_le_debit:
             logger.error(
+                f"evenement=paiement_nfc resultat=echec raison=monnaies_illisibles carte={carte_courte(tag_id)} "
                 f"Paiement NFC : debit fait, monnaies illisibles, ligne {ligne_article.uuid} "
-                f"en echec (montant {ligne_article.amount}, payeur {wallet.user.email}, "
+                f"en echec (montant {ligne_article.amount}, payeur {uuid_court(wallet.user.pk)}, "
                 f"transactions {transactions}) : {erreur_apres_le_debit}"
             )
             LigneArticle.objects.filter(uuid=ligne_article.uuid).update(status=LigneArticle.FAILED)
@@ -2739,8 +2797,9 @@ class QrCodeScanPay(viewsets.ViewSet):
             # / The debit went through but recording the sale failed (nothing is
             #   written). The line fails: the debit is never replayed.
             logger.error(
+                f"evenement=paiement_nfc resultat=echec raison=vente_non_ecrite carte={carte_courte(tag_id)} "
                 f"Error validating payment: {str(e)} (ligne {ex_ligne_article_uuid}, "
-                f"payeur {wallet.user.email}, transactions {transactions})"
+                f"payeur {uuid_court(wallet.user.pk)}, transactions {transactions})"
             )
             LigneArticle.objects.filter(uuid=ex_ligne_article_uuid).update(status=LigneArticle.FAILED)
             return Response(
@@ -2763,6 +2822,17 @@ class QrCodeScanPay(viewsets.ViewSet):
                 logger.error(f"Error sending payment confirmation emails: {e_mail}")
 
         db_transaction.on_commit(envoyer_les_mails_de_confirmation)
+
+        # Ligne d'evenement du paiement accepte : meme cles que les refus, pour
+        # comparer dans la supervision. / Accepted payment event line, same keys.
+        solde_apres_paiement = nfc_validator.user_balance - total_amount
+        logger.info(
+            f"evenement=paiement_nfc resultat=accepte "
+            f"carte={carte_courte(tag_id)} user={uuid_court(wallet.user.pk)} wallet={uuid_court(wallet.uuid)} "
+            f"ligne={uuid_court(ex_ligne_article_uuid)} montant_centimes={ligne_article.amount} "
+            f"debite_centimes={total_amount} solde_apres_centimes={solde_apres_paiement} "
+            f"lecteur={uuid_court(request.user.pk)}"
+        )
 
         # C'est un retour vers une swal alert -> on fait pas de HTML pour une fois
         return Response({
@@ -2860,7 +2930,6 @@ class QrCodeScanPay(viewsets.ViewSet):
 
         # Process the payment validation
         data = request.POST
-        logger.info(f"PAYMENT VALIDATION POST: {data}")
 
         template_context = get_context(request)
 
@@ -2906,6 +2975,13 @@ class QrCodeScanPay(viewsets.ViewSet):
         user_balance = fedow_api.wallet.get_total_fiducial_and_all_federated_token(user)
 
         if user_balance < amount:
+            # Ligne d'evenement, cherchable avec str_match(message, 'evenement=paiement_qr').
+            # / Event line, searchable in the monitoring.
+            logger.info(
+                f"evenement=paiement_qr resultat=refuse raison=solde_insuffisant "
+                f"user={uuid_court(user.pk)} wallet={uuid_court(wallet.uuid)} ligne={uuid_court(ligne_article.uuid)} "
+                f"montant_centimes={amount} solde_centimes={user_balance}"
+            )
             # Insufficient funds scenario
             # Set the payment details in the template context
             tenant = connection.tenant
@@ -2928,6 +3004,10 @@ class QrCodeScanPay(viewsets.ViewSet):
             sale_origin=SaleOrigin.QRCODE_MA,
         ).update(status=LigneArticle.UNPAID)
         if nombre_de_lignes_reservees == 0:
+            logger.info(
+                f"evenement=paiement_qr resultat=refuse raison=deja_traite "
+                f"user={uuid_court(user.pk)} ligne={uuid_court(ligne_article.uuid)}"
+            )
             template_context['error_message'] = _("This payment has already been processed")
             return render(request, "fonctionnel/qrcode_scan_pay/payment_error.html", context=template_context)
 
@@ -2946,8 +3026,9 @@ class QrCodeScanPay(viewsets.ViewSet):
             # / We do not know whether Fedow debited: the line fails for good.
             #   The venue checks Fedow and generates a new QR code if needed.
             logger.error(
+                f"evenement=paiement_qr resultat=echec raison=debit_incertain "
                 f"Paiement QR : debit Fedow incertain, ligne {ligne_article.uuid} en echec "
-                f"(montant {amount}, payeur {user.email}) : {erreur_fedow}"
+                f"(montant {amount}, payeur {uuid_court(user.pk)}) : {erreur_fedow}"
             )
             LigneArticle.objects.filter(uuid=ligne_article.uuid).update(status=LigneArticle.FAILED)
             template_context['error_message'] = _(
@@ -2967,8 +3048,9 @@ class QrCodeScanPay(viewsets.ViewSet):
             moyens_par_monnaie = self._moyens_des_monnaies_debitees(fedow_api, transactions)
         except Exception as erreur_apres_le_debit:
             logger.error(
+                f"evenement=paiement_qr resultat=echec raison=monnaies_illisibles "
                 f"Paiement QR : debit fait, monnaies illisibles, ligne {ligne_article.uuid} "
-                f"en echec (montant {amount}, payeur {user.email}, "
+                f"en echec (montant {amount}, payeur {uuid_court(user.pk)}, "
                 f"transactions {transactions}) : {erreur_apres_le_debit}"
             )
             LigneArticle.objects.filter(uuid=ligne_article.uuid).update(status=LigneArticle.FAILED)
@@ -3016,8 +3098,9 @@ class QrCodeScanPay(viewsets.ViewSet):
             # / The debit went through but recording the sale failed (nothing is
             #   written). The line fails: the debit is never replayed.
             logger.error(
+                f"evenement=paiement_qr resultat=echec raison=vente_non_ecrite "
                 f"Error validating payment: {str(e)} (ligne {ex_ligne_article_uuid}, "
-                f"payeur {user.email}, transactions {transactions})"
+                f"payeur {uuid_court(user.pk)}, transactions {transactions})"
             )
             LigneArticle.objects.filter(uuid=ex_ligne_article_uuid).update(status=LigneArticle.FAILED)
             template_context['error_message'] = _("Error validating payment")
@@ -3029,6 +3112,12 @@ class QrCodeScanPay(viewsets.ViewSet):
         # reseau apres l'ecriture de la vente.
         # / The payer page shows the money really debited, like the mails. The balance
         #   shown is computed: no network call after the sale is written.
+        logger.info(
+            f"evenement=paiement_qr resultat=accepte "
+            f"user={uuid_court(user.pk)} wallet={uuid_court(wallet.uuid)} ligne={uuid_court(ex_ligne_article_uuid)} "
+            f"montant_centimes={amount} debite_centimes={total_amount} "
+            f"solde_apres_centimes={user_balance - total_amount}"
+        )
         tenant = connection.tenant
         template_context['payment_location'] = tenant.name
         template_context['amount'] = total_amount
@@ -3461,6 +3550,18 @@ class HomeViewset(viewsets.ViewSet):
     @action(detail=False, methods=['POST'])
     def contact(self, request):
         logger.info(request.data)
+
+        # Réservé aux personnes connectées : le lieu répond à l'adresse vérifiée du compte.
+        # Aucune adresse saisie à la main, donc le formulaire ne peut plus relayer du spam.
+        # / Logged-in people only: the venue replies to the account's verified address.
+        # No hand-typed address, so the form can no longer relay spam.
+        if not request.user.is_authenticated:
+            messages.add_message(
+                request, messages.ERROR,
+                _("Connectez-vous pour écrire à l'équipe du lieu. Elle vous répondra à l'adresse de votre compte."),
+            )
+            return HttpResponseClientRedirect(request.headers.get('Referer', '/'))
+
         validator = ContactValidator(data=request.data, context={'request': request})
         if not validator.is_valid():
             for error in validator.errors:
@@ -3468,7 +3569,7 @@ class HomeViewset(viewsets.ViewSet):
             return HttpResponseClientRedirect(request.headers.get('Referer', '/'))
 
         contact_mailer.delay(
-            sender=validator.validated_data['email'],
+            sender=request.user.email,
             subject=validator.validated_data['subject'],
             message=validator.validated_data['message'],
         )
@@ -4868,7 +4969,9 @@ class MembershipMVT(viewsets.ViewSet):
     authentication_classes = [SessionAuthentication, ]
 
     def create(self, request):
-        logger.info(f"new membership : {request.data}")
+        # Seulement les noms des champs : les valeurs contiennent l'e-mail et le nom.
+        # / Field names only: the values hold the email and the name.
+        logger.info(f"new membership : champs {list(request.data.keys())}")
 
         # La personne adhère toujours pour elle-même : l'email posté est remplacé
         # par celui du compte connecté (get_permissions exige IsAuthenticated).
@@ -4936,7 +5039,7 @@ class MembershipMVT(viewsets.ViewSet):
 
         else:
             msg = "Une erreur lors de la gestion de vos adhésion est survenue, merci de contacter un administrateur."
-            logger.error(f"MembershipViewset ERROR {msg} : {membership_validator.membership}")
+            logger.error(f"MembershipViewset ERROR {msg} : {uuid_court(membership_validator.membership.pk)}")
             raise ValueError(msg)
 
     def list(self, request: HttpRequest):
@@ -4956,7 +5059,10 @@ class MembershipMVT(viewsets.ViewSet):
                 })
 
         template_context['federated_tenants'] = federated_tenant_dict
-        products = MembershipProduct.objects.filter(publish=True).prefetch_related('tag')
+        products = MembershipProduct.objects.filter(
+            publish=True,
+            prices__publish=True
+        ).distinct().prefetch_related('tag')
 
         for product in products:
             # Les tarifs en points ou en temps se vendent a la caisse seulement :
@@ -5658,7 +5764,7 @@ class MembershipMVT(viewsets.ViewSet):
             membership.custom_form = updated_data
             membership.save(update_fields=['custom_form'])
 
-            logger.info(f"Admin {request.user.email} a modifié le custom_form de l'adhésion {membership.uuid}")
+            logger.info(f"Admin {uuid_court(request.user.pk)} a modifié le custom_form de l'adhésion {membership.uuid}")
 
         except Exception as e:
             logger.error(f"Erreur sauvegarde custom_form pour adhésion {membership.uuid}: {e}")
@@ -5744,7 +5850,7 @@ class MembershipMVT(viewsets.ViewSet):
         membership.custom_form = current_data
         membership.save(update_fields=['custom_form'])
 
-        logger.info(f"Admin {request.user.email} a ajouté le champ '{field_label}' au custom_form de {membership.uuid}")
+        logger.info(f"Admin {uuid_court(request.user.pk)} a ajouté le champ '{field_label}' au custom_form de {membership.uuid}")
 
         # Retour à la vue lecture seule avec message de succès
         # Return to read-only view with success message
@@ -6808,7 +6914,12 @@ def _creer_event_depuis_brouillon(draft, postal_address, user, est_staff):
     event = Event(
         name=(draft.get("name") or "").strip(),
         datetime=parse_datetime(draft["datetime"]),
-        long_description=admin_clean_html(draft.get("long_description") or ""),
+        # Le textarea du wizard envoie du texte brut : converti en HTML
+        # (sauts de ligne, liens), puis nettoyé et rangé comme dans l'admin.
+        # / Wizard textarea sends plain text: converted, sanitized, tidied.
+        long_description=normaliser_html_editeur(
+            admin_clean_html(texte_brut_vers_html(draft.get("long_description") or ""))
+        ),
         postal_address=postal_address,
         created_by=user if user.is_authenticated else None,
         published=est_staff,
@@ -6853,6 +6964,23 @@ def _creer_event_depuis_brouillon(draft, postal_address, user, est_staff):
         ).first()
         if free_res:
             event.products.add(free_res)
+
+    # Comptes à mentionner saisis : l'évènement reçoit tout de suite sa préparation de
+    # com' (onglet « Réseaux sociaux » de l'admin), textes tirés des modèles du lieu.
+    # Sans mention, rien n'est créé : la fiche la créera à sa première ouverture.
+    # / Typed mentions: the event gets its social networks preparation right away.
+    mentions_instagram = draft.get("mentions_instagram") or ""
+    mentions_mastodon = draft.get("mentions_mastodon") or ""
+    if mentions_instagram or mentions_mastodon:
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        PreparationCommunication.objects.create(
+            event=event,
+            mentions_instagram=mentions_instagram,
+            mentions_mastodon=mentions_mastodon,
+            mode_image_post=configuration_reseaux.mode_des_images,
+            mode_image_story=configuration_reseaux.mode_des_images,
+            **textes_depuis_les_modeles(event, configuration_reseaux),
+        )
 
     return event
 
@@ -6901,6 +7029,10 @@ class EventWizard(viewsets.ViewSet):
         return None
 
     def _postal_address_ou_redirect(self, request):
+        # Lieu imposé : toujours l'adresse du lieu, même si la session en garde une autre.
+        # / Imposed place: always the venue's address, whatever the session holds.
+        if self._le_lieu_est_impose():
+            return Configuration.get_solo().postal_address, None
         pk = request.session.get(self._session_key("postal_address_pk"))
         if not pk:
             return None, redirect("event-wizard-place")
@@ -6912,6 +7044,8 @@ class EventWizard(viewsets.ViewSet):
 
     def _inner_context_events(self, request, postal_address):
         est_staff = self._est_staff(request)
+        module_reseaux_sociaux_allume = Configuration.get_solo().module_reseaux_sociaux
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
         return {
             "add_url": reverse("event-wizard-events-add"),
             "remove_url_name": "event-wizard-events-remove",
@@ -6921,7 +7055,56 @@ class EventWizard(viewsets.ViewSet):
             # / Existing tags: free for staff, selection-only for public.
             "all_tags": Tag.objects.all().order_by("name"),
             "postal_address": postal_address,
+            # Un champ de mentions par réseau CONNECTÉ, module « Réseaux sociaux » allumé.
+            # / One mentions field per CONNECTED network, social networks module on.
+            "demander_la_mention_instagram": (
+                module_reseaux_sociaux_allume and configuration_reseaux.instagram_est_connecte()
+            ),
+            "demander_la_mention_mastodon": (
+                module_reseaux_sociaux_allume and configuration_reseaux.mastodon_est_connecte()
+            ),
         }
+
+    def _le_lieu_est_impose(self):
+        """
+        Vrai si les évènements prennent l'adresse du lieu, sans choix possible : le
+        lieu a une adresse et FederationConfiguration.autoriser_un_autre_lieu est
+        décoché. Même règle pour le staff et le public.
+        / True if events get the venue's address with no choice: same for everyone.
+        """
+        lieu_avec_adresse = Configuration.get_solo().postal_address is not None
+        autre_lieu_autorise = FederationConfiguration.get_solo().autoriser_un_autre_lieu
+        return lieu_avec_adresse and not autre_lieu_autorise
+
+    def _sauter_l_etape_lieu(self, request):
+        """
+        Vrai si l'étape « Lieu » passe directement à l'étape « Évènements », avec
+        l'adresse du lieu (Configuration.postal_address).
+        - Lieu sans adresse : jamais, il faut en choisir ou en créer une.
+        - Lieu imposé : toujours, même pour un POST du formulaire de lieu.
+        - Autre lieu autorisé : sauf si la personne vient du lien « Modifier »
+          (?modifier=1) ou envoie le formulaire de lieu (POST).
+        / True if the place step jumps to the events step with the venue's address.
+        """
+        if Configuration.get_solo().postal_address is None:
+            return False
+        if self._le_lieu_est_impose():
+            return True
+        if request.method == "POST":
+            return False
+        return request.GET.get("modifier") != "1"
+
+    def _adresse_pour_modifier_le_lieu(self):
+        """
+        Le lien « Modifier » / « Précédent » vers le formulaire de lieu, ou None si le
+        lieu est imposé.
+        / The link to the place form, or None when the place is imposed.
+        """
+        if self._le_lieu_est_impose():
+            return None
+        if Configuration.get_solo().postal_address is None:
+            return reverse("event-wizard-place")
+        return f"{reverse('event-wizard-place')}?modifier=1"
 
     def _build_draft(self, validated, image_path):
         # tags + jauge_max stockes dans le brouillon ; le filtrage par role
@@ -6933,6 +7116,8 @@ class EventWizard(viewsets.ViewSet):
             "long_description": validated.get("long_description") or "",
             "tags": validated.get("tags", ""),
             "jauge_max": validated.get("jauge_max"),
+            "mentions_instagram": (validated.get("mentions_instagram") or "").strip(),
+            "mentions_mastodon": (validated.get("mentions_mastodon") or "").strip(),
         }
         if image_path:
             draft["image"] = image_path
@@ -6943,6 +7128,15 @@ class EventWizard(viewsets.ViewSet):
         garde = self._garde_acces(request)
         if garde:
             return garde
+
+        # Lieu gardé : les évènements prennent l'adresse du lieu, et on passe
+        # directement à l'étape « Évènements » (voir _sauter_l_etape_lieu).
+        # / Place kept: events get the venue's address; go straight to the events step.
+        if self._sauter_l_etape_lieu(request):
+            adresse_du_lieu = Configuration.get_solo().postal_address
+            request.session[self._session_key("postal_address_pk")] = adresse_du_lieu.pk
+            return redirect("event-wizard-event")
+
         est_staff = self._est_staff(request)
         contexte_commun = {
             "wizard_title": _("Ajouter un évènement") if est_staff else _("Proposer un évènement"),
@@ -6964,13 +7158,22 @@ class EventWizard(viewsets.ViewSet):
         garde = self._garde_acces(request)
         if garde:
             return garde
+        # Lieu imposé : pas de création de lieu. L'étape « Lieu » pose l'adresse du lieu.
+        # / Imposed place: no place creation; the place step sets the venue's address.
+        if self._le_lieu_est_impose():
+            return redirect("event-wizard-place")
         est_staff = self._est_staff(request)
         contexte_commun = {
             "wizard_title": _("Ajouter un évènement") if est_staff else _("Proposer un évènement"),
             "wizard_step_label": _("Localiser le nouveau lieu"),
             "form_action_url": reverse("event-wizard-map"),
             "next_step_label": _("Continuer"),
-            "wizard_back_url": reverse("event-wizard-place"),
+            # Retour par « ?modifier=1 », sinon l'étape « Lieu » renverrait aussitôt
+            # à l'adresse du lieu.
+            # / Back with "?modifier=1", otherwise the place step would skip.
+            "wizard_back_url": (
+                self._adresse_pour_modifier_le_lieu() or reverse("event-wizard-place")
+            ),
         }
         return _wizard_etape_carte_lieu(
             request,
@@ -6998,7 +7201,16 @@ class EventWizard(viewsets.ViewSet):
                 "wizard_step_label": _("Évènements"),
                 "finalize_url": reverse("event-wizard-event"),
                 "finalize_label": _("Créer les évènements") if est_staff else _("Envoyer ma proposition"),
-                "back_url": reverse("event-wizard-place"),
+                # Lien « Modifier » / « Précédent » vers le formulaire de lieu, ou None.
+                # / Link to the place form, or None.
+                "back_url": self._adresse_pour_modifier_le_lieu(),
+                # E-mail d'une personne non connectée : demandé ici s'il ne l'a pas été
+                # à l'étape « Lieu » (étape sautée).
+                # / Anonymous proposer's email: asked here when the place step was skipped.
+                "demander_email": (
+                    not request.user.is_authenticated
+                    and not request.session.get(self._session_key("email_proposeur"))
+                ),
                 "est_staff": est_staff,
                 "events": _wizard_get_drafts(request, self.SESSION_PREFIX),
                 "errors": {}, "initial": {},
@@ -7028,6 +7240,17 @@ class EventWizard(viewsets.ViewSet):
         user_pour_creation = request.user
         if not est_staff and not request.user.is_authenticated:
             email_proposeur = request.session.get(self._session_key("email_proposeur"))
+
+            # Étape « Lieu » sautée : l'e-mail arrive avec le formulaire d'envoi.
+            # / Place step skipped: the email comes with the finalize form.
+            if not email_proposeur:
+                email_saisi = (request.POST.get("email_proposeur") or "").strip()
+                try:
+                    validate_email(email_saisi)
+                    email_proposeur = email_saisi
+                except DjangoValidationError:
+                    email_proposeur = None
+
             if not email_proposeur:
                 # Email perdu (session expiree, acces direct) : retour etape 1.
                 # / Email lost (expired session, direct access): back to step 1.
@@ -7241,6 +7464,9 @@ class EventWizard(viewsets.ViewSet):
         garde = self._garde_acces(request)
         if garde:
             return garde
+        # Lieu imposé : pas de création de lieu. / Imposed place: no place creation.
+        if self._le_lieu_est_impose():
+            return redirect("event-wizard-place")
 
         # Email du proposeur (visiteur anonyme) : le bouton « Utiliser ce lieu »
         # est un formulaire DISTINCT du form principal de l'etape 1, donc l'email
@@ -8076,6 +8302,15 @@ class PanierMVT(viewsets.ViewSet):
         if not custom_amount and price_uuid:
             custom_amount = request.POST.get(f'custom_amount_{price_uuid}')
         custom_amount = custom_amount or None
+
+        # Le formulaire de réservation envoie le montant d'un prix libre PAR CRÉNEAU :
+        # on le ramène à l'heure, comme le reste du calcul (booking/montants.py).
+        # / The booking form sends an open price's amount PER SLOT: convert it to hourly.
+        from booking.montants import prix_horaire_d_un_montant_par_creneau
+
+        custom_amount = prix_horaire_d_un_montant_par_creneau(
+            custom_amount, slot_duration_minutes
+        )
 
         # Code promo : lie a un Product specifique (FK). On ne passe que si
         # ce code existe pour le product de l'adhesion cible — sinon None.

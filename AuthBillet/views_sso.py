@@ -287,8 +287,11 @@ def finaliser_le_compte(email: str, lieu):
             .exists()
         )
         if un_compte_non_humain_a_cet_email:
+            # Jamais l'adresse entière dans les logs : seul le domaine sert au diagnostic.
+            # / Never the full address in logs: only the domain helps the diagnosis.
+            domaine_de_l_email = str(email).split("@")[-1]
             logger.warning(
-                f"SSO : un compte non humain a l'email {email}, connexion refusée."
+                f"SSO : un compte non humain a une adresse @{domaine_de_l_email}, connexion refusée."
             )
             return None, ""
 
