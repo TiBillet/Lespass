@@ -9,6 +9,7 @@ https://docs.djangoproject.com/en/3.1/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/3.1/ref/settings/
 """
+import importlib.util
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -369,9 +370,12 @@ SHARED_APPS = (
 )
 
 # Outils du groupe dev de Poetry : la production ne les installe pas (`poetry install
-# --without dev`, dockerfile). Ils ne sont donc declares qu'avec DEBUG.
-# / Dev-group tools are not installed in production: declared only with DEBUG.
-if DEBUG:
+# --without dev`, dockerfile). Ils ne sont donc declares qu'avec DEBUG, ET seulement
+# s'ils sont installes : l'image de production lance parfois des commandes avec DEBUG=1
+# (preparation du banc de charge, garde-fou DEBUG+TEST des scripts destructifs).
+# / Dev-group tools: declared only with DEBUG, and only if installed (the production
+# image sometimes runs commands with DEBUG=1).
+if DEBUG and importlib.util.find_spec('django_extensions') is not None:
     SHARED_APPS += ('django_extensions',)
 
 if DEBUG and not TEST :

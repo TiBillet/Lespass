@@ -1,0 +1,133 @@
+####
+# SECOURS — copie jetable d'une sauvegarde, pour prouver qu'elle se recharge et repond.
+# / Throwaway copy of a backup, to prove it reloads and answers.
+#
+# LOCALISATION : docker-compose.secours.yml
+# SPEC : TECH_DOC/SESSIONS/SAUVEGARDE/SPEC.md
+#
+# Pilote par scripts/secours_sauvegarde.sh (make secours / make secours-stop), avec le
+# projet compose « lespass-secours ». Ne pas lancer a la main.
+#
+# - Aucun container_name : la copie ne gene ni la prod, ni le dev, ni une autre pile.
+# - Aucun port publie, pas de Traefik : rien n'est joignable de l'exterieur.
+# - Le reseau « interne » est COUPE d'Internet (internal: true). Les cles Stripe, Fedow,
+#   Mastodon... de la base restauree ne peuvent rien joindre. Les mails vont dans mailpit.
+# - Pas de Celery : aucune tache periodique ne tourne sur la copie.
+# - Le service « outils » (conteneur jetable : borg, gunzip, psql 17) est le seul a
+#   sortir : borg doit joindre le depot BorgWarehouse.
+# - Toutes les donnees sont sous ./backup/secours/ (supprime par make secours-stop).
+#
+# / No container_name, no published port, no Traefik, no Celery. The "interne" network
+# has no Internet access. Only the throwaway "outils" container goes out (borg -> BWH).
+####
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+# Le .env de l'application : celui de l'archive (ou le .env local pour une archive
+# anterieure a 2026-12), copie la par le script. Absent tant que l'extraction n'est pas
+# faite : « required: false » laisse compose lancer « outils » avant.
+# / The application .env, copied there by the script; absent before extraction.
+x-env-application: &env-application
+  env_file:
+    - path: ./backup/secours/env_app
+      required: false
+
+services:
+  # Les noms des services postgres, redis et memcached sont ceux que settings.py vise
+  # en dur (DATABASES, CELERY_BROKER, CACHES). / Hostnames hardcoded in settings.py.
+  postgres:
+    image: postgres:13-bookworm
+    <<: *env-application
+    # Meme reglage que la prod : centaines de schemas (docker-compose.prod.yml).
+    # / Same setting as production: hundreds of schemas.
+    command: postgres -c max_locks_per_transaction=4096
+    logging: *default-logging
+    volumes:
+      - ./backup/secours/database:/var/lib/postgresql/data
+    networks:
+      - interne
+
+  redis:
+    image: redis:7-bookworm
+    logging: *default-logging
+    networks:
+      - interne
+
+  memcached:
+    image: memcached:1.6
+    command: ["memcached", "-m", "256", "-I", "8m"]
+    logging: *default-logging
+    networks:
+      - interne
+
+  mailpit:
+    image: axllent/mailpit:latest
+    logging: *default-logging
+    environment:
+      # Le .env de prod garde EMAIL_HOST_USER (il sert d'adresse d'expedition) : Django
+      # tente alors une authentification SMTP. Mailpit l'accepte sans la verifier.
+      # / Production .env keeps EMAIL_HOST_USER, so Django authenticates: accept any.
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    networks:
+      - interne
+
+  django:
+    image: tibillet/lespass:latest
+    <<: *env-application
+    # Surcharge le .env de l'application : mails vers mailpit, pas de Sentry, pas de DEBUG.
+    # / Overrides the application .env: mail to mailpit, no Sentry, no DEBUG.
+    environment:
+      EMAIL_HOST: mailpit
+      EMAIL_PORT: "1025"
+      EMAIL_USE_SSL: "False"
+      EMAIL_USE_TLS: "False"
+      SENTRY_DNS: ""
+      DEBUG: "0"
+    logging: *default-logging
+    volumes:
+      # Le code du depot, en LECTURE SEULE. / Repository code, READ-ONLY.
+      - ./:/DjangoFiles:ro
+      # www de l'archive (statiques et medias). / www from the archive.
+      - ./backup/secours/www:/DjangoFiles/www
+      # LOGGING ouvre logs/Djangologfile des le demarrage : sans dossier inscriptible,
+      # Django ne demarre pas. / LOGGING opens logs/ at startup: it must be writable.
+      - ./backup/secours/logs:/DjangoFiles/logs
+    # Gunicorn seul (pas de supervisord : ni daphne, ni Celery), journaux sur la sortie.
+    # / Gunicorn only (no daphne, no Celery), logs on stdout.
+    command: >-
+      /home/tibillet/.local/bin/poetry run gunicorn TiBillet.wsgi
+      -b 0.0.0.0:8002 -w 2 --access-logfile - --error-logfile -
+    networks:
+      - interne
+
+  # Conteneur JETABLE lance par le script (docker compose run --rm). Profil « outils » :
+  # « up » ne le demarre jamais. Le .env LOCAL (celui du coffre) donne BORG_REPO,
+  # BORG_PASSPHRASE et DOMAIN. Deux reseaux : « sortie » pour borg vers BorgWarehouse,
+  # « interne » pour psql vers postgres.
+  # / THROWAWAY container (docker compose run --rm). The LOCAL .env gives BORG_* and DOMAIN.
+  outils:
+    image: tibillet/lespass:latest
+    profiles: ["outils"]
+    env_file: .env
+    environment:
+      BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK: "yes"
+      BORG_RELOCATED_REPO_ACCESS_IS_OK: "yes"
+    logging: *default-logging
+    volumes:
+      - ./backup:/Backup
+      # Cle SSH du depot borg, comme en prod. / borg repository SSH key, as in production.
+      - ./ssh:/home/tibillet/.ssh
+    networks:
+      - sortie
+      - interne
+    command: "true"
+
+networks:
+  interne:
+    internal: true
+  sortie:

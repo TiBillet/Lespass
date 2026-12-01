@@ -25,7 +25,16 @@ import requests
 # Fichiers et adresses vus depuis le conteneur du generateur (docker-compose.charge.yml).
 # / Files and addresses as seen from the generator container.
 CHEMIN_DE_BANC_JSON = os.environ.get("BANC_JSON", "/mnt/instantanes/en_cours/banc.json")
-AUTORITE_DU_BANC = "/certs/autorite.pem"
+
+# Domaine racine du banc. Sur la machine du banc : tibillet.banc. Sur un serveur distant
+# (docker-compose.distant.yml) : son vrai domaine, par exemple futur.devtib.fr.
+# / Bench root domain: tibillet.banc locally, the real domain on a remote server.
+DOMAINE_DU_BANC = os.environ.get("BANC_DOMAINE", "tibillet.banc")
+
+# Autorite de certification du banc. Vide sur un serveur distant : ses certificats sont
+# de vrais certificats (Let's Encrypt), verifies avec les autorites du systeme.
+# / Bench CA. Empty on a remote server: real certificates, checked with system CAs.
+AUTORITE_DU_BANC = os.environ.get("BANC_AUTORITE", "/certs/autorite.pem") or True
 ADRESSE_DE_MAILPIT = "http://mailpit:8025"
 ADRESSE_DU_FAUX_STRIPE = "http://faux-stripe:8080"
 

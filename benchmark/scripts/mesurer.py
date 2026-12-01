@@ -394,6 +394,38 @@ def lancer_locust(identifiant, options, nombre_total_d_utilisateurs):
     return resultat.returncode
 
 
+def attendre_le_generateur_externe(identifiant, options, nombre_total_d_utilisateurs):
+    """
+    Banc distant : Locust tourne HORS du serveur (scripts/generateur_externe.sh, sur la
+    machine du generateur), pour que le trafic arrive d'une vraie IP publique. Ici, on
+    attend ses resultats : le script les copie dans bruts/<identifiant>/, puis ecrit le
+    fichier « generateur_termine » avec le code de sortie de Locust.
+    / Remote bench: Locust runs off the server; wait for its results and exit code file.
+
+    :return: code de sortie de Locust (int), ou 2 si rien n'arrive a temps.
+    """
+    dossier_brut = os.path.join(DOSSIER_DU_BANC, "bruts", identifiant)
+    os.makedirs(dossier_brut, exist_ok=True)
+    fichier_de_fin = os.path.join(dossier_brut, "generateur_termine")
+    print(
+        "Generateur externe : lancer, sur la machine du generateur :\n"
+        f"  bash benchmark/scripts/generateur_externe.sh {identifiant} "
+        f"{options.ventes_par_minute} {options.duree} {1 if options.tireuses else 0} "
+        f"{options.visiteurs} {options.pages_par_minute} ({nombre_total_d_utilisateurs} appareils)",
+        flush=True,
+    )
+    # La montee des terminaux (connexion progressive) s'ajoute a la duree : 2 h au plus.
+    # / Terminal ramp-up comes on top of the duration: 2 h at most.
+    limite = time.time() + options.duree + 7200
+    while time.time() < limite:
+        if os.path.exists(fichier_de_fin):
+            with open(fichier_de_fin) as fichier:
+                return int(fichier.read().strip() or 2)
+        time.sleep(5)
+    print("Generateur externe : aucun resultat a temps.", flush=True)
+    return 2
+
+
 def lire_les_statistiques_de_locust(identifiant):
     """Lignes de stats.csv, par (type, nom). / stats.csv rows by (type, name)."""
     chemin = os.path.join(DOSSIER_DU_BANC, "bruts", identifiant, "locust_stats.csv")
@@ -823,6 +855,11 @@ def main():
         action="store_true",
         help="Profil py-spy des workers Gunicorn pendant la charge (flamegraph SVG).",
     )
+    analyseur.add_argument(
+        "--generateur-externe",
+        action="store_true",
+        help="Banc distant : ne lance pas Locust, attend ses resultats (scripts/generateur_externe.sh).",
+    )
     analyseur.add_argument("--type", default="bench", help="bench ou complet.")
     options = analyseur.parse_args()
 
@@ -896,9 +933,14 @@ def main():
             ]
         )
 
-    code_de_locust = lancer_locust(
-        identifiant, options, terminaux + tireuses + visiteurs
-    )
+    if options.generateur_externe:
+        code_de_locust = attendre_le_generateur_externe(
+            identifiant, options, terminaux + tireuses + visiteurs
+        )
+    else:
+        code_de_locust = lancer_locust(
+            identifiant, options, terminaux + tireuses + visiteurs
+        )
     if profileur is not None:
         profileur.wait(timeout=600)
     releveur.arreter.set()

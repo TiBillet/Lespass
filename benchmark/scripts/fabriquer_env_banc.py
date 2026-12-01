@@ -35,7 +35,10 @@ def main():
         print(f"{CHEMIN_DU_FICHIER} existe deja : on le garde.")
         return 0
 
-    domaine_du_banc = "tibillet.banc"
+    # Domaine racine : tibillet.banc sur la machine du banc, le vrai domaine sur un serveur
+    # distant (BANC_DOMAINE, voir docker-compose.distant.yml).
+    # / Root domain: tibillet.banc locally, the real one on a remote server.
+    domaine_du_banc = os.environ.get("BANC_DOMAINE", "tibillet.banc")
 
     lignes = [
         "# Fichier fabrique par benchmark/scripts/fabriquer_env_banc.py — banc de charge seulement.",

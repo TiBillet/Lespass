@@ -24,6 +24,28 @@ DOSSIER_DU_BANC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DOSSIER_DU_BANC"
 COMPOSE=(docker compose -f docker-compose.charge.yml)
 
+# Banc DISTANT (BANC_DISTANT=1) : sur un serveur, derriere son Traefik + CrowdSec, avec un
+# vrai domaine (BANC_DOMAINE). Voir docker-compose.distant.yml et le README (« Banc distant »).
+# / Remote bench: on a server, behind its Traefik + CrowdSec, with a real domain.
+DOMAINE_DU_BANC="${BANC_DOMAINE:-tibillet.banc}"
+if [ "${BANC_DISTANT:-0}" = "1" ]; then
+    if [ -z "${BANC_DOMAINE:-}" ]; then
+        echo "BANC_DISTANT=1 demande BANC_DOMAINE (par exemple futur.devtib.fr)." >&2
+        exit 1
+    fi
+    COMPOSE+=(-f docker-compose.distant.yml)
+    # Coeurs 0-1 pour la pile Lespass, comme le VPS de production a 2 vCPU.
+    # / Cores 0-1 for the Lespass stack, like the 2-vCPU production VPS.
+    export BANC_CPUSET="${BANC_CPUSET:-0-1}"
+    # Point TLS du banc : aucun (Traefik du serveur). Certificats : Let's Encrypt.
+    # / No bench TLS endpoint (the server's Traefik). Let's Encrypt certificates.
+    SERVICE_TLS_DU_BANC=""
+    OPTIONS_CURL_DE_L_AUTORITE=()
+else
+    SERVICE_TLS_DU_BANC="tls"
+    OPTIONS_CURL_DE_L_AUTORITE=(--cacert /certs/autorite.pem)
+fi
+
 # Echelles des fixtures (TECH_DOC/SESSIONS/CHARGE/SPEC.md §6.2). « complete » est le cas de
 # reference (plusieurs heures de preparation) ; « moyenne » garde 100 terminaux et 10
 # tireuses avec moins de cartes ; « petite » sert a mettre le banc au point.
@@ -45,10 +67,10 @@ django_jetable() {
 }
 
 attendre_lespass() {
-    echo "Attente de Lespass (https://festival-01.tibillet.banc/ ou du guichet)..."
+    echo "Attente de Lespass (https://$DOMAINE_DU_BANC/)..."
     for _ in $(seq 1 60); do
         code=$(docker run --rm --network charge_banc -v "$DOSSIER_DU_BANC/certs:/certs:ro" curlimages/curl:latest \
-            -s -o /dev/null -w "%{http_code}" --cacert /certs/autorite.pem https://tibillet.banc/ || true)
+            -s -o /dev/null -w "%{http_code}" "${OPTIONS_CURL_DE_L_AUTORITE[@]}" "https://$DOMAINE_DU_BANC/" || true)
         if [ "$code" = "200" ]; then echo "Lespass repond."; return 0; fi
         sleep 5
     done
@@ -61,7 +83,8 @@ demarrer_les_services_de_base() {
     python3 scripts/fabriquer_env_banc.py
     mkdir -p pile/logs pile/www pile/fedow_logs pile/fedow_www pile/faux_stripe instantanes bruts
     "${COMPOSE[@]}" up -d postgres redis memcached fedow_memcached faux-stripe mailpit
-    "${COMPOSE[@]}" up -d --no-deps fedow tls
+    # shellcheck disable=SC2086  # vide en distant / empty when remote
+    "${COMPOSE[@]}" up -d --no-deps fedow $SERVICE_TLS_DU_BANC
 }
 
 demarrer_lespass() {

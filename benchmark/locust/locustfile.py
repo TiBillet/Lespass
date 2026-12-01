@@ -170,7 +170,7 @@ class TerminalDeCaisse(HttpUser):
         if VENTES_PAR_MINUTE > 0
         else constant(3600)
     )
-    host = "https://tibillet.banc"
+    host = f"https://{commun.DOMAINE_DU_BANC}"
 
     def on_start(self):
         numero = next(compteur_des_terminaux)
@@ -223,7 +223,7 @@ class TireuseConnectee(HttpUser):
 
     fixed_count = len(TIREUSES) if TIREUSES_ACTIVES else 0
     wait_time = constant(0)
-    host = "https://tibillet.banc"
+    host = f"https://{commun.DOMAINE_DU_BANC}"
 
     # Delais du client, ceux du Pi (controlvanne/Pi/network/backend_client.py).
     # / Client timeouts, the Pi's.
@@ -339,7 +339,7 @@ class VisiteurAnonyme(HttpUser):
         if PAGES_PAR_MINUTE > 0
         else constant(3600)
     )
-    host = "https://tibillet.banc"
+    host = f"https://{commun.DOMAINE_DU_BANC}"
 
     def on_start(self):
         numero = next(compteur_des_visiteurs)

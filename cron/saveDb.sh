@@ -66,10 +66,27 @@ export BORG_PASSPHRASE=$BORG_PASSPHRASE
 export BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes
 export BORG_RELOCATED_REPO_ACCESS_IS_OK=yes
 
+# Le .env part avec le dump : FERNET_KEY chiffre des champs en base. Sans le .env de la
+# meme epoque, la base restauree a des champs illisibles. L'archive est chiffree : la
+# passphrase borg qu'il contient ne sert a rien sans elle.
+# Le .env est en droits 600 : le conteneur (uid 1000) ne le lit que si son proprietaire
+# sur l'hote est aussi l'uid 1000. S'il est illisible, on sauvegarde sans lui plutot que
+# de faire echouer toute la sauvegarde (borg sortirait en code 1, set -e arreterait tout).
+# make check signale alors son absence.
+# / The .env goes with the dump (FERNET_KEY encrypts database fields). Unreadable .env:
+# back up without it rather than fail the whole backup; make check reports it.
+FICHIER_ENV="/DjangoFiles/.env"
+FICHIERS_A_SAUVEGARDER_AVEC_LE_DUMP="$DUMPS_DIRECTORY"
+if [ -r "$FICHIER_ENV" ]; then
+  FICHIERS_A_SAUVEGARDER_AVEC_LE_DUMP="$DUMPS_DIRECTORY $FICHIER_ENV"
+else
+  echo $DATE_NOW" $FICHIER_ENV illisible pour $(id -un) : archive SANS le .env" >&2
+fi
+
 echo $DATE_NOW" on cree l'archive borg "
 /usr/bin/borg create -vs --compression lz4 \
   $BORG_REPO::$PREFIX-$DATE_NOW \
-  $DUMPS_DIRECTORY
+  $FICHIERS_A_SAUVEGARDER_AVEC_LE_DUMP
 
 ### BORG WWW FOLDER : media and logs
 echo $DATE_NOW" on cree l'archive pour www (media et logs) "

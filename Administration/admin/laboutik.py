@@ -1201,6 +1201,16 @@ class ArticleCommandeSauvegardeInline(TabularInline):
     fields = ('product', 'price', 'qty', 'reste_a_payer', 'reste_a_servir', 'statut')
     readonly_fields = ('product', 'price', 'qty', 'reste_a_payer', 'reste_a_servir', 'statut')
 
+    # Les quatre droits sont ecrits ici. Sans has_view_permission, Django demanderait
+    # la permission native « laboutik.view_articlecommandesauvegarde ». Aucun admin de
+    # lieu ne l'a : l'inline serait invisible pour tous, sauf le superuser.
+    # / All four rights are explicit: the Django native permission is never granted.
+    def has_view_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
     def has_add_permission(self, request, obj=None):
         return False
 

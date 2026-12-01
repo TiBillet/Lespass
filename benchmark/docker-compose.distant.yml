@@ -1,0 +1,103 @@
+# Banc de charge sur un SERVEUR DISTANT, derriere Traefik + CrowdSec, comme en production.
+# / Load bench on a REMOTE server, behind Traefik + CrowdSec, like production.
+#
+# LOCALISATION : benchmark/docker-compose.distant.yml
+#
+# S'ajoute a docker-compose.charge.yml (banc.sh le fait quand BANC_DISTANT=1) :
+#   docker compose -f docker-compose.charge.yml -f docker-compose.distant.yml ...
+#
+# CE QUI CHANGE PAR RAPPORT AU BANC LOCAL :
+# - Plus de point TLS du banc (service « tls ») : le Traefik du serveur (stack
+#   TraefikV3, reseau « frontend », resolveur Let's Encrypt « myresolver », middleware
+#   crowdsec@file sur tout HTTPS) recoit le trafic. Ses certificats sont de vrais
+#   certificats.
+# - Le domaine est un vrai domaine (BANC_DOMAINE, par exemple futur.devtib.fr). Lespass
+#   appelle l'ancien Fedow par son domaine public, donc a travers Traefik et CrowdSec,
+#   comme en production.
+# - Le code de Lespass vient de l'IMAGE (pas de montage du depot) : on compare deux images,
+#   « production actuelle » (tibillet/lespass:latest) et « nouveau code » (BANC_IMAGE_LESPASS).
+# - Coeurs d'un serveur a 4 coeurs : 0-1 pour Lespass (comme le VPS de production a
+#   2 vCPU), 2-3 pour l'ancien Fedow (son propre VPS en production) et les services
+#   simules. Traefik et CrowdSec sont a epingler sur 0-1 a part (docker update), car ils
+#   tournent sur le serveur de Lespass en production.
+# - Le generateur de la mesure tourne HORS du serveur (scripts/generateur_externe.sh) :
+#   le trafic arrive d'une vraie IP publique, comme celui d'un festival.
+# / Traefik replaces the bench TLS endpoint; real domain; Lespass code from the image;
+# cores 0-1 Lespass, 2-3 old Fedow; the measurement generator runs off the server.
+
+networks:
+  frontend:
+    external: true
+
+services:
+
+  django:
+    # Le code vient de l'image : seuls les dossiers du banc sont montes. Le script de
+    # demarrage du banc est monte a part, car l'image de production peut ne pas avoir
+    # le dossier benchmark/.
+    # / Code from the image; bench folders only. Start script mounted separately.
+    volumes: !override
+      - ./pile/logs:/DjangoFiles/logs
+      - ./pile/www:/DjangoFiles/www
+      - ./supervisor/conf.d:/DjangoFiles/supervisor/conf.d:ro
+      - ./certs:/certs:ro
+      - ./scripts:/banc_scripts:ro
+    command: "bash /banc_scripts/start_banc_django.sh"
+
+  lespass_nginx:
+    networks:
+      frontend: {}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      - "traefik.http.routers.banc-lespass.rule=Host(`${BANC_DOMAINE}`) || Host(`www.${BANC_DOMAINE}`) || Host(`agenda.${BANC_DOMAINE}`) || Host(`m.${BANC_DOMAINE}`) || Host(`banc-admin.${BANC_DOMAINE}`) || Host(`festival-01.${BANC_DOMAINE}`) || Host(`festival-02.${BANC_DOMAINE}`) || Host(`festival-03.${BANC_DOMAINE}`)"
+      - "traefik.http.routers.banc-lespass.entrypoints=websecure"
+      - "traefik.http.routers.banc-lespass.tls.certresolver=myresolver"
+      - "traefik.http.services.banc-lespass.loadbalancer.server.port=80"
+
+  # Le service « tls » du banc local ne demarre pas ici (banc.sh ne le lance pas quand
+  # BANC_DISTANT=1). Le profil le garde hors des `up` sans nom de service.
+  # / The local TLS endpoint never starts here.
+  tls:
+    profiles: ["banc_local_seulement"]
+
+  fedow:
+    cpuset: "2-3"
+    networks:
+      frontend: {}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      - "traefik.http.routers.banc-fedow.rule=Host(`fedow.${BANC_DOMAINE}`)"
+      - "traefik.http.routers.banc-fedow.entrypoints=websecure"
+      - "traefik.http.routers.banc-fedow.tls.certresolver=myresolver"
+      - "traefik.http.services.banc-fedow.loadbalancer.server.port=8000"
+
+  fedow_memcached:
+    cpuset: "2-3"
+    mem_limit: 100m
+    memswap_limit: 100m
+
+  faux-stripe:
+    cpuset: "2-3"
+    environment:
+      FAUX_STRIPE_WEBHOOK_FEDOW: "https://fedow.${BANC_DOMAINE}/webhook_stripe/"
+      # Autorites du systeme : les certificats du serveur sont de vrais certificats.
+      # / System CAs: the server's certificates are real ones.
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+
+  mailpit:
+    cpuset: "2-3"
+    mem_limit: 200m
+    memswap_limit: 200m
+
+  # Generateur SUR le serveur : seulement pour la preparation (construire_argent.py),
+  # qui n'est pas une mesure. Les mesures passent par scripts/generateur_externe.sh.
+  # / On-server generator: preparation only, never a measurement.
+  locust:
+    cpuset: "0-3"
+    environment:
+      BANC_DOMAINE: "${BANC_DOMAINE}"
+      BANC_AUTORITE: ""
+      SSL_CERT_FILE: ""
+      REQUESTS_CA_BUNDLE: ""

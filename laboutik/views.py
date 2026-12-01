@@ -6697,23 +6697,47 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
     if not articles_extraits:
         return []
 
-    # Charger tous les produits du PV en une seule requête (avec tarifs préchargés)
+    # Charge en une seule requete les produits DU PANIER qui sont dans ce PV, avec
+    # leurs tarifs precharges. Jamais tout le PV : un panier contient 1 a 3 articles,
+    # un PV peut en avoir des dizaines, et cette fonction tourne deux fois par vente
+    # (moyens_paiement, puis payer).
     # Memes tarifs que les tuiles (voir _tarifs_vendables_a_la_caisse) : un POST
     # force avec un autre tarif est donc refuse aussi.
-    # / Load all POS products in one query. Same prices as the tiles.
+    # / Load, in one query, the CART's products that belong to this POS, with their
+    # prices. Never the whole POS. Same prices as the tiles.
     prix_euros_prefetch = Prefetch(
         "prices",
         queryset=_tarifs_vendables_a_la_caisse(),
         to_attr="prix_euros",
     )
+
+    # Les identifiants du panier qui sont des UUID de produit.
+    # Les autres sont ecartes ICI seulement, et traites plus bas comme avant :
+    # - un billet a un identifiant compose « {event_uuid}__{price_uuid} », charge a part ;
+    # - un identifiant faux ferait planter le filtre `uuid__in` (ValidationError, 500) :
+    #   l'article finit refuse plus bas (« non trouve dans le PV »).
+    # / Cart ids that are product UUIDs. Others are skipped here only: tickets are
+    # loaded below, a bad id would crash `uuid__in` and is refused below.
+    uuids_des_produits_du_panier = []
+    for article_data in articles_extraits:
+        identifiant_de_l_article = article_data["uuid"]
+        try:
+            uuid_module.UUID(identifiant_de_l_article)
+        except ValueError:
+            continue
+        uuids_des_produits_du_panier.append(identifiant_de_l_article)
+
     # Produits du PV : ceux avec methode_caisse (articles POS) OU categorie_article=ADHESION
     # Les adhesions n'ont pas forcement de methode_caisse (elles sont identifiees par categorie_article).
+    # Le filtre sur le PV reste : un produit d'un autre PV glisse dans le panier est refuse.
     # / POS products: those with methode_caisse (POS articles) OR categorie_article=ADHESION
     # Memberships don't necessarily have methode_caisse (identified by categorie_article).
-    produits_du_pv = {
+    # The POS filter stays: a product from another POS is refused.
+    produits_du_panier_presents_dans_le_pv = {
         str(p.uuid): p
         for p in point_de_vente.products.filter(
-            Q(methode_caisse__isnull=False) | Q(categorie_article=Product.ADHESION)
+            Q(methode_caisse__isnull=False) | Q(categorie_article=Product.ADHESION),
+            uuid__in=uuids_des_produits_du_panier,
         )
         .select_related("stock_inventaire")
         .prefetch_related(prix_euros_prefetch)
@@ -6768,7 +6792,7 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
         # --- Articles POS classiques : chercher par Product UUID ---
         # / Standard POS articles: look up by Product UUID
         if produit is None:
-            produit = produits_du_pv.get(uuid_str)
+            produit = produits_du_panier_presents_dans_le_pv.get(uuid_str)
 
         # --- Recharges : acceptees depuis TOUS les points de vente ---
         # Un produit de recharge du lieu est accepte meme s'il n'est pas dans

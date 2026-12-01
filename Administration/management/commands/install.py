@@ -4,7 +4,6 @@ from time import sleep
 import requests
 import stripe
 from django.conf import settings
-from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.utils.text import slugify
 from django_tenants.utils import tenant_context
@@ -201,4 +200,3 @@ class Command(BaseCommand):
             if not FedowConfig.get_solo().can_fedow():
                 raise Exception('Erreur on install : can_fedow = False')
             fedowAPI.asset.get_accepted_assets() # on récupère l'asset FED
-        call_command('check_permissions')

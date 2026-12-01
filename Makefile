@@ -9,7 +9,7 @@
 # goals, so they are declared as no-op targets and passed to the script.
 FAMILLES_E2E := $(shell sed -n 's/^ *\([a-z_]*\): famille E2E.*/\1/p' pytest.ini | tr '_' '-')
 FAMILLES_DEMANDEES := $(filter $(FAMILLES_E2E),$(MAKECMDGOALS))
-CIBLES := help test e2e e2e-visible coverage release env update update_nuit turbo-on turbo-off \
+CIBLES := help test e2e e2e-visible coverage release env update update_nuit check secours secours-stop restore turbo-on turbo-off \
 	bench bench-preparer bench-recharger bench-rendre bench-arreter
 
 # Un mot inconnu arrete tout AVANT de lancer quoi que ce soit : sinon une faute de frappe
@@ -40,6 +40,10 @@ help:
 	@echo "  make env           PROD : cree le .env (secrets generes, A_REMPLIR), les dossiers, et controle le serveur"
 	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image)"
 	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis)"
+	@echo "  make check         PROD : la derniere sauvegarde borg est-elle restaurable ? (fraicheur, contenu, dump lu en entier)"
+	@echo "  make secours       AUTRE SERVEUR : remonte une sauvegarde dans une copie jetable sans Internet et prouve qu'elle repond (ARCHIVE=<nom>)"
+	@echo "  make secours-stop  arrete la copie de secours et efface ./backup/secours/"
+	@echo "  make restore       PROD ou serveur neuf : remplace la base et www par une sauvegarde, l'ancien etat est garde (ARCHIVE=<nom>)"
 	@echo "  make turbo-off     BANC : coupe le turbo du processeur (sudo), avant un banc de charge"
 	@echo "  make turbo-on      BANC : remet le turbo du processeur (sudo), apres le banc"
 	@echo "  make bench-preparer  BANC : pile neuve + fixtures + argent + instantane (ECHELLE=petite|moyenne|complete)"
@@ -130,6 +134,23 @@ env:
 # / Production only: the procedure lives in the script.
 update:
 	@bash scripts/mise_a_jour_prod.sh
+
+# Controle de la derniere sauvegarde, dans le conteneur comme cron/saveDb.sh (borg et
+# BORG_* y sont). Telecharge tout le dump : une fois par jour suffit.
+# / Checks the latest backup, inside the container like cron/saveDb.sh.
+check:
+	@docker exec lespass_django /DjangoFiles/cron/check_backup.sh
+
+# Secours et restauration : TECH_DOC/SESSIONS/SAUVEGARDE/SPEC.md. ARCHIVE vide = la derniere.
+# / Rescue drill and restore. Empty ARCHIVE = the latest.
+secours:
+	@ARCHIVE="$(ARCHIVE)" bash scripts/secours_sauvegarde.sh
+
+secours-stop:
+	@bash scripts/secours_sauvegarde.sh stop
+
+restore:
+	@ARCHIVE="$(ARCHIVE)" bash scripts/restaurer_sauvegarde.sh
 
 # Programme `make update` a 02:05 avec at, une heure creuse. Plus de fenetre horaire : le
 # verrou partage avec la sauvegarde les tient a l'ecart l'une de l'autre. at garde le
