@@ -78,9 +78,11 @@ from django.utils import timezone as dj_timezone
 
 from BaseBillet.models import (
     DUREE_D_UN_PAIEMENT_EN_COURS,
+    BrevoConfig,
     CategorieProduct,
     Configuration,
     Event,
+    GhostConfig,
     LigneArticle,
     Membership,
     Price,
@@ -8105,8 +8107,59 @@ def _creer_lignes_articles_cascade(
     return toutes_les_lignes_creees, produits_stock_negatif
 
 
+def _contexte_newsletter_du_lieu():
+    """
+    Dit si le formulaire d'identification doit proposer la newsletter, et au nom de qui.
+    / Tells whether the identification form offers the newsletter, and on whose behalf.
+
+    LOCALISATION : laboutik/views.py
+
+    Meme regle que le formulaire d'adhesion en ligne (BaseBillet/views.py) : la case
+    n'apparait que si une cle Ghost ou Brevo est renseignee. On teste la presence reelle
+    de la cle : un champ vide via l'admin vaut '' (pas None).
+    / Same rule as the online membership form: shown only if a Ghost or Brevo key is set.
+
+    :return: dict a fusionner dans le contexte de hx_formulaire_identification_client.html
+    """
+    newsletter_active = bool(GhostConfig.get_solo().ghost_key) or bool(
+        BrevoConfig.get_solo().api_key
+    )
+    nom_du_lieu = ""
+    if newsletter_active:
+        nom_du_lieu = Configuration.get_solo().organisation or ""
+    return {
+        "newsletter_active": newsletter_active,
+        "nom_du_lieu": nom_du_lieu,
+    }
+
+
+def _le_client_accepte_la_newsletter(request):
+    """
+    Lit le choix « Je veux recevoir des nouvelles » pose dans #addition-form.
+    / Reads the "I want to receive news" choice stored in #addition-form.
+
+    LOCALISATION : laboutik/views.py
+
+    Le champ cache `newsletter_adhesion` est ajoute par
+    hx_formulaire_identification_client.html, et retire entre deux ventes par
+    addition.js:additionOublierLeClient(). Absent = pas d'inscription (opt-in explicite).
+    / Hidden field added by the identification form, cleared between sales.
+    Absent = no subscription (explicit opt-in).
+
+    :param request: HttpRequest du paiement
+    :return: bool
+    """
+    return request.POST.get("newsletter_adhesion", "") == "true"
+
+
 def _creer_ou_renouveler_adhesion(
-    user, product, price, contribution_value=None, first_name=None, last_name=None
+    user,
+    product,
+    price,
+    contribution_value=None,
+    first_name=None,
+    last_name=None,
+    newsletter=False,
 ):
     """
     Crée ou renouvelle une adhésion (Membership) pour un utilisateur.
@@ -8138,6 +8191,9 @@ def _creer_ou_renouveler_adhesion(
     :param contribution_value: Decimal montant payé (prix libre). Si None, utilise price.prix.
     :param first_name: str prénom du membre (optionnel)
     :param last_name: str nom du membre (optionnel)
+    :param newsletter: bool, le client a coche « Je veux recevoir des nouvelles ».
+        Au renouvellement, un oui s'ajoute mais un non n'efface pas un oui donne avant.
+        / Ticked "I want news". On renewal, a yes is added, a no never erases a past yes.
     :return: Membership ou None
     """
     if user is None:
@@ -8177,6 +8233,9 @@ def _creer_ou_renouveler_adhesion(
         if last_name:
             membership_existante.last_name = last_name
             champs_a_mettre_a_jour.append("last_name")
+        if newsletter:
+            membership_existante.newsletter = True
+            champs_a_mettre_a_jour.append("newsletter")
         membership_existante.save(update_fields=champs_a_mettre_a_jour)
         return membership_existante
 
@@ -8191,6 +8250,8 @@ def _creer_ou_renouveler_adhesion(
         contribution_value=valeur_contribution,
         first_name=first_name or "",
         last_name=last_name or "",
+        # Opt-in explicite, comme en ligne / Explicit opt-in, like online
+        newsletter=newsletter,
     )
     return nouvelle_adhesion
 
@@ -8725,6 +8786,7 @@ def _creer_adhesions_depuis_panier(
             contribution_value=contribution,
             first_name=prenom,
             last_name=nom,
+            newsletter=_le_client_accepte_la_newsletter(request),
         )
 
         # Rattacher la Membership a sa LigneArticle
@@ -11591,6 +11653,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             membre_adhesion,
                             article_ad["product"],
                             article_ad["price"],
+                            newsletter=_le_client_accepte_la_newsletter(request),
                         )
                         # Payee en points : l'adhesion garde le moyen NON_MONETAIRE,
                         # et `contribution_value` le prix du tarif, en unites de la
@@ -11854,6 +11917,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "panier_a_adhesions": panier_a_adhesions,
             "panier_a_billets": panier_a_billets,
             "moyens_paiement_csv": moyens_paiement_csv,
+            **_contexte_newsletter_du_lieu(),
         }
         return render(
             request,
@@ -11976,10 +12040,14 @@ class PaiementViewSet(viewsets.ViewSet):
                     "prenom": prenom,
                     "nom": nom,
                     "erreur": premiere_erreur,
+                    # Garde la case newsletter cochee si le formulaire revient en erreur
+                    # / Keep the newsletter box ticked if the form comes back with an error
+                    "newsletter_cochee": request.POST.get("newsletter_adhesion", ""),
                     "panier_a_recharges": panier_a_recharges,
                     "panier_a_adhesions": panier_a_adhesions,
                     "panier_a_billets": panier_a_billets,
                     "moyens_paiement_csv": moyens_paiement_csv,
+                    **_contexte_newsletter_du_lieu(),
                 }
                 return render(
                     request,
@@ -12155,6 +12223,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     "panier_a_adhesions": panier_a_adhesions,
                     "panier_a_billets": panier_a_billets,
                     "moyens_paiement_csv": moyens_paiement_csv,
+                    **_contexte_newsletter_du_lieu(),
                 }
                 return render(
                     request,
@@ -12198,6 +12267,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "panier_a_adhesions": panier_a_adhesions,
             "panier_a_billets": panier_a_billets,
             "moyens_paiement_csv": moyens_paiement_csv,
+            **_contexte_newsletter_du_lieu(),
         }
         return render(
             request,
@@ -12953,6 +13023,7 @@ class PaiementViewSet(viewsets.ViewSet):
                                     "prenom_adhesion", ""
                                 ).strip(),
                                 last_name=request.POST.get("nom_adhesion", "").strip(),
+                                newsletter=_le_client_accepte_la_newsletter(request),
                             )
                             if membership:
                                 product_uuid_ad = str(article_ad["product"].uuid)
@@ -13833,6 +13904,7 @@ class PaiementViewSet(viewsets.ViewSet):
                                     "prenom_adhesion", ""
                                 ).strip(),
                                 last_name=request.POST.get("nom_adhesion", "").strip(),
+                                newsletter=_le_client_accepte_la_newsletter(request),
                             )
                             if membership:
                                 product_uuid_ad = str(article_ad["product"].uuid)

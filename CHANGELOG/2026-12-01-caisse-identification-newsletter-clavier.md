@@ -1,0 +1,55 @@
+# Caisse : formulaire d'identification en haut de l'écran et case newsletter / POS: identification form at the top of the screen and newsletter box
+
+**Date :** 2026-12-01
+**Migration :** Non
+
+## Resume / Summary
+**Quoi / What :**
+- Le formulaire « Identifier le client » de la caisse (adhésion, billet) est calé **en haut** de l'écran, plus au centre. La touche Entrée du clavier tactile passe au champ suivant, puis valide sur le dernier champ.
+  / The POS "Identify the client" form is pinned to the top of the screen. The Enter key moves to the next field, then submits on the last one.
+- Nouvelle case « Je veux recevoir les nouvelles de <lieu> », affichée seulement si Ghost ou Brevo est branché (même règle et même phrase que l'adhésion en ligne, déjà traduite). Cochée, l'adhésion vendue en caisse est inscrite à la newsletter (`Membership.newsletter`) et les tâches `send_to_ghost` / `send_to_brevo` partent, sur tous les moyens de paiement (espèces, CB, chèque, NFC, complément). Décochée par défaut. Au renouvellement, un « non » n'efface pas un « oui » donné avant.
+  / New "I want to receive news from <venue>" box, shown only when Ghost or Brevo is connected. Ticked, the membership sold at the till is subscribed to the newsletter, on every payment method. Unticked by default.
+
+**Pourquoi / Why :** sur le Sunmi V3 Mix, le clavier tactile occupe la moitié basse de l'écran et recouvrait le formulaire centré. Et la caisse ne permettait pas l'inscription à la newsletter, contrairement à l'adhésion en ligne.
+/ On the Sunmi V3 Mix the on-screen keyboard covers the bottom half and hid the centred form. The till could not subscribe members to the newsletter, unlike the online form.
+
+### Fichiers modifies / Modified files
+| Fichier / File | Changement / Change |
+|---|---|
+| `laboutik/views.py` | `_contexte_newsletter_du_lieu()` (affichage de la case), `_le_client_accepte_la_newsletter()` (lecture du choix), paramètre `newsletter` de `_creer_ou_renouveler_adhesion()` passé par ses 4 appels ; contexte des 4 rendus du formulaire |
+| `laboutik/templates/laboutik/partial/hx_formulaire_identification_client.html` | Classe `card-modal-haut`, case newsletter, champ caché `newsletter_adhesion`, `enterkeyhint` + touche Entrée |
+| `laboutik/static/css/overlay.css` | `.card-modal-haut` (popup calée en haut), `.adhesion-newsletter` (case tactile) |
+| `laboutik/static/js/addition.js` | `newsletter_adhesion` effacé entre deux ventes (`CHAMPS_DU_CLIENT`) |
+| `tests/pytest/test_caisse_adhesion_newsletter.py` | Nouveau : 10 tests (position, affichage selon Ghost/Brevo, re-rendu en erreur, inscription espèces et NFC, non-inscription, renouvellement) |
+
+---
+
+## Comment tester (a la main) / Manual test
+
+### Test 1 — le clavier ne couvre plus le formulaire
+1. Sur le Sunmi V3 Mix (ou Chrome DevTools, tablette, hauteur réduite de moitié), ouvrir `https://lespass.tibillet.localhost/laboutik/caisse/`.
+2. Mettre une adhésion au panier, VALIDER, choisir la saisie manuelle de l'e-mail.
+3. Le formulaire s'ouvre en haut de l'écran. Le clavier s'ouvre : e-mail, prénom et nom restent visibles.
+4. Taper l'e-mail puis Entrée : le curseur passe au prénom, puis au nom. Entrée sur le nom valide le formulaire.
+
+### Test 2 — case newsletter absente sans Ghost ni Brevo
+1. Admin → Newsletter : aucune clé Ghost ni Brevo.
+2. Refaire le Test 1 : pas de case « Je veux recevoir les nouvelles de… ».
+
+### Test 3 — inscription à la newsletter
+1. Admin → Newsletter → Brevo (ou Ghost) : renseigner la clé API.
+2. Refaire le Test 1 : la case apparaît, décochée, avec le nom du lieu.
+3. La cocher, valider, payer en espèces.
+4. Admin → Adhésions : l'adhésion a « newsletter » coché. L'adhérent apparaît dans Brevo / Ghost (si la clé est réelle).
+
+### Test 4 — pas de fuite vers le client suivant
+1. Juste après le Test 3, vendre une autre adhésion à un autre client, sans cocher la case.
+2. Admin → Adhésions : la nouvelle adhésion a « newsletter » décoché.
+
+### Test 5 — erreur de saisie
+1. Cocher la case, taper un e-mail invalide, VALIDER.
+2. Le formulaire revient avec « Email invalide », la case est toujours cochée.
+
+### Verifs DB / Playwright
+- `docker exec lespass_django poetry run pytest tests/pytest/test_caisse_adhesion_newsletter.py -q`
+- Pas encore de scénario Playwright : la touche Entrée et l'effacement du champ caché entre deux ventes (JS) ne sont vérifiés qu'à la main (Tests 1 et 4).

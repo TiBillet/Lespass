@@ -402,6 +402,38 @@
 }
 
 
+/* Case « Je veux recevoir des nouvelles de ... » : toute la ligne est cliquable,
+   case agrandie pour le doigt.
+   / Newsletter opt-in: the whole row is tappable, box enlarged for fingers. */
+.adhesion-newsletter {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 48px;
+	padding: 8px 14px;
+	border: 2px solid var(--wash-4);
+	border-radius: 12px;
+	background-color: var(--wash-2);
+	color: var(--text);
+	font-family: var(--font-ui);
+	font-size: 1rem;
+	text-align: left;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.adhesion-newsletter:has(.adhesion-newsletter-case:checked) {
+	border-color: var(--vert01);
+}
+
+.adhesion-newsletter-case {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	margin: 0;
+	accent-color: var(--vert01);
+}
+
 .adhesion-error {
 	color: var(--warning);
 	font-size: 1rem;
@@ -791,6 +823,19 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 	text-align: center;
 }
 .card-modal[hidden] { display: none; }
+
+/* Variante « en haut » : pour les popups avec saisie au clavier.
+   Le clavier tactile monte du bas (Sunmi V3 Mix : la moitie de l'ecran).
+   Centree, la popup passait dessous ; calee en haut, les champs restent visibles.
+   / "Top" variant for popups with keyboard input: the on-screen keyboard rises
+   from the bottom (half the screen on the Sunmi V3 Mix). Pinned to the top,
+   the fields stay visible. */
+.card-modal.card-modal-haut {
+	align-items: start;
+}
+.card-modal-haut .card-modal-box {
+	margin-top: 16px;
+}
 
 .card-modal-backdrop {
 	position: absolute;
