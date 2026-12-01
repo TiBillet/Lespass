@@ -104,6 +104,11 @@ preparer() {
     # connexion se perdent. `recharger` recree Django avec la RAM du gabarit.
     # / Preparation is not a measurement: Django gets more RAM; `recharger` restores the template's.
     export BANC_MEM_DJANGO="${BANC_MEM_DJANGO_PREPARATION:-4000m}"
+    # Le temps 2 connecte des milliers de cartes depuis une seule IP : le plafond de
+    # demandes de code par IP est leve. `recharger` recree Django avec la valeur de
+    # production (docker-compose.charge.yml).
+    # / Step 2 logs in thousands of cards from one IP: per-IP code limit lifted.
+    export BANC_PLAFOND_CODES_PAR_IP="${BANC_PLAFOND_CODES_PAR_IP_PREPARATION:-100000}"
 
     "${COMPOSE[@]}" --profile generateur down -v --remove-orphans
     rm -rf pile/faux_stripe/* pile/logs/* instantanes/en_cours

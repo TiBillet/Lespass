@@ -5,7 +5,7 @@
 
 ## Resume / Summary
 **Quoi / What :**
-- Le formulaire « Identifier le client » de la caisse (adhésion, billet) est calé **en haut** de l'écran, plus au centre. La touche Entrée du clavier tactile passe au champ suivant, puis valide sur le dernier champ. Un double appui (Entrée ou VALIDER) n'envoie qu'une requête : le bouton VALIDER est grisé jusqu'à la réponse du serveur.
+- Le formulaire « Identifier le client » de la caisse (adhésion, billet) est calé **en haut** de l'écran, plus au centre. La touche Entrée du clavier tactile passe au champ suivant, puis valide sur le dernier champ. Un double appui (Entrée ou VALIDER) n'envoie qu'une requête : `hx-sync="this:drop"` de `#addition-form` ignore le second envoi, et `hx-disabled-elt` grise le bouton VALIDER de la popup pendant la requête.
   / The POS "Identify the client" form is pinned to the top of the screen. The Enter key moves to the next field, then submits on the last one. A double press sends a single request.
 - Nouvelle case « Je veux recevoir les nouvelles de <lieu> », placée au-dessus des champs (Entrée valide le formulaire et le clavier cache le bas de l'écran), affichée seulement si le panier contient une adhésion et que Ghost ou Brevo est branché (même règle et même phrase que l'adhésion en ligne, déjà traduite). Cochée, l'adhésion vendue en caisse est inscrite à la newsletter (`Membership.newsletter`) et les tâches `send_to_ghost` / `send_to_brevo` partent, sur tous les moyens de paiement (espèces, CB, chèque, NFC, complément). Décochée par défaut. Au renouvellement, un « non » n'efface pas un « oui » donné avant.
   / New "I want to receive news from <venue>" box, shown only when the cart holds a membership and Ghost or Brevo is connected. Ticked, the membership sold at the till is subscribed to the newsletter, on every payment method. Unticked by default.
@@ -17,7 +17,8 @@
 | Fichier / File | Changement / Change |
 |---|---|
 | `laboutik/views.py` | `_contexte_newsletter_du_lieu()` (affichage de la case), `_le_client_accepte_la_newsletter()` (lecture du choix), paramètre `newsletter` de `_creer_ou_renouveler_adhesion()` passé par ses 4 appels ; contexte des 4 rendus du formulaire |
-| `laboutik/templates/laboutik/partial/hx_formulaire_identification_client.html` | Classe `card-modal-haut`, case newsletter au-dessus des champs, champ caché `newsletter_adhesion`, `enterkeyhint` + touche Entrée, verrou anti double envoi |
+| `laboutik/templates/laboutik/partial/hx_formulaire_identification_client.html` | Classe `card-modal-haut`, case newsletter au-dessus des champs, champ caché `newsletter_adhesion`, `enterkeyhint` + touche Entrée, id `client-btn-valider` sur le bouton VALIDER |
+| `laboutik/templates/cotton/addition.html` | `#client-btn-valider` ajouté à `hx-disabled-elt` de `#addition-form` |
 | `laboutik/static/css/overlay.css` | `.card-modal-haut` (popup calée en haut), `.adhesion-newsletter` (case tactile) |
 | `laboutik/static/js/addition.js` | `newsletter_adhesion` effacé entre deux ventes (`CHAMPS_DU_CLIENT`) |
 | `tests/pytest/test_caisse_adhesion_newsletter.py` | Nouveau : 16 tests (position, affichage selon Ghost/Brevo et selon le panier, carte anonyme, formulaire vierge, re-rendu en erreur, inscription espèces, NFC et complément espèces / seconde carte, non-inscription, renouvellement) |

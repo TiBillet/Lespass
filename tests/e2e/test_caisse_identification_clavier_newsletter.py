@@ -14,7 +14,8 @@ Les tests pytest ne les voient pas : ils n'ont pas de navigateur.
 2. La touche Entree passe au champ suivant, puis valide sur le dernier champ.
 3. La case newsletter cochee pour un client ne passe pas au client suivant
    (addition.js:additionOublierLeClient retire le champ cache newsletter_adhesion).
-4. Un double appui sur Entree n'envoie qu'une requete (VALIDER grise = verrou).
+4. Un double appui sur Entree n'envoie qu'une requete (hx-sync="this:drop" de
+   #addition-form), et VALIDER est grise pendant la requete (hx-disabled-elt).
 La partie serveur (affichage de la case, inscription de l'adhesion) est testee dans
 tests/pytest/test_caisse_adhesion_newsletter.py.
 / Four CSS/JS behaviours: top position, Enter key, no newsletter leak, one submit.
@@ -317,8 +318,9 @@ def test_un_double_appui_sur_entree_n_envoie_qu_une_requete(
 ):
     """
     Le caissier appuie deux fois sur Entree sur le dernier champ, avant la reponse du
-    serveur. Une seule requete identifier_client part : le bouton VALIDER grise sert
-    de verrou. Il se reactive quand le serveur a repondu.
+    serveur. Une seule requete identifier_client part : hx-sync="this:drop" de
+    #addition-form (cotton/addition.html) ignore le second envoi. Pendant la requete,
+    hx-disabled-elt grise le bouton VALIDER de la popup (#client-btn-valider).
     / Double Enter before the server answers: a single identifier_client request.
     """
     page.set_viewport_size({"width": 1280, "height": 800})

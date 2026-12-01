@@ -105,6 +105,12 @@ services:
       BANC_GUNICORN_WORKERS: "${BANC_GUNICORN_WORKERS:-5}"
       BANC_GUNICORN_THREADS: "${BANC_GUNICORN_THREADS:-1}"
       BANC_CELERY_CONCURRENCY: "${BANC_CELERY_CONCURRENCY:-6}"
+      # Plafond de demandes de code par IP : valeur de production (500 par 10 minutes),
+      # sauf pendant `banc.sh preparer`. Le temps 2 y connecte des milliers de cartes FED depuis une
+      # seule IP : au-dela de 50 par minute, des codes seraient refuses et des cartes
+      # resteraient sans argent. Cette ligne passe avant la valeur de .env.banc.
+      # / Per-IP code limit: production value, except during the preparation.
+      CONNEXION_CODE_PLAFOND_IP_10_MIN: "${BANC_PLAFOND_CODES_PAR_IP:-500}"
     # Le code du depot, comme en production (./:/DjangoFiles), mais les logs, les
     # statiques et la conf supervisor sont ceux du banc : rien n'est partage avec le dev.
     # / Repo code like production; bench-own logs, static files and supervisor conf.

@@ -107,7 +107,12 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
           {% if erreur %}<div class="adhesion-error" role="alert" data-testid="client-form-error">{{ erreur }}</div>{% endif %}
         </div>
         {# --- Bouton VALIDER --- #}
+        {# L'id client-btn-valider est liste dans hx-disabled-elt de #addition-form     #}
+        {# (cotton/addition.html) : htmx le grise pendant la requete identifier_client. #}
+        {# Un double appui est ignore par hx-sync="this:drop" du meme formulaire.       #}
+        {# / Listed in #addition-form hx-disabled-elt: greyed while the request runs.   #}
         <button type="button"
+                id="client-btn-valider"
                 class="card-valider"
                 data-testid="client-btn-valider"
                 onclick="soumettreIdentificationEmail()">
@@ -162,7 +167,6 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
      *
      * COMMUNICATION :
      * Emet : 'additionManageForm' → #event-organizer (updateInput, postUrl, submit)
-     * Recoit : 'htmx:afterRequest' sur #addition-form → reactive le bouton VALIDER
      */
     function soumettreIdentificationEmail() {
       // Lire les champs du formulaire local
@@ -177,22 +181,7 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
         return;
       }
 
-      // Un seul envoi a la fois. Un double appui (VALIDER ou Entree) enverrait deux
-      // requetes identifier_client pour le meme client. Le bouton VALIDER grise sert
-      // de verrou : on le reactive quand le serveur a repondu (succes OU erreur).
-      // En cas de succes, la reponse remplace de toute facon toute la popup.
-      // / One submission at a time: the disabled VALIDER button is the lock,
-      // released when the server answers (success or error).
-      var boutonValider = document.querySelector('[data-testid="client-btn-valider"]');
-      if (boutonValider.disabled) {
-        return;
-      }
-      boutonValider.disabled = true;
-
       var form = document.querySelector('#addition-form');
-      form.addEventListener('htmx:afterRequest', function libererLeBoutonValider() {
-        boutonValider.disabled = false;
-      }, { once: true });
 
       // Injecter les champs d'identification dans #addition-form
       // / Inject identification fields into #addition-form
