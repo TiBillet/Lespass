@@ -403,7 +403,16 @@ document.addEventListener("deviceready", function () {
       btn.textContent = oldLabel;
 
       if (result.ok) {
-        alert("✅ Billet validé !");
+        // L'instruction du tarif (ex. « Billet -12 ans ») est ajoutée au message : l'alerte
+        // reste affichée jusqu'au toucher, comme l'écran orange du scan.
+        // / The price instruction is added to the alert, which stays until tap.
+        const instructionAuScan =
+          (result.data && result.data.ticket && result.data.ticket.scan_instruction) || "";
+        if (instructionAuScan !== "") {
+          alert("✅ Billet validé !\n\n⚠️ " + instructionAuScan);
+        } else {
+          alert("✅ Billet validé !");
+        }
         // refresh
         if (search && (search.value || "").trim() !== "") {
           fetchReservations(search.value.trim());

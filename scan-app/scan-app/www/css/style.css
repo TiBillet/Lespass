@@ -188,6 +188,30 @@ main {
   color: red;
 }
 
+/* Billet accepté avec une instruction du tarif : orange, texte en grand.
+   Reste affiché jusqu'au toucher (voir js/scanner.js).
+   / Accepted ticket with a price instruction: orange, large text, until tap. */
+#scan-feedback.warning {
+  border: 4px solid #e67e00;
+  background-color: #fff3e0;
+  color: #b35900;
+  width: 85%;
+}
+
+#scan-feedback.warning #scan-message {
+  font-size: 1.8em;
+  font-weight: bold;
+}
+
+#scan-consigne {
+  margin-top: 1em;
+  font-size: 0.9em;
+}
+
+#scan-consigne.hidden {
+  display: none;
+}
+
 #scan-icon {
   font-size: 3em;
   margin-bottom: 1em;
