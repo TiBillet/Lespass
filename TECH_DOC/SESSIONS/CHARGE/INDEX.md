@@ -13,6 +13,7 @@ l'app concernée.
 | Document | Contenu |
 |---|---|
 | [SPEC.md](SPEC.md) | La spec du banc de mesure : cas de référence (festival de 30 000 personnes), hypothèses H1-H17 relevées dans le code (relues par Fable), chiffres cibles, banc sur la machine hôte, fixtures, scénarios Locust, contrôles, campagnes, décisions à prendre |
+| [CONSTATS-2026-12-01.md](CONSTATS-2026-12-01.md) | Première passe : chiffres, lecture, bugs trouvés, pistes d'amélioration (logiciel et matériel) |
 | [ORIGINE-fiche-todo-2026-09-30.md](ORIGINE-fiche-todo-2026-09-30.md) | La fiche d'idée d'origine (`TODO/`), gardée telle quelle |
 
 ## Chantiers
@@ -27,7 +28,7 @@ l'app concernée.
 | 05 | Scénarios Locust (caisse, tireuses, billetterie, recharges, entrées, WebSockets) | **Fait en partie** : S1 caisse, S5 tireuses, S6 web anonyme. Reste : S2, S3, S4, S7, S8 pendant la mesure | `benchmark/locust/` |
 | 06 | Outils de contrôle manquants | **Fait en partie** : `verify_integrity`, `verify_transactions` (lecture du nombre d'erreurs), processus tués. Reste : chaîne `LigneArticle`, rapprochement des soldes et de l'ancien Fedow | `benchmark/scripts/mesurer.py` |
 | 07 | Dossier `benchmark/`, `make bench*`, historique JSON et comptes rendus HTML | **Fait** : `make turbo-off/on`, `bench-preparer`, `bench`, `bench-recharger`, `bench-rendre`, `bench-arreter` ; comparaison automatique avec la relance précédente | `benchmark/README.md` |
-| 08 | Premier passage complet et rapport | **Premières mesures faites** le 2026-12-01 (échelle moyenne, gabarits production et 4 vCPU, turbo actif) : chiffres dans `CHANGELOG/2026-12-01-banc-de-charge.md`. Reste : turbo coupé, image de production, Traefik + CrowdSec, campagnes K0-K9 | `benchmark/comptes-rendus/` |
+| 08 | Premier passage complet et rapport | **Premières mesures faites** le 2026-12-01 (échelle moyenne, gabarits production et 4 vCPU, turbo actif) : voir [CONSTATS-2026-12-01.md](CONSTATS-2026-12-01.md). Reste : turbo coupé, image de production, Traefik + CrowdSec, campagnes K0-K9 | `benchmark/comptes-rendus/` |
 
 ## Pour la prochaine passe (demandes du mainteneur, 2026-12-01)
 
@@ -37,29 +38,11 @@ l'app concernée.
   par erreur (100 terminaux d'un même lieu, souvent derrière une seule IP), et ajouter des
   scénarios si besoin.
 
-## Bugs trouvés par le banc (à corriger dans l'application, hors de ce hub)
+## Bugs trouvés par le banc
 
-Ces bugs ne se voient qu'avec plusieurs requêtes en même temps. Le banc les contourne dans
-ses fixtures, pour mesurer le reste ; il ne les corrige pas.
-
-1. **Portefeuille du lieu en double.** `WalletService.get_or_create_wallet_tenant`
-   (`fedow_core/services.py`) fait un `get_or_create` sur `Wallet(origin, name)`, sans
-   contrainte d'unicité en base. Dix tireuses qui démarrent en même temps ont créé **3**
-   portefeuilles « Lieu festival-01 ». Ensuite, **chaque** appel d'une tireuse du lieu répond
-   500 (`MultipleObjectsReturned`), jusqu'à une réparation à la main. Contournement du banc :
-   les fixtures créent le portefeuille du lieu.
-2. **Photo d'article vendu en double.** `_creer_lignes_articles_cascade`
-   (`laboutik/views.py`) fait un `get_or_create` sur `ProductSold(product, event=None)`, sans
-   contrainte d'unicité. La première vente d'un article sur deux terminaux à la fois en crée
-   deux. Ensuite, **chaque** paiement de cet article répond 500 (253 ventes refusées en 10 min,
-   mesure du 2026-12-01 à 06 h 36, retirée de l'historique).
-   En production, un article ajouté pendant un festival y est exposé. Le même motif existe
-   dans `controlvanne/billing.py`, `api_v2/views.py`, `BaseBillet/services_refund.py`, etc.
-   Contournement du banc : les fixtures créent un `ProductSold` par article.
-3. **Écart connu de `verify_transactions`** (pas un effet de la charge) : sur le jeton
-   « Monnaie locale » du portefeuille du lieu, l'écart vaut exactement la somme des recharges
-   en espèces du festival. `creer_recharge` ne débite pas l'émetteur, et le contrôleur
-   s'attend à ce débit.
+Deux `get_or_create` concurrents sans contrainte d'unicité (portefeuille du lieu,
+`ProductSold`) donnent des 500 permanents. Détail et contournement :
+[CONSTATS-2026-12-01.md §4](CONSTATS-2026-12-01.md).
 
 ## Ce qui est déjà fait ailleurs
 

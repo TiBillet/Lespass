@@ -44,13 +44,11 @@ personnes, 100 terminaux LaBoutik, 80 % de paiements FED. Spec :
 Depot Fedow (branche `benchmark`) : `fedowallet_django/settings.py`, meme `STRIPE_API_BASE`.
 
 ### Premiers constats / First findings
-Mesures du 2026-12-01 (echelle moyenne : 108 terminaux a 2 ventes/min, 10 tireuses, 20
-visiteurs web, 10 min ; turbo actif, donc non comparables) :
-`benchmark/resultats/2026-12-01-0734-3676b0d9.json` (gabarit production : 1,8 vCPU, 2,3 Go) et
-`benchmark/resultats/2026-12-01-0747-3676b0d9.json` (4 vCPU, 2,3 Go).
+Chiffres, lecture, bugs trouves et pistes d'amelioration :
+`TECH_DOC/SESSIONS/CHARGE/CONSTATS-2026-12-01.md`.
+/ Figures, findings, bugs and improvement leads: see the CHARGE hub.
 
-| p95 | Production | 4 vCPU | Seuil D1 |
-|---|---|---|---|
+---|---|---|---|
 | Vente complete (3 requetes) | 13 s | 12 s | — |
 | `payer` NFC (FED) | 5,9 s | 9,6 s | 1 s |
 | `payer` especes | 4,6 s | 1,9 s | 1 s |
