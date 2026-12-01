@@ -36,16 +36,27 @@
 # 9. Redemarrage de daphne puis de celery (hors de :58 a :04, quand tournent les taches
 #    Celery beat), controle final, menage des images.
 #
+# VOIE RECREATION (RECREER=1, posee par make update_nuit quand il le faut) : pour les
+# dependances, le dockerfile, start.sh, supervisor/, gunicorn_conf.py et nginx_prod/.
+# Etapes 1 a 5 comme la voie avec image (controle et migration dans lespass_maj, depuis la
+# nouvelle image), puis merge, et le conteneur de prod est RECREE : coupure d'environ
+# 1 min. Si le site ne repond pas, retour automatique a l'ancien commit et a l'ancienne
+# image (tag avant_maj). Les etapes 7 a 9 ne servent pas : tout demarre neuf.
+#
 # REPRISE APRES UN ECHEC : relancer make update. Deux marqueurs dans logs/ disent ou on
 # en est : dernier_commit_migre (base du calcul des migrations) et dernier_commit_deploye.
 # Variables : CIBLE=<sha> deploie ce commit (make update_nuit la pose), et non le bout de
 # la branche ; MIGRER=1 force la migration, MIGRER=0 la saute (deja faite a la main) ;
 # EXECUTEUR=standard migre un lieu apres l'autre ; COMPLET=1 force la voie avec image
-# meme sans migration.
+# meme sans migration ; RECREER=1 prend la voie recreation (coupure d'environ 1 min).
 # / On failure, run make update again. Two marker files in logs/ track progress.
 #
-# CE QUE LE SCRIPT NE FAIT PAS (« grosse mise a jour », voir la spec) : dependances,
-# dockerfile, conf supervisor, conf nginx, gunicorn_conf.py, docker-compose.prod.yml.
+# Chaque arret et chaque succes est aussi ecrit dans journald (logger -t mise_a_jour) :
+# la supervision le recoit (flux systeme) et alerte sur un arret.
+# / Every stop and success also goes to journald, so the monitoring can alert.
+#
+# CE QUE LE SCRIPT NE FAIT PAS (« grosse mise a jour », voir la spec) :
+# docker-compose.prod.yml, et le systeme de l'hote (apt upgrade, reboot).
 
 set -euo pipefail
 
@@ -55,6 +66,12 @@ CONTENEUR="lespass_django"
 CONTENEUR_DE_MAJ="lespass_maj"
 CONTENEUR_POSTGRES="lespass_postgres"
 IMAGE="tibillet/lespass:latest"
+# Voie recreation : l'image du conteneur de prod avant la mise a jour, gardee pour le
+# retour arriere. Un seul tag : le suivant le deplace, et l'ancienne image, sans tag,
+# part au menage de la fin.
+# / Recreation path: the prod container's image before the update, kept for rollback.
+IMAGE_AVANT_MAJ="tibillet/lespass:avant_maj"
+CONTENEUR_NGINX="lespass_nginx"
 COMPOSE=(docker compose -f docker-compose.prod.yml)
 FICHIER_LOG_GUNICORN="logs/gunicorn.logs"
 MARQUEUR_MIGRE="logs/dernier_commit_migre"
@@ -70,7 +87,11 @@ MARQUEUR_DEPLOYE="logs/dernier_commit_deploye"
 # - nginx_prod/ : monte FICHIER PAR FICHIER dans lespass_nginx. git remplace un fichier
 #   par un nouveau (nouvel inode) : le conteneur garde l'ancien tant qu'il n'est pas recree.
 # - docker-compose.prod.yml : docker compose up -d --no-deps <service>.
-# / Files whose change needs a manual step. The script stops before the merge.
+# Avec RECREER=1, tous sont geres (voie recreation), sauf docker-compose.prod.yml : il peut
+# toucher postgres, redis ou les volumes, il faut quelqu'un devant.
+# MEME LISTE dans le Makefile (update_nuit), qui pose RECREER=1 quand l'un d'eux change.
+# / Files whose change needs a manual step. The script stops before the merge, unless
+# RECREER=1 (all but docker-compose.prod.yml). SAME LIST in the Makefile (update_nuit).
 FICHIERS_A_GERER_A_LA_MAIN=(poetry.lock pyproject.toml dockerfile start.sh supervisor/
     gunicorn_conf.py nginx_prod/ docker-compose.prod.yml)
 
@@ -78,9 +99,13 @@ supervisorctl() {
     docker exec "$CONTENEUR" /usr/bin/supervisorctl -c /DjangoFiles/supervisor/supervisord.conf "$@"
 }
 
+# Le message part aussi dans journald (logger, sur l'hote) : la supervision le recoit dans
+# le flux systeme (programme = mise_a_jour) et alerte. Sous at, personne ne lit la sortie.
+# / The message also goes to journald: the monitoring receives it and alerts.
 arreter() {
     echo "" >&2
     echo "ARRET : $1" >&2
+    logger -t mise_a_jour -p user.err "ARRET : $1" || true
     exit 1
 }
 
@@ -99,6 +124,96 @@ tous_les_services_tournent() {
             return 1
         fi
     done
+}
+
+# Les taches Celery beat partent toutes a :00 (clotures comptables chaque heure, et
+# d'autres a 03:00, 05:00, 08:00, toutes les 4 h) : un restart de celery a ce moment
+# couperait une tache en cours au bout de stopwaitsecs (10 s). On attend :05.
+# « 10# » force la base 10 : sans lui, bash lit « 08 » et « 09 » comme de l'octal invalide.
+# / Celery beat tasks all start at :00: wait until :05 before restarting celery.
+attendre_la_fin_des_taches_de_00() {
+    local minute_actuelle
+    minute_actuelle=$((10#$(date +%M)))
+    if [ "$minute_actuelle" -ge 58 ] || [ "$minute_actuelle" -le 4 ]; then
+        echo "Il est $(date +%H:%M) : taches Celery beat de :00. Attente de :05 avant de redemarrer celery..."
+        while [ "$minute_actuelle" -ge 58 ] || [ "$minute_actuelle" -le 4 ]; do
+            sleep 20
+            minute_actuelle=$((10#$(date +%M)))
+        done
+    fi
+}
+
+# Un appel a /robots.txt, directement sur gunicorn. Affiche « <code> <redirection> ».
+# X-Forwarded-Proto : nginx le pose en vrai ; sans lui, Django se croit en HTTP.
+# / One call to /robots.txt, straight to gunicorn. Prints "<code> <redirect>".
+reponse_de_robots_txt() {
+    docker exec "$CONTENEUR" bash -c \
+        'curl -s -o /dev/null -w "%{http_code} %{redirect_url}" -H "Host: $DOMAIN" -H "X-Forwarded-Proto: https" http://127.0.0.1:8002/robots.txt' || true
+}
+
+# Voie recreation : recree le conteneur de prod (et nginx si sa conf change), puis attend
+# que le site reponde. Rend 1 au premier probleme, sans arreter le script : l'appelant
+# decide (retour arriere, ou arret si c'est deja le retour arriere).
+# / Recreation path: recreate the prod container (and nginx if its conf changed), then
+# wait until the site answers. Returns 1 on the first problem; the caller decides.
+recreer_les_conteneurs() {
+    local reponse code_http site_pret
+
+    # --force-recreate : sans lui, compose ne recree que si l'image ou le compose changent.
+    # Un changement de supervisor/ ou de start.sh seul serait ignore.
+    # / --force-recreate: otherwise compose only recreates on an image or compose change.
+    echo "== Recreation de $CONTENEUR (coupure d'environ 1 min)"
+    "${COMPOSE[@]}" up -d --force-recreate --no-deps "$CONTENEUR" || return 1
+    if [ "$recreer_nginx" = "oui" ]; then
+        # nginx_prod/ est monte fichier par fichier : seul un conteneur neuf voit la
+        # nouvelle conf. / nginx_prod/ is mounted file by file: only a new container sees it.
+        echo "== Recreation de $CONTENEUR_NGINX (conf nginx changee)"
+        "${COMPOSE[@]}" up -d --force-recreate --no-deps "$CONTENEUR_NGINX" || return 1
+    fi
+
+    # start.sh : poetry install (sans effet, le venv vient de l'image), collectstatic, puis
+    # supervisord. 5 min au plus.
+    # / start.sh: poetry install (no-op), collectstatic, then supervisord. 5 min at most.
+    echo "== Attente des services (5 min au plus)"
+    for essai in $(seq 1 60); do
+        if tous_les_services_tournent >/dev/null; then
+            break
+        fi
+        sleep 5
+    done
+    tous_les_services_tournent || return 1
+
+    # nginx resout lespass_django au chargement de sa conf (pas de resolver) : le conteneur
+    # recree peut avoir change d'IP, 502 jusqu'au reload.
+    # / nginx resolves lespass_django when loading its conf: reload, or 502.
+    docker exec "$CONTENEUR_NGINX" nginx -s reload || return 1
+
+    # Supervisor annonce RUNNING avant que les workers soient prets : on attend la premiere
+    # bonne reponse (2 min au plus), puis cinq appels, chacun sur un worker au hasard.
+    # / RUNNING comes before the workers are ready: wait for a first good answer, then 5 calls.
+    echo "== Test de /robots.txt"
+    site_pret="non"
+    for essai in $(seq 1 120); do
+        reponse=$(reponse_de_robots_txt)
+        code_http=${reponse%% *}
+        case "$code_http" in
+            200|301|302) site_pret="oui"; break ;;
+        esac
+        sleep 1
+    done
+    if [ "$site_pret" != "oui" ]; then
+        echo "/robots.txt repond $code_http au bout de 2 min."
+        return 1
+    fi
+    for essai in 1 2 3 4 5; do
+        reponse=$(reponse_de_robots_txt)
+        code_http=${reponse%% *}
+        case "$code_http" in
+            200|301|302) ;;
+            *) echo "/robots.txt repond $code_http."; return 1 ;;
+        esac
+    done
+    echo "/robots.txt : $reponse"
 }
 
 
@@ -167,7 +282,12 @@ echo "== Venv de prod"
 sortie_du_dry_run=$(docker exec -w /DjangoFiles "$CONTENEUR" poetry install --dry-run 2>&1) || true
 if ! echo "$sortie_du_dry_run" | grep -qE "Package operations: 0 installs, 0 updates, 0 removals|No dependencies to install or update"; then
     echo "$sortie_du_dry_run" | grep -v "Skipped for the following reason" | head -20
-    arreter "le venv du conteneur de prod ne correspond pas a poetry.lock : grosse mise a jour."
+    # Voie recreation : le conteneur repart de la nouvelle image, son venv sera conforme.
+    # / Recreation path: the container restarts from the new image, its venv will match.
+    if [ "${RECREER:-0}" != "1" ]; then
+        arreter "le venv du conteneur de prod ne correspond pas a poetry.lock : RECREER=1 make update (coupure d'environ 1 min)."
+    fi
+    echo "Venv non conforme, mais RECREER=1 : le conteneur sera recree."
 fi
 
 # Un lespass_maj qui tourne : une migration est en cours (le script precedent a pu mourir,
@@ -240,7 +360,18 @@ fi
 fichiers_a_gerer_qui_changent=$(git diff --name-only "$commit_actuel" "$commit_cible" -- "${FICHIERS_A_GERER_A_LA_MAIN[@]}")
 if [ -n "$fichiers_a_gerer_qui_changent" ]; then
     echo "$fichiers_a_gerer_qui_changent"
-    arreter "ces fichiers demandent une grosse mise a jour (TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md). Rien n'a ete modifie."
+    if echo "$fichiers_a_gerer_qui_changent" | grep -qx "docker-compose.prod.yml"; then
+        arreter "docker-compose.prod.yml change : grosse mise a jour a la main (TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md). Rien n'a ete modifie."
+    fi
+    if [ "${RECREER:-0}" != "1" ]; then
+        arreter "ces fichiers demandent de recreer le conteneur (coupure d'environ 1 min) : make update_nuit, ou RECREER=1 make update. Rien n'a ete modifie."
+    fi
+fi
+# La conf nginx est montee fichier par fichier : il faut aussi recreer lespass_nginx.
+# / The nginx conf is mounted file by file: lespass_nginx must be recreated too.
+recreer_nginx="non"
+if echo "$fichiers_a_gerer_qui_changent" | grep -q "^nginx_prod/"; then
+    recreer_nginx="oui"
 fi
 
 # Confirmation, seulement devant un terminal (sous at, personne ne repond : la cible a ete
@@ -291,10 +422,21 @@ elif [ -n "$(git diff --name-only "$dernier_commit_migre" "$commit_cible" -- '*/
     git diff --name-only "$dernier_commit_migre" "$commit_cible" -- '*/migrations/*.py'
     faut_il_migrer="oui"
 fi
+# Voie recreation et poetry.lock change : une dependance montee peut apporter ses propres
+# migrations, invisibles au diff ci-dessus (l'angle mort decrit plus haut). On migre :
+# au pire 15 min de migrate_schemas pour rien, la nuit.
+# / Recreation path with a new poetry.lock: a third-party app may bring migrations.
+if [ "${RECREER:-0}" = "1" ] && [ -z "${MIGRER:-}" ] \
+    && echo "$fichiers_a_gerer_qui_changent" | grep -qx "poetry.lock"; then
+    echo "poetry.lock change : on migre (migrations des dependances)."
+    faut_il_migrer="oui"
+fi
 echo "Migration : $faut_il_migrer"
 
 voie="image"
-if [ "$faut_il_migrer" = "non" ] && [ "${COMPLET:-0}" != "1" ]; then
+if [ "${RECREER:-0}" = "1" ]; then
+    voie="recreation"
+elif [ "$faut_il_migrer" = "non" ] && [ "${COMPLET:-0}" != "1" ]; then
     voie="courte"
 fi
 echo "Voie : $voie"
@@ -389,8 +531,19 @@ fi
 # migration paraitrait muette pendant 15 min.
 # / 5. Image path: pull the release image, then the throwaway lespass_maj container checks
 # the new code and migrates. Detached, so a Ctrl-C or a lost SSH session cannot interrupt it.
+#
+# Voie recreation : la meme chose. Le controle tourne dans la nouvelle image, donc avec les
+# nouvelles dependances : c'est lui qui prouve que le conteneur recree demarrera.
+# Avant le pull, l'image du conteneur de prod recoit le tag avant_maj (retour arriere).
+# / Recreation path: same step; the check runs with the new dependencies. The current
+# image is tagged avant_maj first, for the rollback.
 # ---------------------------------------------------------------------------------------
-if [ "$voie" = "image" ]; then
+if [ "$voie" != "courte" ]; then
+    if [ "$voie" = "recreation" ]; then
+        image_du_conteneur_de_prod=$(docker inspect -f '{{.Image}}' "$CONTENEUR")
+        docker tag "$image_du_conteneur_de_prod" "$IMAGE_AVANT_MAJ"
+        echo "Image actuelle de $CONTENEUR gardee sous $IMAGE_AVANT_MAJ"
+    fi
     echo "== docker pull $IMAGE"
     docker pull "$IMAGE"
     commit_de_l_image=$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE")
@@ -442,6 +595,14 @@ fi
 # Short path: the check runs here, in a fresh lespass_django process; on failure the
 # folder goes back to the old commit and no worker has been touched.
 # ---------------------------------------------------------------------------------------
+# Voie recreation : la recreation redemarre celery, donc pas pendant les taches de :00.
+# L'attente se fait AVANT le merge : merge et recreation s'enchainent ensuite sans pause
+# (entre les deux, un worker recycle chargerait le nouveau code avec l'ancien venv).
+# / Recreation path: wait for :05 BEFORE the merge, so merge and recreation run back to back.
+if [ "$voie" = "recreation" ]; then
+    attendre_la_fin_des_taches_de_00
+fi
+
 echo "== git merge --ff-only"
 git merge --ff-only "$commit_cible"
 
@@ -459,6 +620,37 @@ if [ "$voie" = "courte" ]; then
     if [ "${MIGRER:-}" = "0" ]; then
         echo "$commit_cible" > "$MARQUEUR_MIGRE"
     fi
+fi
+
+# ---------------------------------------------------------------------------------------
+# 7-R. Voie recreation : le conteneur de prod est recree depuis la nouvelle image.
+# Coupure d'environ 1 min. collectstatic est fait par start.sh, avec le nouveau venv (ici,
+# l'ancien venv pourrait ne pas charger le nouveau code). gunicorn, daphne et celery
+# demarrent neufs : les etapes 7 a 9 des autres voies ne servent pas.
+# Si le site ne repond pas : retour a l'ancien commit ET a l'ancienne image (avant_maj).
+# La base, elle, reste migree : une migration ne se defait pas seule (spec, « Revenir en
+# arriere »). Le marqueur dernier_commit_migre le dit deja : rien ne sera remigre.
+# / 7-R. Recreation path: recreate the prod container from the new image (~1 min outage).
+# If the site does not answer: back to the old commit AND the old image. The database
+# stays migrated.
+# ---------------------------------------------------------------------------------------
+if [ "$voie" = "recreation" ]; then
+    if ! recreer_les_conteneurs; then
+        echo "== Retour a l'ancienne version : ${commit_actuel:0:12}, image $IMAGE_AVANT_MAJ"
+        if git reset --keep "$commit_actuel" \
+            && docker tag "$IMAGE_AVANT_MAJ" "$IMAGE" \
+            && recreer_les_conteneurs; then
+            arreter "le site ne repondait pas apres la recreation (${commit_cible:0:12}). Retour fait : ${commit_actuel:0:12} sert, avec l'ancienne image. La base reste migree. Regarder le journal et $FICHIER_LOG_GUNICORN, corriger, puis relancer."
+        fi
+        arreter "le site ne repondait pas apres la recreation, ET le retour a ${commit_actuel:0:12} a echoue : site probablement coupe. A la main : git reset --keep $commit_actuel, docker tag $IMAGE_AVANT_MAJ $IMAGE, docker compose -f docker-compose.prod.yml up -d --force-recreate --no-deps $CONTENEUR, puis docker exec $CONTENEUR_NGINX nginx -s reload."
+    fi
+
+    echo "$commit_cible" > "$MARQUEUR_DEPLOYE"
+    echo "== Menage des anciennes images de release"
+    docker image prune -f --filter "label=org.opencontainers.image.revision"
+    echo "Mise a jour terminee (conteneur recree) : ${commit_cible:0:12}."
+    logger -t mise_a_jour "Mise a jour terminee (conteneur recree) : ${commit_cible:0:12}" || true
+    exit 0
 fi
 
 # Le retour arriere de la voie courte ne couvre que le controle : ici, le code est en
@@ -585,8 +777,7 @@ trap - EXIT
 # ---------------------------------------------------------------------------------------
 echo "== Test de /robots.txt"
 for essai in 1 2 3 4 5; do
-    reponse=$(docker exec "$CONTENEUR" bash -c \
-        'curl -s -o /dev/null -w "%{http_code} %{redirect_url}" -H "Host: $DOMAIN" -H "X-Forwarded-Proto: https" http://127.0.0.1:8002/robots.txt') || true
+    reponse=$(reponse_de_robots_txt)
     code_http=${reponse%% *}
     case "$code_http" in
         200|301|302) ;;
@@ -605,19 +796,7 @@ echo "/robots.txt : $reponse"
 # ---------------------------------------------------------------------------------------
 echo "== Redemarrage de daphne"
 supervisorctl restart daphne
-# Les taches Celery beat partent toutes a :00 (clotures comptables chaque heure, et
-# d'autres a 03:00, 05:00, 08:00, toutes les 4 h) : un restart a ce moment couperait une
-# tache en cours au bout de stopwaitsecs (10 s). On attend :05.
-# « 10# » force la base 10 : sans lui, bash lit « 08 » et « 09 » comme de l'octal invalide.
-# / Celery beat tasks all start at :00: wait until :05 before restarting celery.
-minute_actuelle=$((10#$(date +%M)))
-if [ "$minute_actuelle" -ge 58 ] || [ "$minute_actuelle" -le 4 ]; then
-    echo "Il est $(date +%H:%M) : taches Celery beat de :00. Attente de :05 avant de redemarrer celery..."
-    while [ "$minute_actuelle" -ge 58 ] || [ "$minute_actuelle" -le 4 ]; do
-        sleep 20
-        minute_actuelle=$((10#$(date +%M)))
-    done
-fi
+attendre_la_fin_des_taches_de_00
 echo "== Redemarrage de celery"
 supervisorctl restart celery
 
@@ -638,3 +817,4 @@ echo "== Menage des anciennes images de release"
 docker image prune -f --filter "label=org.opencontainers.image.revision"
 
 echo "Mise a jour terminee : ${commit_cible:0:12}."
+logger -t mise_a_jour "Mise a jour terminee : ${commit_cible:0:12}" || true

@@ -37,8 +37,8 @@ help:
 	@echo "  make coverage      pytest + couverture du code (total + htmlcov/)"
 	@echo "  make release       MAINTENEUR : construit l'image d'origin/main et la pousse (REFAIRE_LA_BASE=1 : tout reconstruire)"
 	@echo "  make env           PROD : cree le .env (secrets generes, A_REMPLIR), les dossiers, et controle le serveur"
-	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image)"
-	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis)"
+	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image ; RECREER=1 : conteneur recree, coupure ~1 min)"
+	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis ; RECREER=1 pose si dependances/dockerfile/supervisor/nginx changent)"
 	@echo "  make turbo-off     BANC : coupe le turbo du processeur (sudo), avant un banc de charge"
 	@echo "  make turbo-on      BANC : remet le turbo du processeur (sudo), apres le banc"
 	@echo ""
@@ -111,6 +111,13 @@ update:
 # La cible est FIGEE maintenant (CIBLE=<sha>), et ses commits affiches : a 02:05, un commit
 # pousse entre-temps ne part pas en prod sans avoir ete vu.
 # MIGRER, EXECUTEUR et COMPLET sont transmis : vides, le script choisit seul.
+# RECREER=1 est pose ici si un fichier « a geste manuel » change entre HEAD et la cible
+# (dependances, dockerfile, start.sh, supervisor/, gunicorn_conf.py, nginx_prod/) : a
+# 02:05, le conteneur sera recree (coupure d'environ 1 min). MEME LISTE que
+# FICHIERS_A_GERER_A_LA_MAIN dans scripts/mise_a_jour_prod.sh. docker-compose.prod.yml
+# reste a la main : refus de programmer.
+# La sortie de la tache at va dans logs/update_nuit.sortie (sans serveur mail, at la
+# perdrait) : elle garde ce qui arrive avant l'ouverture du journal du script.
 # L'image est tiree tout de suite (sans effet sur la prod) : a 02:05 le pull est instantane.
 # Voir la tache : atq — l'annuler : atrm <numero>.
 # Refus si une mise a jour est deja programmee : deux taches partiraient a 02:05 ensemble.
@@ -121,7 +128,7 @@ update:
 update_nuit:
 	@command -v at >/dev/null || { echo "at n'est pas installe : apt install at" >&2; exit 1; }
 	@for numero_de_tache in $$(atq | awk '{print $$1}'); do \
-		if at -c "$$numero_de_tache" | grep -q 'COMPLET=.* make update$$'; then \
+		if at -c "$$numero_de_tache" | grep -q 'COMPLET=.* make update'; then \
 			echo "Une mise a jour est deja programmee (tache at $$numero_de_tache) :" >&2; \
 			atq >&2; \
 			echo "Pour l'annuler : atrm $$numero_de_tache" >&2; \
@@ -133,7 +140,19 @@ update_nuit:
 	@cible=$$(git rev-parse '@{u}') && \
 		echo "Cible figee : $$cible. Commits qui partiront a 02:05 :" && \
 		git log --oneline --no-decorate HEAD..$$cible && \
-		echo "cd $(CURDIR) && CIBLE=$$cible MIGRER=$(MIGRER) EXECUTEUR=$(EXECUTEUR) COMPLET=$(COMPLET) make update" | at 02:05
+		recreer="$(RECREER)" && \
+		fichiers_a_geste=$$(git diff --name-only HEAD $$cible -- poetry.lock pyproject.toml dockerfile start.sh supervisor/ gunicorn_conf.py nginx_prod/ docker-compose.prod.yml) && \
+		if echo "$$fichiers_a_geste" | grep -qx docker-compose.prod.yml; then \
+			echo "docker-compose.prod.yml change : grosse mise a jour a la main (TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md). Rien n'est programme." >&2; \
+			exit 1; \
+		fi && \
+		if [ -n "$$fichiers_a_geste" ]; then \
+			recreer=1; \
+			echo "Ces fichiers changent :"; \
+			echo "$$fichiers_a_geste"; \
+			echo "=> RECREER=1 : a 02:05, le conteneur sera recree (coupure d'environ 1 min)."; \
+		fi && \
+		echo "cd $(CURDIR) && CIBLE=$$cible MIGRER=$(MIGRER) EXECUTEUR=$(EXECUTEUR) COMPLET=$(COMPLET) RECREER=$$recreer make update >> logs/update_nuit.sortie 2>&1" | at 02:05
 	@atq
 
 # Les familles n'ont pas d'action propre : elles precisent make e2e / make e2e-visible.

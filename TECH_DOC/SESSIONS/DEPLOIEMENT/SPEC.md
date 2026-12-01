@@ -83,7 +83,7 @@ donc le site de répondre, jusqu'à sa fin. Le fichier `VERSION` ne porte que le
 |---|---|---|
 | 1 | `umask 022`, puis verrou `flock` sur `logs/mise_a_jour.lock`, partagé avec `cron/saveDb.sh` (voir ci-dessous) ; s'il est pris, attente de 30 min au plus. Plus de fenêtre horaire : le verrou la remplace. Puis journal `logs/mise_a_jour_*.journal` (pas `.log` : logrotate viderait chaque nuit tous les `*.log` de `logs/`) | verrou toujours pris après 30 min |
 | 2 | État de départ : gunicorn, daphne, celery en RUNNING (lecture de la sortie de `status`, toujours journalisée : son code retour vaut 3 dès qu'un programme est arrêté) ; arbre propre ; venv de prod conforme au `poetry.lock` de HEAD (`poetry install --dry-run` doit annoncer `0 installs, 0 updates, 0 removals`) ; aucun conteneur `lespass_maj` qui tourne (un `lespass_maj` arrêté, reste d'un échec : on journalise ses logs puis `docker rm`) | un seul point faux |
-| 3 | `git fetch`, cible = `@{u}`, ou `CIBLE=<sha>` (posée par `update_nuit`, doit être sur `@{u}`). Les commits à déployer (`git log --oneline`, `git diff --stat`) sont écrits dans le journal ; devant un terminal, confirmation `[o/N]` (5 min au plus, le verrou est tenu pendant l'attente). HEAD = cible et `logs/dernier_commit_deploye` = cible → « rien à faire ». HEAD doit être un ancêtre de la cible (`git merge-base --is-ancestor`). Fichiers à geste manuel changés entre HEAD et la cible : `poetry.lock`, `pyproject.toml`, `dockerfile`, `start.sh`, `supervisor/`, `gunicorn_conf.py`, `nginx_prod/`, `docker-compose.prod.yml` | pas d'upstream ; `CIBLE` inconnue ou hors de `@{u}` ; réponse autre que « o » ; HEAD pas ancêtre (commit local sur le serveur, ou historique réécrit : sinon le merge répondrait « déjà à jour » sans rien faire, ou échouerait après la migration) ; fichier à geste manuel → « grosse mise à jour ». Rien n'est touché |
+| 3 | `git fetch`, cible = `@{u}`, ou `CIBLE=<sha>` (posée par `update_nuit`, doit être sur `@{u}`). Les commits à déployer (`git log --oneline`, `git diff --stat`) sont écrits dans le journal ; devant un terminal, confirmation `[o/N]` (5 min au plus, le verrou est tenu pendant l'attente). HEAD = cible et `logs/dernier_commit_deploye` = cible → « rien à faire ». HEAD doit être un ancêtre de la cible (`git merge-base --is-ancestor`). Fichiers à geste manuel changés entre HEAD et la cible : `poetry.lock`, `pyproject.toml`, `dockerfile`, `start.sh`, `supervisor/`, `gunicorn_conf.py`, `nginx_prod/`, `docker-compose.prod.yml` | pas d'upstream ; `CIBLE` inconnue ou hors de `@{u}` ; réponse autre que « o » ; HEAD pas ancêtre (commit local sur le serveur, ou historique réécrit : sinon le merge répondrait « déjà à jour » sans rien faire, ou échouerait après la migration) ; `docker-compose.prod.yml` changé → « grosse mise à jour » (§3) ; autre fichier à geste manuel sans `RECREER=1` → « voie recréation » (voir plus bas). Rien n'est touché |
 | 4 | Migration nécessaire ? `*/migrations/*.py` changés depuis `logs/dernier_commit_migre` (absent → oui ; `MIGRER=1` / `MIGRER=0` pour forcer). La réponse choisit la voie : **oui → voie avec image** (étape 5), **non → voie courte** (étape 5 sautée, `COMPLET=1` pour la garder). Si oui : aucun `pg_dump%` dans `pg_stat_activity` (un dump lancé à la main, hors du cron) | marqueur qui n'est pas un commit connu (sans ce contrôle, le `git diff` échouerait en silence et la migration serait sautée) ; dump en cours |
 | 5 | Voie avec image : `docker pull tibillet/lespass:latest` (aucun effet sur la prod ; peut prendre plusieurs minutes si la couche du venv a changé : rien n'est encore touché). Son label `org.opencontainers.image.revision` doit être le commit cible. Puis conteneur `lespass_maj`, lancé **détaché** (`docker compose run -d --no-deps --name lespass_maj`, sans `--rm`, avec `PYTHONUNBUFFERED=1`), suivi par `docker logs -f` dans le journal, code retour par `docker wait`, puis `docker rm`. Il fait : `manage.py check`, import de `TiBillet.wsgi` et `TiBillet.asgi`, peuplement des deux résolveurs d'URLs, puis `migrate_schemas` si nécessaire (`nice -n 19 ionice -c3`, `PGOPTIONS="-c lock_timeout=5s"`, `--executor=${EXECUTEUR:-multiprocessing}`). Succès de la migration, ou `MIGRER=0` → `logs/dernier_commit_migre` | label différent → « la release de ce commit n'est pas faite » ; contrôle ou migration en échec : le code servi n'a pas bougé |
 | 6 | `git merge --ff-only <sha>`. Voie courte : le contrôle de l'étape 5 (sans migration) dans un processus neuf de `lespass_django` (`docker exec`, environ 15 s) ; `MIGRER=0` → `logs/dernier_commit_migre`. Puis `collectstatic` dans `lespass_django` | voie courte, contrôle en échec : `git reset --keep <ancien commit>`, le dossier servi revient tel qu'il était, aucun worker touché. `collectstatic` en échec : **pas** de retour arrière (le code est en place, les anciens workers servent) ; corriger et relancer reprend à cette étape |
@@ -122,9 +122,36 @@ voie courte, il tourne dans `lespass_django` après le `merge` : même venv, mê
 futurs workers. Les workers en place ne le voient pas : ils ont l'ancien code en mémoire, et
 seuls les gabarits sont relus sur le disque pendant ces quelques secondes.
 
+**Voie recréation (`RECREER=1`, ajoutée le 2026-12-01).** Pour `poetry.lock`, `pyproject.toml`,
+`dockerfile`, `start.sh`, `supervisor/`, `gunicorn_conf.py` et `nginx_prod/` : ils demandent un
+conteneur neuf, donc une coupure d'environ 1 min. `make update_nuit` pose `RECREER=1` tout seul
+quand l'un d'eux change entre HEAD et la cible : la coupure tombe à 02:05. À la main :
+`RECREER=1 make update`. Sans `RECREER=1`, `make update` s'arrête toujours à l'étape 3 : jamais
+de coupure par surprise en journée. `docker-compose.prod.yml` reste au §3 (il peut toucher
+postgres, redis, les volumes).
+- Étape 2 : un venv non conforme n'arrête plus (le conteneur repart de l'image).
+- Étape 4 : `poetry.lock` changé → migration (une dépendance montée peut apporter ses migrations).
+- Étape 5 : comme la voie avec image (contrôle et migration dans `lespass_maj`, avec les nouvelles
+  dépendances). Avant le pull, l'image du conteneur de prod reçoit le tag `tibillet/lespass:avant_maj`.
+- Étape 6 : attente de :05 si besoin (la recréation redémarre celery), **puis** `merge` ; pas de
+  `collectstatic` (`start.sh` le fait, avec le nouveau venv).
+- Étape 7-R : `up -d --force-recreate --no-deps lespass_django` (et `lespass_nginx` si `nginx_prod/`
+  change), attente des 3 services en RUNNING (5 min), `nginx -s reload`, première bonne réponse de
+  `/robots.txt` (2 min) puis cinq appels. Marqueur `dernier_commit_deploye`, ménage des images.
+  Les étapes 7 à 9 sont sautées.
+- Échec de l'étape 7-R : retour automatique (`git reset --keep` vers l'ancien commit, `avant_maj`
+  retagguée `latest`, nouvelle recréation). La base reste migrée. Puis arrêt.
+
+**Arrêts signalés (2026-12-01).** Chaque `ARRET` du script, et chaque succès, part aussi dans
+journald (`logger -t mise_a_jour`) : la supervision le reçoit dans le flux `systeme`
+(`programme = 'mise_a_jour'`) et alerte sur un arrêt. La sortie de la tâche `at` va dans
+`logs/update_nuit.sortie` (avant, `at` tentait un mail, perdu faute de serveur mail).
+
 ### 3. Grosse mise à jour (de temps en temps, coupure planifiée)
 
-Pour les dépendances, le `dockerfile`, la conf supervisor ou nginx, le compose, et le système.
+Pour le compose et le système de l'hôte. Les dépendances, le `dockerfile`, la conf supervisor ou
+nginx passent maintenant par la voie recréation (§2) ; la procédure ci-dessous reste valable à la
+main.
 Release faite avant (avec `REFAIRE_LA_BASE=1` pour mettre aussi le système de l'image à jour).
 1. `apt update && apt upgrade` sur l'hôte.
 2. `git status --porcelain --untracked-files=no` vide (aucune modification locale), puis
@@ -166,7 +193,7 @@ l'image n'apporte que le venv et le système.
 | `env_prod_example`, `scripts/fabriquer_env_prod.sh` | `make env` : préparer un serveur |
 | `scripts/release.sh` (ex `docker_push_update.sh`) | `make release` (geste 1) : image d'`origin/main`, `REFAIRE_LA_BASE=1` pour une grosse mise à jour |
 | `scripts/mise_a_jour_prod.sh` | `make update` (geste 2). La copie `logs/code_cible` disparaît |
-| `Makefile` | Cibles `release`, `env`, `update` et `update_nuit` (fige la cible tout de suite et affiche ses commits, tire l'image, puis programme `CIBLE=<sha> make update` à 02:05 avec `at`, en transmettant `MIGRER`, `EXECUTEUR` et `COMPLET`) |
+| `Makefile` | Cibles `release`, `env`, `update` et `update_nuit` (fige la cible tout de suite et affiche ses commits, tire l'image, puis programme `CIBLE=<sha> make update` à 02:05 avec `at`, en transmettant `MIGRER`, `EXECUTEUR` et `COMPLET`, et en posant `RECREER=1` si un fichier à geste manuel change ; refus si `docker-compose.prod.yml` change ; sortie dans `logs/update_nuit.sortie`) |
 | `CHANGELOG/2026-10-18-make-update-sans-coupure.md` | Mis à jour |
 
 Le premier passage à ce fonctionnement est lui-même une grosse mise à jour (compose et dockerfile changent).
@@ -201,7 +228,12 @@ projet), sinon les `links` ne trouvent pas les conteneurs en place.
   ensuite ne part pas à 02:05).
 - **`update_nuit` et personne pour relancer** : un arrêt avant le `merge` laisse le site
   intact ; un arrêt pendant ou après le remplacement des workers se lit le lendemain dans
-  `logs/mise_a_jour_*.journal`. Avant le premier usage sur la prod : `git remote -v` (un remote SSH
+  `logs/mise_a_jour_*.journal`, et l'alerte de la supervision le signale.
+- **Voie recréation, retour arrière** : il remet l'ancien code et l'ancienne image, pas
+  l'ancienne base. Si une migration n'est pas compatible avec l'ancien code, le site reste
+  en panne après le retour : c'est le même risque qu'avec la grosse mise à jour à la main.
+- **Fenêtre entre `merge` et recréation** (quelques secondes) : un worker recyclé à ce
+  moment chargerait le nouveau code avec l'ancien venv. Accepté. Avant le premier usage sur la prod : `git remote -v` (un remote SSH
   qui dépend de ssh-agent échoue la nuit ; le dépôt est public, HTTPS suffit),
   `echo 'docker ps' | at now + 1 minute`, `docker compose version` (≥ 2).
 - **Daphne** : 2 à 4 s de connexion refusée sur `/ws/` au restart. Accepté.
