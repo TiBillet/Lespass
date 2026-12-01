@@ -13,6 +13,7 @@ import html
 import logging
 import re
 from collections import defaultdict
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import stripe
@@ -138,6 +139,61 @@ def tarifs_du_formulaire(resource, slot_duration_minutes):
     return tarifs_prets_pour_le_formulaire
 
 
+def libelle_prix_de_la_carte_d_une_ressource(resource):
+    """
+    Le texte de prix de la carte d'une ressource (liste /booking/), avec son unité.
+    / The price text of a resource card (/booking/ list), with its unit.
+
+    LOCALISATION : booking/views.py
+
+    Le prix est horaire en base, mais le réservant paie des créneaux. La carte doit
+    donc dire de quoi parle le montant :
+    - toutes les ouvertures ont la même durée de créneau : montants d'un créneau,
+      calculés comme dans le formulaire (booking/montants.py) -> « De 45 à 60 € / créneau » ;
+    - plusieurs durées (ou aucune ouverture) : on ne peut pas choisir un créneau,
+      on garde le prix horaire -> « De 15 à 20 € / h ».
+    Les règles du texte (prix libre, gratuit, de… à…) restent celles de
+    BaseBillet/services_libelle_prix.py.
+    / The DB price is hourly but bookers pay slots: one slot duration -> per-slot
+    amounts; several durations or none -> hourly price with « / h ».
+    """
+    # Les durées de créneau des ouvertures de la semaine type de la ressource.
+    # / Slot durations of the resource's weekly opening.
+    durees_des_creneaux = set()
+    for ouverture in resource.weekly_opening.opening_entries.all():
+        durees_des_creneaux.add(ouverture.slot_duration_minutes)
+
+    tarifs_en_vente = list(resource.published_prices())
+
+    une_seule_duree_de_creneau = len(durees_des_creneaux) == 1
+    if not une_seule_duree_de_creneau:
+        return libelle_prix(tarifs_en_vente, TYPE_RESSOURCE, unite=gettext("/ h"))
+
+    duree_du_creneau = durees_des_creneaux.pop()
+
+    # On fabrique une copie de chaque tarif avec le montant d'un créneau à la place
+    # du montant horaire. Mêmes arrondis que le formulaire de réservation :
+    # au centime le plus proche pour un tarif fixe, au centime supérieur pour le
+    # minimum d'un prix libre. Le vrai tarif n'est pas modifié.
+    # / Copy each price with the per-slot amount instead of the hourly one,
+    # rounded like the booking form. The real price is untouched.
+    tarifs_par_creneau = []
+    for tarif in tarifs_en_vente:
+        if tarif.free_price:
+            montant_du_creneau = minimum_d_un_creneau(tarif.prix, duree_du_creneau)
+        else:
+            montant_du_creneau = montant_d_un_creneau(tarif.prix, duree_du_creneau)
+        copie_du_tarif = SimpleNamespace(
+            prix=montant_du_creneau,
+            free_price=tarif.free_price,
+            asset_id=tarif.asset_id,
+            non_fiduciaire=tarif.non_fiduciaire,
+        )
+        tarifs_par_creneau.append(copie_du_tarif)
+
+    return libelle_prix(tarifs_par_creneau, TYPE_RESSOURCE, unite=gettext("/ créneau"))
+
+
 # ── ViewSet ──────────────────────────────────────────────────────────────────
 
 
@@ -161,7 +217,9 @@ class BookingViewSet(viewsets.ViewSet):
 
         """
         all_resources = list(
-            Resource.objects.select_related('group', 'product').order_by('name')
+            Resource.objects.select_related('group', 'product', 'weekly_opening')
+            .prefetch_related('weekly_opening__opening_entries')
+            .order_by('name')
         )
 
         items_by_group  = defaultdict(list)
@@ -583,9 +641,7 @@ class BookingViewSet(viewsets.ViewSet):
         # Les regles sont dans BaseBillet/services_libelle_prix.py.
         # / Price label of each card. Rules live in services_libelle_prix.py.
         for resource in toutes_les_ressources:
-            resource.libelle_prix = libelle_prix(
-                resource.published_prices(), TYPE_RESSOURCE,
-            )
+            resource.libelle_prix = libelle_prix_de_la_carte_d_une_ressource(resource)
 
         # Texte de partage et des moteurs (meta description, og, twitter) : le texte
         # d'introduction de la page en texte brut (texte_brut_d_un_texte_riche),
