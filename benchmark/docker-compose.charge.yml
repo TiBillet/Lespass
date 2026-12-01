@@ -120,8 +120,12 @@ services:
     mem_limit: "${BANC_MEM_DJANGO:-2300m}"
     memswap_limit: "${BANC_MEM_DJANGO:-2300m}"
     depends_on: [postgres, redis, memcached]
+    # IP fixe : le nginx de production resout lespass_django une seule fois, a son
+    # demarrage. Sans IP fixe, un redemarrage de Django donnerait des 502.
+    # / Fixed IP: the production nginx resolves lespass_django once, at startup.
     networks:
       banc:
+        ipv4_address: 172.31.250.20
         aliases: [lespass_django]
 
   lespass_nginx:
@@ -217,6 +221,9 @@ services:
     image: python:3.11-slim
     container_name: charge_faux_stripe
     logging: *journaux
+    # Meme utilisateur que l'hote : son fichier d'etat (pile/faux_stripe) se copie sans sudo.
+    # / Same user as the host: its state file is copied without sudo.
+    user: "1000:1000"
     environment:
       FAUX_STRIPE_FICHIER_ETAT: /etat/faux_stripe.json
       FAUX_STRIPE_SECRET_WEBHOOK: whsec_banc_faux
@@ -266,7 +273,7 @@ services:
       REQUESTS_CA_BUNDLE: /certs/autorite.pem
     volumes:
       - ./locust:/mnt/locust:ro
-      - ./instantanes:/mnt/instantanes:ro
+      - ./instantanes:/mnt/instantanes
       - ./bruts:/mnt/bruts
       - ./certs:/certs:ro
     working_dir: /mnt/locust

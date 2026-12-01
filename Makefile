@@ -9,7 +9,8 @@
 # goals, so they are declared as no-op targets and passed to the script.
 FAMILLES_E2E := $(shell sed -n 's/^ *\([a-z_]*\): famille E2E.*/\1/p' pytest.ini | tr '_' '-')
 FAMILLES_DEMANDEES := $(filter $(FAMILLES_E2E),$(MAKECMDGOALS))
-CIBLES := help test e2e e2e-visible coverage release env update update_nuit turbo-on turbo-off
+CIBLES := help test e2e e2e-visible coverage release env update update_nuit turbo-on turbo-off \
+	bench bench-preparer bench-recharger bench-rendre bench-arreter
 
 # Un mot inconnu arrete tout AVANT de lancer quoi que ce soit : sinon une faute de frappe
 # (make e2e-visible adhesio) lancerait d'abord toute la suite.
@@ -41,6 +42,11 @@ help:
 	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis)"
 	@echo "  make turbo-off     BANC : coupe le turbo du processeur (sudo), avant un banc de charge"
 	@echo "  make turbo-on      BANC : remet le turbo du processeur (sudo), apres le banc"
+	@echo "  make bench-preparer  BANC : pile neuve + fixtures + argent + instantane (ECHELLE=petite|moyenne|complete)"
+	@echo "  make bench           BANC : recharge l'instantane, mesure, JSON + compte rendu HTML (ARGS=\"--duree 300\")"
+	@echo "  make bench-recharger BANC : recharge le dernier instantane depuis zero (dump SQL)"
+	@echo "  make bench-rendre    BANC : refait les comptes rendus HTML a partir des JSON"
+	@echo "  make bench-arreter   BANC : arrete la pile du banc (garde ses volumes)"
 	@echo ""
 	@echo "  Familles E2E (avec make e2e ou make e2e-visible, cumulables) :"
 	@sed -n 's/^ *\([a-z_]*\): famille E2E — \(.*\)/\1|\2/p' pytest.ini \
@@ -86,6 +92,27 @@ turbo-on:
 	@test -f $(FICHIER_TURBO) || { echo "Pas de $(FICHIER_TURBO) : processeur non pilote par intel_pstate."; exit 1; }
 	@echo 0 | sudo tee $(FICHIER_TURBO) > /dev/null
 	@echo "Turbo remis (no_turbo = $$(cat $(FICHIER_TURBO)))."
+
+# Banc de charge : la logique vit dans benchmark/scripts/ (banc.sh, mesurer.py), le
+# Makefile ne fait que la nommer. Voir benchmark/README.md et TECH_DOC/SESSIONS/CHARGE/SPEC.md.
+# / Load bench: logic lives in benchmark/scripts/, the Makefile only names it.
+ECHELLE ?= moyenne
+BANC := bash benchmark/scripts/banc.sh
+
+bench-preparer:
+	@$(BANC) preparer $(ECHELLE)
+
+bench:
+	@$(BANC) mesurer $(ARGS)
+
+bench-recharger:
+	@$(BANC) recharger
+
+bench-rendre:
+	@python3 benchmark/scripts/rendre_comptes_rendus.py
+
+bench-arreter:
+	@$(BANC) arreter
 
 # Machine du mainteneur : construit l'image d'origin/main (quelle que soit la branche
 # courante) et la pousse sur Docker Hub, tags latest et $VERSION. REFAIRE_LA_BASE=1

@@ -29,11 +29,17 @@ if [ -f autorite.pem ] && [ -f domaines.pem ] && [ -f domaines.key ]; then
     exit 0
 fi
 
-# 1. L'autorite de certification du banc (10 ans).
-# / 1. The bench's certificate authority (10 years).
+# 1. L'autorite de certification du banc (10 ans). Les extensions « critical » sont
+#    exigees par Python 3.13 (verification X509 stricte, image Locust) : sans elles,
+#    « CA cert does not include key usage extension ».
+# / 1. The bench's certificate authority (10 years). Critical extensions are required by
+#   Python 3.13's strict X509 check.
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
     -keyout autorite.key -out autorite.pem \
-    -subj "/CN=Autorite du banc de charge TiBillet" 2> /dev/null
+    -subj "/CN=Autorite du banc de charge TiBillet" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -addext "subjectKeyIdentifier=hash" 2> /dev/null
 
 # 2. Le certificat des domaines : le domaine du banc et tous ses sous-domaines
 #    (lieux, fedow.<domaine>). Un joker ne couvre qu'un seul niveau de sous-domaine.
@@ -46,9 +52,11 @@ prompt = no
 CN = $DOMAINE_DU_BANC
 [ext]
 subjectAltName = DNS:$DOMAINE_DU_BANC, DNS:*.$DOMAINE_DU_BANC
-basicConstraints = CA:FALSE
-keyUsage = digitalSignature, keyEncipherment
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
 extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid, issuer
 EOF
 
 openssl req -newkey rsa:2048 -nodes -keyout domaines.key -out domaines.csr \

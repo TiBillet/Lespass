@@ -225,6 +225,39 @@ class Command(BaseCommand):
                     stdout=open(os.devnull, "w"),
                 )
 
+            # Les stocks du catalogue de test sont petits (un fut de 30 litres) : vides en
+            # quelques minutes de mesure, ils font refuser les ventes (« stock
+            # insuffisant »). On leur donne la taille d'un festival. Le stock reste suivi :
+            # chaque vente le decremente toujours, ce cout fait partie de la mesure.
+            # / Test catalog stocks are tiny: give them festival size. Still decremented.
+            from inventaire.models import Stock
+
+            Stock.objects.update(quantite=100_000_000)
+
+            # Le portefeuille du lieu existe deja dans un lieu qui a servi. Sans lui, les
+            # tireuses le creent toutes en meme temps au debut de la mesure, et
+            # get_or_create (sans contrainte d'unicite en base) en fabrique plusieurs :
+            # chaque tirage du lieu repond alors 500 (MultipleObjectsReturned).
+            # Bug connu, signale dans TECH_DOC/SESSIONS/CHARGE/INDEX.md.
+            # / The venue wallet exists in a venue that has already run. Created here.
+            from fedow_core.services import WalletService
+
+            WalletService.get_or_create_wallet_tenant(lieu)
+
+            # Meme raison pour la « photo » de chaque article vendu (ProductSold) : dans un
+            # lieu qui a deja vendu, elle existe. Sinon la premiere vente d'un article sur
+            # deux terminaux a la fois en cree deux, et chaque paiement de cet article
+            # repond ensuite 500 (MultipleObjectsReturned dans _creer_lignes_articles_cascade).
+            # / Same for each product's ProductSold snapshot.
+            from BaseBillet.models import Product, ProductSold
+
+            for produit in Product.objects.all():
+                ProductSold.objects.get_or_create(
+                    product=produit,
+                    event=None,
+                    defaults={"categorie_article": produit.categorie_article},
+                )
+
             terminaux = self.creer_les_terminaux(lieu, festival)
             tireuses = self.creer_les_tireuses(lieu, festival)
             cartes_fed, cartes_locales = self.creer_les_cartes_clientes(
@@ -407,6 +440,14 @@ class Command(BaseCommand):
             repartition.append([nom_du_point_de_vente, nombre, role])
             deja_repartis += nombre
         repartition[0][1] += nombre_total - deja_repartis
+
+        # Toujours au moins un terminal de recharge (des 3 terminaux) : sans lui, les cartes
+        # locales d'un petit festival ne seraient jamais rechargees (temps 2).
+        # / Always at least one refill terminal: small festivals need it for local cards.
+        for ligne in repartition:
+            if ligne[2] == "recharge" and ligne[1] == 0 and nombre_total >= 3:
+                ligne[1] = 1
+                repartition[0][1] -= 1
         return [tuple(ligne) for ligne in repartition if ligne[1] > 0]
 
     def faire_de_la_carte_une_carte_primaire(

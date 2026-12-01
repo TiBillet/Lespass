@@ -1,0 +1,319 @@
+"""
+Scenarios mesures du banc de charge (Locust).
+/ Measured load bench scenarios (Locust).
+
+LOCALISATION : benchmark/locust/locustfile.py (lance par benchmark/scripts/mesurer.sh)
+
+Scenarios de cette version (TECH_DOC/SESSIONS/CHARGE/SPEC.md §7.3) :
+- S1 caisse : un utilisateur Locust = un terminal LaBoutik. Bridge, carte primaire, puis
+  une vente toutes les N secondes : 80 % NFC sur une carte FED, 20 % NFC sur une carte
+  locale, 10 % des ventes en especes.
+- S5 tireuses : un utilisateur = une tireuse, qui imite le Pi (controlvanne/Pi/) :
+  authorize, pour_start, un pour_update par seconde, pour_end, et card_removed seulement
+  quand la carte suivante tarde plus que les 3 s de grace.
+- S6 billetterie anonyme : un utilisateur = un visiteur qui lit des pages publiques.
+Pas encore dans cette version : S2 (WebSockets), S3 bornes, S4 scans, S7 achat de billet,
+S8 recharge en ligne pendant la mesure (elle sert deja au temps 2, construire_argent.py).
+/ S1 registers, S5 taps, S6 anonymous visitors. S2-S4, S7, S8 not yet measured.
+
+RYTHMES (variables d'environnement, posees par mesurer.sh) :
+- BANC_VENTES_PAR_MINUTE : ventes par minute et par terminal (palier C2 = 2) ;
+- BANC_TIREUSES : 1 pour faire servir les tireuses, 0 sinon ;
+- BANC_VISITEURS_WEB : nombre de visiteurs anonymes ; BANC_PAGES_PAR_MINUTE : pages par
+  minute et par visiteur.
+Rythme FIXE par appareil (constant_pacing) : le debit atteint est compare au debit vise
+dans le resultat (SPEC §7.2).
+/ Fixed pacing per device; achieved vs target throughput is compared in the result.
+
+Chaque geste complet (vente, tirage) est aussi compte comme une « requete » Locust :
+- type VENTE ou TIRAGE, nom « vente complete » / « tirage complet » : son temps total ;
+- type ISSUE, nom « vente : <issue> » / « tirage : <issue> » : le nombre de chaque issue
+  (succes, fonds insuffisants, complement, erreur...), avec un temps nul.
+Le compte rendu lit ces lignes (benchmark/scripts/mesurer.py).
+/ Each full gesture is reported twice: its total time, and its outcome (ISSUE, zero time).
+"""
+
+import itertools
+import os
+import random
+import sys
+import time
+
+import gevent
+from locust import HttpUser, constant, constant_pacing, events, task
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import commun  # noqa: E402
+
+BANC = commun.lire_banc_json()
+FESTIVALS = BANC["festivals"]
+
+VENTES_PAR_MINUTE = float(os.environ.get("BANC_VENTES_PAR_MINUTE", "2"))
+TIREUSES_ACTIVES = os.environ.get("BANC_TIREUSES", "1") == "1"
+NOMBRE_DE_VISITEURS_WEB = int(os.environ.get("BANC_VISITEURS_WEB", "10"))
+PAGES_PAR_MINUTE = float(os.environ.get("BANC_PAGES_PAR_MINUTE", "6"))
+PART_DES_VENTES_EN_ESPECES = 0.10
+PART_DES_CARTES_FED = 0.80
+
+# Les terminaux de vente (pas ceux de recharge) de tous les festivals, et les tireuses.
+# Le generateur tourne en un seul processus : un compteur suffit pour donner a chaque
+# utilisateur Locust son propre appareil.
+# / Sale terminals and taps of all festivals; one process, so a counter is enough.
+TERMINAUX_DE_VENTE = []
+for festival in FESTIVALS:
+    for terminal in festival["terminaux"]:
+        if (
+            terminal["role"] == "vente"
+            and festival["points_de_vente"][terminal["point_de_vente"]]["articles"]
+        ):
+            TERMINAUX_DE_VENTE.append((festival, terminal))
+TIREUSES = []
+for festival in FESTIVALS:
+    for tireuse in festival["tireuses"]:
+        TIREUSES.append((festival, tireuse))
+
+compteur_des_terminaux = itertools.count()
+compteur_des_tireuses = itertools.count()
+compteur_des_visiteurs = itertools.count()
+
+
+def signaler_une_issue(environnement, type_de_mesure, nom, duree_en_ms, erreur=None):
+    """
+    Ajoute une ligne aux statistiques Locust (type VENTE ou TIRAGE) : le compte rendu y
+    lit le geste complet et son issue.
+    / Adds a line to Locust stats for a full gesture and its outcome.
+    """
+    environnement.events.request.fire(
+        request_type=type_de_mesure,
+        name=nom,
+        response_time=duree_en_ms,
+        response_length=0,
+        exception=erreur,
+        context={},
+    )
+
+
+def choisir_une_carte_cliente(festival):
+    cartes_fed = festival["cartes_fed"]
+    cartes_locales = festival["cartes_locales"]
+    if cartes_locales and (random.random() > PART_DES_CARTES_FED or not cartes_fed):
+        return random.choice(cartes_locales), "locale"
+    return random.choice(cartes_fed)["tag"], "fed"
+
+
+class TerminalDeCaisse(HttpUser):
+    """S1 — un terminal LaBoutik qui vend a rythme fixe. / A register selling at a fixed pace."""
+
+    fixed_count = len(TERMINAUX_DE_VENTE)
+    wait_time = (
+        constant_pacing(60.0 / VENTES_PAR_MINUTE)
+        if VENTES_PAR_MINUTE > 0
+        else constant(3600)
+    )
+    host = "https://tibillet.banc"
+
+    def on_start(self):
+        numero = next(compteur_des_terminaux)
+        self.festival, terminal = TERMINAUX_DE_VENTE[numero % len(TERMINAUX_DE_VENTE)]
+        # Une IP par terminal pour la mise en place : le plafond du bridge (10 par minute
+        # et par IP) se mesure a part (campagne K9, SPEC §5.7).
+        # / One IP per terminal for setup; the bridge cap is measured separately (K9).
+        commun.preparer_une_session(self.client, commun.ip_d_un_appareil(numero))
+        self.articles = self.festival["points_de_vente"][terminal["point_de_vente"]][
+            "articles"
+        ]
+        self.caisse = commun.CaisseConnectee(
+            self.client, f"https://{self.festival['domaine']}", terminal
+        )
+        # Les terminaux demarrent decales, comme de vrais vendeurs.
+        # / Registers start staggered, like real sellers.
+        gevent.sleep(random.uniform(0, 60.0 / max(VENTES_PAR_MINUTE, 0.1)))
+        self.caisse.ouvrir()
+
+    @task
+    def vendre(self):
+        articles_du_panier = [random.choice(self.articles)]
+        debut = time.time()
+        if random.random() < PART_DES_VENTES_EN_ESPECES:
+            moyen_de_paiement = "espece"
+            type_de_carte = "especes"
+            resultat = self.caisse.vendre(articles_du_panier, "espece")
+        else:
+            moyen_de_paiement = "nfc"
+            tag_de_la_carte, type_de_carte = choisir_une_carte_cliente(self.festival)
+            resultat = self.caisse.vendre(articles_du_panier, "nfc", tag_de_la_carte)
+        duree_en_ms = (time.time() - debut) * 1000
+        erreur = RuntimeError(resultat) if resultat == "erreur" else None
+        signaler_une_issue(
+            self.environment, "VENTE", "vente complete", duree_en_ms, erreur
+        )
+        signaler_une_issue(
+            self.environment,
+            "ISSUE",
+            f"vente {moyen_de_paiement} {type_de_carte} : {resultat}",
+            0,
+        )
+
+
+class TireuseConnectee(HttpUser):
+    """
+    S5 — une tireuse qui sert presque sans arret, comme le Pi (SPEC §4.2, §7.3).
+    / A tap pouring almost non-stop, like the Pi.
+    """
+
+    fixed_count = len(TIREUSES) if TIREUSES_ACTIVES else 0
+    wait_time = constant(0)
+    host = "https://tibillet.banc"
+
+    # Delais du client, ceux du Pi (controlvanne/Pi/network/backend_client.py).
+    # / Client timeouts, the Pi's.
+    DELAI_POUR_UPDATE_S = 1.0
+    DELAI_EVENEMENT_S = 3.0
+    DELAI_AUTHORIZE_S = 4.0
+    DELAI_PING_S = 5.0
+
+    def on_start(self):
+        numero = next(compteur_des_tireuses)
+        self.festival, self.tireuse = TIREUSES[numero % len(TIREUSES)]
+        self.adresse = f"https://{self.festival['domaine']}/controlvanne/api/tireuse"
+        # Toutes les tireuses d'un festival sortent par la meme IP (la box du festival).
+        # / All taps of a festival share one IP.
+        commun.preparer_une_session(
+            self.client, commun.ip_d_un_appareil(60000 + self.festival_numero())
+        )
+        self.client.headers["Authorization"] = f"Api-Key {self.tireuse['cle_api']}"
+        self.carte_precedente = None
+        self.client.post(
+            f"{self.adresse}/ping/",
+            json={"tireuse_uuid": self.tireuse["uuid"]},
+            timeout=self.DELAI_PING_S,
+            name="tireuse ping",
+        )
+
+    def festival_numero(self):
+        return int(self.festival["schema"].split("-")[-1])
+
+    def envoyer_un_evenement(self, type_d_evenement, tag, volume_ml, delai_s):
+        return self.client.post(
+            f"{self.adresse}/event/",
+            json={
+                "tireuse_uuid": self.tireuse["uuid"],
+                "uid": tag,
+                "event_type": type_d_evenement,
+                "volume_ml": str(round(volume_ml, 2)),
+            },
+            timeout=delai_s,
+            name=f"tireuse {type_d_evenement}",
+        )
+
+    @task
+    def servir_un_client(self):
+        tag_de_la_carte = random.choice(self.festival["cartes_fed"])["tag"]
+        debut = time.time()
+        reponse = self.client.post(
+            f"{self.adresse}/authorize/",
+            json={"tireuse_uuid": self.tireuse["uuid"], "uid": tag_de_la_carte},
+            timeout=self.DELAI_AUTHORIZE_S,
+            name="tireuse authorize",
+        )
+        autorise = False
+        if reponse.status_code == 200:
+            try:
+                autorise = bool(reponse.json().get("authorized"))
+            except ValueError:
+                autorise = False
+        if not autorise:
+            signaler_une_issue(self.environment, "ISSUE", "tirage : refuse", 0)
+            gevent.sleep(2)
+            return
+
+        # Tirage d'un demi a une pinte : 5 a 8 s, un pour_update par seconde.
+        # / Pouring 5 to 8 s, one pour_update per second.
+        volume_vise_ml = random.choice([250, 330, 500])
+        duree_du_tirage_s = random.randint(5, 8)
+        self.envoyer_un_evenement(
+            "pour_start", tag_de_la_carte, 0, self.DELAI_EVENEMENT_S
+        )
+        for seconde in range(1, duree_du_tirage_s + 1):
+            gevent.sleep(1)
+            volume_ml = volume_vise_ml * seconde / duree_du_tirage_s
+            self.envoyer_un_evenement(
+                "pour_update", tag_de_la_carte, volume_ml, self.DELAI_POUR_UPDATE_S
+            )
+        reponse = self.envoyer_un_evenement(
+            "pour_end", tag_de_la_carte, volume_vise_ml, self.DELAI_EVENEMENT_S
+        )
+        issue = (
+            "servi"
+            if reponse.status_code == 200
+            else f"fin refusee {reponse.status_code}"
+        )
+        erreur = None if reponse.status_code == 200 else RuntimeError(issue)
+        signaler_une_issue(
+            self.environment,
+            "TIRAGE",
+            "tirage complet",
+            (time.time() - debut) * 1000,
+            erreur,
+        )
+        signaler_une_issue(self.environment, "ISSUE", f"tirage : {issue}", 0)
+
+        # Le client suivant arrive souvent pendant les 3 s de grace (file au bar) : pas de
+        # card_removed. Sinon, une vraie pause, puis card_removed.
+        # / The next client often comes within the 3 s grace: no card_removed.
+        if random.random() < 0.3:
+            gevent.sleep(random.uniform(3.5, 6))
+            self.envoyer_un_evenement(
+                "card_removed", tag_de_la_carte, volume_vise_ml, self.DELAI_EVENEMENT_S
+            )
+        else:
+            gevent.sleep(random.uniform(1, 2.5))
+
+
+class VisiteurAnonyme(HttpUser):
+    """S6 — un visiteur qui lit des pages publiques. / A visitor reading public pages."""
+
+    fixed_count = NOMBRE_DE_VISITEURS_WEB
+    wait_time = (
+        constant_pacing(60.0 / PAGES_PAR_MINUTE)
+        if PAGES_PAR_MINUTE > 0
+        else constant(3600)
+    )
+    host = "https://tibillet.banc"
+
+    def on_start(self):
+        numero = next(compteur_des_visiteurs)
+        commun.preparer_une_session(
+            self.client, commun.ip_d_un_appareil(30000 + numero)
+        )
+        self.festival = FESTIVALS[numero % len(FESTIVALS)]
+        gevent.sleep(random.uniform(0, 60.0 / max(PAGES_PAR_MINUTE, 0.1)))
+
+    @task(6)
+    def accueil(self):
+        self.client.get(f"https://{self.festival['domaine']}/", name="web accueil")
+
+    @task(2)
+    def agenda(self):
+        self.client.get(f"https://{self.festival['domaine']}/event/", name="web agenda")
+
+    @task(1)
+    def robots(self):
+        self.client.get(
+            f"https://{self.festival['domaine']}/robots.txt", name="web robots.txt"
+        )
+
+    @task(1)
+    def sitemap(self):
+        self.client.get(
+            f"https://{self.festival['domaine']}/sitemap.xml", name="web sitemap.xml"
+        )
+
+
+@events.init.add_listener
+def afficher_le_plan(environment, **_arguments):
+    print(
+        f"Banc : {len(TERMINAUX_DE_VENTE)} terminaux a {VENTES_PAR_MINUTE} ventes/min, "
+        f"{TireuseConnectee.fixed_count} tireuses, {NOMBRE_DE_VISITEURS_WEB} visiteurs a {PAGES_PAR_MINUTE} pages/min",
+        flush=True,
+    )

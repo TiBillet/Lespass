@@ -32,15 +32,41 @@ personnes, 100 terminaux LaBoutik, 80 % de paiements FED. Spec :
 | `benchmark/scripts/fabriquer_certificats.sh`, `benchmark/scripts/fabriquer_env_banc.py` | autorite TLS locale, `.env` du banc |
 | `benchmark/faux_stripe/faux_stripe.py` | faux Stripe a etat (sessions payees, webhooks signes) |
 | `benchmark/scripts/rendre_comptes_rendus.py`, `benchmark/scripts/exemple_resultat.json` | comptes rendus HTML et format des resultats |
-| `Administration/management/commands/preparer_banc_de_charge.py` | fixtures du banc (temps 1) |
+| `Administration/management/commands/preparer_banc_de_charge.py` | fixtures du banc (temps 1), avec stocks de festival, portefeuille du lieu et `ProductSold` deja crees |
+| `benchmark/locust/commun.py`, `benchmark/locust/locustfile.py` | parcours partages et scenarios S1 caisse, S5 tireuses, S6 web anonyme |
+| `benchmark/locust/construire_argent.py` | temps 2 : recharge en ligne (connexion par code, faux Stripe, webhook vers l'ancien Fedow) et recharge en especes en caisse |
+| `benchmark/scripts/banc.sh` | preparer, instantane (dump SQL + SQLite + faux Stripe), recharger depuis zero, mesurer, arreter |
+| `benchmark/scripts/mesurer.py` | une mesure : releves toutes les 5 s, Locust, controles, JSON, comparaison, HTML |
+| `benchmark/README.md` | mode d'emploi du banc |
+| `Makefile` | `bench`, `bench-preparer`, `bench-recharger`, `bench-rendre`, `bench-arreter` |
+| `benchmark/resultats/*.json`, `benchmark/comptes-rendus/*.html` | les deux premieres mesures et leurs comptes rendus |
 
 Depot Fedow (branche `benchmark`) : `fedowallet_django/settings.py`, meme `STRIPE_API_BASE`.
 
-### Premier constat / First finding
-Le conteneur Django de production ne tient pas dans 2 Go : 5 workers Gunicorn (~210 Mo
-chacun), Celery x6 et Daphne y depassent la limite, et Celery est tue en boucle. Le banc
-reprend le maximum mesure en production (2,3 Go).
-/ The production Django container does not fit in 2 GB: Celery gets OOM-killed in a loop.
+### Premiers constats / First findings
+Mesures du 2026-12-01 (echelle moyenne : 108 terminaux a 2 ventes/min, 10 tireuses, 20
+visiteurs web, 10 min ; turbo actif, donc non comparables) :
+`benchmark/resultats/2026-12-01-0734-3676b0d9.json` (gabarit production : 1,8 vCPU, 2,3 Go) et
+`benchmark/resultats/2026-12-01-0747-3676b0d9.json` (4 vCPU, 2,3 Go).
+
+| p95 | Production | 4 vCPU | Seuil D1 |
+|---|---|---|---|
+| Vente complete (3 requetes) | 13 s | 12 s | — |
+| `payer` NFC (FED) | 5,9 s | 9,6 s | 1 s |
+| `payer` especes | 4,6 s | 1,9 s | 1 s |
+| `moyens_paiement` | 4,4 s | 1,6 s | 1 s |
+| Tireuse `authorize` | 4 s (delai du Pi) | 4 s | 1 s |
+| `pour_update` sans reponse en 1 s | 814 / 2 259 | 614 / 2 729 | — |
+| Accueil d'un lieu | 4,7 s | 4,2 s | 2 s |
+
+- Le processeur de Lespass sature au gabarit production (204 % sur 2 coeurs).
+- Avec 4 vCPU, tout ce qui reste dans Lespass s'ameliore, mais le paiement FED empire :
+  l'ancien Fedow (SQLite, 3 appels par vente) monte a 192 % de ses 2 coeurs.
+- Django frole 2,3 Go en mesure (2 299 Mo) ; en preparation, avec Celery chaud, il en faut ~2,8.
+- Deux bugs de concurrence (`get_or_create` sans contrainte d'unicite : portefeuille du lieu,
+  `ProductSold`) donnent des 500 permanents : voir `TECH_DOC/SESSIONS/CHARGE/INDEX.md`.
+/ Lespass CPU saturates at the production template; with 4 vCPU the old Fedow becomes the
+bottleneck for FED payments. Two concurrency bugs found (see the CHARGE hub).
 
 ---
 
@@ -49,5 +75,13 @@ reprend le maximum mesure en production (2,3 Go).
 ### Test 1 — `STRIPE_API_BASE` sans effet hors du banc
 1. Le `.env` de dev n'a pas `STRIPE_API_BASE` : `docker exec lespass_django poetry run python -c "import django,os;os.environ.setdefault('DJANGO_SETTINGS_MODULE','TiBillet.settings');django.setup();import stripe;print(stripe.api_base)"` -> `https://api.stripe.com`.
 
-### Test 2 — la pile du banc
-Voir `benchmark/README.md` (cibles `make bench*`).
+### Test 2 — le banc complet
+1. `make turbo-off`
+2. `make bench-preparer ECHELLE=petite` : se termine par « Instantane ecrit ».
+3. `make bench ARGS="--duree 120"` : ecrit `benchmark/resultats/<id>.json` et `benchmark/comptes-rendus/<id>.html`.
+4. Ouvrir le compte rendu : verdict, tableaux par scenario, graphiques, controles.
+5. `make turbo-on`
+
+### Test 3 — rien n'est partage avec la pile de dev
+Pendant le banc, la pile de dev continue de repondre ; `logs/` et `www/` du depot ne bougent pas
+(les journaux du banc sont dans `benchmark/pile/logs/`).
