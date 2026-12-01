@@ -6,9 +6,12 @@
   LOCALISATION : AuthBillet/templates/sso/partials/etape_email.html
   Rendu par : AuthBillet/views_sso.py (guichet, envoyer_le_code).
   Envoie vers : POST /sso/code/ (envoyer_le_code), réponse dans #sso-contenu.
+  Deux formulaires y envoient : celui de l'email tapé, et en dev celui de l'email
+  admin.
 
   Contexte : lieu, state (champs cachés), email (valeur déjà tapée),
-  erreur_email (message sous le champ, ou vide).
+  erreur_email (message sous le champ, ou vide), email_admin_en_dev
+  (ADMIN_EMAIL du .env si DEBUG et TEST, sinon vide).
 
   Les id `loginForm` et `loginEmail` sont lus par tests/e2e/test_login.py.
   / The loginForm and loginEmail ids are used by tests/e2e/test_login.py.
@@ -58,3 +61,33 @@
         {% translate "Recevoir un code" %}
     </button>
 </form>
+
+{% comment %}
+  Serveur de dev ou de démo seulement (DEBUG et TEST) : un clic demande un code
+  pour l'email admin, comme si on l'avait tapé. L'étape du code s'affiche
+  ensuite avec le code en clair. Vide en production.
+  {% csrf_token %} : le formulaire marche aussi sans JavaScript (même choix
+  que etape_consentement.html).
+  / Dev or demo server only (DEBUG and TEST): one click asks a code for the
+  admin email. The code step then shows the plain code.
+{% endcomment %}
+{% if email_admin_en_dev %}
+<form class="alert alert-secondary mt-3 mb-0"
+      method="post"
+      action="{% url 'sso-code' %}"
+      hx-post="{% url 'sso-code' %}"
+      hx-target="#sso-contenu"
+      hx-swap="innerHTML"
+      role="status"
+      data-testid="login-dev-admin-form">
+    {% csrf_token %}
+    <input type="hidden" name="lieu" value="{{ lieu }}">
+    <input type="hidden" name="state" value="{{ state }}">
+    <input type="hidden" name="email" value="{{ email_admin_en_dev }}">
+    <i class="bi bi-bug me-1" aria-hidden="true"></i>
+    {% translate "Mode dev : pour être admin, connectez-vous avec cet email :" %}
+    <button type="submit"
+            class="btn btn-link p-0 align-baseline"
+            data-testid="login-dev-admin">{{ email_admin_en_dev }}</button>
+</form>
+{% endif %}

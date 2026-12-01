@@ -4,11 +4,11 @@
 **Migration :** Non
 
 ## Resume / Summary
-**Quoi / What :** sur un serveur lancé avec `DEBUG=1` **et** `TEST=1`, l'étape « code » du
-guichet affiche le code envoyé par mail, et un bouton pour redemander un code avec l'email
-admin (`ADMIN_EMAIL` du `.env`).
-/ With `DEBUG=1` **and** `TEST=1`, the desk code step shows the emailed code, and a button
-to ask a code for the admin email (`ADMIN_EMAIL`).
+**Quoi / What :** sur un serveur lancé avec `DEBUG=1` **et** `TEST=1`, l'étape « email » du
+guichet propose l'email admin (`ADMIN_EMAIL` du `.env`) : un clic demande un code pour lui.
+L'étape « code » affiche ensuite le code envoyé par mail, quel que soit l'email.
+/ With `DEBUG=1` **and** `TEST=1`, the desk email step offers the admin email (one click asks
+a code for it), and the code step shows the emailed code.
 
 **Pourquoi / Why :** la connexion par code a supprimé l'ancien lien « TEST MODE ». En dev et
 en démo, on devait lire le code dans le journal du serveur.
@@ -16,15 +16,18 @@ en démo, on devait lire le code dans le journal du serveur.
 
 Le verrou `DEBUG and TEST` est vérifié deux fois : à l'écriture du code en clair dans le cache,
 et à sa lecture par le guichet. Un seul des deux réglages ne suffit pas.
-/ The `DEBUG and TEST` gate is checked on write and on read.
+Le code en clair est effacé dès qu'il ne peut plus servir (bon code, ou trop d'essais).
+/ The `DEBUG and TEST` gate is checked on write and on read. The plain code is deleted
+once it can no longer be used.
 
 ### Fichiers modifies / Modified files
 | Fichier / File | Changement / Change |
 |---|---|
-| `AuthBillet/connexion_par_code.py` | Clé `code_en_clair_dev` écrite si DEBUG et TEST ; `lire_le_code_a_afficher_en_dev()` |
-| `AuthBillet/views_sso.py` | `rendre_l_etape_code()` passe le code et l'email admin au gabarit |
-| `AuthBillet/templates/sso/partials/etape_code.html` | Encart « Mode dev » + bouton email admin |
-| `tests/pytest/test_sso_guichet.py` | 6 tests (affichage, bouton admin, verrou à l'écriture et à la lecture) |
+| `AuthBillet/connexion_par_code.py` | Clé `code_en_clair_dev` écrite si DEBUG et TEST ; `lire_le_code_a_afficher_en_dev()`, `lire_l_email_admin_a_afficher_en_dev()`, `effacer_le_code_affiche_en_dev()` |
+| `AuthBillet/views_sso.py` | L'étape email reçoit l'email admin, l'étape code reçoit le code |
+| `AuthBillet/templates/sso/partials/etape_email.html` | Bouton « Mode dev » avec l'email admin |
+| `AuthBillet/templates/sso/partials/etape_code.html` | Encart « Mode dev » avec le code |
+| `tests/pytest/test_sso_guichet.py` | 7 tests (lien admin, code affiché, verrous à l'écriture et à la lecture, code déjà utilisé) |
 
 ---
 
@@ -35,9 +38,10 @@ et à sa lecture par le guichet. Un seul des deux réglages ne suffit pas.
 3. L'étape 2 affiche « Mode dev : le code est XXXXXX ». Le taper : connecté, retour sur le lieu.
 
 ### Test 2 — connexion admin
-1. À l'étape 2, cliquer sur l'email admin sous « Pour être admin, connectez-vous avec cet email ».
-2. Un nouveau code est demandé pour l'admin ; l'encart affiche ce code.
-3. Le taper : connecté en admin.
+1. À l'étape email, cliquer sur l'email admin dans l'encart « Mode dev ».
+2. L'étape du code s'affiche, avec le code de l'admin.
+3. Le taper : connecté en admin, `/admin/` s'ouvre.
 
 ### Test 3 — production
-1. Avec `TEST=0` (ou `DEBUG=0`), refaire le test 1 : aucun encart « Mode dev ».
+1. Avec `TEST=0` (ou `DEBUG=0`), refaire les tests 1 et 2 : aucun encart « Mode dev », ni
+   d'email admin.

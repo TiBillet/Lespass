@@ -33,6 +33,7 @@ PIÈGES (tests/PIEGES.md) :
 cache.clear(). Celery tasks and Fedow patched. tenant_context, cleanup.
 """
 
+import re
 import time
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -998,8 +999,8 @@ def test_trop_de_demandes_au_renvoi_garde_l_etape_du_code(menage, vient_de_l_eta
 
 
 # =============================================================================
-# Code affiché sur le guichet en dev (DEBUG et TEST)
-# / Code shown on the desk in dev (DEBUG and TEST)
+# Guichet de dev (DEBUG et TEST) : code affiché, et lien admin à l'étape email
+# / Dev desk (DEBUG and TEST): code shown, and admin link on the email step
 # =============================================================================
 #
 # pytest-django force DEBUG=False : chaque test pose lui-même DEBUG et TEST
@@ -1009,77 +1010,86 @@ def test_trop_de_demandes_au_renvoi_garde_l_etape_du_code(menage, vient_de_l_eta
 EMAIL_ADMIN_DE_TEST = "admin-du-env@test.local"
 
 
-def test_en_debug_et_test_le_guichet_affiche_le_code_et_l_email_admin(
-    settings, monkeypatch, menage, taches_patchees
+def ouvrir_le_guichet(client_du_guichet):
+    """GET de l'étape email du guichet. / GET of the desk email step."""
+    return client_du_guichet.get(
+        "/sso/", {"lieu": DOMAINE_DU_LIEU, "state": STATE_DE_TEST}
+    )
+
+
+def test_en_debug_et_test_l_etape_email_propose_l_email_admin(
+    settings, monkeypatch, menage
 ):
     """
-    DEBUG et TEST : l'étape du code affiche le code envoyé, et un bouton qui
-    redemande un code pour l'email admin (ADMIN_EMAIL du .env).
-    / DEBUG and TEST: the code step shows the sent code and the admin email button.
+    DEBUG et TEST : l'étape email propose un bouton avec l'email admin
+    (ADMIN_EMAIL du .env), dans un formulaire qui poste vers /sso/code/.
+    / DEBUG and TEST: the email step offers an admin email button.
     """
     settings.DEBUG = True
     settings.TEST = True
     monkeypatch.setenv("ADMIN_EMAIL", EMAIL_ADMIN_DE_TEST)
-    menage.emails.append(EMAIL_ADMIN_DE_TEST)
-    email = menage.nouvel_email()
 
-    reponse, code_envoye = demander_un_code(
-        menage.client_du_guichet(), taches_patchees["mail"], email
-    )
+    reponse = ouvrir_le_guichet(menage.client_du_guichet())
 
     contenu = reponse.content.decode()
-    assert 'data-testid="login-code-dev"' in contenu
-    assert f"<strong>{code_envoye}</strong>" in contenu
-    assert 'data-testid="login-code-dev-admin"' in contenu
+    assert 'data-testid="login-dev-admin"' in contenu
     assert f'name="email" value="{EMAIL_ADMIN_DE_TEST}"' in contenu
 
 
-def test_sur_l_email_admin_le_guichet_n_affiche_pas_le_bouton_admin(
+def test_le_clic_sur_l_email_admin_affiche_l_etape_code_avec_le_code(
     settings, monkeypatch, menage, taches_patchees
 ):
     """
-    Déjà sur l'email admin : le code est affiché, le bouton admin non.
-    / Already on the admin email: code shown, no admin button.
+    Le bouton admin poste l'email admin vers /sso/code/ : l'étape du code
+    s'affiche directement, avec le code en clair.
+    / The admin button posts to /sso/code/: the code step shows the plain code.
     """
     settings.DEBUG = True
     settings.TEST = True
     monkeypatch.setenv("ADMIN_EMAIL", EMAIL_ADMIN_DE_TEST)
     menage.emails.append(EMAIL_ADMIN_DE_TEST)
 
-    reponse, _code_envoye = demander_un_code(
+    reponse, code_envoye = demander_un_code(
         menage.client_du_guichet(), taches_patchees["mail"], EMAIL_ADMIN_DE_TEST
     )
 
     contenu = reponse.content.decode()
+    assert 'data-testid="login-code"' in contenu
     assert 'data-testid="login-code-dev"' in contenu
-    assert 'data-testid="login-code-dev-admin"' not in contenu
+    assert f"<strong>{code_envoye}</strong>" in contenu
 
 
 @pytest.mark.parametrize(
     "debug, test",
     [(True, False), (False, True), (False, False)],
 )
-def test_sans_debug_et_test_le_guichet_n_affiche_jamais_le_code(
-    settings, monkeypatch, menage, taches_patchees, debug, test
+def test_sans_debug_et_test_le_guichet_n_affiche_ni_code_ni_email_admin(
+    settings, monkeypatch, tenant_public, menage, taches_patchees, debug, test
 ):
     """
-    Un seul des deux réglages (ou aucun) : ni code, ni email admin.
+    Un seul des deux réglages (ou aucun) : pas d'email admin à l'étape email,
+    pas de code à l'étape code, et pas de code en clair dans le cache.
     C'est le cas de la production.
-    / Only one setting (or none): no code, no admin email. Production case.
+    / Only one setting (or none): no admin email, no code, nothing cached.
     """
     settings.DEBUG = debug
     settings.TEST = test
     monkeypatch.setenv("ADMIN_EMAIL", EMAIL_ADMIN_DE_TEST)
+    client_du_guichet = menage.client_du_guichet()
     email = menage.nouvel_email()
 
-    reponse, code_envoye = demander_un_code(
-        menage.client_du_guichet(), taches_patchees["mail"], email
+    reponse_etape_email = ouvrir_le_guichet(client_du_guichet)
+    reponse_etape_code, code_envoye = demander_un_code(
+        client_du_guichet, taches_patchees["mail"], email
     )
 
-    contenu = reponse.content.decode()
+    assert EMAIL_ADMIN_DE_TEST not in reponse_etape_email.content.decode()
     assert code_envoye is not None
-    assert 'data-testid="login-code-dev"' not in contenu
-    assert EMAIL_ADMIN_DE_TEST not in contenu
+    assert 'data-testid="login-code-dev"' not in reponse_etape_code.content.decode()
+    # Verrou à l'écriture : la clé n'est jamais posée (lue sur `public`).
+    # / Write gate: the key is never set (read on `public`).
+    with tenant_context(tenant_public):
+        assert cache.get(cle_cache(email, "code_en_clair_dev")) is None
 
 
 def test_un_code_garde_en_dev_ne_s_affiche_plus_sans_debug_et_test(
@@ -1105,3 +1115,38 @@ def test_un_code_garde_en_dev_ne_s_affiche_plus_sans_debug_et_test(
     contenu = reponse.content.decode()
     assert 'data-testid="login-code-erreur"' in contenu
     assert 'data-testid="login-code-dev"' not in contenu
+
+
+def test_en_dev_toute_une_salle_se_connecte_avec_le_meme_email(
+    settings, menage, taches_patchees
+):
+    """
+    DEBUG et TEST : trois personnes demandent un code pour le même email, en même
+    temps. Pas de délai de 60 s : chacune arrive à l'étape du code, avec le même
+    code, et un seul mail part. Le code reste valable après usage : les trois
+    se connectent.
+    / DEBUG and TEST: three people ask a code for the same email at once. Same
+    code for all, one mail, the code stays valid after use: all three log in.
+    """
+    settings.DEBUG = True
+    settings.TEST = True
+    email = menage.nouvel_email()
+    clients_de_la_salle = [menage.client_du_guichet() for _numero in range(3)]
+
+    codes_affiches = []
+    for client_de_la_salle in clients_de_la_salle:
+        reponse, _code = demander_un_code(
+            client_de_la_salle, taches_patchees["mail"], email
+        )
+        contenu = reponse.content.decode()
+        assert 'data-testid="login-code-envoye"' in contenu
+        assert 'data-testid="login-code-attendre"' not in contenu
+        codes_affiches.append(re.search(r"<strong>(\d{6})</strong>", contenu).group(1))
+
+    assert len(set(codes_affiches)) == 1
+    assert taches_patchees["mail"].delay.call_count == 1
+
+    code_de_la_salle = codes_affiches[0]
+    for client_de_la_salle in clients_de_la_salle:
+        reponse = taper_le_code(client_de_la_salle, email, code_de_la_salle)
+        assert "HX-Redirect" in reponse

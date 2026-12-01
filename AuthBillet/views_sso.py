@@ -30,7 +30,6 @@ Spec : TECH_DOC/SESSIONS/OTP/CHANTIER-02-connexion-par-code-guichet.md (§5.3, �
 """
 
 import logging
-import os
 from urllib.parse import urlencode
 
 from django.contrib.auth import login
@@ -46,6 +45,7 @@ from rest_framework import serializers
 
 from AuthBillet.connexion_par_code import (
     envoyer_un_code_de_connexion,
+    lire_l_email_admin_a_afficher_en_dev,
     lire_le_code_a_afficher_en_dev,
     verifier_le_code_de_connexion,
 )
@@ -226,6 +226,9 @@ def rendre_l_etape_email(request, domaine_du_lieu, state, email="", erreur_email
         "state": state,
         "email": email,
         "erreur_email": erreur_email,
+        # Vide sauf si DEBUG et TEST : voir le service.
+        # / Empty unless DEBUG and TEST: see the service.
+        "email_admin_en_dev": lire_l_email_admin_a_afficher_en_dev(),
     }
     return render(request, PARTIEL_ETAPE_EMAIL, context=contexte)
 
@@ -245,16 +248,6 @@ def rendre_l_etape_code(
     # / Plain code, only with DEBUG and TEST. Empty elsewhere.
     code_affiche_en_dev = lire_le_code_a_afficher_en_dev(email)
 
-    # Dans le même encart de dev : l'email de l'admin (ADMIN_EMAIL du .env),
-    # pour se connecter en admin d'un clic. Seulement quand le code est affiché,
-    # donc seulement si DEBUG et TEST. Inutile si on est déjà sur cet email.
-    # / Same dev box: the admin email, only when the code is shown.
-    email_admin_en_dev = ""
-    if code_affiche_en_dev:
-        email_admin_du_env = os.environ.get("ADMIN_EMAIL", "").strip().lower()
-        if email_admin_du_env != email:
-            email_admin_en_dev = email_admin_du_env
-
     contexte = {
         "lieu": domaine_du_lieu,
         "state": state,
@@ -262,7 +255,6 @@ def rendre_l_etape_code(
         "etat_de_l_envoi": etat_de_l_envoi,
         "erreur_code": erreur_code,
         "code_affiche_en_dev": code_affiche_en_dev,
-        "email_admin_en_dev": email_admin_en_dev,
         "lien_changer_d_adresse": fabriquer_le_lien_changer_d_adresse(
             domaine_du_lieu, state
         ),
@@ -433,6 +425,9 @@ def guichet(request):
         "state": state,
         "email": "",
         "erreur_email": "",
+        # Vide sauf si DEBUG et TEST : voir le service.
+        # / Empty unless DEBUG and TEST: see the service.
+        "email_admin_en_dev": lire_l_email_admin_a_afficher_en_dev(),
     }
     return render(request, choisir_le_gabarit_du_guichet(habillage), context=contexte)
 

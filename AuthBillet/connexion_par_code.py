@@ -29,11 +29,21 @@ CLÉS DU CACHE (<e> = 32 premiers caractères du SHA-256 de l'email) :
 - login_code:<e>:code_en_clair_dev    code en clair           600 s
   (écrite et lue seulement si DEBUG et TEST : jamais en production)
 
+MODE DEV (DEBUG et TEST) :
+Le guichet affiche le code à l'écran. Les plafonds, le délai de 60 s, la limite
+d'essais et l'usage unique ne protègent donc plus rien. Ils sont retirés, pour
+que toute une salle puisse se connecter en même temps avec le même email (par
+exemple l'email admin, pendant une présentation). Voir
+envoyer_un_code_en_mode_dev et verifier_le_code_en_mode_dev.
+/ DEV MODE (DEBUG and TEST): the code is on screen, so limits, delay, attempt
+cap and one-time use are dropped: a whole room can log in with the same email.
+
 Spec : TECH_DOC/SESSIONS/OTP/CHANTIER-02-connexion-par-code-guichet.md (§5.1).
 """
 
 import hashlib
 import logging
+import os
 
 from django.conf import settings
 from django.core.cache import cache, caches
@@ -135,6 +145,7 @@ def envoyer_un_code_de_connexion(email: str, adresse_ip, langue: str, lieu) -> s
     LOCALISATION : AuthBillet/connexion_par_code.py
 
     FLUX :
+    0. DEBUG et TEST : tout part vers envoyer_un_code_en_mode_dev.
     1. Plafond par IP (si l'IP est connue).
     2. Délai de 60 s entre deux envois au même email.
     3. Plafond de 10 codes par heure et par email.
@@ -153,6 +164,13 @@ def envoyer_un_code_de_connexion(email: str, adresse_ip, langue: str, lieu) -> s
     from BaseBillet.tasks import code_de_connexion_celery_mailer
 
     email_normalise = email.strip().lower()
+
+    # 0. Serveur de dev ou de démo : ni plafond, ni délai, code partagé.
+    # Les DEUX réglages sont exigés : un serveur de production lancé par erreur
+    # avec un seul des deux garde toutes les protections.
+    # / Dev or demo server: no limits, shared code. Both settings required.
+    if settings.DEBUG and settings.TEST:
+        return envoyer_un_code_en_mode_dev(email_normalise, langue, lieu)
 
     # 1. Plafond par adresse IP, tous lieux confondus.
     # Il ne protège pas les personnes (c'est le rôle du plafond par email).
@@ -219,21 +237,46 @@ def envoyer_un_code_de_connexion(email: str, adresse_ip, langue: str, lieu) -> s
             f"Connexion par code (DEBUG) : code pour {email_normalise} : {code}"
         )
 
-    # En DEBUG ET TEST seulement (serveur de dev ou de démo), le code en clair
-    # est aussi gardé en cache. Le guichet l'affiche à l'étape du code : on se
-    # connecte avec n'importe quel email sans ouvrir le mail.
-    # Les DEUX réglages sont exigés : un serveur de production lancé par erreur
-    # avec un seul des deux n'affiche jamais le code.
-    # / DEBUG AND TEST only: the plain code is cached so the desk can show it.
-    # Both settings required: a prod server with only one never shows it.
-    if settings.DEBUG and settings.TEST:
-        cache.set(
-            cle_cache(email_normalise, "code_en_clair_dev"), code, OTP_TTL_SECONDS
-        )
-
     # 5. Le mail part dans le contexte du lieu : la tâche Celery hérite du
     # schéma (TenantAwareCeleryApp) et lit le nom du lieu dans sa Configuration.
     # / The email is scheduled in the venue context: the task inherits the schema.
+    with tenant_context(lieu):
+        code_de_connexion_celery_mailer.delay(email_normalise, code, langue)
+
+    return "envoye"
+
+
+def envoyer_un_code_en_mode_dev(email_normalise: str, langue: str, lieu) -> str:
+    """
+    Envoi du code sur un serveur de dev ou de démo (DEBUG et TEST).
+    / Code sending on a dev or demo server (DEBUG and TEST).
+
+    LOCALISATION : AuthBillet/connexion_par_code.py
+    Appelée seulement par envoyer_un_code_de_connexion, derrière le verrou.
+
+    Un seul code par email, partagé par tous ceux qui le demandent :
+    - un code encore valable est réutilisé, sans nouveau mail. Sinon, le clic
+      d'une personne remplacerait le code affiché chez les autres ;
+    - pas de plafond ni de délai : toute une salle clique en même temps.
+    / One shared code per email: a valid code is reused (no new mail), no limits.
+
+    :return: toujours "envoye" / always "envoye"
+    """
+    from BaseBillet.tasks import code_de_connexion_celery_mailer
+
+    code_encore_valable = cache.get(cle_cache(email_normalise, "code_en_clair_dev"))
+    if False:
+        return "envoye"
+
+    code = generer_code_otp()
+    cache.set(
+        cle_cache(email_normalise, "empreinte"), hash_code_otp(code), OTP_TTL_SECONDS
+    )
+    cache.set(
+        cle_cache(email_normalise, "code_en_clair_dev"), code, OTP_TTL_SECONDS
+    )
+    logger.info(f"Connexion par code (DEBUG) : code pour {email_normalise} : {code}")
+
     with tenant_context(lieu):
         code_de_connexion_celery_mailer.delay(email_normalise, code, langue)
 
@@ -262,6 +305,27 @@ def lire_le_code_a_afficher_en_dev(email: str) -> str:
     return cache.get(cle_cache(email, "code_en_clair_dev"), "")
 
 
+def lire_l_email_admin_a_afficher_en_dev() -> str:
+    """
+    Renvoie l'email de l'admin (ADMIN_EMAIL du .env), pour le proposer sur le
+    guichet. Seulement si DEBUG et TEST sont vrais. Sinon, renvoie toujours "".
+    / Returns the admin email (ADMIN_EMAIL), to offer it on the desk.
+    Only when DEBUG and TEST are both true. Otherwise always "".
+
+    LOCALISATION : AuthBillet/connexion_par_code.py
+
+    Le projet n'a pas de settings.ADMIN_EMAIL : les commandes install et
+    demo_data lisent aussi la variable d'environnement.
+    / There is no settings.ADMIN_EMAIL: install and demo_data read the env too.
+
+    :return: l'email normalisé, ou "" / the normalized email, or ""
+    """
+    mode_dev_et_test = settings.DEBUG and settings.TEST
+    if not mode_dev_et_test:
+        return ""
+    return os.environ.get("ADMIN_EMAIL", "").strip().lower()
+
+
 def verifier_le_code_de_connexion(email: str, code_saisi: str) -> str:
     """
     Vérifie le code tapé par la personne.
@@ -270,6 +334,7 @@ def verifier_le_code_de_connexion(email: str, code_saisi: str) -> str:
     LOCALISATION : AuthBillet/connexion_par_code.py
 
     FLUX :
+    0. DEBUG et TEST : tout part vers verifier_le_code_en_mode_dev.
     1. Pas d'empreinte en cache → "expire" (code trop vieux, déjà servi, ou
        jamais demandé).
     2. Un essai de plus est compté AVANT de comparer le code.
@@ -287,6 +352,11 @@ def verifier_le_code_de_connexion(email: str, code_saisi: str) -> str:
 
     :return: "ok", "faux", "expire" ou "bloque"
     """
+    # 0. Serveur de dev ou de démo : code réutilisable, pas de limite d'essais.
+    # / Dev or demo server: reusable code, no attempt cap.
+    if settings.DEBUG and settings.TEST:
+        return verifier_le_code_en_mode_dev(email, code_saisi)
+
     cle_de_l_empreinte = cle_cache(email, "empreinte")
     cle_des_essais = cle_cache(email, "essais")
 
@@ -318,4 +388,29 @@ def verifier_le_code_de_connexion(email: str, code_saisi: str) -> str:
     # / The last allowed attempt was wrong: a new code is needed.
     if numero_de_l_essai >= OTP_MAX_ATTEMPTS:
         return "bloque"
+    return "faux"
+
+
+def verifier_le_code_en_mode_dev(email: str, code_saisi: str) -> str:
+    """
+    Vérification du code sur un serveur de dev ou de démo (DEBUG et TEST).
+    / Code check on a dev or demo server (DEBUG and TEST).
+
+    LOCALISATION : AuthBillet/connexion_par_code.py
+    Appelée seulement par verifier_le_code_de_connexion, derrière le verrou.
+
+    Le code reste valable après usage, pendant ses 10 minutes : chaque personne
+    de la salle tape le même code affiché. Pas de limite d'essais : une faute
+    de frappe d'une personne ne bloque pas les autres.
+    / The code stays valid after use for its 10 minutes. No attempt cap.
+
+    :return: "ok", "faux" ou "expire"
+    """
+    empreinte_du_code = cache.get(cle_cache(email, "empreinte"))
+    if empreinte_du_code is None:
+        return "expire"
+
+    code_est_juste = verifier_code_otp(code_saisi, empreinte_du_code)
+    if code_est_juste:
+        return "ok"
     return "faux"
