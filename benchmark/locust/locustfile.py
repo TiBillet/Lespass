@@ -22,7 +22,9 @@ RYTHMES (variables d'environnement, posees par mesurer.sh) :
 - BANC_VISITEURS_WEB : nombre de visiteurs anonymes ; BANC_PAGES_PAR_MINUTE : pages par
   minute et par visiteur.
 Rythme FIXE par appareil (constant_pacing) : le debit atteint est compare au debit vise
-dans le resultat (SPEC §7.2).
+dans le resultat (SPEC §7.2). Les terminaux de vente ont un alea de +/-20 % sur chaque
+intervalle (rythme_fixe_avec_alea, depuis le 2026-12-01) : sans lui, ils se calent en
+vagues.
 / Fixed pacing per device; achieved vs target throughput is compared in the result.
 
 Chaque geste complet (vente, tirage) est aussi compte comme une « requete » Locust :
@@ -76,6 +78,64 @@ compteur_des_terminaux = itertools.count()
 compteur_des_tireuses = itertools.count()
 compteur_des_visiteurs = itertools.count()
 
+# Aléa du rythme des terminaux de vente : chaque intervalle entre deux ventes est tiré
+# entre 80 % et 120 % de l'intervalle moyen.
+# / Sale terminal pacing jitter: each interval drawn between 80% and 120% of the mean.
+ALEA_DU_RYTHME_DES_TERMINAUX = 0.20
+
+
+def rythme_fixe_avec_alea(intervalle_moyen_s, alea):
+    """
+    Comme `constant_pacing` de Locust, mais chaque intervalle est tiré au hasard autour de
+    la moyenne. Le débit moyen visé ne change pas.
+    / Like Locust's constant_pacing, with each interval drawn around the mean.
+
+    LOCALISATION : benchmark/locust/locustfile.py
+
+    POURQUOI : avec un rythme strictement fixe, chaque terminal garde sa place dans le
+    cycle d'une vente à l'autre. Si plusieurs terminaux se retrouvent alignés (au
+    démarrage, ou après un ralentissement qui les a tous retenus en même temps), ils le
+    restent toute la mesure : la pile reçoit des rafales, puis attend sans rien faire.
+    Les temps de réponse dépendent alors de ces vagues, pas du code mesuré. L'aléa
+    disperse les terminaux d'une vente à l'autre.
+    / With strict pacing, aligned terminals stay aligned for the whole run (bursts, then
+    idle). The jitter spreads them again at every sale.
+
+    Comme `constant_pacing`, le retard n'est pas rattrapé : une vente plus longue que
+    l'intervalle tiré enchaîne sans attendre, et le débit atteint baisse (SPEC §7.2).
+    / As with constant_pacing, lateness is not caught up: achieved throughput drops.
+
+    :param intervalle_moyen_s: intervalle moyen entre le début de deux ventes, en secondes.
+    :param alea: écart maximal relatif (0.20 = de 80 % à 120 % de la moyenne).
+    :return: une fonction `wait_time` pour un HttpUser.
+    """
+
+    def temps_d_attente(utilisateur):
+        maintenant = time.time()
+
+        # Premier appel : la vente vient de finir, sans attente précédente à décompter.
+        # / First call: no previous wait to subtract.
+        if not hasattr(utilisateur, "_debut_de_l_attente_precedente"):
+            utilisateur._debut_de_l_attente_precedente = maintenant
+            utilisateur._duree_de_l_attente_precedente = 0.0
+
+        # Durée de la vente qui vient de finir = temps écoulé depuis le début de l'attente
+        # précédente, moins cette attente.
+        # / Duration of the sale that just ended.
+        duree_de_la_vente_s = (
+            maintenant
+            - utilisateur._debut_de_l_attente_precedente
+            - utilisateur._duree_de_l_attente_precedente
+        )
+        intervalle_tire_s = intervalle_moyen_s * random.uniform(1 - alea, 1 + alea)
+        attente_s = max(0.0, intervalle_tire_s - duree_de_la_vente_s)
+
+        utilisateur._debut_de_l_attente_precedente = maintenant
+        utilisateur._duree_de_l_attente_precedente = attente_s
+        return attente_s
+
+    return temps_d_attente
+
 
 def signaler_une_issue(environnement, type_de_mesure, nom, duree_en_ms, erreur=None):
     """
@@ -106,7 +166,7 @@ class TerminalDeCaisse(HttpUser):
 
     fixed_count = len(TERMINAUX_DE_VENTE)
     wait_time = (
-        constant_pacing(60.0 / VENTES_PAR_MINUTE)
+        rythme_fixe_avec_alea(60.0 / VENTES_PAR_MINUTE, ALEA_DU_RYTHME_DES_TERMINAUX)
         if VENTES_PAR_MINUTE > 0
         else constant(3600)
     )

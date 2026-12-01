@@ -281,3 +281,5 @@ benchmark/pile/
 
 # Rapports de profilage pyinstrument (dev seulement, TiBillet/settings.py)
 profilage/
+/benchmark/comptes-rendus/
+/benchmark/resultats/

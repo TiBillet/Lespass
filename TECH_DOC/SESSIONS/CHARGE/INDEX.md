@@ -13,7 +13,7 @@ l'app concernée.
 | Document | Contenu |
 |---|---|
 | [SPEC.md](SPEC.md) | La spec du banc de mesure : cas de référence (festival de 30 000 personnes), hypothèses H1-H17 relevées dans le code (relues par Fable), chiffres cibles, banc sur la machine hôte, fixtures, scénarios Locust, contrôles, campagnes, décisions à prendre |
-| [CONSTATS-2026-12-01.md](CONSTATS-2026-12-01.md) | Première passe : chiffres, lecture, bugs trouvés, pistes d'amélioration (logiciel et matériel) |
+| [CONSTATS-2026-12-01.md](CONSTATS-2026-12-01.md) | Première passe : chiffres, lecture, bugs trouvés, pistes d'amélioration (logiciel et matériel), profil `py-spy` des workers (§7) et décision sur `SESSION_SAVE_EVERY_REQUEST` (§7.4) |
 | [ORIGINE-fiche-todo-2026-09-30.md](ORIGINE-fiche-todo-2026-09-30.md) | La fiche d'idée d'origine (`TODO/`), gardée telle quelle |
 
 ## Chantiers
@@ -28,8 +28,9 @@ l'app concernée.
 | 05 | Scénarios Locust (caisse, tireuses, billetterie, recharges, entrées, WebSockets) | **Fait en partie** : S1 caisse, S5 tireuses, S6 web anonyme. Reste : S2, S3, S4, S7, S8 pendant la mesure | `benchmark/locust/` |
 | 06 | Outils de contrôle manquants | **Fait en partie** : `verify_integrity`, `verify_transactions` (lecture du nombre d'erreurs), processus tués. Reste : chaîne `LigneArticle`, rapprochement des soldes et de l'ancien Fedow | `benchmark/scripts/mesurer.py` |
 | 07 | Dossier `benchmark/`, `make bench*`, historique JSON et comptes rendus HTML | **Fait** : `make turbo-off/on`, `bench-preparer`, `bench`, `bench-recharger`, `bench-rendre`, `bench-arreter` ; comparaison automatique avec la relance précédente | `benchmark/README.md` |
-| 08 | Premier passage complet et rapport | **Premières mesures faites** le 2026-12-01 (échelle moyenne, gabarits production et 4 vCPU, turbo actif) : voir [CONSTATS-2026-12-01.md](CONSTATS-2026-12-01.md). Reste : turbo coupé, image de production, Traefik + CrowdSec, campagnes K0-K9 | `benchmark/comptes-rendus/` |
+| 08 | Premier passage complet et rapport | **Premières mesures faites** le 2026-12-01 (échelle moyenne, gabarits production et 4 vCPU, turbo actif) : voir [CONSTATS-2026-12-01.md](CONSTATS-2026-12-01.md). Mesure profilée à 10 h 40 (§7) : 12 % du CPU dans les poignées de main TLS vers l'ancien Fedow. Reste : relance sans profileur (attribuer la dégradation), turbo coupé, image de production, Traefik + CrowdSec, campagnes K0-K9 | `benchmark/comptes-rendus/` |
 | 09 | Deux `get_or_create` concurrents (portefeuille du lieu, `ProductSold`) : verrou `pg_advisory_xact_lock`, une fonction par modèle, sans migration | **Codé et testé** le 2026-12-01, non commité. Reste : relancer le banc sans le contournement, puis les contraintes d'unicité (fiche §7) | [CHANTIER-09-get-or-create-concurrents.md](CHANTIER-09-get-or-create-concurrents.md) |
+| 10 | Garder la connexion à l'ancien Fedow ouverte (une session HTTP par processus, cookies refusés, aucun POST renvoyé) | **Codé et testé** le 2026-12-01, non commité ; mesuré : −18 % de CPU par requête à débit égal (temps de réponse pas encore comparables, fiche §5.1) | [CHANTIER-10-connexion-fedow-gardee-ouverte.md](CHANTIER-10-connexion-fedow-gardee-ouverte.md) |
 
 ## Pour la prochaine passe (demandes du mainteneur, 2026-12-01)
 
