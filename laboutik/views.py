@@ -166,7 +166,7 @@ from laboutik.services_addition_partagee import (
     FACONS_D_UNE_PART,
     MOYENS_D_UNE_PART,
     PartRefusee,
-    addition_sans_table_en_cours,
+    additions_partagees_en_cours,
     articles_du_partage_de_la_vente,
     articles_du_partage_du_panier,
     articles_panier_de_la_vente,
@@ -3594,11 +3594,28 @@ class CaisseViewSet(viewsets.ViewSet):
                     "noms_ecartes": noms_ecartes,
                 }
 
-        # --- Addition du service direct en cours de partage ---
-        # / Direct-service bill being shared
+        # --- Partage commence au comptoir, repris depuis l'ecran Ventes (?partage=) ---
+        # « Reprendre » de l'encadre des ventes en attente ouvre la caisse avec l'uuid de
+        # la vente de l'addition. Seulement une vente EN_ATTENTE, sans table, de CE point
+        # de vente : sa page de partage s'ouvre au chargement
+        # (partial/_reprendre_le_partage.html). Sinon rien : la caisse s'ouvre normalement.
+        # / Started sharing resumed from the Sales screen: reopen its sharing page.
         uuid_addition_a_reprendre = ""
-        if id_table is None:
-            addition_a_reprendre = addition_sans_table_en_cours(pv)
+        uuid_du_partage_demande = request.GET.get("partage", "")
+        if id_table is None and uuid_du_partage_demande:
+            try:
+                addition_a_reprendre = (
+                    Vente.objects.filter(
+                        uuid=uuid_du_partage_demande,
+                        statut=Vente.Statut.EN_ATTENTE,
+                        commandes_de_table__table__isnull=True,
+                        commandes_de_table__point_de_vente=pv,
+                    )
+                    .distinct()
+                    .first()
+                )
+            except (ValueError, DjangoValidationError):
+                addition_a_reprendre = None
             if addition_a_reprendre is not None:
                 uuid_addition_a_reprendre = str(addition_a_reprendre.uuid)
 
@@ -3706,10 +3723,9 @@ class CaisseViewSet(viewsets.ViewSet):
             # Bandeau de la table en tete du ticket (services_table.resume_de_l_addition)
             # / Table banner on top of the ticket
             "addition_de_table": addition_de_table,
-            # Addition du service direct deja en partie payee : l'ecran de partage se
-            # rouvre au chargement (cotton/reprendre_le_partage.html). De l'argent est
-            # deja encaisse, l'addition ne doit pas etre oubliee.
-            # / Partly paid direct-service bill: the sharing screen reopens on load.
+            # Partage commence au comptoir, repris depuis l'ecran Ventes (?partage=) :
+            # sa page se rouvre au chargement (partial/_reprendre_le_partage.html).
+            # / Started sharing resumed from the Sales screen: its page reopens on load.
             "uuid_addition_a_reprendre": uuid_addition_a_reprendre,
             # Lignes d'une vente en pause reprise (?reprendre=<uuid>)
             # / Lines of a resumed paused sale
@@ -4999,6 +5015,7 @@ class CaisseViewSet(viewsets.ViewSet):
                 "aucune_vente": True,
                 "vue": vue,
                 "ventes_en_pause": ventes_en_pause(),
+                "additions_partagees": _additions_partagees_pour_l_ecran_ventes(request),
             }
             return _rendre_vue_ventes(
                 request, "laboutik/partial/hx_recap_en_cours.html", context
@@ -5014,6 +5031,7 @@ class CaisseViewSet(viewsets.ViewSet):
             "datetime_ouverture": datetime_ouverture,
             "datetime_fin": datetime_fin,
             "ventes_en_pause": ventes_en_pause(),
+            "additions_partagees": _additions_partagees_pour_l_ecran_ventes(request),
         }
 
         # L'ecran complet : chiffres du haut et mini-tableaux. Un historique ouvert
@@ -6203,6 +6221,41 @@ def _lignes_du_tiroir_pour_l_ecran(section_du_tiroir):
             }
         )
     return lignes_pour_l_ecran
+
+
+def _additions_partagees_pour_l_ecran_ventes(request):
+    """
+    Les partages commences au comptoir, avec l'adresse de leur bouton « Reprendre ».
+    / Started counter sharings, with their "Resume" button address.
+
+    LOCALISATION : laboutik/views.py
+
+    « Reprendre » ouvre la caisse du point de vente de l'addition avec
+    ?partage=<uuid de la vente> : point_de_vente() rouvre alors sa page de partage.
+    La carte primaire et type_app viennent de l'ecran Ventes (son URL).
+
+    Appelee par / Called by : recap_en_cours(), VentesEnPauseViewSet.supprimer()
+
+    :return: liste de services_addition_partagee.additions_partagees_en_cours, chaque
+             dict augmente de « url_reprendre » (str, vide sans point de vente)
+    """
+    additions = additions_partagees_en_cours()
+    for addition in additions:
+        addition["url_reprendre"] = ""
+        if addition["point_de_vente"] is None:
+            continue
+        parametres_de_la_caisse = urlencode(
+            {
+                "uuid_pv": str(addition["point_de_vente"].uuid),
+                "tag_id_cm": request.GET.get("tag_id_cm", ""),
+                "type_app": request.GET.get("type_app", "unknown"),
+                "partage": str(addition["vente"].uuid),
+            }
+        )
+        addition["url_reprendre"] = (
+            f"{reverse('laboutik-caisse-point_de_vente')}?{parametres_de_la_caisse}"
+        )
+    return additions
 
 
 def _construire_params_ventes(uuid_pv, tag_id_cm, type_app):
@@ -15827,11 +15880,12 @@ class PartageViewSet(viewsets.ViewSet):
                 "table": addition["table"].name
             }
 
-        # On ne quitte pas une addition du service direct deja en partie payee :
-        # sans table, rien d'autre ne la montre. Une table se reprend depuis son bandeau.
-        # / A partly paid direct-service bill cannot be left; a table can be resumed.
+        # On peut toujours quitter la page. Un partage commence attend : une table dans
+        # son bandeau, une addition du comptoir dans l'encadre « ventes en attente » de
+        # l'ecran Ventes (services_addition_partagee.additions_partagees_en_cours).
+        # / The page can always be left: a started sharing waits (table banner, or the
+        #   Sales screen's waiting box for a counter bill).
         partage_commence = montants["deja_paye_centimes"] != 0
-        peut_quitter = addition["table"] is not None or not partage_commence
 
         context = {
             "titre": titre,
@@ -15847,7 +15901,6 @@ class PartageViewSet(viewsets.ViewSet):
             "parts": self._parts_deja_payees(vente),
             "moyens": self._moyens_de_la_part(point_de_vente, addition),
             "partage_commence": partage_commence,
-            "peut_quitter": peut_quitter,
             "avec_table": addition["table"] is not None,
             "currency_data": CURRENCY_DATA,
             "message": message,
@@ -16395,7 +16448,11 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         return render(
             request,
             "laboutik/partial/_ventes_en_pause.html",
-            {"ventes_en_pause": ventes_en_pause(), "params_ventes": params_ventes},
+            {
+                "ventes_en_pause": ventes_en_pause(),
+                "additions_partagees": _additions_partagees_pour_l_ecran_ventes(request),
+                "params_ventes": params_ventes,
+            },
         )
 
 

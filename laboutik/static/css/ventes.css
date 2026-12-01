@@ -620,3 +620,9 @@ a.kpi-action:focus-visible { outline: 2px solid var(--nfc); outline-offset: 2px;
 	.pause-vente-chevron { transition: none; }
 	.pause-bt-reprendre:active { transform: none; }
 }
+
+/* Partage commence au comptoir, dans l'encadre des ventes en attente : le deja paye
+   dans la teinte warn, le reste a la place du total. « Reprendre » est un lien.
+   / Started counter sharing: paid amount in warn, the remainder as the total. */
+.pause-vente-texte .pause-vente-partage { color: var(--warn); font-weight: 700; }
+a.pause-bt-reprendre { text-decoration: none; }

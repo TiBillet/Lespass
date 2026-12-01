@@ -23,6 +23,13 @@ AUCUN MODELE DEDIE. Tout tient dans les modeles existants :
 - une part « montant » n'ecrit qu'un reglement ;
 - l'addition du service direct est une `CommandeSauvegarde` sans table.
 
+UN PARTAGE COMMENCE PEUT ATTENDRE. On quitte la page de partage avec « Reprendre plus
+tard », table ou comptoir. Une table se reprend depuis son bandeau. Une addition du
+comptoir attend dans l'encadre « ventes en attente » de l'ecran Ventes
+(`additions_partagees_en_cours`) : « Reprendre » rouvre sa page de partage. Elle ne
+se supprime pas (de l'argent est encaisse) et bloque la cloture tant qu'elle n'est
+pas terminee (`une_addition_est_en_cours_de_partage`).
+
 Ce module ne contient que des regles et des ecritures de commandes. Les reglements
 et l'encaissement sont ecrits par la vue (laboutik/views.py, PartageViewSet), qui
 reutilise les briques des paiements.
@@ -41,6 +48,7 @@ from laboutik.services_table import (
     articles_a_payer_de_la_vente,
     articles_payes_par_des_parts,
     commandes_a_payer_de_la_vente,
+    montants_du_partage_de_la_vente,
 )
 
 # Les moyens d'une part. Pas de cashless : la carte serait debitee sur une vente
@@ -367,32 +375,72 @@ def cloturer_l_addition_sans_table(vente):
         commande.save(update_fields=["statut"])
 
 
-def addition_sans_table_en_cours(point_de_vente):
+def additions_partagees_en_cours():
     """
-    L'addition du service direct en cours de partage sur ce point de vente, ou None.
-    / The direct-service bill being shared on this point of sale, or None.
+    Les additions du service direct dont le partage est commence, pour l'ecran Ventes.
+    / Direct-service bills whose sharing has started, for the Sales screen.
 
     LOCALISATION : laboutik/services_addition_partagee.py
 
     Une vente EN_ATTENTE, avec au moins une part payee, dont la commande n'a pas de
-    table. L'ecran de vente la rouvre au chargement (views.py:point_de_vente) : de
-    l'argent est deja encaisse, l'addition ne doit pas etre oubliee.
-    / A pending sale with at least one paid part and a table-less order.
+    table. Elle attend dans l'encadre « ventes en attente »
+    (partial/_ventes_en_pause.html) : « Reprendre » rouvre sa page de partage
+    (views.py:point_de_vente, ?partage=<uuid>). De l'argent est deja encaisse : elle ne
+    se supprime pas, elle se termine. La plus ancienne en premier.
+    / A pending sale with a paid part and a table-less order, oldest first.
 
-    :param point_de_vente: `PointDeVente`
-    :return: `Vente` ou None
+    :return: liste de dicts (vente, heure, point_de_vente, articles, nombre_d_articles,
+             total_centimes, deja_paye_centimes, reste_centimes)
     """
-    return (
+    ventes_partagees = (
         Vente.objects.filter(
             statut=Vente.Statut.EN_ATTENTE,
             commandes_de_table__table__isnull=True,
-            commandes_de_table__point_de_vente=point_de_vente,
             reglements__isnull=False,
         )
         .distinct()
         .order_by("datetime_creation")
-        .first()
     )
+
+    additions = []
+    for vente in ventes_partagees:
+        commande_de_l_addition = (
+            CommandeSauvegarde.objects.filter(vente=vente, table__isnull=True)
+            .select_related("point_de_vente")
+            .order_by("datetime")
+            .first()
+        )
+        point_de_vente = None
+        if commande_de_l_addition is not None:
+            point_de_vente = commande_de_l_addition.point_de_vente
+
+        articles = []
+        nombre_d_articles = 0
+        for groupe in articles_du_partage_de_la_vente(vente):
+            quantite = groupe["quantite_restante"] + groupe["quantite_payee"]
+            articles.append(
+                {
+                    "nom": groupe["nom"],
+                    "quantite": quantite,
+                    "total_centimes": groupe["prix_unitaire_centimes"] * quantite,
+                }
+            )
+            nombre_d_articles += quantite
+
+        montants = montants_du_partage_de_la_vente(vente)
+        additions.append(
+            {
+                "vente": vente,
+                "heure": vente.datetime_creation,
+                "point_de_vente": point_de_vente,
+                "articles": articles,
+                "nombre_d_articles": nombre_d_articles,
+                "total_centimes": montants["total_centimes"],
+                "deja_paye_centimes": montants["deja_paye_centimes"],
+                "reste_centimes": montants["reste_centimes"],
+            }
+        )
+    return additions
 
 
 def une_addition_est_en_cours_de_partage():

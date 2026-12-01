@@ -6,11 +6,13 @@ REPRISE D'UNE ADDITION DU SERVICE DIRECT EN COURS DE PARTAGE
 LOCALISATION : laboutik/templates/laboutik/partial/_reprendre_le_partage.html
 INCLUS PAR : views/common_user_interface.html et views/restaurant_interface.html
 
-Une addition du service direct deja en partie payee n'a pas de table : rien
-d'autre ne la montre. Au chargement de l'ecran de vente, la page de partage se
-rouvre d'elle-meme (PartageViewSet.ouvrir). De l'argent est deja encaisse.
+Une addition du service direct deja en partie payee attend dans l'encadre
+« ventes en attente » de l'ecran Ventes (partial/_ventes_en_pause.html). Son bouton
+« Reprendre » ouvre la caisse avec ?partage=<uuid de la vente> : au chargement, la
+page de partage se rouvre (PartageViewSet.ouvrir).
 
-CONTEXTE : uuid_addition_a_reprendre (views.py:point_de_vente), vide sinon.
+CONTEXTE : uuid_addition_a_reprendre (views.py:point_de_vente, lu dans ?partage=),
+vide sinon.
 {% endcomment %}
 {% if uuid_addition_a_reprendre %}
   <div hidden

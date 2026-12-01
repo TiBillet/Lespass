@@ -22,7 +22,7 @@ activer les boutons. Apres chaque part, le serveur renvoie la page entiere.
 
 CONTEXTE : titre, uuid_pv, tag_id_cm, type_app, id_table, uuid_addition,
 articles_du_partage, montants (total, deja paye, reste, en centimes), parts, moyens,
-partage_commence, peut_quitter, avec_table, currency_data, message,
+partage_commence, avec_table, currency_data, message,
 cle_idempotence_paiement.
 
 Les data-testid sont lus par les tests : ne pas les renommer.
@@ -179,17 +179,16 @@ Les data-testid sont lus par les tests : ne pas les renommer.
       </div>
     </form>
 
+    {# On peut toujours quitter : un partage commence attend dans le bandeau de sa #}
+    {# table, ou dans l'encadre « ventes en attente » de l'ecran Ventes.          #}
+    {# / The page can always be left: a started sharing waits.                   #}
     <footer class="partage-pied">
-      {% if peut_quitter %}
-        <button type="button"
-                class="bt-partage-second"
-                onclick="hideAndEmptyElement('#messages')"
-                data-testid="partage-quitter">
-          {% if partage_commence %}{% translate "Reprendre plus tard" %}{% else %}{% translate "Retour" %}{% endif %}
-        </button>
-      {% else %}
-        <p class="partage-pied-aide">{% translate "Des parts sont payées : terminez l'addition." %}</p>
-      {% endif %}
+      <button type="button"
+              class="bt-partage-second"
+              onclick="hideAndEmptyElement('#messages')"
+              data-testid="partage-quitter">
+        {% if partage_commence %}{% translate "Reprendre plus tard" %}{% else %}{% translate "Retour" %}{% endif %}
+      </button>
     </footer>
   </section>
 

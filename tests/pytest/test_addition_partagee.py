@@ -10,7 +10,8 @@ CE QUI EST COUVERT / WHAT IS COVERED :
   sur la vente EN_ATTENTE de l'addition, les lignes des articles payes, les refus
   (part trop grande, article deja paye, reste modifie, moyen non accepte).
 - La derniere part : la vente est encaissee, la table liberee.
-- Le service direct : la 1re part cree l'addition sans table, l'ecran de vente la rouvre.
+- Le service direct : la 1re part cree l'addition sans table ; la caisse rouvre son
+  partage seulement avec ?partage=<uuid> (bouton Reprendre de l'ecran Ventes).
 - Les gardes : payer() refuse une addition en cours de partage, la cloture aussi.
 - La tuile « Partager » de l'ecran des moyens de paiement.
 
@@ -490,9 +491,9 @@ class TestAdditionPartagee(FastTenantTestCase):
         self.assertEqual(commande_payee.statut, CommandeSauvegarde.PAID)
         self.assertIn("1 × Burger test partage", reponse.content.decode())
 
-    def test_service_direct_ecran_de_vente_rouvre_le_partage(self):
-        """Une addition du comptoir en partie payee rouvre la page au chargement.
-        / A partly paid counter bill reopens the page on load."""
+    def _premiere_part_au_comptoir(self):
+        """10 € payes sur un panier de 2 burgers au comptoir ; renvoie la vente.
+        / 10 € paid on a 2-burger counter cart; returns the sale."""
         self._payer_une_part(
             "montant",
             "espece",
@@ -501,12 +502,61 @@ class TestAdditionPartagee(FastTenantTestCase):
             avec_table=False,
             panier=[(self.burger, self.prix_du_burger, 2)],
         )
+        return Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
+
+    def test_la_caisse_ne_rouvre_plus_le_partage_toute_seule(self):
+        """Une addition du comptoir en partie payee ne rouvre pas la page au chargement :
+        elle attend dans l'ecran Ventes.
+        / A partly paid counter bill no longer reopens on load."""
+        self._premiere_part_au_comptoir()
 
         reponse = self.client_http.get(
             "/laboutik/caisse/point_de_vente/", {"uuid_pv": str(self.comptoir.uuid)}
         )
 
-        self.assertIn('data-testid="partage-reprise"', reponse.content.decode())
+        self.assertNotIn('data-testid="partage-reprise"', reponse.content.decode())
+
+    def test_la_caisse_rouvre_le_partage_demande(self):
+        """?partage=<uuid> : la page de partage se rouvre au chargement.
+        / ?partage=<uuid>: the sharing page reopens on load."""
+        vente = self._premiere_part_au_comptoir()
+
+        reponse = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.comptoir.uuid), "partage": str(vente.uuid)},
+        )
+
+        html = reponse.content.decode()
+        self.assertIn('data-testid="partage-reprise"', html)
+        self.assertIn(str(vente.uuid), html)
+
+    def test_un_partage_d_un_autre_point_de_vente_ne_se_rouvre_pas(self):
+        """?partage=<uuid> sur la caisse de la salle : rien.
+        / Another point of sale: nothing reopens."""
+        vente = self._premiere_part_au_comptoir()
+
+        reponse = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.salle.uuid), "partage": str(vente.uuid)},
+        )
+
+        self.assertNotIn('data-testid="partage-reprise"', reponse.content.decode())
+
+    def test_un_partage_commence_au_comptoir_peut_etre_quitte(self):
+        """Apres une part au comptoir, la page propose « Reprendre plus tard ».
+        / After a counter part, the page offers "Resume later"."""
+        reponse = self._payer_une_part(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            avec_table=False,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        html = reponse.content.decode()
+        self.assertIn('data-testid="partage-quitter"', html)
+        self.assertIn("Reprendre plus tard", html)
 
     def test_service_direct_derniere_part_encaisse(self):
         """Comptoir : 10 € puis le reste, la vente est encaissee.

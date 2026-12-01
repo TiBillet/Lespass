@@ -408,12 +408,6 @@
   background-color: var(--surface-3);
 }
 
-.partage-pied-aide {
-  margin: 0;
-  font-size: var(--fs-min);
-  color: var(--text-dim);
-}
-
 /* Anneau de focus clavier, le meme que addition.css — jamais anime
    / Keyboard focus ring, same as addition.css — never animated */
 .partage-stepper-bt:focus-visible,

@@ -24,6 +24,7 @@ import django
 
 django.setup()
 
+import uuid as uuid_module
 from decimal import Decimal
 
 from django.db import connection
@@ -288,6 +289,52 @@ class TestVentesEnPause(FastTenantTestCase):
         self.assertIn("23,00", html)
         self.assertIn("Biere test pause", html)
         self.assertIn('data-testid="vente-en-pause-1-reprendre"', html)
+
+    def _commencer_un_partage_au_comptoir(self):
+        """Une 1re part de 3,00 € en especes sur 2 bieres (7,00 €) au comptoir.
+        / A first 3.00 € cash part on 2 beers at the counter."""
+        reponse = self.client_http.post(
+            "/laboutik/partage/payer_une_part/",
+            data={
+                "uuid_pv": str(self.comptoir.uuid),
+                "tag_id_cm": "",
+                "type_app": "unknown",
+                "id_table": "",
+                "uuid_addition": "",
+                "reste_annonce_centimes": "700",
+                "cle_idempotence_paiement": str(uuid_module.uuid4()),
+                "facon": "montant",
+                "moyen": "espece",
+                "montant_centimes": "300",
+                f"repid-{self.biere.uuid}": "2",
+            },
+        )
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        return Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
+
+    def test_l_ecran_ventes_montre_un_partage_commence(self):
+        """Un partage commence au comptoir : « Partage commencé », le reste, un lien
+        Reprendre avec ?partage=<uuid>, pas de bouton Supprimer.
+        / A started counter sharing: remainder, Resume link, no Delete button."""
+        vente = self._commencer_un_partage_au_comptoir()
+
+        html = self.client_http.get("/laboutik/caisse/recap-en-cours/").content.decode()
+
+        self.assertIn('data-testid="partage-en-cours-1"', html)
+        self.assertIn("Partage commencé", html)
+        self.assertIn("Reste 4,00", html)
+        self.assertIn(f"partage={vente.uuid}", html)
+        self.assertNotIn('data-testid="vente-en-pause-1-supprimer"', html)
+
+    def test_le_titre_compte_pauses_et_partages(self):
+        """Une vente en pause et un partage commence : « 2 ventes en attente ».
+        / One paused sale and one started sharing: "2 ventes en attente"."""
+        self._une_vente_en_pause()
+        self._commencer_un_partage_au_comptoir()
+
+        html = self.client_http.get("/laboutik/caisse/recap-en-cours/").content.decode()
+
+        self.assertIn("2 ventes en attente", html)
 
     def test_l_ecran_ventes_sans_vente_en_pause_n_a_pas_d_encadre(self):
         html = self.client_http.get("/laboutik/caisse/recap-en-cours/").content.decode()

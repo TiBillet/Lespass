@@ -30,6 +30,22 @@ Règles :
   Pas de session. Prix du moment à l'encaissement. Un article qui n'est plus vendable sur
   ce point de vente est signalé.
 
+### 2026-12-01 — Les partages commencés au comptoir rejoignent la liste
+/ Started counter sharings join the list
+
+- Une addition du comptoir dont une part est payée apparaît dans l'encadré « ventes en
+  attente » : « Partage commencé », déjà payé, reste, articles dépliables. Un seul bouton,
+  « Reprendre » : la caisse de son point de vente s'ouvre avec `?partage=<uuid>` et sa
+  page de partage se rouvre. Pas de Supprimer (de l'argent est encaissé).
+- La page de partage se quitte toujours (« Reprendre plus tard »), au comptoir aussi.
+- La caisse ne rouvre plus d'elle-même un partage au chargement : la liste suffit.
+- Le titre « N ventes en attente » compte les ventes en pause et les partages commencés.
+- Fichiers : `services_addition_partagee.py` (`additions_partagees_en_cours`, remplace
+  `addition_sans_table_en_cours`), `views.py` (`point_de_vente` lit `?partage=`,
+  `_additions_partagees_pour_l_ecran_ventes`, `PartageViewSet`), `_ventes_en_pause.html`,
+  `_reprendre_le_partage.html`, `hx_partage_addition.html`, `ventes.css`,
+  `partage_addition.css`, tests `test_addition_partagee.py` et `test_ventes_en_pause.py`.
+
 ### Fichiers modifies / Modified files
 | Fichier / File | Changement / Change |
 |---|---|
@@ -63,6 +79,12 @@ Règles :
 ### Test 4 — clôture
 1. Une vente en pause, lancer la clôture : l'alerte liste « 1 vente en pause ».
 2. « Tout clôturer quand même » : le Z est fait, la vente en pause a disparu.
+
+### Test 5 — partage commencé au comptoir
+1. Comptoir : panier → PARTAGER → payer 10 € → « Reprendre plus tard » : la caisse est libre.
+2. Recharger la caisse : le partage ne se rouvre pas tout seul.
+3. Écran Ventes : la ligne « Partage commencé, 10,00 € déjà payé », « Reste … ».
+4. « Reprendre » : la caisse s'ouvre et la page de partage avec elle. Payer le reste.
 
 ### Verifs DB / Playwright
 - `poetry run pytest tests/pytest/test_ventes_en_pause.py -v`
