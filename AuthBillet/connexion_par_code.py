@@ -26,6 +26,8 @@ CLÉS DU CACHE (<e> = 32 premiers caractères du SHA-256 de l'email) :
 - login_code:<e>:dernier_envoi        1 (cache "verrous")       60 s
 - login_code:<e>:envois_de_l_heure    compteur d'envois       3600 s
 - login_code_ip:<ip>:demandes_des_10_min  compteur par IP      600 s
+- login_code:<e>:code_en_clair_dev    code en clair           600 s
+  (écrite et lue seulement si DEBUG et TEST : jamais en production)
 
 Spec : TECH_DOC/SESSIONS/OTP/CHANTIER-02-connexion-par-code-guichet.md (§5.1).
 """
@@ -217,6 +219,18 @@ def envoyer_un_code_de_connexion(email: str, adresse_ip, langue: str, lieu) -> s
             f"Connexion par code (DEBUG) : code pour {email_normalise} : {code}"
         )
 
+    # En DEBUG ET TEST seulement (serveur de dev ou de démo), le code en clair
+    # est aussi gardé en cache. Le guichet l'affiche à l'étape du code : on se
+    # connecte avec n'importe quel email sans ouvrir le mail.
+    # Les DEUX réglages sont exigés : un serveur de production lancé par erreur
+    # avec un seul des deux n'affiche jamais le code.
+    # / DEBUG AND TEST only: the plain code is cached so the desk can show it.
+    # Both settings required: a prod server with only one never shows it.
+    if settings.DEBUG and settings.TEST:
+        cache.set(
+            cle_cache(email_normalise, "code_en_clair_dev"), code, OTP_TTL_SECONDS
+        )
+
     # 5. Le mail part dans le contexte du lieu : la tâche Celery hérite du
     # schéma (TenantAwareCeleryApp) et lit le nom du lieu dans sa Configuration.
     # / The email is scheduled in the venue context: the task inherits the schema.
@@ -224,6 +238,28 @@ def envoyer_un_code_de_connexion(email: str, adresse_ip, langue: str, lieu) -> s
         code_de_connexion_celery_mailer.delay(email_normalise, code, langue)
 
     return "envoye"
+
+
+def lire_le_code_a_afficher_en_dev(email: str) -> str:
+    """
+    Renvoie le dernier code envoyé à `email`, pour l'afficher sur le guichet.
+    Seulement si DEBUG et TEST sont vrais. Sinon, renvoie toujours "".
+    / Returns the last code sent to `email`, to show it on the desk.
+    Only when DEBUG and TEST are both true. Otherwise always "".
+
+    LOCALISATION : AuthBillet/connexion_par_code.py
+
+    Le verrou DEBUG et TEST est vérifié ICI AUSSI, et pas seulement à
+    l'écriture : une clé restée dans memcached ne doit jamais s'afficher sur un
+    serveur qui tourne sans ces deux réglages.
+    / The gate is checked here too, not only on write.
+
+    :return: le code à 6 chiffres, ou "" / the 6-digit code, or ""
+    """
+    mode_dev_et_test = settings.DEBUG and settings.TEST
+    if not mode_dev_et_test:
+        return ""
+    return cache.get(cle_cache(email, "code_en_clair_dev"), "")
 
 
 def verifier_le_code_de_connexion(email: str, code_saisi: str) -> str:

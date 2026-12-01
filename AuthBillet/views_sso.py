@@ -30,6 +30,7 @@ Spec : TECH_DOC/SESSIONS/OTP/CHANTIER-02-connexion-par-code-guichet.md (§5.3, �
 """
 
 import logging
+import os
 from urllib.parse import urlencode
 
 from django.contrib.auth import login
@@ -45,6 +46,7 @@ from rest_framework import serializers
 
 from AuthBillet.connexion_par_code import (
     envoyer_un_code_de_connexion,
+    lire_le_code_a_afficher_en_dev,
     verifier_le_code_de_connexion,
 )
 from AuthBillet.models import TibilletUser
@@ -238,12 +240,29 @@ def rendre_l_etape_code(
     :param etat_de_l_envoi: "envoye", "attendre", ou "" (pas d'envoi à annoncer)
     :param erreur_code: message d'erreur du code, ou ""
     """
+    # Le code en clair, seulement si DEBUG et TEST (serveur de dev ou de démo).
+    # Vide partout ailleurs : le gabarit n'affiche alors rien.
+    # / Plain code, only with DEBUG and TEST. Empty elsewhere.
+    code_affiche_en_dev = lire_le_code_a_afficher_en_dev(email)
+
+    # Dans le même encart de dev : l'email de l'admin (ADMIN_EMAIL du .env),
+    # pour se connecter en admin d'un clic. Seulement quand le code est affiché,
+    # donc seulement si DEBUG et TEST. Inutile si on est déjà sur cet email.
+    # / Same dev box: the admin email, only when the code is shown.
+    email_admin_en_dev = ""
+    if code_affiche_en_dev:
+        email_admin_du_env = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+        if email_admin_du_env != email:
+            email_admin_en_dev = email_admin_du_env
+
     contexte = {
         "lieu": domaine_du_lieu,
         "state": state,
         "email": email,
         "etat_de_l_envoi": etat_de_l_envoi,
         "erreur_code": erreur_code,
+        "code_affiche_en_dev": code_affiche_en_dev,
+        "email_admin_en_dev": email_admin_en_dev,
         "lien_changer_d_adresse": fabriquer_le_lien_changer_d_adresse(
             domaine_du_lieu, state
         ),

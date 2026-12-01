@@ -12,7 +12,9 @@
   Réponse dans #sso-contenu.
 
   Contexte : lieu, state, email (champs cachés), etat_de_l_envoi ("envoye",
-  "attendre" ou vide), erreur_code (message, ou vide), lien_changer_d_adresse.
+  "attendre" ou vide), erreur_code (message, ou vide), lien_changer_d_adresse,
+  code_affiche_en_dev (le code en clair si DEBUG et TEST, sinon vide),
+  email_admin_en_dev (ADMIN_EMAIL du .env, seulement avec le code de dev).
 
   Un seul champ pour le code, sans JavaScript. autocomplete="one-time-code" :
   sur iOS, l'app Mail propose le code reçu.
@@ -30,6 +32,41 @@
 {% elif etat_de_l_envoi == "attendre" %}
 <div class="alert alert-warning" role="status" data-testid="login-code-attendre">
     {% translate "Un code vient de partir. Patientez une minute avant d'en demander un autre." %}
+</div>
+{% endif %}
+
+{% comment %}
+  Serveur de dev ou de démo seulement (DEBUG et TEST) : le code est affiché ici,
+  pour se connecter sans ouvrir le mail. Vide en production.
+  / Dev or demo server only (DEBUG and TEST): the code is shown here.
+{% endcomment %}
+{% if code_affiche_en_dev %}
+<div class="alert alert-secondary" role="status" data-testid="login-code-dev">
+    <i class="bi bi-bug me-1" aria-hidden="true"></i>
+    {% blocktranslate trimmed with code=code_affiche_en_dev %}
+        Mode dev : le code est <strong>{{ code }}</strong>.
+    {% endblocktranslate %}
+    {% if email_admin_en_dev %}
+    {# Petit formulaire à part : un clic redemande un code pour l'email admin, #}
+    {# comme l'étape 1. Le CSRF vient du hx-headers posé par le guichet. #}
+    {# / Separate small form: one click asks a code for the admin email. #}
+    <form class="mt-2 mb-0"
+          method="post"
+          action="{% url 'sso-code' %}"
+          hx-post="{% url 'sso-code' %}"
+          hx-target="#sso-contenu"
+          hx-swap="innerHTML"
+          data-testid="login-code-dev-admin-form">
+        {% csrf_token %}
+        <input type="hidden" name="lieu" value="{{ lieu }}">
+        <input type="hidden" name="state" value="{{ state }}">
+        <input type="hidden" name="email" value="{{ email_admin_en_dev }}">
+        {% translate "Pour être admin, connectez-vous avec cet email :" %}
+        <button type="submit"
+                class="btn btn-link p-0 align-baseline"
+                data-testid="login-code-dev-admin">{{ email_admin_en_dev }}</button>
+    </form>
+    {% endif %}
 </div>
 {% endif %}
 

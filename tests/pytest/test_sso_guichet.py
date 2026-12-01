@@ -74,6 +74,7 @@ SUFFIXES_DES_CLES_D_UN_EMAIL = [
     "essais",
     "dernier_envoi",
     "envois_de_l_heure",
+    "code_en_clair_dev",
 ]
 
 # Un `state` quelconque, pour les tests du guichet seul (sans passer par le lieu).
@@ -994,3 +995,113 @@ def test_trop_de_demandes_au_renvoi_garde_l_etape_du_code(menage, vient_de_l_eta
     contenu = reponse.content.decode()
     assert ('id="loginCode"' in contenu) is vient_de_l_etape_code
     assert ('id="loginEmail"' in contenu) is (not vient_de_l_etape_code)
+
+
+# =============================================================================
+# Code affiché sur le guichet en dev (DEBUG et TEST)
+# / Code shown on the desk in dev (DEBUG and TEST)
+# =============================================================================
+#
+# pytest-django force DEBUG=False : chaque test pose lui-même DEBUG et TEST
+# avec la fixture `settings` (rétablie en fin de test).
+# / pytest-django forces DEBUG=False: each test sets DEBUG and TEST itself.
+
+EMAIL_ADMIN_DE_TEST = "admin-du-env@test.local"
+
+
+def test_en_debug_et_test_le_guichet_affiche_le_code_et_l_email_admin(
+    settings, monkeypatch, menage, taches_patchees
+):
+    """
+    DEBUG et TEST : l'étape du code affiche le code envoyé, et un bouton qui
+    redemande un code pour l'email admin (ADMIN_EMAIL du .env).
+    / DEBUG and TEST: the code step shows the sent code and the admin email button.
+    """
+    settings.DEBUG = True
+    settings.TEST = True
+    monkeypatch.setenv("ADMIN_EMAIL", EMAIL_ADMIN_DE_TEST)
+    menage.emails.append(EMAIL_ADMIN_DE_TEST)
+    email = menage.nouvel_email()
+
+    reponse, code_envoye = demander_un_code(
+        menage.client_du_guichet(), taches_patchees["mail"], email
+    )
+
+    contenu = reponse.content.decode()
+    assert 'data-testid="login-code-dev"' in contenu
+    assert f"<strong>{code_envoye}</strong>" in contenu
+    assert 'data-testid="login-code-dev-admin"' in contenu
+    assert f'name="email" value="{EMAIL_ADMIN_DE_TEST}"' in contenu
+
+
+def test_sur_l_email_admin_le_guichet_n_affiche_pas_le_bouton_admin(
+    settings, monkeypatch, menage, taches_patchees
+):
+    """
+    Déjà sur l'email admin : le code est affiché, le bouton admin non.
+    / Already on the admin email: code shown, no admin button.
+    """
+    settings.DEBUG = True
+    settings.TEST = True
+    monkeypatch.setenv("ADMIN_EMAIL", EMAIL_ADMIN_DE_TEST)
+    menage.emails.append(EMAIL_ADMIN_DE_TEST)
+
+    reponse, _code_envoye = demander_un_code(
+        menage.client_du_guichet(), taches_patchees["mail"], EMAIL_ADMIN_DE_TEST
+    )
+
+    contenu = reponse.content.decode()
+    assert 'data-testid="login-code-dev"' in contenu
+    assert 'data-testid="login-code-dev-admin"' not in contenu
+
+
+@pytest.mark.parametrize(
+    "debug, test",
+    [(True, False), (False, True), (False, False)],
+)
+def test_sans_debug_et_test_le_guichet_n_affiche_jamais_le_code(
+    settings, monkeypatch, menage, taches_patchees, debug, test
+):
+    """
+    Un seul des deux réglages (ou aucun) : ni code, ni email admin.
+    C'est le cas de la production.
+    / Only one setting (or none): no code, no admin email. Production case.
+    """
+    settings.DEBUG = debug
+    settings.TEST = test
+    monkeypatch.setenv("ADMIN_EMAIL", EMAIL_ADMIN_DE_TEST)
+    email = menage.nouvel_email()
+
+    reponse, code_envoye = demander_un_code(
+        menage.client_du_guichet(), taches_patchees["mail"], email
+    )
+
+    contenu = reponse.content.decode()
+    assert code_envoye is not None
+    assert 'data-testid="login-code-dev"' not in contenu
+    assert EMAIL_ADMIN_DE_TEST not in contenu
+
+
+def test_un_code_garde_en_dev_ne_s_affiche_plus_sans_debug_et_test(
+    settings, menage, taches_patchees
+):
+    """
+    Le verrou est aussi vérifié à la lecture : un code resté en cache ne
+    s'affiche pas si le serveur tourne sans DEBUG et TEST.
+    / Gate also checked on read: a cached code is not shown without DEBUG and TEST.
+    """
+    settings.DEBUG = True
+    settings.TEST = True
+    client_du_guichet = menage.client_du_guichet()
+    email = menage.nouvel_email()
+    _reponse, code_envoye = demander_un_code(
+        client_du_guichet, taches_patchees["mail"], email
+    )
+    code_faux = "000000" if code_envoye != "000000" else "111111"
+
+    settings.TEST = False
+    reponse = taper_le_code(client_du_guichet, email, code_faux)
+
+    contenu = reponse.content.decode()
+    assert 'data-testid="login-code-erreur"' in contenu
+    assert 'data-testid="login-code-dev"' not in contenu
