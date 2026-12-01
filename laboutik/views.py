@@ -8107,23 +8107,30 @@ def _creer_lignes_articles_cascade(
     return toutes_les_lignes_creees, produits_stock_negatif
 
 
-def _contexte_newsletter_du_lieu():
+def _contexte_newsletter_du_lieu(panier_a_adhesions):
     """
     Dit si le formulaire d'identification doit proposer la newsletter, et au nom de qui.
     / Tells whether the identification form offers the newsletter, and on whose behalf.
 
     LOCALISATION : laboutik/views.py
 
-    Meme regle que le formulaire d'adhesion en ligne (BaseBillet/views.py) : la case
-    n'apparait que si une cle Ghost ou Brevo est renseignee. On teste la presence reelle
-    de la cle : un champ vide via l'admin vaut '' (pas None).
-    / Same rule as the online membership form: shown only if a Ghost or Brevo key is set.
+    La case n'apparait que si les deux conditions sont vraies :
+    1. Le panier contient une adhesion. Seule l'adhesion porte le choix
+       (Membership.newsletter). Sur un panier de billets seuls, la case ne ferait rien.
+    2. Une cle Ghost ou Brevo est renseignee. C'est la meme regle que le formulaire
+       d'adhesion en ligne (BaseBillet/views.py). On teste la presence reelle de la cle :
+       un champ vide via l'admin vaut '' (pas None).
+    / Shown only if the cart holds a membership AND a Ghost or Brevo key is set.
 
+    :param panier_a_adhesions: bool, le panier contient au moins une adhesion.
+        Les vues recoivent ce drapeau en texte ("True"/"False") : elles le convertissent
+        en bool AVANT l'appel. Le texte "False" serait vrai dans un {% if %}.
     :return: dict a fusionner dans le contexte de hx_formulaire_identification_client.html
     """
-    newsletter_active = bool(GhostConfig.get_solo().ghost_key) or bool(
+    newsletter_branchee = bool(GhostConfig.get_solo().ghost_key) or bool(
         BrevoConfig.get_solo().api_key
     )
+    newsletter_active = panier_a_adhesions is True and newsletter_branchee
     nom_du_lieu = ""
     if newsletter_active:
         nom_du_lieu = Configuration.get_solo().organisation or ""
@@ -11917,7 +11924,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "panier_a_adhesions": panier_a_adhesions,
             "panier_a_billets": panier_a_billets,
             "moyens_paiement_csv": moyens_paiement_csv,
-            **_contexte_newsletter_du_lieu(),
+            **_contexte_newsletter_du_lieu(panier_a_adhesions == "True"),
         }
         return render(
             request,
@@ -12047,7 +12054,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     "panier_a_adhesions": panier_a_adhesions,
                     "panier_a_billets": panier_a_billets,
                     "moyens_paiement_csv": moyens_paiement_csv,
-                    **_contexte_newsletter_du_lieu(),
+                    **_contexte_newsletter_du_lieu(panier_a_adhesions),
                 }
                 return render(
                     request,
@@ -12223,7 +12230,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     "panier_a_adhesions": panier_a_adhesions,
                     "panier_a_billets": panier_a_billets,
                     "moyens_paiement_csv": moyens_paiement_csv,
-                    **_contexte_newsletter_du_lieu(),
+                    **_contexte_newsletter_du_lieu(panier_a_adhesions),
                 }
                 return render(
                     request,
@@ -12267,7 +12274,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "panier_a_adhesions": panier_a_adhesions,
             "panier_a_billets": panier_a_billets,
             "moyens_paiement_csv": moyens_paiement_csv,
-            **_contexte_newsletter_du_lieu(),
+            **_contexte_newsletter_du_lieu(panier_a_adhesions),
         }
         return render(
             request,

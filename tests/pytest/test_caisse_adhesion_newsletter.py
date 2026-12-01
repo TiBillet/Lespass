@@ -1,3 +1,7 @@
+# ruff: noqa: F811
+# F811 : `lieu` est une fixture importee de test_caisse_effets_adhesion, puis
+# demandee en parametre par les tests (motif pytest normal, faux positif ruff).
+# / `lieu` is an imported fixture requested as a test parameter (ruff false positive).
 """
 Tests de la case « Je veux recevoir des nouvelles de <lieu> » du formulaire
 d'identification de la caisse, et de la position haute de ce formulaire.
@@ -43,19 +47,27 @@ from django.utils import translation
 from django.utils.html import escape
 
 from BaseBillet.models import BrevoConfig, Configuration, GhostConfig, Membership
+from fedow_connect.models import FedowConfig
 from fabriques_panier import (
     creer_adhesion,
     creer_une_adhesion_active,
     creer_utilisateur,
     noms_des_taches,
 )
+from test_caisse_ecrit_la_vente import cle_de_panier
 from test_caisse_effets_adhesion import (
     champs_de_l_adherente,
+    completer_le_paiement_de_l_adhesion,
+    creer_la_carte_de_l_adherente_avec_10_euros,
     creer_la_carte_de_l_adherente_en_deux_monnaies,
     lieu,  # noqa: F401 — fixture partagée / shared fixture
     vendre_l_adhesion_a_la_caisse,
 )
-from test_caracterisation_caisse import creer_un_point_de_vente
+from test_caracterisation_caisse import (
+    creer_un_point_de_vente,
+    creer_une_carte_nfc_chargee,
+    payer_a_la_caisse,
+)
 from test_caracterisation_en_ligne import creer_un_administrateur_du_lieu
 
 pytestmark = pytest.mark.django_db
@@ -81,23 +93,33 @@ def reglages_newsletter(cle_ghost="", cle_brevo=""):
     Simule les réglages Ghost et Brevo du lieu, sans les écrire en base.
     / Fakes the venue's Ghost and Brevo settings, without writing them.
     """
-    with patch.object(
-        GhostConfig, "get_solo", return_value=SimpleNamespace(ghost_key=cle_ghost)
-    ), patch.object(
-        BrevoConfig, "get_solo", return_value=SimpleNamespace(api_key=cle_brevo)
+    with (
+        patch.object(
+            GhostConfig, "get_solo", return_value=SimpleNamespace(ghost_key=cle_ghost)
+        ),
+        patch.object(
+            BrevoConfig, "get_solo", return_value=SimpleNamespace(api_key=cle_brevo)
+        ),
     ):
         yield
 
 
-def afficher_le_formulaire(lieu, avec_la_langue=False):
+def afficher_le_formulaire(lieu, avec_la_langue=False, panier_a_adhesions="True"):
     """Le caissier ouvre le formulaire d'identification vierge.
     / The cashier opens the blank identification form.
+
+    `panier_a_adhesions` : le drapeau du panier, en texte, comme l'envoie
+    hx_display_type_payment.html ("True" ou "False"). Par défaut, le panier contient
+    une adhésion.
+    / Cart flag as text, like the payment template sends it. Default: a membership.
 
     `avec_la_langue=True` rend aussi la langue de la réponse : le middleware active
     la langue du lieu, pas forcément le français.
     / Also returns the response language: the venue's, not necessarily French."""
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
-    reponse = client_du_caissier.get(URL_DU_FORMULAIRE)
+    reponse = client_du_caissier.get(
+        URL_DU_FORMULAIRE, {"panier_a_adhesions": panier_a_adhesions}
+    )
     assert reponse.status_code == 200
     if avec_la_langue:
         return reponse.content.decode(), reponse.get("Content-Language", "fr")
@@ -145,6 +167,65 @@ def test_case_newsletter_absente_sans_ghost_ni_brevo(lieu):
     with reglages_newsletter():
         html = afficher_le_formulaire(lieu)
     assert 'data-testid="client-input-newsletter"' not in html
+
+
+def test_case_newsletter_absente_sans_adhesion_dans_le_panier(lieu):
+    """
+    Brevo branché, mais le panier ne contient que des billets : pas de case. Seule
+    l'adhésion porte le choix newsletter. Le drapeau arrive en texte : "False" ne
+    doit pas être lu comme vrai.
+    / Brevo connected but ticket-only cart: no box. "False" as text must stay false.
+    """
+    with reglages_newsletter(cle_brevo="cle-brevo-chiffree"):
+        html = afficher_le_formulaire(lieu, panier_a_adhesions="False")
+    assert 'data-testid="client-input-newsletter"' not in html
+
+
+def identifier_le_client_sans_e_mail(lieu, tag_id=None):
+    """
+    Le caissier envoie le panier (une adhésion) a identifier_client, sans e-mail.
+    Avec `tag_id` : une carte anonyme vient d'etre scannee. Sans : formulaire vierge
+    de repli. Dans les deux cas, la caisse renvoie le formulaire d'identification.
+    / The cashier posts a membership cart with no email: anonymous card (tag_id) or
+      blank fallback. Both render the identification form.
+    """
+    adhesion = creer_adhesion(prix="20.00")
+    point_de_vente = creer_un_point_de_vente([adhesion.produit])
+    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    champs = {
+        "uuid_pv": str(point_de_vente.uuid),
+        f"repid-{cle_de_panier(adhesion)}": "1",
+        "panier_a_adhesions": "True",
+        "moyens_paiement": "espece,carte_bancaire",
+    }
+    if tag_id is not None:
+        champs["tag_id"] = tag_id
+    with reglages_newsletter(cle_brevo="cle-brevo-chiffree"):
+        reponse = client_du_caissier.post(URL_D_IDENTIFICATION, champs)
+    assert reponse.status_code == 200
+    return reponse.content.decode()
+
+
+def test_carte_anonyme_affiche_la_case_newsletter(lieu):
+    """
+    Carte anonyme scannee pour une adhesion : le formulaire pre-rempli avec la carte
+    propose la case.
+    / Anonymous card scanned for a membership: the pre-filled form shows the box.
+    """
+    carte_anonyme = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
+    html = identifier_le_client_sans_e_mail(lieu, tag_id=carte_anonyme.tag_id)
+    assert 'data-testid="client-form"' in html
+    assert 'data-testid="client-input-newsletter"' in html
+
+
+def test_formulaire_vierge_de_repli_affiche_la_case_newsletter(lieu):
+    """
+    Ni e-mail ni carte : la caisse renvoie le formulaire vierge, avec la case.
+    / Neither email nor card: the blank form comes back, with the box.
+    """
+    html = identifier_le_client_sans_e_mail(lieu)
+    assert 'data-testid="client-form"' in html
+    assert 'data-testid="client-input-newsletter"' in html
 
 
 def balise_de_la_case_newsletter(html):
@@ -196,12 +277,37 @@ def test_formulaire_en_erreur_garde_la_case_cochee(lieu):
                 "prenom_adhesion": "Ada",
                 "nom_adhesion": "Lovelace",
                 "newsletter_adhesion": "true",
+                "panier_a_adhesions": "True",
             },
         )
     assert reponse.status_code == 200
     html = reponse.content.decode()
     assert 'data-testid="client-form-error"' in html
     assert "checked" in balise_de_la_case_newsletter(html)
+
+
+def test_formulaire_en_erreur_sans_adhesion_n_affiche_pas_la_case(lieu):
+    """
+    Même erreur de saisie, mais panier de billets seuls : le formulaire revient sans
+    la case.
+    / Same input error, ticket-only cart: the form comes back without the box.
+    """
+    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    with reglages_newsletter(cle_brevo="cle-brevo-chiffree"):
+        reponse = client_du_caissier.post(
+            URL_D_IDENTIFICATION,
+            {
+                "email_adhesion": "pas-un-email",
+                "prenom_adhesion": "Ada",
+                "nom_adhesion": "Lovelace",
+                "panier_a_adhesions": "False",
+                "panier_a_billets": "True",
+            },
+        )
+    assert reponse.status_code == 200
+    html = reponse.content.decode()
+    assert 'data-testid="client-form-error"' in html
+    assert 'data-testid="client-input-newsletter"' not in html
 
 
 # --------------------------------------------------------------------------
@@ -300,6 +406,65 @@ def test_case_cochee_inscrit_aussi_en_paiement_nfc(
         )
 
     assert reponse.status_code == 200
+    adhesion_vendue = Membership.objects.get(user=adherente, price=adhesion.tarif)
+    assert adhesion_vendue.newsletter is True
+    taches = noms_des_taches(lieu.taches_demandees)
+    assert TACHE_GHOST in taches
+    assert TACHE_BREVO in taches
+
+
+@pytest.mark.parametrize("moyen_du_complement", ["espece", "nfc"])
+def test_case_cochee_inscrit_aussi_en_paiement_complementaire(
+    lieu, django_capture_on_commit_callbacks, moyen_du_complement
+):
+    """
+    Adhesion a 20 EUR, la carte de l'adherente ne porte que 10 EUR. Le caissier complete
+    en especes, ou avec une seconde carte (_executer_paiement_complementaire, ses deux
+    branches). La case cochee arrive avec le panier : l'adhesion est inscrite.
+    / 20 EUR membership, the card holds 10 EUR; the rest is paid in cash or with a
+      second card. The ticked box comes with the cart: the membership is subscribed.
+    """
+    adherente = creer_utilisateur(prenom="Ada", nom="Lovelace")
+    adhesion = creer_adhesion(prix="20.00")
+    point_de_vente = creer_un_point_de_vente([adhesion.produit])
+    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    carte_de_l_adherente = creer_la_carte_de_l_adherente_avec_10_euros(lieu, adherente)
+
+    champs_du_complement = {
+        "moyen_complement": moyen_du_complement,
+        "tag_id_carte1": carte_de_l_adherente.tag_id,
+        "newsletter_adhesion": "true",
+    }
+    if moyen_du_complement == "nfc":
+        seconde_carte = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=5000)
+        champs_du_complement["tag_id"] = seconde_carte.tag_id
+    lieu.taches_demandees.clear()
+
+    # Le lieu est dit « hors reseau Fedow » : aucun appel reseau
+    # (voir test_caisse_effets_adhesion.py, tests du complement).
+    # / The venue is said to be off the Fedow network: no network call.
+    with patch.object(FedowConfig, "can_fedow", return_value=False):
+        with django_capture_on_commit_callbacks(execute=True):
+            reponse_de_la_carte = payer_a_la_caisse(
+                client_du_caissier,
+                point_de_vente,
+                adhesion,
+                quantite=1,
+                moyen_de_paiement="nfc",
+                autres_champs={
+                    "tag_id": carte_de_l_adherente.tag_id,
+                    "newsletter_adhesion": "true",
+                },
+            )
+            reponse_du_complement = completer_le_paiement_de_l_adhesion(
+                client_du_caissier,
+                point_de_vente,
+                adhesion,
+                champs_du_complement=champs_du_complement,
+            )
+
+    assert 'data-testid="complement-paiement"' in reponse_de_la_carte.content.decode()
+    assert reponse_du_complement.status_code == 200
     adhesion_vendue = Membership.objects.get(user=adherente, price=adhesion.tarif)
     assert adhesion_vendue.newsletter is True
     taches = noms_des_taches(lieu.taches_demandees)

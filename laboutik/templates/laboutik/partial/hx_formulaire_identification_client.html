@@ -15,8 +15,9 @@ FLUX :
 1. L'utilisateur arrive ici depuis hx_display_type_payment.html (saisie manuelle)
    ou depuis identifier_client (carte anonyme → formulaire pre-rempli)
 2. Remplir email + prenom + nom
-   (+ case « Je veux recevoir les nouvelles de <lieu> », seulement si Ghost ou Brevo
-   est branche : newsletter_active, views.py:_contexte_newsletter_du_lieu)
+   (+ case « Je veux recevoir les nouvelles de <lieu> », au-dessus des champs,
+   seulement si le panier contient une adhesion ET que Ghost ou Brevo est branche :
+   newsletter_active, views.py:_contexte_newsletter_du_lieu)
 3. VALIDER (ou touche Entree sur le dernier champ) → JS injecte dans #addition-form
    → POST identifier_client
 4. identifier_client() recoit email + prenom + nom + repid-* + uuid_pv
@@ -43,6 +44,23 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
         </div>
         {# --- Formulaire local (pas HTMX — la soumission passe par #addition-form) --- #}
         <div class="adhesion-form-container" data-testid="client-form-fields">
+          {# --- Newsletter : seulement si le panier contient une adhesion ET que Ghost   --- #}
+          {# --- ou Brevo est branche (opt-in explicite). Decide en Python.             --- #}
+          {# La case est AU-DESSUS des champs : Entree sur le dernier champ valide le     #}
+          {# formulaire, et le clavier tactile cache le bas de l'ecran. Placee en dessous, #}
+          {# le caissier validerait sans l'avoir vue.                                     #}
+          {# / Newsletter: only with a membership AND Ghost or Brevo connected. Placed    #}
+          {# ABOVE the fields: Enter submits and the keyboard hides the bottom.            #}
+          {% if newsletter_active %}
+          <label class="adhesion-newsletter" for="client-newsletter" data-testid="client-newsletter-label">
+            <input type="checkbox"
+                   id="client-newsletter"
+                   class="adhesion-newsletter-case"
+                   {% if newsletter_cochee == "true" %}checked{% endif %}
+                   data-testid="client-input-newsletter" />
+            <span>{% blocktranslate with structure=nom_du_lieu %}Je veux recevoir les nouvelles de {{ structure }}{% endblocktranslate %}</span>
+          </label>
+          {% endif %}
           {# --- Email --- #}
           <div class="adhesion-field">
             <input type="email"
@@ -85,18 +103,6 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
               <label for="client-nom" class="adhesion-label">{% translate "Nom" %} *</label>
             </div>
           </div>
-          {# --- Newsletter : seulement si Ghost ou Brevo est branche (opt-in explicite) --- #}
-          {# / Newsletter: only if Ghost or Brevo is connected (explicit opt-in)          #}
-          {% if newsletter_active %}
-          <label class="adhesion-newsletter" for="client-newsletter" data-testid="client-newsletter-label">
-            <input type="checkbox"
-                   id="client-newsletter"
-                   class="adhesion-newsletter-case"
-                   {% if newsletter_cochee == "true" %}checked{% endif %}
-                   data-testid="client-input-newsletter" />
-            <span>{% blocktranslate with structure=nom_du_lieu %}Je veux recevoir les nouvelles de {{ structure }}{% endblocktranslate %}</span>
-          </label>
-          {% endif %}
           {# --- Erreur serveur (si retour avec erreur) --- #}
           {% if erreur %}<div class="adhesion-error" role="alert" data-testid="client-form-error">{{ erreur }}</div>{% endif %}
         </div>
@@ -156,6 +162,7 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
      *
      * COMMUNICATION :
      * Emet : 'additionManageForm' → #event-organizer (updateInput, postUrl, submit)
+     * Recoit : 'htmx:afterRequest' sur #addition-form → reactive le bouton VALIDER
      */
     function soumettreIdentificationEmail() {
       // Lire les champs du formulaire local
@@ -170,7 +177,22 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
         return;
       }
 
+      // Un seul envoi a la fois. Un double appui (VALIDER ou Entree) enverrait deux
+      // requetes identifier_client pour le meme client. Le bouton VALIDER grise sert
+      // de verrou : on le reactive quand le serveur a repondu (succes OU erreur).
+      // En cas de succes, la reponse remplace de toute facon toute la popup.
+      // / One submission at a time: the disabled VALIDER button is the lock,
+      // released when the server answers (success or error).
+      var boutonValider = document.querySelector('[data-testid="client-btn-valider"]');
+      if (boutonValider.disabled) {
+        return;
+      }
+      boutonValider.disabled = true;
+
       var form = document.querySelector('#addition-form');
+      form.addEventListener('htmx:afterRequest', function libererLeBoutonValider() {
+        boutonValider.disabled = false;
+      }, { once: true });
 
       // Injecter les champs d'identification dans #addition-form
       // / Inject identification fields into #addition-form

@@ -5,10 +5,10 @@
 
 ## Resume / Summary
 **Quoi / What :**
-- Le formulaire « Identifier le client » de la caisse (adhésion, billet) est calé **en haut** de l'écran, plus au centre. La touche Entrée du clavier tactile passe au champ suivant, puis valide sur le dernier champ.
-  / The POS "Identify the client" form is pinned to the top of the screen. The Enter key moves to the next field, then submits on the last one.
-- Nouvelle case « Je veux recevoir les nouvelles de <lieu> », affichée seulement si Ghost ou Brevo est branché (même règle et même phrase que l'adhésion en ligne, déjà traduite). Cochée, l'adhésion vendue en caisse est inscrite à la newsletter (`Membership.newsletter`) et les tâches `send_to_ghost` / `send_to_brevo` partent, sur tous les moyens de paiement (espèces, CB, chèque, NFC, complément). Décochée par défaut. Au renouvellement, un « non » n'efface pas un « oui » donné avant.
-  / New "I want to receive news from <venue>" box, shown only when Ghost or Brevo is connected. Ticked, the membership sold at the till is subscribed to the newsletter, on every payment method. Unticked by default.
+- Le formulaire « Identifier le client » de la caisse (adhésion, billet) est calé **en haut** de l'écran, plus au centre. La touche Entrée du clavier tactile passe au champ suivant, puis valide sur le dernier champ. Un double appui (Entrée ou VALIDER) n'envoie qu'une requête : le bouton VALIDER est grisé jusqu'à la réponse du serveur.
+  / The POS "Identify the client" form is pinned to the top of the screen. The Enter key moves to the next field, then submits on the last one. A double press sends a single request.
+- Nouvelle case « Je veux recevoir les nouvelles de <lieu> », placée au-dessus des champs (Entrée valide le formulaire et le clavier cache le bas de l'écran), affichée seulement si le panier contient une adhésion et que Ghost ou Brevo est branché (même règle et même phrase que l'adhésion en ligne, déjà traduite). Cochée, l'adhésion vendue en caisse est inscrite à la newsletter (`Membership.newsletter`) et les tâches `send_to_ghost` / `send_to_brevo` partent, sur tous les moyens de paiement (espèces, CB, chèque, NFC, complément). Décochée par défaut. Au renouvellement, un « non » n'efface pas un « oui » donné avant.
+  / New "I want to receive news from <venue>" box, shown only when the cart holds a membership and Ghost or Brevo is connected. Ticked, the membership sold at the till is subscribed to the newsletter, on every payment method. Unticked by default.
 
 **Pourquoi / Why :** sur le Sunmi V3 Mix, le clavier tactile occupe la moitié basse de l'écran et recouvrait le formulaire centré. Et la caisse ne permettait pas l'inscription à la newsletter, contrairement à l'adhésion en ligne.
 / On the Sunmi V3 Mix the on-screen keyboard covers the bottom half and hid the centred form. The till could not subscribe members to the newsletter, unlike the online form.
@@ -17,10 +17,11 @@
 | Fichier / File | Changement / Change |
 |---|---|
 | `laboutik/views.py` | `_contexte_newsletter_du_lieu()` (affichage de la case), `_le_client_accepte_la_newsletter()` (lecture du choix), paramètre `newsletter` de `_creer_ou_renouveler_adhesion()` passé par ses 4 appels ; contexte des 4 rendus du formulaire |
-| `laboutik/templates/laboutik/partial/hx_formulaire_identification_client.html` | Classe `card-modal-haut`, case newsletter, champ caché `newsletter_adhesion`, `enterkeyhint` + touche Entrée |
+| `laboutik/templates/laboutik/partial/hx_formulaire_identification_client.html` | Classe `card-modal-haut`, case newsletter au-dessus des champs, champ caché `newsletter_adhesion`, `enterkeyhint` + touche Entrée, verrou anti double envoi |
 | `laboutik/static/css/overlay.css` | `.card-modal-haut` (popup calée en haut), `.adhesion-newsletter` (case tactile) |
 | `laboutik/static/js/addition.js` | `newsletter_adhesion` effacé entre deux ventes (`CHAMPS_DU_CLIENT`) |
-| `tests/pytest/test_caisse_adhesion_newsletter.py` | Nouveau : 10 tests (position, affichage selon Ghost/Brevo, re-rendu en erreur, inscription espèces et NFC, non-inscription, renouvellement) |
+| `tests/pytest/test_caisse_adhesion_newsletter.py` | Nouveau : 16 tests (position, affichage selon Ghost/Brevo et selon le panier, carte anonyme, formulaire vierge, re-rendu en erreur, inscription espèces, NFC et complément espèces / seconde carte, non-inscription, renouvellement) |
+| `tests/e2e/test_caisse_identification_clavier_newsletter.py` | Nouveau : 4 tests navigateur (champs dans la moitié haute de l'écran du Sunmi, touche Entrée, pas de fuite de la case vers le client suivant, double appui = une requête) |
 
 ---
 
@@ -35,6 +36,11 @@
 ### Test 2 — case newsletter absente sans Ghost ni Brevo
 1. Admin → Newsletter : aucune clé Ghost ni Brevo.
 2. Refaire le Test 1 : pas de case « Je veux recevoir les nouvelles de… ».
+
+### Test 2 bis — case absente sans adhésion dans le panier
+1. Ghost ou Brevo branché.
+2. Mettre seulement un billet au panier, VALIDER, saisie manuelle de l'e-mail.
+3. Pas de case « Je veux recevoir les nouvelles de… ».
 
 ### Test 3 — inscription à la newsletter
 1. Admin → Newsletter → Brevo (ou Ghost) : renseigner la clé API.
@@ -52,4 +58,4 @@
 
 ### Verifs DB / Playwright
 - `docker exec lespass_django poetry run pytest tests/pytest/test_caisse_adhesion_newsletter.py -q`
-- Pas encore de scénario Playwright : la touche Entrée et l'effacement du champ caché entre deux ventes (JS) ne sont vérifiés qu'à la main (Tests 1 et 4).
+- `docker exec lespass_django poetry run pytest tests/e2e/test_caisse_identification_clavier_newsletter.py -v` (serveur live requis ; la carte primaire est lue dans `DEMO_TAGID_CM`).
