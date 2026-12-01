@@ -47,7 +47,11 @@ COMPOSE = [
 # Version des scenarios : a augmenter des qu'un scenario change de forme. Deux resultats
 # de versions differentes ne se comparent pas (SPEC §12.2).
 # / Scenario version: bump when a scenario changes; different versions are not compared.
-VERSION_DES_SCENARIOS = "1"
+# Version 2 (2026-12-01) : alea de +/-20 % sur le rythme des terminaux de vente
+# (rythme_fixe_avec_alea, benchmark/locust/locustfile.py). Les mesures 2026-12-01-1530 et
+# 2026-12-01-1542 ont deja cet alea, mais sont notees « 1 ».
+# / Version 2: +/-20% jitter on sale terminal pacing.
+VERSION_DES_SCENARIOS = "2"
 
 # Conteneurs de la pile Lespass (ceux qui partagent le cpuset du gabarit).
 # / Lespass stack containers (sharing the template's cpuset).

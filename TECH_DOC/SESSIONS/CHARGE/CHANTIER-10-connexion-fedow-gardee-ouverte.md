@@ -1,7 +1,7 @@
 # Chantier 10 — Garder la connexion à l'ancien Fedow ouverte
 
 **Date :** 2026-12-01
-**Statut :** codé et testé, non commité. Mesuré : −18 % de CPU par requête (§5.1).
+**Statut :** codé, testé et mesuré (§5.2) : −17 % de CPU par requête, p95 de la vente complète de 3,5 s à 1,6 s.
 
 ## 1. Le problème
 
@@ -112,10 +112,52 @@ générateur (`constant_pacing` dans `benchmark/locust/locustfile.py`) garde la 
 terminal d'une vente à l'autre : l'ordre d'arrivée au démarrage décide donc des vagues pour
 toute la mesure. C'est un défaut du générateur, pas du code mesuré.
 
-**Pour comparer les temps de réponse proprement :** ajouter un aléa au rythme des terminaux
-(par exemple ±20 % autour de 20 s), pour qu'aucune vague ne se forme, puis refaire la paire
-avant / après. À décider : cela change le générateur, donc la comparabilité avec les mesures
-déjà faites.
+Décision du mainteneur : ajouter un aléa au rythme des terminaux, puis refaire la paire (§5.2).
+
+### 5.2 Paire avec aléa : la mesure de référence
+
+Le générateur tire chaque intervalle entre deux ventes entre 16 et 24 s (±20 % autour de
+20 s, `rythme_fixe_avec_alea` dans `benchmark/locust/locustfile.py`) : aucune vague ne se forme.
+Version des scénarios : 2 (les deux mesures sont notées « 1 » : la version a été changée
+juste après elles). Mêmes réglages qu'au §5.
+
+- Avant : `benchmark/resultats/2026-12-01-1530-b886212d.json`. L'ancien `fedow_api.py` a été
+  remis le temps du démarrage des workers, puis le nouveau restauré ; mêmes PID de workers du
+  début à la fin.
+- Après : `benchmark/resultats/2026-12-01-1542-b886212d.json`.
+
+| p50 / p95 / p99 | Avant | Après |
+|---|---|---|
+| Vente complète (3 requêtes) | 960 ms / 3,5 s / 8,2 s | **560 ms / 1,6 s / 5,4 s** |
+| `payer` NFC (appelle l'ancien Fedow) | 730 ms / 1,8 s / 3,3 s | **440 ms / 950 ms / 2,2 s** |
+| `payer` espèces | 270 ms / 1,1 s / 2,7 s | **150 ms / 410 ms / 1,7 s** |
+| `moyens_paiement` | 160 ms / 1,1 s / 2,7 s | **84 ms / 480 ms / 1,7 s** |
+| `lire_nfc` | 98 ms / 1,0 s / 2,6 s | **42 ms / 420 ms / 1,7 s** |
+
+| Régime établi (90 s à 540 s) | Avant | Après |
+|---|---|---|
+| CPU moyen de la pile Lespass | 159 % | **130 %** |
+| CPU par requête | 60 ms | **50 ms (−17 %)** |
+| Ventes servies par seconde (visé 5,4) | 5,26 | 5,30 |
+| Erreurs, processus tués | 0, 0 | 0, 0 |
+| Ancien Fedow (journal d'accès) : requêtes, 5xx, p50 / p95 | 5 647, 0, 58 / 133 ms | 5 596, 0, 55 / 124 ms |
+
+Contrôles : `verify_integrity` passe sur les 3 festivals, dans les deux mesures.
+`verify_transactions` montre l'écart connu des recharges en espèces (218 500, 17 800 et
+17 100 centimes, CONSTATS §4 point 3), identique avant et après.
+
+**Lecture :**
+- Le gain dépasse le CPU économisé : **toutes** les requêtes vont plus vite, même celles qui
+  n'appellent pas l'ancien Fedow (espèces, `moyens_paiement`, `lire_nfc` : p95 divisé par 2,4).
+  Le CPU libéré raccourcit la file d'attente des 5 workers, pour tout le monde.
+- `payer` NFC passe sous le seuil D1 au p95 (1 s), à 3 ventes par minute et par terminal, avec
+  le gabarit production. Pas la vente complète (1,6 s).
+- L'ancien Fedow reçoit le même trafic et répond aussi vite : aucun GET renvoyé en masse.
+- Turbo actif : chiffres optimistes, comme toutes les mesures du 2026-12-01.
+
+**Les vagues pesaient aussi sur les mesures précédentes.** Avec l'ancien code, la même charge
+donne une vente complète à 3,5 s au p95 avec l'aléa (15 h 30), contre 14 s sans aléa
+(12 h 28). Les mesures sans aléa (CONSTATS §2 et §7) surestiment donc les temps de réponse.
 
 ## 6. Reste à faire
 

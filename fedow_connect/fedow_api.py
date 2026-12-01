@@ -3,9 +3,12 @@ import logging
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from http.cookiejar import DefaultCookiePolicy
 from uuid import UUID, uuid4
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -65,6 +68,54 @@ class CarteNonLieeAuPorteurChezFedow(Exception):
     pass
 
 
+### CONNEXION HTTP VERS L'ANCIEN FEDOW / HTTP CONNECTION TO THE OLD FEDOW ###
+# Une seule session HTTP par processus (worker Gunicorn, enfant Celery, Daphne), pour
+# tous les appels de `_get` et `_post`. Elle garde ses connexions ouvertes (keep-alive)
+# et les réutilise d'un appel à l'autre. Une session neuve par appel referait à chaque
+# fois une connexion TCP et une poignée de main TLS complètes : 12 % du processeur des
+# workers au banc de charge (TECH_DOC/SESSIONS/CHARGE/CONSTATS-2026-12-01.md §7), plus la
+# latence réseau vers l'autre serveur en production.
+# / One HTTP session per process, keep-alive connections reused across calls.
+#
+# PARTAGÉE PAR TOUS LES LIEUX du processus : rien d'un lieu n'y est rangé. L'Api-Key, le
+# portefeuille et la signature passent dans les en-têtes de CHAQUE appel. Ne jamais
+# modifier la session après sa création (en-têtes, authentification) : plusieurs fils
+# (runserver, Daphne) peuvent l'utiliser en même temps.
+# Aucune connexion ne s'ouvre à l'import : la première s'ouvre au premier appel, donc
+# dans le processus enfant (Gunicorn tourne sans --preload).
+# / Shared by every venue: nothing venue-specific is stored in it. No connection at import.
+SESSION_HTTP_VERS_FEDOW = requests.Session()
+
+# COOKIES REFUSÉS : une session garde les cookies reçus et les renvoie à l'appel suivant,
+# donc à l'appel d'un AUTRE lieu. Fedow s'authentifie par les en-têtes : aucun cookie
+# n'est accepté.
+# / Cookies refused: they would leak from one venue's call to another's.
+SESSION_HTTP_VERS_FEDOW.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+
+# NOUVEL ESSAI, une seule fois, SANS JAMAIS RISQUER UN DOUBLE DÉBIT :
+# - connexion impossible à ouvrir (`connect`) : la demande n'est jamais partie. Nouvel
+#   essai pour toutes les méthodes, POST compris : sans risque.
+# - connexion coupée APRÈS l'envoi (`read`), par exemple une connexion gardée ouverte que
+#   le proxy ferme au même moment : Fedow a PEUT-ÊTRE traité la demande. Nouvel essai pour
+#   GET seulement (une lecture). Un POST (débit, recharge, création) n'est JAMAIS renvoyé :
+#   l'erreur remonte, comme une coupure réseau.
+# - toute autre erreur (`other`, par exemple TLS refusé) : pas de nouvel essai.
+# Effet de bord accepté : un GET qui dépasse son délai est essayé une 2e fois, donc
+# l'attente peut doubler quand Fedow est très lent.
+# / One retry: connect errors for any method (never sent), errors after sending for GET
+# only. A POST is never resent.
+NOUVEL_ESSAI_SANS_DOUBLE_DEBIT = Retry(
+    total=1,
+    connect=1,
+    read=1,
+    other=0,
+    allowed_methods=frozenset({"GET"}),
+)
+ADAPTATEUR_HTTP_VERS_FEDOW = HTTPAdapter(max_retries=NOUVEL_ESSAI_SANS_DOUBLE_DEBIT)
+SESSION_HTTP_VERS_FEDOW.mount("https://", ADAPTATEUR_HTTP_VERS_FEDOW)
+SESSION_HTTP_VERS_FEDOW.mount("http://", ADAPTATEUR_HTTP_VERS_FEDOW)
+
+
 ### GENERIC GET AND POST ###
 def _post(fedow_config: FedowConfig = None,
           user: TibilletUser = None,
@@ -105,13 +156,13 @@ def _post(fedow_config: FedowConfig = None,
             "Signature": f"{signature}",
         })
 
-    session = requests.Session()
+    # Session partagée : la connexion reste ouverte pour l'appel suivant (voir plus haut).
     # timeout obligatoire : sans lui, si Fedow ne repond pas, le thread
     # du serveur reste bloque pour toujours (incident du 2026-06-11 :
     # runserver gele 1h, toutes les requetes en 504).
-    # / Mandatory timeout: without it, if Fedow does not answer, the server
-    # thread hangs forever (2026-06-11 incident: runserver frozen, all 504).
-    request_fedow = session.post(
+    # / Shared session: the connection stays open. Mandatory timeout: without it, if
+    # Fedow does not answer, the server thread hangs forever (2026-06-11 incident).
+    request_fedow = SESSION_HTTP_VERS_FEDOW.post(
         f"https://{fedow_domain}/{path}/",
         headers=headers,
         data=json.dumps(data),
@@ -121,7 +172,6 @@ def _post(fedow_config: FedowConfig = None,
 
     # TODO: Vérifier la signature de FEDOW avec root_config.fedow_primary_pub_pem
 
-    session.close()
     return request_fedow
 
 
@@ -165,17 +215,16 @@ def _get(fedow_config: FedowConfig = None,
             "Signature": f"{signature}",
         })
 
-    session = requests.Session()
+    # Session partagée : la connexion reste ouverte pour l'appel suivant (voir plus haut).
     # timeout obligatoire : meme raison que _post (incident 2026-06-11).
-    # / Mandatory timeout: same reason as _post (2026-06-11 incident).
-    request_fedow = session.get(
+    # / Shared session. Mandatory timeout: same reason as _post (2026-06-11 incident).
+    request_fedow = SESSION_HTTP_VERS_FEDOW.get(
         f"https://{fedow_domain}/{path}/",
         headers=headers,
         params=params,
         verify=bool(not settings.DEBUG),
         timeout=timeout,
     )
-    session.close()
 
     # TODO: Vérifier la signature de réponse FEDOW
     return request_fedow
