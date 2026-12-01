@@ -249,11 +249,22 @@ class ticket(APIView):
             # Count the number of tickets in the same reservation
             reservation_tickets_count = ticket.reservation.tickets.count()
 
-            # Check if the ticket is already scanned
-            if ticket.status == Ticket.SCANNED:
+            # Seul un billet valide et pas encore scanné peut entrer.
+            # L'application Scan affiche « Billet refusé : <message> », sauf pour
+            # « Ticket already scanned » qu'elle reconnaît.
+            # / Only a valid, unscanned ticket may enter. The Scan app matches the
+            # "Ticket already scanned".
+            if ticket.status != Ticket.NOT_SCANNED:
+                if ticket.status == Ticket.SCANNED:
+                    message_de_refus = "Ticket already scanned"
+                elif ticket.status == Ticket.CANCELED:
+                    message_de_refus = "Ticket canceled"
+                else:
+                    message_de_refus = "Ticket not valid"
+
                 return Response({
                     "success": False,
-                    "message": "Ticket already scanned",
+                    "message": message_de_refus,
                     "ticket": {
                         "uuid": str(ticket.uuid),
                         "status": ticket.get_status_display(),
