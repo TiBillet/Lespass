@@ -24,7 +24,7 @@ from ApiBillet.views import get_permission_Api_ALL_Admin
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration, Event, PostalAddress, LigneArticle, Price, Product, Reservation, Membership, logger
 from BaseBillet.models_vente import Vente
-from BaseBillet.services_vente import ajouter_article, ouvrir_vente
+from BaseBillet.services_vente import ajouter_article, obtenir_ou_creer_produit_vendu, ouvrir_vente
 from crowds.models import Initiative, BudgetItem, Participation, Vote
 from laboutik.views import _taux_tva_de_la_ligne_de_caisse
 from laboutik.plan_comptable import comptes_du_plan_par_defaut_du_lieu
@@ -1182,7 +1182,7 @@ class WalletRefillViewSet(viewsets.ViewSet):
         from decimal import Decimal
 
         from BaseBillet.models import (
-            Product, Price, ProductSold, PriceSold, LigneArticle,
+            Product, Price, PriceSold, LigneArticle,
             PaymentMethod, SaleOrigin,
         )
         from AuthBillet.models import Wallet
@@ -1199,9 +1199,7 @@ class WalletRefillViewSet(viewsets.ViewSet):
             name="Recharge API",
             defaults={"prix": Decimal("0")},
         )
-        productsold, _created = ProductSold.objects.get_or_create(
-            product=produit, event=None,
-        )
+        productsold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
         pricesold, _created = PriceSold.objects.get_or_create(
             productsold=productsold, price=prix, prix=Decimal("0"),
         )

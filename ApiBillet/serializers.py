@@ -14,8 +14,9 @@ from rest_framework.generics import get_object_or_404
 
 from Administration.utils import clean_html, normaliser_html_editeur, texte_brut_vers_html
 from BaseBillet.models import Event, Price, Product, Reservation, Configuration, LigneArticle, Ticket, \
-    PriceSold, ProductSold, Artist_on_event, OptionGenerale, Tag, Membership, PostalAddress, PromotionalCode, \
+    PriceSold, Artist_on_event, OptionGenerale, Tag, Membership, PostalAddress, PromotionalCode, \
     MembershipProduct, PaymentMethod
+from BaseBillet.services_vente import obtenir_ou_creer_produit_vendu
 from Customers.models import Client
 from fedow_connect.utils import dround
 
@@ -874,13 +875,10 @@ def get_or_create_price_sold(price: Price, event: Event = None,
             productsold__event=event,
             prix=prix, price=price).first()
     except PriceSold.DoesNotExist:
-        try :
-            productsold = ProductSold.objects.get(product=price.product, event=event)
-        except ProductSold.DoesNotExist:
-            productsold = ProductSold.objects.create(
-                event=event,
-                product=price.product
-            )
+        productsold = obtenir_ou_creer_produit_vendu(
+            produit=price.product,
+            evenement=event,
+        )
         pricesold = PriceSold.objects.create(
             productsold=productsold,
             prix=prix,

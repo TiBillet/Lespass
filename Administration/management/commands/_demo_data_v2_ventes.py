@@ -213,13 +213,10 @@ def _tarif_vendu_par_le_moteur(produit, tarif, evenement=None):
     sans appel Stripe (`id_price_stripe` reste vide).
     / The sold price of a product, as the POS creates it, without any Stripe call.
     """
-    from BaseBillet.models import ProductSold, PriceSold
+    from BaseBillet.models import PriceSold
+    from BaseBillet.services_vente import obtenir_ou_creer_produit_vendu
 
-    produit_vendu, _produit_vendu_cree = ProductSold.objects.get_or_create(
-        product=produit,
-        event=evenement,
-        defaults={"categorie_article": produit.categorie_article},
-    )
+    produit_vendu = obtenir_ou_creer_produit_vendu(produit=produit, evenement=evenement)
     tarif_vendu, _tarif_vendu_cree = PriceSold.objects.get_or_create(
         productsold=produit_vendu,
         price=tarif,

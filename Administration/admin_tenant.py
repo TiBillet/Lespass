@@ -176,6 +176,7 @@ from BaseBillet.services_vente import (
     monnaie_et_carte_des_jetons_de_la_vente,
     moyen_d_argent_unique_de_la_vente,
     moyen_d_origine_de_la_ligne,
+    obtenir_ou_creer_produit_vendu,
     ouvrir_vente,
     vente_contient_une_recharge,
     vente_porte_un_ecart_d_encaissement,
@@ -5532,8 +5533,8 @@ class ReservationAddAdmin(ModelForm):
         # / "price" is "event_uuid:price_uuid": the event is explicit (a rate can
         #   be shared across events). Materialize ProductSold/PriceSold if needed.
         event, price = self._extraire_evenement_et_tarif(cleaned_data.pop('price'))
-        productsold, _created = ProductSold.objects.get_or_create(
-            product=price.product, event=event,
+        productsold = obtenir_ou_creer_produit_vendu(
+            produit=price.product, evenement=event,
         )
         pricesold, _created = PriceSold.objects.get_or_create(
             productsold=productsold, price=price, prix=price.prix,

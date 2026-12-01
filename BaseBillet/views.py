@@ -57,7 +57,7 @@ from fedow_core.exceptions import CarteIntrouvable
 from AuthBillet.views import activate
 from BaseBillet.models import Configuration, Ticket, Product, Event, Tag, Paiement_stripe, Membership, Reservation, \
     FormbricksConfig, FormbricksForms, FederatedPlace, Carrousel, LigneArticle, PriceSold, \
-    Price, ProductSold, PaymentMethod, PostalAddress, SaleOrigin, ProductFormField, GhostConfig, BrevoConfig, \
+    Price, PaymentMethod, PostalAddress, SaleOrigin, ProductFormField, GhostConfig, BrevoConfig, \
     FederationConfiguration, MembershipProduct
 from BaseBillet.tasks import create_membership_invoice_pdf, send_membership_invoice_to_email, \
     contact_mailer, send_to_ghost_email, \
@@ -82,6 +82,7 @@ from BaseBillet.services_vente import (
     ligne_payee_en_points,
     ligne_sans_argent_a_rendre,
     moyen_d_origine_de_la_ligne,
+    obtenir_ou_creer_produit_vendu,
     ouvrir_vente,
 )
 from Administration.utils import clean_html as admin_clean_html
@@ -2741,7 +2742,7 @@ class QrCodeScanPay(viewsets.ViewSet):
 
         # Create product and price entries
         product = Product.objects.get_or_create(name=_('Sale via QR code link'), categorie_article=Product.QRCODE_MA)[0]
-        product_sold = ProductSold.objects.get_or_create(product=product)[0]
+        product_sold = obtenir_ou_creer_produit_vendu(produit=product, evenement=None)
         price = Price.objects.get_or_create(name=f"{dround(amount)}€", product=product, prix=dround(amount))[0]
         price_sold = PriceSold.objects.get_or_create(productsold=product_sold, price=price, prix=dround(amount))[0]
 

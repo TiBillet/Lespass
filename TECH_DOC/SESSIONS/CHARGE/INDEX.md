@@ -29,6 +29,7 @@ l'app concernée.
 | 06 | Outils de contrôle manquants | **Fait en partie** : `verify_integrity`, `verify_transactions` (lecture du nombre d'erreurs), processus tués. Reste : chaîne `LigneArticle`, rapprochement des soldes et de l'ancien Fedow | `benchmark/scripts/mesurer.py` |
 | 07 | Dossier `benchmark/`, `make bench*`, historique JSON et comptes rendus HTML | **Fait** : `make turbo-off/on`, `bench-preparer`, `bench`, `bench-recharger`, `bench-rendre`, `bench-arreter` ; comparaison automatique avec la relance précédente | `benchmark/README.md` |
 | 08 | Premier passage complet et rapport | **Premières mesures faites** le 2026-12-01 (échelle moyenne, gabarits production et 4 vCPU, turbo actif) : voir [CONSTATS-2026-12-01.md](CONSTATS-2026-12-01.md). Reste : turbo coupé, image de production, Traefik + CrowdSec, campagnes K0-K9 | `benchmark/comptes-rendus/` |
+| 09 | Deux `get_or_create` concurrents (portefeuille du lieu, `ProductSold`) : verrou `pg_advisory_xact_lock`, une fonction par modèle, sans migration | **Codé et testé** le 2026-12-01, non commité. Reste : relancer le banc sans le contournement, puis les contraintes d'unicité (fiche §7) | [CHANTIER-09-get-or-create-concurrents.md](CHANTIER-09-get-or-create-concurrents.md) |
 
 ## Pour la prochaine passe (demandes du mainteneur, 2026-12-01)
 
@@ -42,7 +43,7 @@ l'app concernée.
 
 Deux `get_or_create` concurrents sans contrainte d'unicité (portefeuille du lieu,
 `ProductSold`) donnent des 500 permanents. Détail et contournement :
-[CONSTATS-2026-12-01.md §4](CONSTATS-2026-12-01.md).
+[CONSTATS-2026-12-01.md §4](CONSTATS-2026-12-01.md). Correction : chantier 09.
 
 ## Ce qui est déjà fait ailleurs
 

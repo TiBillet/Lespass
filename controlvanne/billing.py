@@ -486,7 +486,6 @@ def facturer_tirage(
     from BaseBillet.models import (
         LigneArticle,
         PaymentMethod,
-        ProductSold,
         PriceSold,
         SaleOrigin,
     )
@@ -495,6 +494,7 @@ def facturer_tirage(
         ajouter_article,
         ajouter_reglement,
         encaisser_vente,
+        obtenir_ou_creer_produit_vendu,
         ouvrir_vente,
     )
 
@@ -693,14 +693,10 @@ def facturer_tirage(
         # / The tap bills in euros: a per-litre points/time price is never used.
         prix_obj = produit.prices.filter(poids_mesure=True, asset__isnull=True, archived=False).first()
 
+        product_sold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
+
         # _created et pas _ : « _ » masquerait gettext si on l'importe un jour
         # / _created, not _: "_" would shadow gettext if imported later
-        product_sold, _created = ProductSold.objects.get_or_create(
-            product=produit,
-            event=None,
-            defaults={"categorie_article": produit.categorie_article},
-        )
-
         price_sold, _created = PriceSold.objects.get_or_create(
             productsold=product_sold,
             price=prix_obj,

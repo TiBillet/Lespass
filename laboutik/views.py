@@ -86,7 +86,6 @@ from BaseBillet.models import (
     Price,
     PriceSold,
     Product,
-    ProductSold,
     SaleOrigin,
     PaymentMethod,
     Ticket,
@@ -100,6 +99,7 @@ from BaseBillet.services_vente import (
     ajouter_reglement,
     calculer_montants_article,
     encaisser_vente,
+    obtenir_ou_creer_produit_vendu,
     ouvrir_vente,
     tarif_vendu_d_un_produit_systeme,
 )
@@ -7560,13 +7560,10 @@ def _creer_lignes_articles(
         prix_centimes = article["prix_centimes"]
         weight_amount = article.get("weight_amount")
 
-        # ProductSold : snapshot du produit au moment de la vente
-        # ProductSold: product snapshot at the time of sale
-        product_sold, _ = ProductSold.objects.get_or_create(
-            product=produit,
-            event=None,
-            defaults={"categorie_article": produit.categorie_article},
-        )
+        # ProductSold : snapshot du produit au moment de la vente. Un seul par
+        # produit, meme quand deux caisses le vendent en meme temps (verrou).
+        # / ProductSold: product snapshot at the time of sale, one per product.
+        product_sold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
 
         # PriceSold : photo du prix catalogue au moment de la vente.
         # On la cherche par (produit vendu, tarif, prix) : la billetterie en ligne cree une
@@ -7922,13 +7919,10 @@ def _creer_lignes_articles_cascade(
         quantite = article_dict["quantite"]
         weight_amount = article_dict.get("weight_amount")
 
-        # ProductSold : snapshot du produit au moment de la vente
-        # ProductSold: product snapshot at the time of sale
-        product_sold, _ = ProductSold.objects.get_or_create(
-            product=produit,
-            event=None,
-            defaults={"categorie_article": produit.categorie_article},
-        )
+        # ProductSold : snapshot du produit au moment de la vente. Un seul par
+        # produit, meme quand deux caisses le vendent en meme temps (verrou).
+        # / ProductSold: product snapshot at the time of sale, one per product.
+        product_sold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
 
         # PriceSold : photo du prix catalogue au moment de la vente.
         # On la cherche par (produit vendu, tarif, prix) : la billetterie en ligne cree une
@@ -8981,10 +8975,9 @@ def _creer_billets_depuis_panier(request, articles_panier, lignes_articles=None)
 
             # ProductSold avec event renseigne (contrairement aux ventes classiques)
             # / ProductSold with event set (unlike standard sales)
-            product_sold, _created = ProductSold.objects.get_or_create(
-                product=product,
-                event=event_locked,
-                defaults={"categorie_article": product.categorie_article},
+            product_sold = obtenir_ou_creer_produit_vendu(
+                produit=product,
+                evenement=event_locked,
             )
 
             # PriceSold : photo du prix catalogue, cherchee par (produit vendu, tarif, prix),

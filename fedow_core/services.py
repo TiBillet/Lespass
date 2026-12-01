@@ -263,11 +263,75 @@ class WalletService:
 
         NB : a remplacer par tenant.wallet quand la convention sera formalisee
         sur le modele Customers.Client.
+
+        LOCALISATION : fedow_core/services.py
+
+        APPELEE PAR : la tireuse (`controlvanne/billing.py`), le vidage de carte
+        (`laboutik/views.py`), le virement recu (`BankTransferService`) et la
+        creation d'un asset dans l'admin (`fedow_core/admin.py`). Aucun autre code
+        ne doit creer ce portefeuille.
+        / Called by the tap, the card emptying, the bank transfer and the asset admin.
+
+        UN SEUL PORTEFEUILLE PAR LIEU, MEME SOUS CHARGE :
+        La table `AuthBillet_wallet` n'a pas de contrainte d'unicite sur
+        (origin, name). Un simple `get_or_create` laisse deux requetes lire « rien »,
+        puis creer chacune leur portefeuille. Ici, la creation passe sous un verrou
+        PostgreSQL `pg_advisory_xact_lock` : la seconde requete attend la fin de la
+        premiere, relit, et trouve le portefeuille.
+        / No unique constraint: the creation runs under an advisory lock, so two
+        concurrent first calls create a single wallet.
+
+        FLUX :
+        1. Le portefeuille existe (cas de tous les appels sauf le premier) : il est
+           rendu tout de suite, sans verrou.
+        2. Sinon : verrou sur (lieu, nom), relecture, creation si absent. Le verrou
+           est relache a la fin de la transaction la plus exterieure.
+        / 1. Exists: returned at once. 2. Otherwise lock, read again, create.
+
+        DOUBLONS DEJA EN BASE : `get()` leve `Wallet.MultipleObjectsReturned`, et
+        c'est VOULU. Ce portefeuille porte de l'argent : choisir l'un des doublons
+        en silence enverrait des credits sur un portefeuille et des debits sur
+        l'autre. Un humain repare (Fedow fait foi), puis les appels repartent.
+        Fiche : TECH_DOC/SESSIONS/CHARGE/CHANTIER-09-get-or-create-concurrents.md
+        / Existing duplicates: MultipleObjectsReturned is raised ON PURPOSE. This wallet
+        holds money: a human repairs it, never a silent pick.
         """
-        wallet, _created = Wallet.objects.get_or_create(
-            origin=tenant,
-            name=f"Lieu {tenant.schema_name}",
+        nom_du_portefeuille_du_lieu = f"Lieu {tenant.schema_name}"
+
+        # 1. Cas courant : le portefeuille existe deja. Pas de verrou.
+        # get() et non filter().first() : un doublon doit planter (voir plus haut).
+        # / 1. Common case: the wallet exists. get(), not first(): a duplicate must fail.
+        try:
+            return Wallet.objects.get(origin=tenant, name=nom_du_portefeuille_du_lieu)
+        except Wallet.DoesNotExist:
+            pass
+
+        # 2. Premiere creation : verrou sur la cle naturelle (lieu, nom). Meme facon
+        # de calculer la cle que le verrou des ventes (`encaisser_vente`). La table
+        # est dans le schema public : la cle porte l'identifiant du lieu, pas le
+        # schema courant.
+        # / 2. First creation: lock on the natural key (venue, name), computed like
+        # the sales lock. Public table: the key holds the venue id, not the schema.
+        nom_du_verrou_du_portefeuille = (
+            f"portefeuille-du-lieu-{tenant.pk}-{nom_du_portefeuille_du_lieu}"
         )
+
+        # Le `atomic()` est indispensable meme si l'appelant n'a pas de transaction :
+        # le verrou ne dure que jusqu'a la fin de la transaction.
+        # / atomic() is required: the lock only lasts until the end of the transaction.
+        with transaction.atomic():
+            with connection.cursor() as curseur:
+                curseur.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                    [nom_du_verrou_du_portefeuille],
+                )
+
+            # Relecture sous verrou : une autre requete a pu le creer pendant l'attente.
+            # / Read again under lock: another request may have created it meanwhile.
+            wallet, _created = Wallet.objects.get_or_create(
+                origin=tenant,
+                name=nom_du_portefeuille_du_lieu,
+            )
         return wallet
 
     @staticmethod

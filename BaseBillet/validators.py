@@ -19,9 +19,14 @@ from AuthBillet.models import TibilletUser, Wallet
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Event, PostalAddress, Tag, Configuration
 from BaseBillet.models import Price, Product, OptionGenerale, Membership, Paiement_stripe, LigneArticle, Reservation, \
-    PriceSold, Ticket, ProductSold, ProductFormField, PromotionalCode, PaymentMethod, SaleOrigin
+    PriceSold, Ticket, ProductFormField, PromotionalCode, PaymentMethod, SaleOrigin
 from BaseBillet.models_vente import Vente
-from BaseBillet.services_vente import ajouter_article, encaisser_vente, ouvrir_vente
+from BaseBillet.services_vente import (
+    ajouter_article,
+    encaisser_vente,
+    obtenir_ou_creer_produit_vendu,
+    ouvrir_vente,
+)
 from BaseBillet.tasks import send_membership_pending_admin, send_membership_pending_user
 from Customers.etat_des_migrations import schema_est_entierement_migre
 from Customers.models import Client, Domain
@@ -388,9 +393,9 @@ class TicketCreator():
 
             # Recherche ou création du produit vendu
             # On est sur une reservation gratuite, on va pas chercher de paiement
-            productsold, created = ProductSold.objects.get_or_create(
-                event=reservation.event,
-                product=price.product
+            productsold = obtenir_ou_creer_produit_vendu(
+                produit=price.product,
+                evenement=reservation.event,
             )
             pricesold, created = PriceSold.objects.get_or_create(
                 productsold=productsold,

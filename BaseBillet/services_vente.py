@@ -2018,6 +2018,109 @@ def annuler_vente(vente):
     return vente_verrouillee
 
 
+def obtenir_ou_creer_produit_vendu(produit, evenement):
+    """
+    Le produit vendu (`ProductSold`, la photo du produit au moment de la vente) d'un
+    produit, pour un événement ou sans événement. Il est créé à la première vente.
+    Il n'y en a qu'un par couple (produit, événement), même quand plusieurs caisses
+    vendent ce produit pour la première fois au même instant.
+    / The sold product (`ProductSold`) of a product, for an event or without event.
+    Created on the first sale. One per (product, event), even under concurrent sales.
+
+    LOCALISATION : BaseBillet/services_vente.py
+
+    APPELÉE PAR : tous les endroits qui fabriquent un `ProductSold` (caisse LaBoutik,
+    tireuse, billetterie, API v2, admin, remboursements, produits système). Aucun
+    autre code de l'application ne doit écrire `ProductSold.objects.get_or_create`.
+    Seules les commandes de banc et de démo, lancées par un seul processus, le font
+    encore (`preparer_banc_de_charge`, `create_test_pos_data`).
+    / Called by every place that builds a `ProductSold`. No other application code may
+    call `ProductSold.objects.get_or_create` (bench and demo commands excepted).
+
+    POURQUOI UN VERROU :
+    La table n'a pas de contrainte d'unicité sur (produit, événement). Un simple
+    `get_or_create` laisse deux transactions lire « rien », puis créer chacune leur
+    ligne. Le verrou PostgreSQL `pg_advisory_xact_lock` fait passer les créations
+    l'une après l'autre : la seconde attend la fin de la première, relit, et trouve
+    la ligne.
+    / No unique constraint in the table: a plain get_or_create lets two transactions
+    both create a row. The advisory lock makes the creations wait for each other.
+
+    FLUX :
+    1. La photo existe déjà (cas de toutes les ventes sauf la première) : elle est
+       rendue tout de suite, sans verrou et sans attente.
+    2. Sinon, verrou sur la clé (lieu, produit, événement). Il est relâché à la fin
+       de la transaction LA PLUS EXTÉRIEURE : appelée dans le `atomic()` d'une vente,
+       elle garde le verrou jusqu'à la fin de la vente. Une autre caisse qui vend ce
+       même produit neuf attend donc cette fin. C'est le même comportement qu'une
+       contrainte d'unicité.
+    3. Relecture sous verrou : si une autre transaction vient de créer la photo, elle
+       est rendue. Sinon, la photo est créée.
+    / 1. Exists: returned at once, no lock. 2. Otherwise lock on (venue, product,
+    event), held until the OUTERMOST commit. 3. Read again under lock, create if absent.
+
+    DOUBLONS DÉJÀ EN BASE (créés avant ce verrou) : la fonction rend celui qui a le
+    plus petit uuid, toujours le même. Aucun rapport ne lit le `ProductSold` lui-même :
+    ils regroupent tous par produit (`pricesold__productsold__product`). Un doublon
+    ne change donc aucun chiffre.
+    / Existing duplicates: the one with the smallest uuid is returned, always the same.
+    Reports group by product, never by ProductSold: a duplicate changes no figure.
+
+    :param produit: le `Product` vendu
+    :param evenement: l'`Event` du billet, ou None pour une vente sans événement
+    :return: le `ProductSold`
+    """
+    # 1. Cas courant : la photo existe déjà. Pas de verrou.
+    # / 1. Common case: the snapshot already exists. No lock.
+    produit_vendu_existant = (
+        ProductSold.objects.filter(product=produit, event=evenement)
+        .order_by("uuid")
+        .first()
+    )
+    if produit_vendu_existant is not None:
+        return produit_vendu_existant
+
+    # 2. Première vente : verrou sur la clé naturelle (lieu, produit, événement).
+    # Même façon de calculer la clé que le verrou des ventes (`encaisser_vente`).
+    # / 2. First sale: lock on the natural key, computed like the sales lock.
+    if evenement is None:
+        identifiant_de_l_evenement = "sans-evenement"
+    else:
+        identifiant_de_l_evenement = str(evenement.pk)
+    nom_du_verrou_du_produit_vendu = (
+        f"produit-vendu-{connection.schema_name}-{produit.pk}-"
+        f"{identifiant_de_l_evenement}"
+    )
+
+    # Le `atomic()` est indispensable même si l'appelant n'a pas de transaction : le
+    # verrou ne dure que jusqu'à la fin de la transaction.
+    # / atomic() is required: the lock only lasts until the end of the transaction.
+    with transaction.atomic():
+        with connection.cursor() as curseur:
+            curseur.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                [nom_du_verrou_du_produit_vendu],
+            )
+
+        # 3. Relecture sous verrou : une autre transaction a pu créer la photo
+        # pendant l'attente.
+        # / 3. Read again under lock: another transaction may have created it.
+        produit_vendu_cree_pendant_l_attente = (
+            ProductSold.objects.filter(product=produit, event=evenement)
+            .order_by("uuid")
+            .first()
+        )
+        if produit_vendu_cree_pendant_l_attente is not None:
+            return produit_vendu_cree_pendant_l_attente
+
+        produit_vendu_cree = ProductSold.objects.create(
+            product=produit,
+            event=evenement,
+            categorie_article=produit.categorie_article,
+        )
+    return produit_vendu_cree
+
+
 def tarif_vendu_d_ecart_d_encaissement(nom_du_produit):
     """
     Le tarif vendu du produit système « Écart d'encaissement » demandé, créé à la
@@ -2077,10 +2180,9 @@ def tarif_vendu_d_un_produit_systeme(nom_du_produit):
         product=produit_systeme,
         defaults={"name": nom_du_produit, "prix": Decimal("0"), "publish": False},
     )
-    produit_vendu_systeme, _created = ProductSold.objects.get_or_create(
-        product=produit_systeme,
-        event=None,
-        defaults={"categorie_article": produit_systeme.categorie_article},
+    produit_vendu_systeme = obtenir_ou_creer_produit_vendu(
+        produit=produit_systeme,
+        evenement=None,
     )
     tarif_vendu_systeme, _created = PriceSold.objects.get_or_create(
         productsold=produit_vendu_systeme,
