@@ -342,7 +342,7 @@ def _verifier_que_la_recompense_est_versee(django_shell, email, tarif):
         "Si le solde n'a pas bouge du tout : Celery arrete, Fedow injoignable, "
         "refus du Fedow, ou portefeuille jamais cree (`TibilletUser.wallet is None`) "
         "— que le trigger et la tache avalent tous deux en silence. "
-        "Les logs de `lespass_celery` portent la raison."
+        "Les logs de Celery (logs/celery.logs) portent la raison."
     )
     return solde_apres_cotisation
 

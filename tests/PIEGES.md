@@ -373,7 +373,8 @@ Symptome : `AttributeError: module does not have the attribute 'imprimer'`
 
 **9.55 — Restart Celery obligatoire apres ajout de nouvelles taches.**
 Celery charge les taches au demarrage. Si on ajoute `laboutik/printing/tasks.py`
-sans restart, le worker ignore les messages. `docker restart lespass_celery` suffit.
+sans restart, le worker ignore les messages. `rsc` dans `lespass_django` suffit (ou `rsp`, qui
+relance Celery au lancement).
 
 ### Chainage HMAC et integrite LNE (session 12)
 
@@ -3393,7 +3394,7 @@ anomalie. C'est l'etat de trois tarifs « Inscription bénévolat » de la base 
 
 Deux couches avalent en plus leurs exceptions (`check_reward` dans `signals.py`, et la tache
 elle-meme) : un versement refuse par le Fedow est invisible partout ailleurs que dans les
-logs de `lespass_celery`. **Un test de ce mecanisme DOIT relire le solde sur le Fedow** —
+logs de Celery (`logs/celery.logs`). **Un test de ce mecanisme DOIT relire le solde sur le Fedow** —
 verifier que le billet est passe « scanne » ne prouve rien.
 
 Corollaire : la monnaie de recompense doit etre de categorie `FED` ou `TLF`. `valid_payment`
@@ -3588,12 +3589,12 @@ Deux consequences utiles :
 
 **12.13 — Verifier par mutation un chemin qui passe par Celery : redemarrer le worker.**
 
-Une mutation dans `BaseBillet/tasks.py` n'a **aucun effet** tant que `lespass_celery` n'est
+Une mutation dans `BaseBillet/tasks.py` n'a **aucun effet** tant que Celery n'est
 pas redemarre (le worker charge les taches au demarrage, cf. 9.55). Sans redemarrage, le
 test reste vert et on conclut a tort qu'il ne teste rien.
 
 ```bash
-docker restart lespass_celery && sleep 15
+docker exec lespass_django supervisorctl -c /DjangoFiles/supervisor/supervisord_dev.conf restart celery && sleep 15
 ```
 
 Le serveur HTTP, lui, recharge tout seul : une mutation dans `views.py` ou `signals.py` ne

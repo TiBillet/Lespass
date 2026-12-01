@@ -399,8 +399,7 @@ configuration ruff**.
 
 | Conteneur | Role | Port |
 |-----------|------|------|
-| `lespass_django` | Django (Gunicorn) | 8002 |
-| `lespass_celery` | Celery worker + Beat | — |
+| `lespass_django` | Django : `runserver` lancé à la main (`rsp`) en dev, Gunicorn + Daphne en prod ; Celery worker + Beat sous supervisor (dev et prod) | 8002 |
 | `lespass_postgres` | PostgreSQL 13 | 5432 (interne) |
 | `lespass_redis` | Redis 7.2 (broker) | — |
 | `lespass_memcached` | Memcached 1.6 (cache) | — |

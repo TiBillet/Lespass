@@ -17,7 +17,6 @@ from django.db import connection
 from django.utils.translation import gettext_lazy as _
 from django.templatetags.static import static
 from django.urls import reverse_lazy
-from faker.utils.text import slugify
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve(strict=True).parent.parent
@@ -361,7 +360,6 @@ SHARED_APPS = (
     # tenant schema, each schema keeping its own isolated pages.
     'pages',
 
-    'django_extensions',
     'solo',
     'stdimage',
     'corsheaders',
@@ -369,6 +367,12 @@ SHARED_APPS = (
     'import_export',
     'django_cotton',
 )
+
+# Outils du groupe dev de Poetry : la production ne les installe pas (`poetry install
+# --without dev`, dockerfile). Ils ne sont donc declares qu'avec DEBUG.
+# / Dev-group tools are not installed in production: declared only with DEBUG.
+if DEBUG:
+    SHARED_APPS += ('django_extensions',)
 
 if DEBUG and not TEST :
     SHARED_APPS += ('django_browser_reload',)

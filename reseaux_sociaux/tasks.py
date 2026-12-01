@@ -25,9 +25,9 @@ FLUX DE LA COPIE MOBILIZON : signal post_save / pre_delete de l'Event
 (reseaux_sociaux/signals.py) -> transaction.on_commit -> synchroniser_la_copie_mobilizon
 ou annuler_l_evenement_mobilizon (tâches Celery de ce fichier).
 
-Après un changement de ce fichier, redémarrer lespass_celery : le worker garde
-l'ancien code en mémoire.
-/ After changing this file, restart lespass_celery.
+Après un changement de ce fichier, redémarrer Celery (`rsc` dans lespass_django) : le
+worker garde l'ancien code en mémoire.
+/ After changing this file, restart Celery (`rsc` in lespass_django).
 
 Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.7) et
 CHANTIER-06-mobilizon.md (§5.3)

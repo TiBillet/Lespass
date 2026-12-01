@@ -201,7 +201,12 @@ services:
       - backend
 
   lespass_django:
-    build: .
+    # Image de DEV : groupe dev de Poetry + Chromium de Playwright (dockerfile).
+    # / DEV image: Poetry dev group + Playwright's Chromium.
+    build:
+      context: .
+      args:
+        AVEC_LE_DEV: "1"
 #    image: tibillet/lespass:latest
     restart: unless-stopped
     container_name: lespass_django
@@ -225,33 +230,6 @@ services:
       - laboutik.tibillet.localhost:172.17.0.1
       - laboutik2.tibillet.localhost:172.17.0.1
     command: 'bash start_dev.sh'
-
-
-  lespass_celery:
-    build: .
-#    image: tibillet/lespass:latest
-    container_name: lespass_celery
-    restart: unless-stopped
-    hostname: lespass_celery
-    env_file: .env
-    volumes:
-      - ./:/DjangoFiles
-    depends_on:
-      - lespass_postgres
-      - lespass_redis
-      - lespass_memcached
-    links:
-      - lespass_postgres:postgres
-      - lespass_redis:redis
-      - lespass_memcached:memcached
-    networks:
-      - backend
-    extra_hosts:
-      - fedow.tibillet.localhost:172.17.0.1
-      - lespass.tibillet.localhost:172.17.0.1
-      - laboutik.tibillet.localhost:172.17.0.1
-      - laboutik2.tibillet.localhost:172.17.0.1
-    command: "poetry run celery -A TiBillet worker -l INFO -B --concurrency=6"
 
 
   lespass_nginx:
@@ -297,9 +275,9 @@ services:
   # Mailpit accepte n'importe quel identifiant (MP_SMTP_AUTH_ACCEPT_ANY).
   #
   # Le .env est lu a la CREATION d'un conteneur, pas a son redemarrage. Apres
-  # modification, recreer les deux conteneurs (un simple restart garde l'ancien
+  # modification, recreer le conteneur (un simple restart garde l'ancien
   # environnement), puis relancer runserver dans lespass_django :
-  #   docker compose up -d --no-deps --force-recreate lespass_django lespass_celery
+  #   docker compose up -d --no-deps --force-recreate lespass_django
   #
   # Les messages sont perdus quand le conteneur mailpit est recree (base en /tmp).
   # / Dev mailbox: catches every e-mail without sending it (sending test mail

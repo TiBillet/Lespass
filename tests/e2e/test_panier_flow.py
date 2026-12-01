@@ -484,5 +484,5 @@ def test_e6_une_adhesion_payee_par_le_panier_verse_sa_recompense_monnaie(
 
     assert solde_final - solde_de_depart == 500, (
         f"Solde Fedow : {solde_de_depart} → {solde_final}. Le versement passe par Celery "
-        "(lespass_celery doit tourner) puis par le Fedow (joignable ?)."
+        "(Celery doit tourner dans lespass_django) puis par le Fedow (joignable ?)."
     )

@@ -50,7 +50,20 @@ WORKDIR /DjangoFiles
 # installe les dependances sans avoir besoin du code du projet.
 # / Dependencies BEFORE the code, so a code-only release only ships the code layer.
 COPY --chown=tibillet:tibillet pyproject.toml poetry.lock /DjangoFiles/
-RUN poetry install
+
+# Image de PRODUCTION par defaut (make release) : sans le groupe dev de Poetry (tests,
+# Playwright, profileur, outils de debug). L'image de DEV passe AVEC_LE_DEV=1
+# (docker-compose.yml) : elle installe le groupe dev ET le Chromium de Playwright, dans
+# l'image. Le navigateur survit donc a un `docker compose down` / `up` (les tests E2E le
+# trouvent sans reinstallation).
+# / PRODUCTION image by default: no Poetry dev group. The DEV image (AVEC_LE_DEV=1) also
+# installs the dev group and Playwright's Chromium, baked into the image.
+ARG AVEC_LE_DEV=0
+RUN if [ "$AVEC_LE_DEV" = "1" ]; then \
+        poetry install && poetry run playwright install chromium ; \
+    else \
+        poetry install --without dev ; \
+    fi
 
 COPY --chown=tibillet:tibillet ./ /DjangoFiles
 COPY --chown=tibillet:tibillet ./bashrc /home/tibillet/.bashrc

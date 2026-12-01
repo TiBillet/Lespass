@@ -192,16 +192,13 @@ contexte navigateur s'affiche à l'écran, mais n'écrit rien dans le journal.
    curl -sk -o /dev/null -w "%{http_code}\n" https://lespass.tibillet.localhost/
    ```
 2. `.env` contient `ADMIN_EMAIL` et `E2E_TEST_TOKEN` (déjà le cas en dev).
-3. Chromium Playwright installé dans le container. `install-deps` exige **root**
-   (cf. `PIEGES.md` 9.40) :
-   ```bash
-   # Le venv Poetry n'est pas /DjangoFiles/.venv : on demande son chemin a Poetry.
-   VENV=$(docker exec lespass_django poetry env info -p)
-   docker exec -u root lespass_django "$VENV/bin/playwright" install-deps chromium
-   docker exec lespass_django poetry run playwright install chromium
-   ```
-4. Celery tourne (`lespass_celery`) : les récompenses en monnaie partent par
-   `.delay()`. Sans worker, elles ne sont **jamais** versées — et rien ne le dit.
+3. Chromium Playwright est **dans l'image de dev** (`dockerfile`, argument
+   `AVEC_LE_DEV=1`) : rien à installer, même après un `docker compose down` / `up`.
+   S'il manque, l'image est ancienne : `docker compose build lespass_django`.
+4. Celery tourne, sous supervisor dans `lespass_django` (`start_dev.sh`) : les
+   récompenses en monnaie partent par `.delay()`. Sans worker, elles ne sont **jamais**
+   versées — et rien ne le dit. Vérifier :
+   `docker exec lespass_django supervisorctl -c /DjangoFiles/supervisor/supervisord_dev.conf status`.
 
 ### Les tests Stripe réel en détail
 

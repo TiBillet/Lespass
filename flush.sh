@@ -1,16 +1,22 @@
 #!/bin/bash
 set -e
 
-# Si le conteneur tourne sous supervisord (prod/pre-prod : gunicorn + daphne
-# + celery), on arrête les services le temps du flush : sinon leurs
-# connexions PostgreSQL font échouer dropdb, et le runserver final entrerait
-# en collision avec gunicorn (port 8002).
-# / If the container runs under supervisord (prod/pre-prod: gunicorn +
-# daphne + celery), stop the services during the flush: their PostgreSQL
-# connections would make dropdb fail, and the final runserver would clash
-# with gunicorn (port 8002).
-SUPERVISOR_CONF=/DjangoFiles/supervisor/supervisord.conf
+# Si le conteneur tourne sous supervisord, on arrête ses services le temps du flush :
+# sinon leurs connexions PostgreSQL font échouer dropdb, et Celery recréerait la
+# Configuration d'un lieu en même temps que `install` (IntegrityError).
+# - En dev, supervisord ne porte que Celery (supervisord_dev.conf, start_dev.sh) : à la
+#   fin, Celery est relancé (avec le code à jour), PUIS le runserver de dev.
+# - En prod / pré-prod, il porte gunicorn + daphne + celery : à la fin, on les relance, et
+#   jamais de runserver (il entrerait en collision avec gunicorn, port 8002).
+# / Stop supervisord's services during the flush. Dev: Celery only, restarted at the end
+# before runserver. Prod/pre-prod: gunicorn + daphne + celery, restarted, no runserver.
 SUPERVISOR_SOCK=/DjangoFiles/logs/supervisor/supervisor.sock
+SUPERVISOR_CONF=/DjangoFiles/supervisor/supervisord.conf
+SUPERVISOR_DE_DEV=0
+if pgrep -f "supervisord_dev.conf" > /dev/null; then
+  SUPERVISOR_CONF=/DjangoFiles/supervisor/supervisord_dev.conf
+  SUPERVISOR_DE_DEV=1
+fi
 
 # --no-runserver : ne lance pas le serveur de dev à la fin (rend la main,
 # pratique avec `docker exec lespass_django ./flush.sh --no-runserver`).
@@ -64,8 +70,12 @@ if [ "$DEBUG" = "1" ]; then
   poetry run python manage.py refresh_observatoire
 
   if [ -S "$SUPERVISOR_SOCK" ]; then
-    # Relance gunicorn + daphne + celery / Restart gunicorn + daphne + celery
+    # Relance Celery (dev), ou gunicorn + daphne + celery (prod), avec le code à jour.
+    # / Restart Celery (dev), or gunicorn + daphne + celery (prod).
     supervisorctl -c $SUPERVISOR_CONF start all
+  fi
+
+  if [ -S "$SUPERVISOR_SOCK" ] && [ "$SUPERVISOR_DE_DEV" = "0" ]; then
     echo "Services relancés : https://"$SUB"."$DOMAIN"/"
   elif [ "$NO_RUNSERVER" = "1" ]; then
     echo "Flush terminé. Serveur de dev non lancé (--no-runserver) : rsp pour le lancer."

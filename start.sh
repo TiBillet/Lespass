@@ -7,7 +7,9 @@ cd "$SCRIPT_DIR"
 
 #curl -sSL https://install.python-poetry.org | python3
 export PATH="/home/tibillet/.local/bin:$PATH"
-poetry install
+# Production : jamais le groupe dev de Poetry (tests, Playwright, profileur).
+# / Production: never the Poetry dev group.
+poetry install --without dev
 echo "Poetry install ok"
 
 poetry run python /DjangoFiles/manage.py collectstatic --no-input

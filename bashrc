@@ -3,7 +3,11 @@
 alias mm="poetry run python /DjangoFiles/manage.py migrate"
 alias sp="poetry run python manage.py tenant_command shell_plus"
 
-alias rsp="poetry run python /DjangoFiles/manage.py runserver 0.0.0.0:8002 2>&1 | tee /DjangoFiles/runserver.log"
+# Celery tourne sous supervisor dans ce conteneur (start_dev.sh). Il ne recharge pas son
+# code tout seul : rsp le relance une fois au lancement, rsc le relance seul.
+# / Celery runs under supervisor here; rsp restarts it once at launch, rsc restarts it alone.
+alias rsc="supervisorctl -c /DjangoFiles/supervisor/supervisord_dev.conf restart celery"
+alias rsp="rsc; poetry run python /DjangoFiles/manage.py runserver 0.0.0.0:8002 2>&1 | tee /DjangoFiles/runserver.log"
 
 alias guni="poetry run python /DjangoFiles/manage.py collectstatic --no-input && poetry run gunicorn TiBillet.wsgi --capture-output --reload -w 3 -b 0.0.0.0:8002 2>&1 | tee /DjangoFiles/runserver.log"
 

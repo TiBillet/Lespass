@@ -127,12 +127,9 @@ docker network create frontend
 # Lancer la stack (le premier lancement build l'image : compter ~15 min) :
 docker compose up -d
 
-# Données de démo / dev (base remise à zéro, fixtures installées).
-# Arrêter Celery pendant le flush : sinon il crée la Configuration du lieu en même
-# temps que `install` -> IntegrityError "BaseBillet_configuration_pkey".
-docker compose stop lespass_celery
+# Données de démo / dev (base remise à zéro, fixtures installées). flush.sh arrête
+# Celery pendant le flush, puis le relance à la fin.
 docker exec lespass_django ./flush.sh --no-runserver
-docker compose start lespass_celery
 
 # Lancer le serveur de dev (aussi pour les fois suivantes, sans refaire le flush)
 docker exec -ti lespass_django bash -ic rsp

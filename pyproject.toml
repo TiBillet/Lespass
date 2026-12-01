@@ -54,27 +54,33 @@ django-unfold = "^0"
 django-import-export = "^4.3"
 sib-api-v3-sdk = "^7.6.0"
 nh3 = "^0.3.0"
-pytest = "^8.4.2"
 django-simple-captcha = "^0.6.2"
-djangorestframework-stubs = "^3.16.6"
-ruff = "^0.15.8"
-yamllint = "^1.38.0"
-playwright = "^1.60.0"
 django-cotton = "^2.7.2"
+# faker sert aussi aux commandes de donnees de demo (demo_data, demo_data_v2), qui
+# doivent pouvoir tourner en production : dependance PRINCIPALE.
+# / faker is used by the demo-data commands, which must run in production too.
+faker = "^23.2.1"
 
 [tool.poetry.group.dev.dependencies]
+# Le groupe dev n'est PAS installe en production : `poetry install --without dev`
+# (dockerfile, start.sh). L'image de dev l'installe (argument AVEC_LE_DEV=1,
+# docker-compose.yml). Aucun code de production ne doit importer ces paquets.
+# / The dev group is NOT installed in production. No production code may import it.
 django-debug-toolbar = "^4.2.0"
 django-extensions = "^3.2.3"
 Werkzeug = "^3.0.1"
 ipdb = "^0.13.13"
 ipython = "^8.18.0"
 django-browser-reload = "^1.12.1"
-faker = "^23.2.1"
 pytest = "8.4.2"
 pytest-django = "^4.12.0"
 pytest-asyncio = "^1.3.0"
 pytest-cov = "^7.1.0"
 pyinstrument = "^5.1.4"
+playwright = "^1.60.0"
+ruff = "^0.15.8"
+yamllint = "^1.38.0"
+djangorestframework-stubs = "^3.16.6"
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "TiBillet.settings"
