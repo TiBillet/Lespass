@@ -121,7 +121,9 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
   gap: 10px;
   margin: 0;
-  padding: 10px;
+  /* Marge sur les cotes : les tuiles ne collent pas aux bords de l'ecran
+     / Side margin: tiles do not touch the screen edges */
+  padding: 14px 32px;
   list-style: none;
 }
 
@@ -131,10 +133,10 @@
 
 /* --- LA TUILE TABLE : la recette de la tuile article (articles.css,
    .article-container) — fond plein, degrade 135°, tranche de 4 px dans sa
-   propre teinte, qui descend de 4 px a l'appui. Une table libre est neutre ;
-   occupee et servie prennent toute la tuile.
-   / Table tile: the article tile recipe. A free table is neutral; occupied and
-   served colour the whole tile. --- */
+   propre teinte, qui descend de 4 px a l'appui. Chaque statut prend toute la
+   tuile : libre en vert, occupee en rouge, servie en orange.
+   / Table tile: the article tile recipe. Each status colours the whole tile:
+   free green, occupied red, served orange. --- */
 .table-tile {
   --tile-bg: var(--surface-3);
   --tile-ink: var(--text);
@@ -176,6 +178,13 @@
   .table-tile {
     --tile-edge: color-mix(in oklab, var(--tile-bg), #000 36%);
   }
+}
+
+/* Libre : vert, la table est disponible. Encre sombre : le vert est clair.
+   / Free: green, the table is available. Dark ink on the light green. */
+.table-tile.table-statut--libre {
+  --tile-bg: var(--table-libre-tuile);
+  --tile-ink: var(--valid-ink);
 }
 
 .table-tile.table-statut--occupee {
@@ -371,7 +380,7 @@
   .tables-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr));
     gap: 8px;
-    padding: 8px;
+    padding: 10px 16px;
   }
 
   .table-tile-name {

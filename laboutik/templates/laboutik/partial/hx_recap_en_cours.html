@@ -48,6 +48,10 @@ COMMUNICATION :
   <div class="ventes-body" data-testid="ventes-recap">
     <div class="ventes-view">
 
+      {# Ventes en pause : encadre repliable, en tete de l'ecran (vide s'il n'y en a pas) #}
+      {# / Paused sales: foldable box at the top (empty when there are none)              #}
+      {% include "laboutik/partial/_ventes_en_pause.html" %}
+
       {% if aucune_vente %}
         {# Aucune vente depuis la derniere cloture / No sales since the last closure #}
         <p class="ventes-vide" data-testid="recap-aucune-vente">

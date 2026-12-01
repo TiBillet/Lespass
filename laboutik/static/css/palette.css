@@ -155,8 +155,10 @@
 	--table-servie:       var(--warn);
 	--table-servie-wash:  var(--warn-wash);
 	/* Fond des tuiles de la grille des tables : des teintes deja en place
-	   (--rouge03 = bouton RETOUR, --warning). Encre blanche dessus.
-	   / Table tile grounds: existing hues, white ink on top. */
+	   (--valid-deep = bouton principal, --rouge03 = bouton RETOUR, --warning).
+	   Encre sombre sur le vert, blanche sur les autres.
+	   / Table tile grounds: existing hues; dark ink on green, white on the others. */
+	--table-libre-tuile:   var(--valid-deep);
 	--table-occupee-tuile: var(--rouge03);
 	--table-servie-tuile:  var(--warning);
 

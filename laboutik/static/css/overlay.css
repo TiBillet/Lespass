@@ -1802,6 +1802,12 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 	overflow-y: auto;
 	text-align: left;
 }
+.cloture-tables-sous-titre {
+	margin: 0 0 2px;
+	font-size: max(var(--fs-min), calc(13px * var(--k)));
+	font-weight: 700;
+	color: var(--text-faint);
+}
 .cloture-tables-aide {
 	margin: 0;
 	font-size: max(var(--fs-min), calc(13px * var(--k)));

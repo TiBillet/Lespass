@@ -48,6 +48,23 @@
                   data-label-un="{% translate 'article' %}"
                   data-label-plusieurs="{% translate 'articles' %}"
                   data-testid="addition-count">&mdash;</span>
+            {# Mettre la vente en pause (sans table) : le panier part dans l'ecran      #}
+            {# Ventes, pour plus tard (VentesEnPauseViewSet.mettre_en_pause). Grise    #}
+            {# panier vide (addition.js:additionMajEntete).                            #}
+            {# / Pause the sale (no table): the cart goes to the Sales screen.        #}
+            <button type="button"
+                    id="addition-pause"
+                    class="addition-pause"
+                    hx-post="{% url 'laboutik-pause-mettre_en_pause' %}"
+                    hx-include="#addition-form"
+                    hx-target="#messages"
+                    hx-swap="outerHTML"
+                    data-loading-disable
+                    data-testid="addition-mettre-en-pause"
+                    disabled>
+                <span class="material-symbols-outlined" aria-hidden="true">pause_circle</span>
+                <span class="addition-pause-libelle">{% translate "Mettre en pause" %}</span>
+            </button>
             {# Bouton VIDER (maquette : .tk-reset) — confirmation en deux temps,      #}
             {# gere par additionArmerVider() dans addition.js. Desactive panier vide. #}
             {# / EMPTY button (mockup: .tk-reset) — two-step confirmation handled by  #}

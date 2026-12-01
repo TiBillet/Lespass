@@ -96,6 +96,13 @@ function additionMajEntete() {
 		})
 	}
 
+	// « Mettre en pause » suit « Vider » : rien a mettre de cote panier vide
+	// / "Pause" follows "Empty": nothing to put aside with an empty cart
+	const elePause = document.querySelector('#addition-pause')
+	if (elePause) {
+		elePause.disabled = nombreArticles === 0
+	}
+
 	const eleVider = document.querySelector('#addition-vider')
 	if (eleVider) {
 		eleVider.disabled = nombreArticles === 0
@@ -863,6 +870,76 @@ function additionManageForm(event) {
  * INITIALISATION - Attache les handlers sur #addition
  * / Initialization - Attaches handlers on #addition
  */
+/**
+ * Remet dans le panier les lignes d'une vente en pause qu'on reprend
+ * / Puts back into the cart the lines of a resumed paused sale
+ *
+ * LOCALISATION : laboutik/static/js/addition.js
+ *
+ * Les lignes viennent du serveur, dans <template id="vente-a-reprendre">
+ * (partial/_reprendre_la_vente.html), une balise par ligne avec ses data-*.
+ * Chaque ligne passe par additionInsertArticle, la fonction qu'appelle un clic
+ * sur une tuile. On l'appelle directement : l'aiguilleur d'evenements
+ * (tibilletUtils.js) n'est peut-etre pas encore pret au chargement. Le serveur
+ * recalcule tout a l'encaissement, comme pour n'importe quel panier.
+ *
+ * additionInsertArticle cree l'input repid-* a 1 : on y remet la vraie quantite.
+ * Le badge de la tuile (#article-quantity-number-<produit>) est mis a jour aussi.
+ *
+ * COMMUNICATION :
+ * Appelle : additionInsertArticle (une fois par ligne)
+ * Appelle : additionMajTotal (le total, une fois les quantites remises)
+ */
+function additionReprendreLaVente() {
+	const modele = document.querySelector('#vente-a-reprendre')
+	if (!modele) {
+		return
+	}
+	const devise = modele.dataset.devise || ''
+	const lignes = modele.content.querySelectorAll('[data-line-id]')
+	lignes.forEach((ligne) => {
+		const quantite = Number(ligne.dataset.quantite) || 0
+		if (quantite <= 0) {
+			return
+		}
+		const ligneAUnSeulTarif = ligne.dataset.unSeulTarif === 'oui'
+		additionInsertArticle({
+			detail: {
+				uuid: ligne.dataset.uuid,
+				price: Number(ligne.dataset.prix),
+				quantity: quantite,
+				name: ligne.dataset.nom,
+				currency: devise,
+				priceUuid: ligneAUnSeulTarif ? null : ligne.dataset.priceUuid,
+				lineId: ligne.dataset.lineId
+			}
+		})
+
+		// La vraie quantite dans l'input poste / The real quantity in the posted input
+		const champ = document.querySelector(`#addition-form [name="repid-${ligne.dataset.lineId}"]`)
+		if (champ) {
+			champ.value = quantite
+		}
+
+		// Le badge de la tuile du produit / The product tile badge
+		const badge = document.querySelector(`#article-quantity-number-${ligne.dataset.uuid}`)
+		if (badge) {
+			badge.innerText = (Number(badge.innerText) || 0) + quantite
+			if (typeof afficherBadgeQuantite === 'function') {
+				afficherBadgeQuantite(badge)
+			}
+		}
+	})
+
+	// Le total, recalcule avec les vraies quantites
+	// / The total, recomputed with the real quantities
+	const totalAddition = calculateTotal()
+	additionMajTotal({ detail: { totalAddition } })
+	document.querySelector('#addition-total').value = totalAddition
+	additionMajEntete()
+	modele.remove()
+}
+
 document.addEventListener('DOMContentLoaded', () => {
 	document.querySelector('#addition').addEventListener('additionInsertArticle', additionInsertArticle)
 	document.querySelector('#addition').addEventListener('additionMajTotal', additionMajTotal)
@@ -881,4 +958,8 @@ document.addEventListener('DOMContentLoaded', () => {
 			additionMajEntete()
 		}
 	})
+
+	// Vente en pause reprise depuis l'ecran Ventes : ses lignes reviennent
+	// / Paused sale resumed from the Sales screen: its lines come back
+	additionReprendreLaVente()
 })

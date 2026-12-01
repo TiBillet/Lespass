@@ -1,0 +1,43 @@
+{% load i18n l10n %}
+{% comment %}
+REPRISE D'UNE VENTE EN PAUSE : SES LIGNES REPARTENT DANS LE PANIER
+/ Resuming a paused sale: its lines go back into the cart
+
+LOCALISATION : laboutik/templates/laboutik/partial/_reprendre_la_vente.html
+INCLUS PAR : views/common_user_interface.html et views/restaurant_interface.html
+LU PAR : static/js/addition.js:additionReprendreLaVente(), au chargement.
+
+CONTEXTE : vente_a_reprendre (views.py:point_de_vente, quand l'URL porte
+?reprendre=<uuid> : la vente en pause est lue, ses lignes preparees, puis elle est
+supprimee) : {lignes, noms_ecartes}. Absent sinon.
+Chaque ligne porte ce que le panier attend d'un clic sur une tuile (data-*).
+Un article qui n'est plus vendable sur ce point de vente est signale, pas remis.
+{% endcomment %}
+{% if vente_a_reprendre %}
+  <template id="vente-a-reprendre" data-devise="{{ currency_data.symbol }}" data-testid="vente-a-reprendre">
+    {% for ligne in vente_a_reprendre.lignes %}
+      <span data-line-id="{{ ligne.line_id }}"
+            data-uuid="{{ ligne.uuid }}"
+            data-price-uuid="{{ ligne.price_uuid }}"
+            data-un-seul-tarif="{% if ligne.un_seul_tarif %}oui{% else %}non{% endif %}"
+            data-quantite="{{ ligne.quantite|unlocalize }}"
+            data-prix="{{ ligne.prix_centimes|unlocalize }}"
+            data-nom="{{ ligne.nom }}"></span>
+    {% endfor %}
+  </template>
+  {% if vente_a_reprendre.noms_ecartes %}
+    <div class="reprise-ecartes" role="status" data-testid="vente-reprise-ecartes">
+      <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+      <span class="reprise-ecartes-texte">
+        {% translate "Plus vendus ici, laissés de côté :" %} {{ vente_a_reprendre.noms_ecartes|join:", " }}
+      </span>
+      {% translate "Fermer" as libelle_fermer %}
+      <button type="button"
+              class="reprise-ecartes-fermer"
+              aria-label="{{ libelle_fermer }}"
+              onclick="this.closest('.reprise-ecartes').remove()">
+        <span class="material-symbols-outlined" aria-hidden="true">close</span>
+      </button>
+    </div>
+  {% endif %}
+{% endif %}

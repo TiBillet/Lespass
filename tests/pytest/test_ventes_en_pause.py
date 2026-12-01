@@ -1,0 +1,439 @@
+"""
+tests/pytest/test_ventes_en_pause.py — Mettre une vente en pause, la reprendre.
+/ Pausing a sale, resuming it.
+
+LOCALISATION : tests/pytest/test_ventes_en_pause.py
+
+CE QUI EST COUVERT / WHAT IS COVERED :
+- Mettre en pause (VentesEnPauseViewSet.mettre_en_pause) : une CommandeSauvegarde
+  EN_PAUSE, sans table ni vente ; rien en compta, stock intact ; les refus.
+- L'ecran Ventes : l'encadre « N ventes en attente ».
+- Reprendre : la vente en pause disparait, la caisse remet ses lignes dans le panier.
+- Supprimer.
+- La cloture : l'alerte liste les ventes en pause, la cloture forcee les supprime.
+
+Lancement / Run:
+    poetry run pytest tests/pytest/test_ventes_en_pause.py -v
+"""
+
+import sys
+
+sys.path.insert(0, "/DjangoFiles")
+
+import django
+
+django.setup()
+
+from decimal import Decimal
+
+from django.db import connection
+from django_tenants.test.cases import FastTenantTestCase
+from django_tenants.test.client import TenantClient
+
+from AuthBillet.models import TibilletUser
+from BaseBillet.models import (
+    CategorieProduct,
+    Configuration,
+    LigneArticle,
+    Price,
+    Product,
+)
+from BaseBillet.models_vente import Vente
+from comptabilite.models import ClotureCaisse
+from inventaire.models import Stock
+from laboutik.models import (
+    ArticleCommandeSauvegarde,
+    CommandeSauvegarde,
+    PointDeVente,
+    Table,
+)
+
+
+class TestVentesEnPause(FastTenantTestCase):
+    """
+    Une vente mise de cote, puis reprise ou supprimee.
+    / A sale put aside, then resumed or deleted.
+    """
+
+    @classmethod
+    def get_test_schema_name(cls):
+        return "test_ventes_en_pause"
+
+    @classmethod
+    def get_test_tenant_domain(cls):
+        return "test-ventes-en-pause.tibillet.localhost"
+
+    @classmethod
+    def setup_tenant(cls, tenant):
+        """Champ requis sur Client. / Required field on Client."""
+        tenant.name = "Test Ventes En Pause"
+
+    def setUp(self):
+        """Une biere a 3,50 € (stock 10), un burger a deux tarifs, un retour de
+        gobelet, un comptoir et une salle avec Table 3.
+        / A beer (stock 10), a two-price burger, a cup return, a counter, a room."""
+        connection.set_tenant(self.tenant)
+
+        configuration = Configuration.get_solo()
+        configuration.module_caisse = True
+        configuration.save()
+
+        self.categorie = CategorieProduct.objects.create(name="Carte test pause")
+        self.biere = Product.objects.create(
+            name="Biere test pause",
+            categorie_article=Product.VENTE,
+            methode_caisse=Product.VENTE,
+            categorie_pos=self.categorie,
+            publish=True,
+        )
+        self.prix_de_la_biere = Price.objects.create(
+            product=self.biere, name="Pinte", prix=Decimal("3.50"), publish=True
+        )
+        self.burger = Product.objects.create(
+            name="Burger test pause",
+            categorie_article=Product.VENTE,
+            methode_caisse=Product.VENTE,
+            categorie_pos=self.categorie,
+            publish=True,
+        )
+        self.prix_du_burger_simple = Price.objects.create(
+            product=self.burger, name="Simple", prix=Decimal("12.00"), publish=True
+        )
+        self.prix_du_burger_double = Price.objects.create(
+            product=self.burger, name="Double", prix=Decimal("16.00"), publish=True
+        )
+        self.consigne = Product.objects.create(
+            name="Retour gobelet test pause",
+            methode_caisse=Product.RETOUR_CONSIGNE,
+            categorie_pos=self.categorie,
+            publish=True,
+        )
+        self.prix_de_la_consigne = Price.objects.create(
+            product=self.consigne, name="Gobelet", prix=Decimal("-1.00"), publish=True
+        )
+        self.stock_de_la_biere = Stock.objects.create(
+            product=self.biere, quantite=10, autoriser_vente_hors_stock=False
+        )
+
+        self.comptoir = PointDeVente.objects.create(
+            name="Comptoir test pause",
+            comportement=PointDeVente.DIRECT,
+            service_direct=True,
+            accepte_especes=True,
+            accepte_carte_bancaire=True,
+            accepte_cheque=True,
+        )
+        self.comptoir.products.add(self.biere, self.burger, self.consigne)
+        self.salle = PointDeVente.objects.create(
+            name="Salle test pause",
+            comportement=PointDeVente.DIRECT,
+            service_direct=False,
+            accepte_commandes=True,
+            accepte_especes=True,
+            accepte_carte_bancaire=True,
+            accepte_cheque=True,
+        )
+        self.salle.products.add(self.biere, self.burger)
+        self.table = Table.objects.create(name="Table 3 test pause")
+
+        self.caissier, _caissier_cree = TibilletUser.objects.get_or_create(
+            email="caissier-pause@tibillet.localhost",
+            defaults={
+                "username": "caissier-pause@tibillet.localhost",
+                "is_staff": True,
+                "is_active": True,
+            },
+        )
+        self.caissier.client_admin.add(self.tenant)
+        self.client_http = TenantClient(self.tenant)
+        self.client_http.force_login(self.caissier)
+
+    # ------------------------------------------------------------------ #
+    #  Outils / Helpers
+    # ------------------------------------------------------------------ #
+
+    def _mettre_en_pause(self, lignes, point_de_vente=None, id_table=""):
+        """POST « Mettre en pause ». lignes = [(cle du panier, quantite)].
+        / POST of the pause button."""
+        donnees = {
+            "uuid_pv": str((point_de_vente or self.comptoir).uuid),
+            "id_table": id_table,
+            "tag_id_cm": "",
+            "type_app": "unknown",
+        }
+        for cle_du_panier, quantite in lignes:
+            donnees[f"repid-{cle_du_panier}"] = str(quantite)
+        return self.client_http.post("/laboutik/pause/mettre_en_pause/", data=donnees)
+
+    def _panier_biere_et_burger(self):
+        """2 bieres (tuile simple) et 1 burger double (tuile a deux tarifs).
+        / 2 beers and 1 double burger."""
+        return [
+            (str(self.biere.uuid), 2),
+            (f"{self.burger.uuid}--{self.prix_du_burger_double.uuid}", 1),
+        ]
+
+    def _une_vente_en_pause(self):
+        reponse = self._mettre_en_pause(self._panier_biere_et_burger())
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        return CommandeSauvegarde.objects.get(statut=CommandeSauvegarde.EN_PAUSE)
+
+    def _vendre_au_comptoir(self):
+        """Une vente reglee : sans elle, la cloture n'a rien a clore.
+        / A settled sale: without it, the closure has nothing to close."""
+        reponse = self.client_http.post(
+            "/laboutik/paiement/payer/",
+            data={
+                "uuid_pv": str(self.comptoir.uuid),
+                "id_table": "",
+                "tag_id_cm": "",
+                "moyen_paiement": "espece",
+                "given_sum": "",
+                f"repid-{self.biere.uuid}": "1",
+            },
+        )
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+
+    # ------------------------------------------------------------------ #
+    #  Mettre en pause / Pause
+    # ------------------------------------------------------------------ #
+
+    def test_mettre_en_pause_enregistre_le_panier_sans_vente(self):
+        """Le panier devient une commande EN_PAUSE, sans table ni vente, avec ses
+        articles et leurs montants. / The cart becomes a paused order."""
+        commande = self._une_vente_en_pause()
+
+        self.assertIsNone(commande.table)
+        self.assertIsNone(commande.vente)
+        self.assertEqual(commande.point_de_vente, self.comptoir)
+        biere = ArticleCommandeSauvegarde.objects.get(
+            commande=commande, product=self.biere
+        )
+        self.assertEqual(biere.qty, 2)
+        self.assertEqual(biere.reste_a_payer, 700)
+        burger = ArticleCommandeSauvegarde.objects.get(
+            commande=commande, product=self.burger
+        )
+        self.assertEqual(burger.price, self.prix_du_burger_double)
+        self.assertEqual(burger.reste_a_payer, 1600)
+
+    def test_mettre_en_pause_n_ecrit_rien_en_compta_ni_au_stock(self):
+        """Aucune vente, aucune ligne, le stock ne bouge pas.
+        / No sale, no line, stock unchanged."""
+        self._une_vente_en_pause()
+
+        self.assertFalse(Vente.objects.exists())
+        self.assertFalse(LigneArticle.objects.exists())
+        self.stock_de_la_biere.refresh_from_db()
+        self.assertEqual(self.stock_de_la_biere.quantite, 10)
+
+    def test_mettre_en_pause_vide_le_panier_au_retour(self):
+        """Le message de succes vide le panier de la caisse (manageReset).
+        / The success message empties the POS cart."""
+        reponse = self._mettre_en_pause(self._panier_biere_et_burger())
+
+        self.assertIn("manageReset();", reponse.content.decode())
+
+    def test_mettre_en_pause_un_panier_vide_est_refuse(self):
+        reponse = self._mettre_en_pause([])
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertFalse(CommandeSauvegarde.objects.exists())
+
+    def test_mettre_en_pause_avec_une_table_est_refuse(self):
+        """Une table garde deja son addition. / A table already keeps its bill."""
+        reponse = self._mettre_en_pause(
+            [(str(self.biere.uuid), 1)],
+            point_de_vente=self.salle,
+            id_table=str(self.table.uuid),
+        )
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertFalse(CommandeSauvegarde.objects.exists())
+
+    def test_mettre_en_pause_un_retour_de_consigne_est_refuse(self):
+        """Les memes refus qu'une addition de table. / Same refusals as a table bill."""
+        reponse = self._mettre_en_pause([(str(self.consigne.uuid), 1)])
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertFalse(CommandeSauvegarde.objects.exists())
+
+    def test_le_bouton_pause_est_dans_le_ticket_sans_table(self):
+        """Comptoir : le bouton est la. Table choisie : il n'y est pas.
+        / Counter: the button is there. With a table: it is not."""
+        comptoir = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/", {"uuid_pv": str(self.comptoir.uuid)}
+        ).content.decode()
+        avec_table = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.salle.uuid), "id_table": str(self.table.uuid)},
+        ).content.decode()
+
+        self.assertIn('data-testid="addition-mettre-en-pause"', comptoir)
+        self.assertNotIn('data-testid="addition-mettre-en-pause"', avec_table)
+
+    # ------------------------------------------------------------------ #
+    #  Ecran Ventes / Sales screen
+    # ------------------------------------------------------------------ #
+
+    def test_l_ecran_ventes_montre_les_ventes_en_attente(self):
+        """« 1 vente en attente », le total et les articles.
+        / "1 paused sale", its total and its articles."""
+        self._une_vente_en_pause()
+
+        html = self.client_http.get("/laboutik/caisse/recap-en-cours/").content.decode()
+
+        self.assertIn('data-testid="ventes-en-pause-titre"', html)
+        self.assertIn("1 vente en attente", html)
+        self.assertIn("23,00", html)
+        self.assertIn("Biere test pause", html)
+        self.assertIn('data-testid="vente-en-pause-1-reprendre"', html)
+
+    def test_l_ecran_ventes_sans_vente_en_pause_n_a_pas_d_encadre(self):
+        html = self.client_http.get("/laboutik/caisse/recap-en-cours/").content.decode()
+
+        self.assertNotIn('data-testid="ventes-en-pause-titre"', html)
+
+    # ------------------------------------------------------------------ #
+    #  Reprendre / Resume
+    # ------------------------------------------------------------------ #
+
+    def test_reprendre_redirige_vers_sa_caisse_sans_rien_supprimer(self):
+        """Reprendre redirige vers la caisse du comptoir avec ?reprendre=<uuid>. La
+        vente en pause existe encore : c'est la caisse qui la supprime.
+        / Resume redirects with ?reprendre=<uuid>; the paused sale still exists."""
+        commande = self._une_vente_en_pause()
+
+        reponse = self.client_http.post(
+            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+        )
+
+        self.assertEqual(reponse.status_code, 204)
+        self.assertIn(f"uuid_pv={self.comptoir.uuid}", reponse["HX-Redirect"])
+        self.assertIn(f"reprendre={commande.uuid}", reponse["HX-Redirect"])
+        self.assertTrue(CommandeSauvegarde.objects.filter(pk=commande.pk).exists())
+
+    def test_la_caisse_remet_les_lignes_et_supprime_la_pause(self):
+        """La caisse rend les lignes (la biere en tuile simple, le burger avec son
+        tarif), puis la vente en pause est supprimee.
+        / The POS renders the lines, then the paused sale is deleted."""
+        commande = self._une_vente_en_pause()
+        reponse = self.client_http.post(
+            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+        )
+
+        html = self.client_http.get(reponse["HX-Redirect"]).content.decode()
+
+        self.assertIn('data-testid="vente-a-reprendre"', html)
+        self.assertIn(f'data-line-id="{self.biere.uuid}"', html)
+        self.assertIn(
+            f'data-line-id="{self.burger.uuid}--{self.prix_du_burger_double.uuid}"',
+            html,
+        )
+        self.assertIn('data-quantite="2"', html)
+        self.assertFalse(CommandeSauvegarde.objects.exists())
+
+    def test_recharger_la_caisse_ne_remet_pas_les_lignes_deux_fois(self):
+        """2e chargement de la meme adresse : rien a reprendre, pas d'erreur.
+        / Reloading the same URL: nothing to resume, no error."""
+        commande = self._une_vente_en_pause()
+        reponse = self.client_http.post(
+            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+        )
+        self.client_http.get(reponse["HX-Redirect"])
+
+        rechargement = self.client_http.get(reponse["HX-Redirect"])
+
+        self.assertEqual(rechargement.status_code, 200)
+        self.assertNotIn(
+            'data-testid="vente-a-reprendre"', rechargement.content.decode()
+        )
+
+    def test_reprendre_sur_un_autre_point_de_vente_ne_fait_rien(self):
+        """?reprendre=<uuid> sur la caisse de la salle : la vente en pause du comptoir
+        n'est ni rendue ni supprimee.
+        / Another point of sale: the counter's paused sale is left untouched."""
+        commande = self._une_vente_en_pause()
+
+        html = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.salle.uuid), "reprendre": str(commande.uuid)},
+        ).content.decode()
+
+        self.assertNotIn('data-testid="vente-a-reprendre"', html)
+        self.assertTrue(CommandeSauvegarde.objects.filter(pk=commande.pk).exists())
+
+    def test_reprendre_ecarte_un_tarif_qui_n_est_plus_vendu(self):
+        """Le tarif double est depublie : le burger est signale, pas remis.
+        / The double price is unpublished: the burger is reported, not put back."""
+        commande = self._une_vente_en_pause()
+        self.prix_du_burger_double.publish = False
+        self.prix_du_burger_double.save()
+
+        reponse = self.client_http.post(
+            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+        )
+        html = self.client_http.get(reponse["HX-Redirect"]).content.decode()
+
+        self.assertIn('data-testid="vente-reprise-ecartes"', html)
+        self.assertNotIn(f'data-line-id="{self.burger.uuid}--', html)
+        self.assertIn(f'data-line-id="{self.biere.uuid}"', html)
+
+    # ------------------------------------------------------------------ #
+    #  Supprimer / Delete
+    # ------------------------------------------------------------------ #
+
+    def test_supprimer_efface_la_vente_en_pause(self):
+        commande = self._une_vente_en_pause()
+
+        reponse = self.client_http.post(
+            "/laboutik/pause/supprimer/", {"uuid_commande": str(commande.uuid)}
+        )
+
+        self.assertEqual(reponse.status_code, 200)
+        self.assertIn('id="ventes-en-pause"', reponse.content.decode())
+        self.assertFalse(CommandeSauvegarde.objects.exists())
+        self.assertFalse(ArticleCommandeSauvegarde.objects.exists())
+
+    # ------------------------------------------------------------------ #
+    #  Cloture / Closure
+    # ------------------------------------------------------------------ #
+
+    def test_cloture_avec_une_vente_en_pause_affiche_l_alerte(self):
+        """L'alerte liste la vente en pause, rien n'est cloture.
+        / The alert lists the paused sale, nothing is closed."""
+        self._vendre_au_comptoir()
+        self._une_vente_en_pause()
+        nombre_de_clotures_avant = ClotureCaisse.objects.count()
+
+        reponse = self.client_http.post(
+            "/laboutik/caisse/cloturer/", {"uuid_pv": str(self.comptoir.uuid)}
+        )
+
+        self.assertIn('data-testid="cloture-ventes-en-pause"', reponse.content.decode())
+        self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant)
+        self.assertTrue(
+            CommandeSauvegarde.objects.filter(
+                statut=CommandeSauvegarde.EN_PAUSE
+            ).exists()
+        )
+
+    def test_cloture_forcee_supprime_les_ventes_en_pause(self):
+        """« Tout clôturer quand même » : la vente en pause est effacee, le Z est fait.
+        / Forced closure: the paused sale is deleted, the closure is done."""
+        self._vendre_au_comptoir()
+        self._une_vente_en_pause()
+        nombre_de_clotures_avant = ClotureCaisse.objects.count()
+
+        reponse = self.client_http.post(
+            "/laboutik/caisse/cloturer/",
+            {"uuid_pv": str(self.comptoir.uuid), "forcer": "1"},
+        )
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        self.assertFalse(
+            CommandeSauvegarde.objects.filter(
+                statut=CommandeSauvegarde.EN_PAUSE
+            ).exists()
+        )
+        self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant + 1)

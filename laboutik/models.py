@@ -1208,6 +1208,8 @@ class CommandeSauvegarde(models.Model):
     Cycle de vie / Lifecycle :
     OPEN → SERVED → PAID (→ archive=True apres cloture)
     OPEN → CANCEL (annulation)
+    EN_PAUSE : une vente mise en pause a la caisse (services_ventes_en_pause.py),
+    reprise (supprimee) ou supprimee. / A paused sale, resumed or deleted.
     """
     uuid = models.UUIDField(
         primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
@@ -1267,11 +1269,16 @@ class CommandeSauvegarde(models.Model):
     SERVED = 'SV'
     PAID = 'PA'
     CANCEL = 'AN'
+    # Vente mise en pause a la caisse : un panier sauvegarde, sans table ni vente.
+    # Rien en compta, stock intact (laboutik/services_ventes_en_pause.py).
+    # / Sale paused at the POS: a saved cart, no table, no sale, nothing accounted.
+    EN_PAUSE = 'PS'
     STATUT_CHOICES = [
         (OPEN, _('Open')),
         (SERVED, _('Served')),
         (PAID, _('Paid')),
         (CANCEL, _('Cancelled')),
+        (EN_PAUSE, _('En pause')),
     ]
     statut = models.CharField(
         max_length=2, choices=STATUT_CHOICES, default=OPEN,

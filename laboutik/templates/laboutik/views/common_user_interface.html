@@ -150,6 +150,9 @@ Contient un message d'erreur et un bouton de retour pour fermer l'overlay.
     {# Addition du service direct en cours de partage : la page se rouvre #}
     {# / Direct-service bill being shared: the page reopens #}
     {% include "laboutik/partial/_reprendre_le_partage.html" %}
+    {# Vente en pause reprise : ses lignes repartent dans le panier #}
+    {# / Resumed paused sale: its lines go back into the cart #}
+    {% include "laboutik/partial/_reprendre_la_vente.html" %}
   </div>
   {# Fin du conteneur neutre (display: contents). Le websocket vit desormais #}
   {# sur le <body> de laboutik/base.html, pour survivre aux swaps HTMX.       #}

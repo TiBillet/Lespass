@@ -176,6 +176,13 @@ from laboutik.services_addition_partagee import (
     scinder_les_unites_choisies,
     une_addition_est_en_cours_de_partage,
 )
+from laboutik.services_ventes_en_pause import (
+    lignes_pour_reprendre,
+    mettre_le_panier_en_pause,
+    supprimer_la_vente_en_pause,
+    supprimer_toutes_les_ventes_en_pause,
+    ventes_en_pause,
+)
 from comptabilite.rapport import (
     CLE_SANS_POINT_DE_VENTE,
     MOYENS_CASHLESS,
@@ -3557,6 +3564,36 @@ class CaisseViewSet(viewsets.ViewSet):
                 addition_de_table = resume_de_l_addition(table_obj)
                 titre_page = _("Commande table ") + nom_table
 
+        # --- Vente en pause reprise depuis l'ecran Ventes (?reprendre=<uuid>) ---
+        # VentesEnPauseViewSet.reprendre redirige ici sans rien supprimer. La vente en
+        # pause est lue ICI, ses lignes preparees pour le panier
+        # (partial/_reprendre_la_vente.html), puis elle est supprimee : elle redevient
+        # un panier ordinaire. Une page GET qui supprime : c'est voulu. La vente reste
+        # en base tant que la caisse n'est pas servie, et un rechargement de la page ne
+        # trouve plus rien (le panier ne se remplit pas deux fois).
+        # Seulement une vente en pause de CE point de vente.
+        # / Resumed paused sale: read here, then deleted. A reload finds nothing.
+        vente_a_reprendre = None
+        uuid_de_la_vente_a_reprendre = request.GET.get("reprendre", "")
+        if uuid_de_la_vente_a_reprendre:
+            try:
+                commande_a_reprendre = CommandeSauvegarde.objects.get(
+                    uuid=uuid_de_la_vente_a_reprendre,
+                    statut=CommandeSauvegarde.EN_PAUSE,
+                    point_de_vente=pv,
+                )
+            except (CommandeSauvegarde.DoesNotExist, ValueError, DjangoValidationError):
+                commande_a_reprendre = None
+            if commande_a_reprendre is not None:
+                lignes_reprises, noms_ecartes = lignes_pour_reprendre(
+                    commande_a_reprendre, _tarifs_vendables_a_la_caisse()
+                )
+                supprimer_la_vente_en_pause(commande_a_reprendre)
+                vente_a_reprendre = {
+                    "lignes": lignes_reprises,
+                    "noms_ecartes": noms_ecartes,
+                }
+
         # --- Addition du service direct en cours de partage ---
         # / Direct-service bill being shared
         uuid_addition_a_reprendre = ""
@@ -3674,6 +3711,9 @@ class CaisseViewSet(viewsets.ViewSet):
             # deja encaisse, l'addition ne doit pas etre oubliee.
             # / Partly paid direct-service bill: the sharing screen reopens on load.
             "uuid_addition_a_reprendre": uuid_addition_a_reprendre,
+            # Lignes d'une vente en pause reprise (?reprendre=<uuid>)
+            # / Lines of a resumed paused sale
+            "vente_a_reprendre": vente_a_reprendre,
             "url_de_la_grille_des_tables": _url_de_la_grille_des_tables(
                 str(pv.uuid), tag_id_carte_manager or "", type_app
             ),
@@ -3839,8 +3879,9 @@ class CaisseViewSet(viewsets.ViewSet):
            depuis la derniere J) : 400, aucun autre effet.
         3. Les deux effets du bouton : commandes ouvertes annulees, tables libres.
            Avant la J : refus pendant un partage d'addition ; s'il reste des tables
-           non encaissees, une alerte (hx_cloture_tables_ouvertes.html) et rien n'est
-           cloture, sauf avec forcer=1 (les additions sont alors abandonnees).
+           non encaissees ou des ventes en pause, une alerte
+           (hx_cloture_tables_ouvertes.html) et rien n'est cloture, sauf avec
+           forcer=1 (additions abandonnees, ventes en pause supprimees).
         4. Les demandes au broker, chacune protegee (un echec est journalise) : le
            ticket Z, sur l'imprimante du terminal, trace (type CLOT, lien vers la J) ;
            l'e-mail automatique de la J, si le lieu l'a regle.
@@ -3905,14 +3946,19 @@ class CaisseViewSet(viewsets.ViewSet):
         # on montre les tables au caissier (hx_cloture_tables_ouvertes.html) et rien
         # n'est cloture. Avec, elles sont abandonnees a l'etape 5.
         # / 3c. Unpaid tables: shown to the cashier unless forced; given up at step 5.
+        # Les ventes en pause sont listees avec : meme alerte, meme bouton.
+        # / Paused sales are listed too: same alert, same button.
         cloture_forcee = request.POST.get("forcer") == "1"
         additions_non_encaissees = additions_de_tables_non_encaissees()
-        if additions_non_encaissees and not cloture_forcee:
+        ventes_en_pause_a_la_cloture = ventes_en_pause()
+        reste_quelque_chose = additions_non_encaissees or ventes_en_pause_a_la_cloture
+        if reste_quelque_chose and not cloture_forcee:
             reponse = render(
                 request,
                 "laboutik/partial/hx_cloture_tables_ouvertes.html",
                 {
                     "additions": additions_non_encaissees,
+                    "ventes_en_pause": ventes_en_pause_a_la_cloture,
                     "uuid_pv": str(uuid_pv),
                     "tag_id_cm": tag_id_carte_manager,
                 },
@@ -3954,6 +4000,10 @@ class CaisseViewSet(viewsets.ViewSet):
         # / 5. Give up unpaid table bills (forced closure). Stock is not restored.
         if additions_non_encaissees:
             abandonner_les_additions_ouvertes()
+        # Les ventes en pause sont effacees (rien n'avait ete vendu).
+        # / Paused sales are deleted (nothing had been sold).
+        if ventes_en_pause_a_la_cloture:
+            supprimer_toutes_les_ventes_en_pause()
 
         # --- 5 bis. Fermer les tables ouvertes (OCCUPEE ou SERVIE → LIBRE) ---
         # Les commandes sans vente d'addition (anciennes API) ; les additions ont ete
@@ -4942,8 +4992,14 @@ class CaisseViewSet(viewsets.ViewSet):
 
         # Si aucune vente depuis la derniere cloture, afficher un message
         # / If no sales since last closure, show a message
+        # Les ventes en pause s'affichent meme sans vente depuis la derniere cloture
+        # (partial/_ventes_en_pause.html). / Paused sales show even with no sale yet.
         if datetime_ouverture is None:
-            context = {"aucune_vente": True, "vue": vue}
+            context = {
+                "aucune_vente": True,
+                "vue": vue,
+                "ventes_en_pause": ventes_en_pause(),
+            }
             return _rendre_vue_ventes(
                 request, "laboutik/partial/hx_recap_en_cours.html", context
             )
@@ -4957,6 +5013,7 @@ class CaisseViewSet(viewsets.ViewSet):
             "vue": vue,
             "datetime_ouverture": datetime_ouverture,
             "datetime_fin": datetime_fin,
+            "ventes_en_pause": ventes_en_pause(),
         }
 
         # L'ecran complet : chiffres du haut et mini-tableaux. Un historique ouvert
@@ -16153,6 +16210,193 @@ class PartageViewSet(viewsets.ViewSet):
                 + _bandeau_de_table_hors_bande(request, addition["table"], request.POST)
             ).encode()
         return reponse
+
+
+# --------------------------------------------------------------------------- #
+#  VentesEnPauseViewSet — mettre une vente de cote, la reprendre plus tard    #
+#  / VentesEnPauseViewSet — put a sale aside, resume it later                 #
+# --------------------------------------------------------------------------- #
+
+
+class VentesEnPauseViewSet(viewsets.ViewSet):
+    """
+    Ventes en pause : mettre le panier de cote, le reprendre, le supprimer.
+    / Paused sales: put the cart aside, resume it, delete it.
+
+    LOCALISATION : laboutik/views.py
+    REGLES : laboutik/services_ventes_en_pause.py (en-tete).
+
+    FLUX :
+    1. Bouton « Mettre en pause » du ticket (cotton/addition.html) -> mettre_en_pause().
+    2. Ecran Ventes, encadre « N ventes en attente » (partial/_ventes_en_pause.html) :
+       - « Reprendre » -> reprendre() : redirection vers la caisse de son point de
+         vente avec ?reprendre=<uuid>. point_de_vente() lit la vente en pause, remet
+         ses lignes dans le panier (partial/_reprendre_la_vente.html) et la supprime ;
+       - « Supprimer » -> supprimer() : l'encadre est re-rendu.
+    """
+
+    permission_classes = [HasLaBoutikTerminalAccess]
+
+    def _message(self, request, texte, type_de_message="warning", action="", statut_http=400):
+        """Message dans #messages. / Message in #messages."""
+        context_du_message = {
+            "msg_type": type_de_message,
+            "msg_content": texte,
+            "action": action,
+            "selector_bt_retour": "#messages",
+        }
+        reponse = render(
+            request,
+            "laboutik/partial/hx_messages.html",
+            context_du_message,
+            status=statut_http,
+        )
+        # Depuis l'ecran Ventes, les boutons visent l'encadre : un message va
+        # dans la couche #messages. / From the Sales screen, messages go to #messages.
+        reponse["HX-Retarget"] = "#messages"
+        reponse["HX-Reswap"] = "outerHTML"
+        return reponse
+
+    def _vente_en_pause_postee(self, request):
+        """La commande EN_PAUSE du POST (uuid_commande), ou None."""
+        try:
+            return CommandeSauvegarde.objects.select_related("point_de_vente").get(
+                uuid=request.POST.get("uuid_commande", ""),
+                statut=CommandeSauvegarde.EN_PAUSE,
+            )
+        except (CommandeSauvegarde.DoesNotExist, ValueError, DjangoValidationError):
+            return None
+
+    @action(detail=False, methods=["post"], url_path="mettre_en_pause", url_name="mettre_en_pause")
+    def mettre_en_pause(self, request):
+        """
+        POST /laboutik/pause/mettre_en_pause/
+        Met le panier de la caisse de cote : il devient une vente en pause.
+        / Puts the POS cart aside: it becomes a paused sale.
+
+        LOCALISATION : laboutik/views.py
+
+        Envoye par le bouton « Mettre en pause » du ticket (cotton/addition.html),
+        avec tout #addition-form (hx-include).
+
+        FLUX :
+        1. Point de vente et carte primaire.
+        2. Refus avant toute ecriture : une table (son addition est deja gardee),
+           un panier vide, un article qui ne passe pas par une addition
+           (services_table.raison_du_refus_d_un_article_de_table).
+        3. services_ventes_en_pause.mettre_le_panier_en_pause.
+        4. Message de succes ; le bouton Retour vide le panier (manageReset).
+        """
+        uuid_pv = request.POST.get("uuid_pv")
+        try:
+            point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
+        except (PointDeVente.DoesNotExist, ValueError, DjangoValidationError):
+            return self._message(request, _("Point de vente introuvable"), statut_http=404)
+        _valider_carte_primaire_pour_pv(request.POST.get("tag_id_cm", ""), uuid_pv)
+
+        if request.POST.get("id_table", ""):
+            return self._message(
+                request,
+                _("Une table garde déjà son addition : la pause sert aux ventes sans table."),
+            )
+
+        try:
+            articles_du_panier = _extraire_articles_du_panier(request.POST, point_de_vente)
+        except ValueError as erreur_du_panier:
+            return self._message(request, str(erreur_du_panier))
+        if not articles_du_panier:
+            return self._message(request, _("Panier vide."))
+
+        for article_du_panier in articles_du_panier:
+            raison_du_refus = raison_du_refus_d_un_article_de_table(article_du_panier)
+            if raison_du_refus is not None:
+                return self._message(
+                    request,
+                    _("Cette vente ne peut pas être mise en pause. %(raison)s")
+                    % {"raison": raison_du_refus},
+                )
+
+        mettre_le_panier_en_pause(
+            point_de_vente,
+            articles_du_panier,
+            _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+        )
+        reponse = self._message(
+            request,
+            _("Vente mise en pause. Retrouvez-la dans l'écran Ventes."),
+            type_de_message="success",
+            action="manageReset();",
+            statut_http=200,
+        )
+        return reponse
+
+    @action(detail=False, methods=["post"], url_path="reprendre", url_name="reprendre")
+    def reprendre(self, request):
+        """
+        POST /laboutik/pause/reprendre/?<params_ventes>
+        Reprend une vente en pause : retour a la caisse avec ses articles.
+        / Resumes a paused sale: back to the POS with its articles.
+
+        LOCALISATION : laboutik/views.py
+
+        Envoye par « Reprendre » de l'encadre des ventes en pause (ecran Ventes).
+
+        FLUX :
+        1. La commande EN_PAUSE (uuid_commande), carte primaire sur son point de vente.
+        2. HX-Redirect vers la caisse de son point de vente, avec ?reprendre=<uuid>.
+           Rien n'est supprime ici : c'est point_de_vente() qui lit la vente en pause,
+           rend ses lignes (partial/_reprendre_la_vente.html) puis la supprime. Si la
+           caisse ne se charge jamais, la vente en pause reste en base.
+        Le panier de la caisse est vide a ce moment : l'ecran Ventes a remplace la page.
+        """
+        commande = self._vente_en_pause_postee(request)
+        if commande is None:
+            return self._message(request, _("Cette vente en pause n'existe plus."), statut_http=404)
+        if commande.point_de_vente is None:
+            return self._message(request, _("Point de vente introuvable"), statut_http=404)
+
+        tag_id_cm = request.GET.get("tag_id_cm", "")
+        _valider_carte_primaire_pour_pv(tag_id_cm, str(commande.point_de_vente.uuid))
+
+        parametres_de_la_caisse = urlencode(
+            {
+                "uuid_pv": str(commande.point_de_vente.uuid),
+                "tag_id_cm": tag_id_cm,
+                "type_app": request.GET.get("type_app", "unknown"),
+                "reprendre": str(commande.uuid),
+            }
+        )
+        reponse = HttpResponse(status=204)
+        reponse["HX-Redirect"] = (
+            f"{reverse('laboutik-caisse-point_de_vente')}?{parametres_de_la_caisse}"
+        )
+        return reponse
+
+    @action(detail=False, methods=["post"], url_path="supprimer", url_name="supprimer")
+    def supprimer(self, request):
+        """
+        POST /laboutik/pause/supprimer/?<params_ventes>
+        Supprime une vente en pause, puis re-rend l'encadre de l'ecran Ventes.
+        / Deletes a paused sale, then re-renders the Sales screen box.
+
+        LOCALISATION : laboutik/views.py
+
+        Envoye par « Supprimer » (confirmation en deux temps,
+        partial/_ventes_en_pause.html). Rien n'a ete vendu : rien d'autre a defaire.
+        """
+        commande = self._vente_en_pause_postee(request)
+        if commande is not None:
+            supprimer_la_vente_en_pause(commande)
+        params_ventes = _construire_params_ventes(
+            request.GET.get("uuid_pv", ""),
+            request.GET.get("tag_id_cm", ""),
+            request.GET.get("type_app", ""),
+        )
+        return render(
+            request,
+            "laboutik/partial/_ventes_en_pause.html",
+            {"ventes_en_pause": ventes_en_pause(), "params_ventes": params_ventes},
+        )
 
 
 class CommandeViewSet(viewsets.ViewSet):
