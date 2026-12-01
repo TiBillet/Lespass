@@ -78,7 +78,8 @@ démarrage. Donc `CREATE ROLE <POSTGRES_USER>` échoue aussi.
 
 **Option écartée pour l'instant :** faire le dump avec un `pg_dumpall` 13 réduirait la
 liste à `role already exists`. Mais les archives déjà faites gardent le format actuel :
-la liste reste nécessaire pour elles. À rediscuter avec le chantier `prune`.
+la liste reste nécessaire pour elles. Non traitée par le chantier `prune` : à rediscuter
+si la liste d'erreurs tolérées pose problème.
 
 ## Détection de la prod (D3)
 
@@ -195,7 +196,8 @@ lespass_django …` (même forme que `make update`, `run` ignore `container_name
 
 ## Hors périmètre
 
-- Le défaut du `prune` (`cron/saveDb.sh`) : chantier suivant.
+- Le `prune` a été corrigé à part (2026-12-01, `CHANGELOG/2026-12-01-prune-borg-dumps-et-medias.md`) :
+  un prune par sorte d'archive (`--glob-archives`), puis `borg compact`.
 - Les websockets (daphne) et Celery ne sont pas testés par le secours.
 - Le DNS et Traefik d'un serveur neuf : prérequis de `make env`, pas de ce chantier.
 - La lecture du dépôt depuis une réplique Syncthing locale : seul l'accès SSH est prévu.

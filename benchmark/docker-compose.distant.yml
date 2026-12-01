@@ -42,6 +42,10 @@ services:
       - ./supervisor/conf.d:/DjangoFiles/supervisor/conf.d:ro
       - ./certs:/certs:ro
       - ./scripts:/banc_scripts:ro
+      # preparer_banc_de_charge ecrit banc.json dans ce dossier : sans ce montage, le
+      # fichier reste dans le conteneur jetable, et le temps 2 ne le trouve pas.
+      # / preparer_banc_de_charge writes banc.json here; without it, the file is lost.
+      - ./instantanes:/DjangoFiles/benchmark/instantanes
     command: "bash /banc_scripts/start_banc_django.sh"
 
   lespass_nginx:
