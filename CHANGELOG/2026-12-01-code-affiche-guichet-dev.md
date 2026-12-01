@@ -16,18 +16,24 @@ en démo, on devait lire le code dans le journal du serveur.
 
 Le verrou `DEBUG and TEST` est vérifié deux fois : à l'écriture du code en clair dans le cache,
 et à sa lecture par le guichet. Un seul des deux réglages ne suffit pas.
-Le code en clair est effacé dès qu'il ne peut plus servir (bon code, ou trop d'essais).
-/ The `DEBUG and TEST` gate is checked on write and on read. The plain code is deleted
-once it can no longer be used.
+/ The `DEBUG and TEST` gate is checked on write and on read.
+
+**Mode dev / Dev mode (DEBUG et TEST) :** le code étant affiché à l'écran, les protections
+anti-abus ne protègent plus rien. Elles sont retirées pour qu'une salle entière se connecte en
+même temps avec le même email (présentation) : pas de plafond IP ni email, pas de délai de 60 s,
+un seul code par email réutilisé tant qu'il vit (pas de nouveau mail), code valable plusieurs
+fois pendant 10 minutes, pas de limite d'essais. Sans les deux réglages, rien ne change.
+/ Since the code is on screen, anti-abuse limits are dropped so a whole room can log in at
+once with the same email. Without both settings, nothing changes.
 
 ### Fichiers modifies / Modified files
 | Fichier / File | Changement / Change |
 |---|---|
-| `AuthBillet/connexion_par_code.py` | Clé `code_en_clair_dev` écrite si DEBUG et TEST ; `lire_le_code_a_afficher_en_dev()`, `lire_l_email_admin_a_afficher_en_dev()`, `effacer_le_code_affiche_en_dev()` |
+| `AuthBillet/connexion_par_code.py` | Clé `code_en_clair_dev` écrite si DEBUG et TEST ; `envoyer_un_code_en_mode_dev()`, `verifier_le_code_en_mode_dev()`, `lire_le_code_a_afficher_en_dev()`, `lire_l_email_admin_a_afficher_en_dev()` |
 | `AuthBillet/views_sso.py` | L'étape email reçoit l'email admin, l'étape code reçoit le code |
 | `AuthBillet/templates/sso/partials/etape_email.html` | Bouton « Mode dev » avec l'email admin |
 | `AuthBillet/templates/sso/partials/etape_code.html` | Encart « Mode dev » avec le code |
-| `tests/pytest/test_sso_guichet.py` | 7 tests (lien admin, code affiché, verrous à l'écriture et à la lecture, code déjà utilisé) |
+| `tests/pytest/test_sso_guichet.py` | 7 tests (lien admin, code affiché, verrous à l'écriture et à la lecture, salle entière sur le même email) |
 
 ---
 
@@ -42,6 +48,11 @@ once it can no longer be used.
 2. L'étape du code s'affiche, avec le code de l'admin.
 3. Le taper : connecté en admin, `/admin/` s'ouvre.
 
-### Test 3 — production
+### Test 3 — plusieurs navigateurs en même temps
+1. Ouvrir le guichet dans Chrome et Firefox, cliquer sur l'email admin dans les deux.
+2. Les deux affichent le même code, sans « Patientez une minute ».
+3. Taper le code dans les deux : les deux sont connectés en admin.
+
+### Test 4 — production
 1. Avec `TEST=0` (ou `DEBUG=0`), refaire les tests 1 et 2 : aucun encart « Mode dev », ni
    d'email admin.

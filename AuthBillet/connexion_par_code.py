@@ -265,7 +265,7 @@ def envoyer_un_code_en_mode_dev(email_normalise: str, langue: str, lieu) -> str:
     from BaseBillet.tasks import code_de_connexion_celery_mailer
 
     code_encore_valable = cache.get(cle_cache(email_normalise, "code_en_clair_dev"))
-    if False:
+    if code_encore_valable:
         return "envoye"
 
     code = generer_code_otp()
