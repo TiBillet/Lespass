@@ -540,6 +540,19 @@ MIDDLEWARE = [
 if DEBUG and not TEST :
     MIDDLEWARE += ['django_browser_reload.middleware.BrowserReloadMiddleware', ]
 
+# PROFILAGE (dev seulement) : pyinstrument mesure ou part le temps de chaque requete et
+# ecrit un rapport HTML par requete dans profilage/ (ignore par git). Il faut DEBUG=1 ET
+# PROFILAGE_PYINSTRUMENT=1 : la production n'a jamais DEBUG, meme si `poetry install` y
+# installe aussi le groupe dev. Activation dans le pane du serveur de dev :
+#   export PROFILAGE_PYINSTRUMENT=1; rsp      (puis `unset PROFILAGE_PYINSTRUMENT; rsp`)
+# Le banc de charge, lui, profile avec py-spy, sans toucher au code (benchmark/README.md).
+# / Dev-only profiling: needs DEBUG=1 AND PROFILAGE_PYINSTRUMENT=1. One HTML report per request.
+if DEBUG and os.environ.get('PROFILAGE_PYINSTRUMENT') == '1':
+    # En tete de liste : le rapport couvre aussi les autres middlewares (tenant, session).
+    # / First in the list: the report also covers the other middlewares.
+    MIDDLEWARE.insert(0, 'pyinstrument.middleware.ProfilerMiddleware')
+    PYINSTRUMENT_PROFILE_DIR = os.path.join(BASE_DIR, 'profilage')
+
 # Detection HTTPS derriere proxy (Traefik termine TLS et forwarde HTTP au container).
 # Sans ce reglage, request.scheme = 'http' → canonical URLs et JSON-LD contiennent
 # http://... au lieu de https://... ce qui penalise le SEO.

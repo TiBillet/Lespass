@@ -814,6 +814,11 @@ def main():
         action="store_true",
         help="Ne pas recharger l'instantane avant (mise au point).",
     )
+    analyseur.add_argument(
+        "--profiler",
+        action="store_true",
+        help="Profil py-spy des workers Gunicorn pendant la charge (flamegraph SVG).",
+    )
     analyseur.add_argument("--type", default="bench", help="bench ou complet.")
     options = analyseur.parse_args()
 
@@ -868,9 +873,30 @@ def main():
     debut = time.time()
     releveur = Releveur()
     releveur.start()
+
+    # Profil py-spy (option --profiler) : il commence apres 60 s de montee en charge et
+    # s'arrete 60 s avant la fin, pour ne profiler que le regime etabli.
+    # / Optional py-spy profile of the steady state only.
+    profileur = None
+    chemin_du_profil = os.path.join("bruts", identifiant, "profil_gunicorn.svg")
+    if options.profiler:
+        duree_du_profil_s = max(30, options.duree - 120)
+        profileur = subprocess.Popen(
+            [
+                "bash",
+                os.path.join(DOSSIER_DU_BANC, "scripts", "banc.sh"),
+                "profiler",
+                "60",
+                str(duree_du_profil_s),
+                chemin_du_profil,
+            ]
+        )
+
     code_de_locust = lancer_locust(
         identifiant, options, terminaux + tireuses + visiteurs
     )
+    if profileur is not None:
+        profileur.wait(timeout=600)
     releveur.arreter.set()
     releveur.join(timeout=15)
     duree_totale = round(time.time() - debut)
@@ -937,6 +963,10 @@ def main():
 
     cpu_generateur_max = maximum("cpu_generateur_pct")
     remarques = []
+    if options.profiler:
+        remarques.append(
+            f"Mesure profilee par py-spy (leger surcout) : flamegraph dans benchmark/{chemin_du_profil}."
+        )
     if turbo_coupe is not True:
         remarques.append(
             "Turbo ACTIF pendant la mesure : resultat NON comparable aux relances turbo coupe."

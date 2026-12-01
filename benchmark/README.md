@@ -69,6 +69,23 @@ rechargeant l'instantane. Deux relances ne sont comparees que si elles ont la me
 la meme echelle d'instantane, la meme version des scenarios, et pour Django le meme nombre
 de workers, la meme RAM et le meme quota CPU.
 
+## Profiler
+
+Deux outils, jamais actifs en production :
+
+- **Sous charge, sur le banc : py-spy.** `make bench ARGS="--profiler"` profile les workers
+  Gunicorn pendant le regime etabli (de 60 s apres le debut a 60 s avant la fin) et ecrit un
+  flamegraph : `benchmark/bruts/<identifiant>/profil_gunicorn.svg`, a ouvrir dans un
+  navigateur. Seul, pendant une mesure lancee a cote : `bash benchmark/scripts/banc.sh
+  profiler 0 120`. py-spy tourne dans un conteneur jetable qui partage les processus de
+  `charge_django`, sur les coeurs du generateur, sans mettre les workers en pause
+  (`--nonblocking` : quelques lectures ratees, signalees « Errors », c'est normal). Rien
+  n'est installe dans l'image de Lespass.
+- **Une requete seule, en dev : pyinstrument.** Dans le pane du serveur de dev :
+  `export PROFILAGE_PYINSTRUMENT=1; rsp`. Chaque requete ecrit un rapport HTML dans
+  `profilage/` (ignore par git). Il faut aussi `DEBUG=1` : la production ne l'active jamais.
+  Pour arreter : `unset PROFILAGE_PYINSTRUMENT; rsp`.
+
 ## Ce qui n'est jamais touche
 
 La base de dev, l'ancien Fedow de dev (`fedow_django`), les dossiers `logs/` et `www/` du

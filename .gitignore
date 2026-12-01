@@ -278,3 +278,6 @@ benchmark/certs/
 benchmark/instantanes/
 benchmark/bruts/
 benchmark/pile/
+
+# Rapports de profilage pyinstrument (dev seulement, TiBillet/settings.py)
+profilage/

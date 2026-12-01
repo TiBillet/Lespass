@@ -2785,6 +2785,105 @@ files = [
 windows-terminal = ["colorama (>=0.4.6)"]
 
 [[package]]
+name = "pyinstrument"
+version = "5.1.4"
+description = "Call stack profiler for Python. Shows you why your code is slow!"
+optional = false
+python-versions = ">=3.8"
+groups = ["dev"]
+files = [
+    {file = "pyinstrument-5.1.4-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:f6ac7a503c6b242d816e8076075f5394ead011a3c0e465718241277a2f3cfebe"},
+    {file = "pyinstrument-5.1.4-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:fa198beb49b0e1500d47c0ee5f1b5e556099f90eebab3fe68e420af06dde890f"},
+    {file = "pyinstrument-5.1.4-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:119a8cb2788ea07de90083a2bb2e7b44e33b125f2e702e8e9af5d65c1de16df0"},
+    {file = "pyinstrument-5.1.4-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a5482de21d7a8ed02167799287d8ba904a35a8b45bac72cd91b93cd707d408e2"},
+    {file = "pyinstrument-5.1.4-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:561a7707cd95ec6f7e1f30493d893c861e4b9e7995dafbca512b5a917a4ad573"},
+    {file = "pyinstrument-5.1.4-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:9fe3e13a6a822ba9745a67c2dc9141176a7ad20666a1dea282f4b8c634d0838c"},
+    {file = "pyinstrument-5.1.4-cp310-cp310-win32.whl", hash = "sha256:6d4264cf1290c3ea732f2d2b474c0eb6016afc7ee7735607bde84f93325ead17"},
+    {file = "pyinstrument-5.1.4-cp310-cp310-win_amd64.whl", hash = "sha256:bb83ee6b17e201329862e3b74e6c7c1acea154d8bd1ab01ffb0d7d3b51730e96"},
+    {file = "pyinstrument-5.1.4-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:91cd300786be1a728028a7ea6e1376916f480028a4f7a94ba842c96822a84f06"},
+    {file = "pyinstrument-5.1.4-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:443dfb588bebc8d4d2f9fb6a894f73b927141ca58c128cd2125fca78d18e9a2e"},
+    {file = "pyinstrument-5.1.4-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:771590d6f15ea130c96386383090e8e6e96e78b4ec4f7fb0087749ddda9713eb"},
+    {file = "pyinstrument-5.1.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cb255d3666652ec91d056b3ae27e2d6c7434d7a9162cc10cc567937fb6fcb53f"},
+    {file = "pyinstrument-5.1.4-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:daa94bbf65a299f6b65bb04e2e7bcf2115f48fc395cdd7dd3dcc00e970c27352"},
+    {file = "pyinstrument-5.1.4-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:778ccb81bc2df6defd802927400afb936c94cc05055c81a1b15aad7b1a7dcd3c"},
+    {file = "pyinstrument-5.1.4-cp311-cp311-win32.whl", hash = "sha256:7a1e13908560e690a3701e70c1b59388623411afd6a6994e5832be1057eef120"},
+    {file = "pyinstrument-5.1.4-cp311-cp311-win_amd64.whl", hash = "sha256:1294c3ab676003bd2719c949b187cb119f722c2b399fc37f62e51ddda9fb2d81"},
+    {file = "pyinstrument-5.1.4-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:93efaa8c7458f17fce3a0818822cfd2f3d7a58b0f7856429424c78fbc344e4fa"},
+    {file = "pyinstrument-5.1.4-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:30a837fc68c5e9ec074d243819177d7b38baab57ccf764f127ad3cf49c5f1f26"},
+    {file = "pyinstrument-5.1.4-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:a628ed7f49a8efad8f40bec357a420258d470f46737e414161f42eb71010090d"},
+    {file = "pyinstrument-5.1.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:28adc576b56eda4ce3fd9c5773769744002c698540bb73a38f2dd295efc62d6e"},
+    {file = "pyinstrument-5.1.4-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:1c71102801c71e891f2733f542da15193aa55c78dd5faf655e9385d30acd6bd3"},
+    {file = "pyinstrument-5.1.4-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:36630db02aec7183bb30725744c879e0bc50d9f22af749228b74b5aeb1a7db47"},
+    {file = "pyinstrument-5.1.4-cp312-cp312-win32.whl", hash = "sha256:6a4690b71eecc7844c103115491205aa586cf8c8f47b25df7bb60468b4f24cdd"},
+    {file = "pyinstrument-5.1.4-cp312-cp312-win_amd64.whl", hash = "sha256:fb3e382871c28099c7b0ec4d96ec37db87825903c257dd29075c45d715d13a1d"},
+    {file = "pyinstrument-5.1.4-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:e2b40d36873a407efeae71db8eb564f8ccc11ee006a594fb91d7941b6f1caaec"},
+    {file = "pyinstrument-5.1.4-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:568f22917215600c769ea1d006847a7d95994f888b50405a33872caa48471dd4"},
+    {file = "pyinstrument-5.1.4-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:7be9198cf7dec7f84fefd3622c5f5212cbc3891cff2d60a0a2b6c2b6bd894073"},
+    {file = "pyinstrument-5.1.4-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:299249f3b3b664046ec7f4ab08afff8e7eeb1a13656cc3fb87a2b25be7d9e934"},
+    {file = "pyinstrument-5.1.4-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:d793af4178b34de2e90e626eb8218421f89c4acf6304d2fa821732214e96edca"},
+    {file = "pyinstrument-5.1.4-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:0fde5d5a6d965d08e35a11490ee34a4cb687c375d71daca57f5e0128ffd7a435"},
+    {file = "pyinstrument-5.1.4-cp313-cp313-win32.whl", hash = "sha256:41adf04d1e276d913de48fe5412fd1628c7d9e89f7d60ef299913824610203ea"},
+    {file = "pyinstrument-5.1.4-cp313-cp313-win_amd64.whl", hash = "sha256:1dc29896f8c28e6018e62bd8c2dfd49647db49cd5ce894e364fe715e0543111a"},
+    {file = "pyinstrument-5.1.4-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:704547eba85b2c6a0f9e890ddfc7df08c59eb2245f4dc5a05f4ce284950280ad"},
+    {file = "pyinstrument-5.1.4-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:c56425e1837dde6aa9161fc3929b4e9a182599294987d56c9ff3f503bcea17a9"},
+    {file = "pyinstrument-5.1.4-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:552e1cf8a23766c928a15202298a49f25c742981b1da3ba67aecbcc8b319f967"},
+    {file = "pyinstrument-5.1.4-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e9da2aa4fd73a30c73081a7a148147dfbf57d480f9c2f93289be8c68c7dfe3ab"},
+    {file = "pyinstrument-5.1.4-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:e6c0052112eafc4fd861679108ca7163d8cfe60350b47b3013589aa2c2c7072e"},
+    {file = "pyinstrument-5.1.4-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:d89b38eecd6e74c5ac700f21d2f08dffd7d40f08a2127fc8e63296ddc94ebdf9"},
+    {file = "pyinstrument-5.1.4-cp314-cp314-win32.whl", hash = "sha256:fc87a738f71102d7428baebc66d9b3cbdecdae7ef3a0415dacba962a442ecf89"},
+    {file = "pyinstrument-5.1.4-cp314-cp314-win_amd64.whl", hash = "sha256:6654ee25b7da4cc2eb724c9a62809ece86b65cdcced1ac9884284f1c8dde5992"},
+    {file = "pyinstrument-5.1.4-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:abdee89638304aa47f0d3398b51c0dc447266feaa51c3fa3de4628bd6431ac18"},
+    {file = "pyinstrument-5.1.4-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:55931e0d381632b876b56419f474cab09366b0e54f03a192b6bcf1f93b0fba89"},
+    {file = "pyinstrument-5.1.4-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:129da1efb198a0fc21e1731c0f6ea59d3e7cd2efe8bd302b0e5ae8ce1729d0f4"},
+    {file = "pyinstrument-5.1.4-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:60292992aa286800415797fd8a58e88322efc754e619cfba7b7b1fd06a0f53d4"},
+    {file = "pyinstrument-5.1.4-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:cbb9d39f69c6becb6f9b2953d6ff894587e0dc46b2fa21a25c7028d4819f2ba2"},
+    {file = "pyinstrument-5.1.4-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:8b3e7668313168fdfa36ea04b07ecd30e20e7f7b2770be1dfa80b63f93de7a5b"},
+    {file = "pyinstrument-5.1.4-cp314-cp314t-win32.whl", hash = "sha256:b108f69cb52e5c923d20031fc0a806d6a78c2d034d3af8e3779036d06af5b5b0"},
+    {file = "pyinstrument-5.1.4-cp314-cp314t-win_amd64.whl", hash = "sha256:8f657b7295ef23df5c84ec231c9a4e2d91a3e1179a2ad9207a30ee35f5559676"},
+    {file = "pyinstrument-5.1.4-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:cc51d33e22091c6e37449ecbee1ba9d7f6e6ac40456a2ce82dd698f23d739cb0"},
+    {file = "pyinstrument-5.1.4-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:78c351983c11d37d9bb349e66de2bf517de8431025a12b8c06e5e85160ae0d94"},
+    {file = "pyinstrument-5.1.4-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:552334d2d0947cf114c65e09ea32d00d3b0178199ea3eeb0ef8b41d938cfe0ca"},
+    {file = "pyinstrument-5.1.4-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:30090c924724a933a45a5c762f9614b45d148232026e417b575b364b95338224"},
+    {file = "pyinstrument-5.1.4-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:4bb5cea360ae96c69e1b7bea6b426f3e275e3e2c0fa386149aefcc28c000f525"},
+    {file = "pyinstrument-5.1.4-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:5a334c4368d6b7d45cc6391a3aa6ad8c1cf2045cca3a8877e3c9566824f727b2"},
+    {file = "pyinstrument-5.1.4-cp315-cp315-win32.whl", hash = "sha256:9b726eb828dd765bce706a1c9a958b75b783da834763a58b1656a1aa20687417"},
+    {file = "pyinstrument-5.1.4-cp315-cp315-win_amd64.whl", hash = "sha256:0bff40f69ceba39e85986c00fec2f39bc5e69edfc02e35ce2557502abbbaeee7"},
+    {file = "pyinstrument-5.1.4-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:40e43963d9b703aced4118911180393321ac10130900eabeb7318ddd0df8c9a1"},
+    {file = "pyinstrument-5.1.4-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:ff1f75f37691047d2f35d30fea62e8484c458c3c744761a8cc23d57f70285687"},
+    {file = "pyinstrument-5.1.4-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:32203d6b688fba824bd1ea403838fce014fd11a8385883d79bad23cc7b15545f"},
+    {file = "pyinstrument-5.1.4-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6ffce59f2692c2213e6ab928b82b2cdfcee2aca52a0387221836e42f8575b09c"},
+    {file = "pyinstrument-5.1.4-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:681c044ed04f92528ae4f5f062f9ad75523e7927b992e63edc6079bdc0f0bcb5"},
+    {file = "pyinstrument-5.1.4-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:379f301461a63ba3410cb2b8b6791464159125cab9a6ed80eec356fc28a96ce3"},
+    {file = "pyinstrument-5.1.4-cp315-cp315t-win32.whl", hash = "sha256:f6032d3eb52d519d53eb749d5ab438e07389ae31aaf75b4a5470d66e0c1c70df"},
+    {file = "pyinstrument-5.1.4-cp315-cp315t-win_amd64.whl", hash = "sha256:e8711dd792a90d612881d34490b90a59a9e08ab08edfe23634b2c69ec97c1e17"},
+    {file = "pyinstrument-5.1.4-cp39-cp39-macosx_10_9_universal2.whl", hash = "sha256:a93f0e8fa3034d5fa32ad4aa19429ba0a7f93a9983bf8abd1ad3ce8178b15d48"},
+    {file = "pyinstrument-5.1.4-cp39-cp39-macosx_11_0_arm64.whl", hash = "sha256:ba4e8534867b74996cae008183359f613363f5c1f0729fea87304815fa1502c3"},
+    {file = "pyinstrument-5.1.4-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:0ade61b66b48328d079533fe5e9cbb6f508fda5fce08c798e4e357c683138886"},
+    {file = "pyinstrument-5.1.4-cp39-cp39-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9f8c35149114282029d3adda49d64f0005e454fb901a181efe75e3799b8749ec"},
+    {file = "pyinstrument-5.1.4-cp39-cp39-musllinux_1_2_aarch64.whl", hash = "sha256:83d1ced89d7b33c449e5badc8049e95bbdc8c6b90288154f42328b1668c8c9b0"},
+    {file = "pyinstrument-5.1.4-cp39-cp39-musllinux_1_2_x86_64.whl", hash = "sha256:a87e8e62311999406842558bbd65efc77342ee6f4d509574f820c1b8ec8f2794"},
+    {file = "pyinstrument-5.1.4-cp39-cp39-win32.whl", hash = "sha256:d135383debb750247da8c10bf28ba5875aeca36a18f997bc925a536d6def7635"},
+    {file = "pyinstrument-5.1.4-cp39-cp39-win_amd64.whl", hash = "sha256:deb674bf19cec91f812c7591825ced67549f512fd123ff638bcb806952c0673d"},
+    {file = "pyinstrument-5.1.4-graalpy312-graalpy250_312_native-macosx_11_0_arm64.whl", hash = "sha256:e4231ab58037da04e15eb8159236928c07ac2dcc133074182c64fc4869599588"},
+    {file = "pyinstrument-5.1.4-graalpy312-graalpy250_312_native-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f0a2dd97067092d4a019f010fe5b4ca74209ebe753eb4dccbe8c7051c5578c55"},
+    {file = "pyinstrument-5.1.4-graalpy312-graalpy250_312_native-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:def11cfbf62a210d64adc2d86777bcb8474c6f1bcf577e3ae24c77ceacbbc7d3"},
+    {file = "pyinstrument-5.1.4-graalpy312-graalpy250_312_native-win_amd64.whl", hash = "sha256:b00395f580b1f20b5923cef1e5316a030c87234f36ee36ae5d7b3d545f92b2c8"},
+    {file = "pyinstrument-5.1.4-graalpy313-graalpy253_313_native-macosx_11_0_arm64.whl", hash = "sha256:53ada92bfef2f9f1b98f80f53d26662f8362dfef6d7ae64eaf4f623b80ae8c6a"},
+    {file = "pyinstrument-5.1.4-graalpy313-graalpy253_313_native-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:bfa9982f73bc0ec5cbd7b8393b9e9c772c77a919de9212fcaf5acb24dd748008"},
+    {file = "pyinstrument-5.1.4-graalpy313-graalpy253_313_native-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:18100473d9a6401518c128c426acf52ae1c7b8aa819776189d9fb758ad9cdcda"},
+    {file = "pyinstrument-5.1.4-graalpy313-graalpy253_313_native-win_amd64.whl", hash = "sha256:bdc9486c16d850b51aeb860baca47b15f2829c3146c08442df3cce111356ed5b"},
+    {file = "pyinstrument-5.1.4.tar.gz", hash = "sha256:131c424866d4aba7cf758a5f355cbb34eee6112f0f67cfb3d167e52c54874acb"},
+]
+
+[package.extras]
+bin = ["click"]
+docs = ["furo (==2024.7.18)", "myst-parser (==3.0.1)", "sphinx (==7.4.7)", "sphinx-autobuild (==2024.4.16)", "sphinxcontrib-programoutput (==0.17)"]
+examples = ["django", "litestar", "numpy"]
+test = ["cffi (>=1.17.0)", "flaky", "greenlet (>=3)", "ipython", "pytest", "pytest-asyncio (==0.23.8)", "trio"]
+tools = ["nox", "prek"]
+types = ["typing_extensions"]
+
+[[package]]
 name = "pyjwt"
 version = "2.15.1"
 description = "JSON Web Token implementation in Python"
@@ -3949,4 +4048,4 @@ test = ["pytest"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "631963627beba43137a8726453449ee43d143ba8e4c2f0c2c91881c507010a09"
+content-hash = "21a30cd7d13d4afdc2dc8158b44079dc8b0c3be3498050e514b772c98686fc9d"

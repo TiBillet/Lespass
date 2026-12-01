@@ -12,6 +12,7 @@
 #   instantane           dump SQL de Lespass + copie SQLite de l'ancien Fedow + faux Stripe
 #   recharger [id]       recharge un instantane depuis zero (defaut : le dernier)
 #   mesurer              une mesure (benchmark/scripts/mesurer.py), JSON + compte rendu HTML
+#   profiler [a] [d]     profil py-spy des workers Gunicorn : attend a s, profile d s (SVG)
 #   arreter              arrete la pile du banc (garde les volumes)
 #
 # Ne fait JAMAIS de sudo : le turbo se coupe a part (make turbo-off).
@@ -204,11 +205,38 @@ recharger() {
     echo "Instantane recharge."
 }
 
+# Profil du processeur des workers Gunicorn, pendant une mesure, par py-spy.
+# py-spy tourne dans un conteneur jetable qui partage les processus de charge_django
+# (--pid=container:) : rien n'est installe dans l'image de Lespass, donc rien n'arrive en
+# production. Il tourne sur les coeurs du generateur, et lit sans mettre les workers en
+# pause (--nonblocking). Resultat : un flamegraph SVG, a ouvrir dans un navigateur.
+# / CPU profile of Gunicorn workers with py-spy, from a throwaway sidecar container.
+profiler() {
+    local attente_s="${1:-60}"
+    local duree_s="${2:-300}"
+    local fichier_de_sortie="${3:-bruts/profils/$(date +%Y-%m-%d-%H%M)-gunicorn.svg}"
+    mkdir -p "$(dirname "$fichier_de_sortie")"
+    local dossier_de_sortie
+    dossier_de_sortie="$(cd "$(dirname "$fichier_de_sortie")" && pwd)"
+
+    # Le maitre Gunicorn (le plus ancien) ; --subprocesses suit ses workers.
+    # / The Gunicorn master (oldest); --subprocesses follows its workers.
+    local pid_du_maitre_gunicorn
+    pid_du_maitre_gunicorn=$(docker exec charge_django pgrep -of "gunicorn TiBillet.wsgi")
+
+    echo "Profil py-spy : attente ${attente_s} s, puis ${duree_s} s -> benchmark/$fichier_de_sortie"
+    sleep "$attente_s"
+    docker run --rm --pid="container:charge_django" --cap-add SYS_PTRACE --cpuset-cpus 12-19 \
+        -v "$dossier_de_sortie:/profils" python:3.11-slim sh -c \
+        "pip install -q --root-user-action=ignore py-spy && py-spy record --pid $pid_du_maitre_gunicorn --subprocesses --nonblocking --rate 50 --duration $duree_s --output /profils/$(basename "$fichier_de_sortie"); code=\$?; chown -R 1000:1000 /profils; exit \$code"
+}
+
 case "${1:-}" in
     preparer)   preparer "${2:-moyenne}" ;;
     instantane) instantane "${2:-inconnue}" ;;
     recharger)  recharger "${2:-dernier}" ;;
     mesurer)    shift; python3 scripts/mesurer.py "$@" ;;
+    profiler)   profiler "${2:-60}" "${3:-300}" "${4:-}" ;;
     arreter)    "${COMPOSE[@]}" --profile generateur stop ;;
-    *) echo "Usage : banc.sh preparer [petite|moyenne|complete] | instantane | recharger [id] | mesurer | arreter" >&2; exit 1 ;;
+    *) echo "Usage : banc.sh preparer [petite|moyenne|complete] | instantane | recharger [id] | mesurer | profiler [attente_s] [duree_s] | arreter" >&2; exit 1 ;;
 esac
