@@ -533,7 +533,7 @@ function additionRemoveArticle(lineId) {
  * hx_formulaire_identification_client.html (saisie email / nom).
  * / Client fields stored in #addition-form during a payment.
  */
-const CHAMPS_DU_CLIENT = ['email_adhesion', 'prenom_adhesion', 'nom_adhesion']
+const CHAMPS_DU_CLIENT = ['email_adhesion', 'prenom_adhesion', 'nom_adhesion', 'newsletter_adhesion']
 
 /**
  * Contexte du panier range dans #addition-form pour identifier_client()
@@ -559,7 +559,7 @@ const CHAMPS_DU_CONTEXTE_DU_PANIER = ['panier_a_recharges', 'panier_a_adhesions'
  * / WHY: with a stale email, an anonymous card's tickets went to the previous
  *   client. Cleared on cart reset and at the start of every identification.
  *
- * Retire : email_adhesion, prenom_adhesion, nom_adhesion.
+ * Retire : email_adhesion, prenom_adhesion, nom_adhesion, newsletter_adhesion.
  * Vide : tag_id (#nfc-tag-id, champ permanent du formulaire).
  */
 function additionOublierLeClient() {

@@ -15,12 +15,25 @@ FLUX :
 1. L'utilisateur arrive ici depuis hx_display_type_payment.html (saisie manuelle)
    ou depuis identifier_client (carte anonyme → formulaire pre-rempli)
 2. Remplir email + prenom + nom
-3. VALIDER → JS injecte dans #addition-form → POST identifier_client
+   (+ case « Je veux recevoir les nouvelles de <lieu> », au-dessus des champs,
+   seulement si le panier contient une adhesion ET que Ghost ou Brevo est branche :
+   newsletter_active, views.py:_contexte_newsletter_du_lieu)
+3. VALIDER (ou touche Entree sur le dernier champ) → JS injecte dans #addition-form
+   → POST identifier_client
 4. identifier_client() recoit email + prenom + nom + repid-* + uuid_pv
+5. Au paiement, le champ cache newsletter_adhesion ("true"/"false") est lu par
+   views.py:_le_client_accepte_la_newsletter et pose Membership.newsletter
+
+POSITION : popup calee EN HAUT (card-modal-haut, overlay.css), pour que le clavier
+tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
+/ Popup pinned to the TOP so the on-screen keyboard does not cover the fields.
 -->
 <div id="messages">
   <div data-testid="client-form" aria-live="polite">
-    <div class="card-modal" role="dialog" aria-modal="true" aria-labelledby="client-form-titre">
+    {# card-modal-haut : la popup se cale EN HAUT de l'ecran, pas au centre.            #}
+    {# Le clavier tactile (Sunmi V3 Mix : la moitie basse de l'ecran) ne la couvre pas. #}
+    {# / card-modal-haut: popup pinned to the TOP so the on-screen keyboard can't hide it. #}
+    <div class="card-modal card-modal-haut" role="dialog" aria-modal="true" aria-labelledby="client-form-titre">
       {# Fermer remet l'URL du formulaire d'addition sur moyens_paiement #}
       {# / Closing resets the addition form URL to moyens_paiement       #}
       <div class="card-modal-backdrop" onclick="hideAndEmptyElement('#messages');initUrlAddition();"></div>
@@ -31,6 +44,23 @@ FLUX :
         </div>
         {# --- Formulaire local (pas HTMX — la soumission passe par #addition-form) --- #}
         <div class="adhesion-form-container" data-testid="client-form-fields">
+          {# --- Newsletter : seulement si le panier contient une adhesion ET que Ghost   --- #}
+          {# --- ou Brevo est branche (opt-in explicite). Decide en Python.             --- #}
+          {# La case est AU-DESSUS des champs : Entree sur le dernier champ valide le     #}
+          {# formulaire, et le clavier tactile cache le bas de l'ecran. Placee en dessous, #}
+          {# le caissier validerait sans l'avoir vue.                                     #}
+          {# / Newsletter: only with a membership AND Ghost or Brevo connected. Placed    #}
+          {# ABOVE the fields: Enter submits and the keyboard hides the bottom.            #}
+          {% if newsletter_active %}
+          <label class="adhesion-newsletter" for="client-newsletter" data-testid="client-newsletter-label">
+            <input type="checkbox"
+                   id="client-newsletter"
+                   class="adhesion-newsletter-case"
+                   {% if newsletter_cochee == "true" %}checked{% endif %}
+                   data-testid="client-input-newsletter" />
+            <span>{% blocktranslate with structure=nom_du_lieu %}Je veux recevoir les nouvelles de {{ structure }}{% endblocktranslate %}</span>
+          </label>
+          {% endif %}
           {# --- Email --- #}
           <div class="adhesion-field">
             <input type="email"
@@ -39,6 +69,7 @@ FLUX :
                    autofocus
                    class="adhesion-input"
                    inputmode="email"
+                   enterkeyhint="next"
                    autocomplete="email"
                    value="{{ email|default:'' }}"
                    aria-label="{% translate 'Email du client' %}"
@@ -52,6 +83,7 @@ FLUX :
                      id="client-prenom"
                      placeholder=" "
                      class="adhesion-input"
+                     enterkeyhint="next"
                      autocomplete="given-name"
                      value="{{ prenom|default:'' }}"
                      aria-label="{% translate 'Prenom' %}"
@@ -63,6 +95,7 @@ FLUX :
                      id="client-nom"
                      placeholder=" "
                      class="adhesion-input"
+                     enterkeyhint="done"
                      autocomplete="family-name"
                      value="{{ nom|default:'' }}"
                      aria-label="{% translate 'Nom' %}"
@@ -84,6 +117,38 @@ FLUX :
     </div>
     <script>
     /**
+     * Touche Entree du clavier tactile : passe au champ suivant, et valide sur le
+     * dernier. Il n'y a pas de <form> natif ici (la soumission passe par
+     * #addition-form) : sans ce code, Entree ne ferait rien. Utile quand le clavier
+     * cache le bouton VALIDER (Sunmi V3 Mix).
+     * / Enter key on the on-screen keyboard: next field, then submit on the last one.
+     * No native <form> here, so Enter would otherwise do nothing.
+     *
+     * LOCALISATION : hx_formulaire_identification_client.html (inline)
+     */
+    (function brancherLaToucheEntree() {
+      var ordreDesChamps = ['#client-email', '#client-prenom', '#client-nom'];
+      ordreDesChamps.forEach(function (selecteurDuChamp, position) {
+        var champ = document.querySelector(selecteurDuChamp);
+        if (champ === null) {
+          return;
+        }
+        champ.addEventListener('keydown', function (evenement) {
+          if (evenement.key !== 'Enter') {
+            return;
+          }
+          evenement.preventDefault();
+          var estLeDernierChamp = position === ordreDesChamps.length - 1;
+          if (estLeDernierChamp) {
+            soumettreIdentificationEmail();
+            return;
+          }
+          document.querySelector(ordreDesChamps[position + 1]).focus();
+        });
+      });
+    })();
+
+    /**
      * Valide les champs du formulaire, les injecte dans #addition-form,
      * puis soumet vers identifier_client.
      * Meme pattern que l'ancien confirmerAdhesion().
@@ -97,6 +162,7 @@ FLUX :
      *
      * COMMUNICATION :
      * Emet : 'additionManageForm' → #event-organizer (updateInput, postUrl, submit)
+     * Recoit : 'htmx:afterRequest' sur #addition-form → reactive le bouton VALIDER
      */
     function soumettreIdentificationEmail() {
       // Lire les champs du formulaire local
@@ -111,7 +177,22 @@ FLUX :
         return;
       }
 
+      // Un seul envoi a la fois. Un double appui (VALIDER ou Entree) enverrait deux
+      // requetes identifier_client pour le meme client. Le bouton VALIDER grise sert
+      // de verrou : on le reactive quand le serveur a repondu (succes OU erreur).
+      // En cas de succes, la reponse remplace de toute facon toute la popup.
+      // / One submission at a time: the disabled VALIDER button is the lock,
+      // released when the server answers (success or error).
+      var boutonValider = document.querySelector('[data-testid="client-btn-valider"]');
+      if (boutonValider.disabled) {
+        return;
+      }
+      boutonValider.disabled = true;
+
       var form = document.querySelector('#addition-form');
+      form.addEventListener('htmx:afterRequest', function libererLeBoutonValider() {
+        boutonValider.disabled = false;
+      }, { once: true });
 
       // Injecter les champs d'identification dans #addition-form
       // / Inject identification fields into #addition-form
@@ -129,6 +210,13 @@ FLUX :
       setHiddenInput('email_adhesion', email);
       setHiddenInput('prenom_adhesion', prenom);
       setHiddenInput('nom_adhesion', nom);
+
+      // Newsletter : "true" seulement si la case existe ET est cochee.
+      // Lu au paiement par _le_client_accepte_la_newsletter() (views.py).
+      // / Newsletter: "true" only if the box exists AND is ticked.
+      var caseNewsletter = document.querySelector('#client-newsletter');
+      var newsletterAcceptee = caseNewsletter !== null && caseNewsletter.checked;
+      setHiddenInput('newsletter_adhesion', newsletterAcceptee ? 'true' : 'false');
       {% if tag_id %}
       setHiddenInput('tag_id', '{{ tag_id|escapejs }}');
       {% endif %}
