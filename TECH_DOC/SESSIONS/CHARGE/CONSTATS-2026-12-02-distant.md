@@ -94,17 +94,28 @@ Temps en ms, médiane / p95.
 | | 3 ventes/min/terminal | 4,5 ventes/min/terminal | 6 ventes/min/terminal |
 |---|---|---|---|
 | débit visé | 5,4 ventes/s | 8,1 ventes/s | 10,8 ventes/s |
-| vente complète (médiane / p95) | 580 / 900 ms | À COMPLÉTER | **11 000 / 12 000 ms** |
-| moyens de paiement (médiane) | 92 ms | À COMPLÉTER | 3 300 ms |
-| CPU pile Lespass, max | 204 % | À COMPLÉTER | 295 % |
-| CPU ancien Fedow, max | 155 % | À COMPLÉTER | **203 %** |
-| erreurs | 1 | À COMPLÉTER | 2 (+ 2 `409`) |
+| débit atteint | 5,98 ventes/s | 8,98 ventes/s | 11,17 ventes/s |
+| vente complète (médiane / p95) | 580 / 900 ms | 720 / **1 700** ms | **11 000 / 12 000 ms** |
+| moyens de paiement (médiane / p95) | 92 / 140 ms | 110 / 350 ms | 3 300 / 4 200 ms |
+| CPU pile Lespass, max (sur 400 %) | 204 % | 277 % | 295 % |
+| CPU ancien Fedow, max | 155 % | 175 % | **203 %** |
+| erreurs | 1 | 1 | 2 (+ 2 `409`) |
+| JSON | `2026-12-02-0336-2e54dd8b` | `2026-12-02-0928-2e54dd8b` | `2026-12-02-0748-2e54dd8b` |
 
 À 6 ventes par minute, **tout s'effondre** : même les requêtes sans appel à l'ancien Fedow
 (moyens de paiement, écran de lecture NFC) attendent 3 à 4 s. Les 10 workers sont tous
 occupés, la plupart à **attendre l'ancien Fedow** (≈ 200 % de CPU, écritures SQLite en file),
 et les requêtes font la queue devant Gunicorn. Il reste du processeur à Lespass. Le plafond
 est donc celui de **l'ancien Fedow**, pas celui de Lespass.
+
+À 4,5 ventes par minute, la pile tient encore (aucune file d'attente), mais la vente complète
+dépasse le seuil de 1 s au p95 (1,7 s). **Plafond retenu : environ 8 à 9 ventes par seconde**
+pour 3 festivals, soit ~500 ventes par minute, avec ce réglage (4 cœurs, 10 workers) et
+l'ancien Fedow sur le même serveur. Au-delà, la file se forme d'un coup.
+
+Pendant la montée des terminaux, 8 à 20 d'entre eux reçoivent un `429` du bridge (§2) : le
+débit atteint reste pourtant au-dessus du débit visé, l'aléa ±20 % et les terminaux qui
+vendent compensent.
 
 ## 6. Bug trouvé dans l'ancien Fedow : course sur l'horodatage
 
@@ -151,12 +162,12 @@ préparation (`creer_recharge` ne débite pas l'émetteur). Ce n'est pas un effe
 
 - Passe 4,5 ventes/min de 08 h 49 : Locust arrêté par un `SIGTERM` venu de l'extérieur après
   4 min de mesure (origine non retrouvée), et 20 terminaux refusés par le bridge (`429`) :
-  passe écartée, relancée.
+  passe écartée, relancée à 09 h 28 (`2026-12-02-0928-2e54dd8b`, complète).
 - Passe 6 ventes/min : `generateur_externe.sh` modifié pendant qu'il tournait (bash lit un
   script au fil de l'eau) ; les résultats de Locust, complets, ont été copiés à la main.
 
 ## 10. État du serveur à la pause
 
-- Pile du banc arrêtée ou au repos ; Traefik et CrowdSec laissés sur les cœurs 0-3
+- Pile du banc arrêtée (`banc.sh arreter`, volumes gardés : pas besoin de repréparer) ; Traefik et CrowdSec laissés sur les cœurs 0-3
   (`docker update --cpuset-cpus 0-1 traefik crowdsec` pour revenir au gabarit production).
 - Dernier instantané : `instantanes/2026-12-01-2201-moyenne` (avec l'ancien Fedow).
