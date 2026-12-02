@@ -390,6 +390,37 @@ class TestPosRetourConsigne(FastTenantTestCase):
             ),
         )
 
+    def test_le_bouton_especes_de_la_consigne_se_grise_pendant_le_paiement(self):
+        """
+        Le bouton ESPÈCE du remboursement de consigne porte `data-loading-disable`.
+        L'extension htmx loading-states grise alors le bouton pendant la requête payer :
+        un double appui n'envoie pas un second paiement.
+        / The deposit CASH button carries `data-loading-disable`: greyed during payer,
+          so a double tap sends no second payment.
+
+        Le bouton envoie #addition-form par additionManageForm('submit'). Sur ce chemin,
+        hx-sync="this:drop" ne protège pas : htmx.process(form) fait oublier à htmx la
+        requête en cours. Le bouton grisé est donc la seule protection côté navigateur.
+        / On this path hx-sync does not protect: the greyed button is the only
+          browser-side guard.
+        """
+        reponse = self._demander_les_moyens_de_paiement(avec_retour_consigne=True)
+        self.assertEqual(reponse.status_code, 200)
+
+        # On isole la balise <button> du bouton ESPÈCE de la consigne.
+        # / Isolate the deposit CASH <button> tag.
+        html_de_la_page = reponse.content.decode()
+        position_du_bouton = html_de_la_page.index('data-testid="deposit-btn-especes"')
+        debut_de_la_balise = html_de_la_page.rindex("<button", 0, position_du_bouton)
+        fin_de_la_balise = html_de_la_page.index(">", position_du_bouton)
+        balise_du_bouton = html_de_la_page[debut_de_la_balise:fin_de_la_balise]
+
+        self.assertIn(
+            "data-loading-disable",
+            balise_du_bouton,
+            "Sans data-loading-disable, un double appui envoie deux requetes payer.",
+        )
+
     def test_le_cashless_nest_pas_propose_si_le_produit_na_pas_de_monnaie(self):
         """
         Un bouton qui mène à un refus certain ne doit pas s'afficher.

@@ -9,6 +9,9 @@ LOCALISATION : benchmark/locust/construire_argent.py (lance dans le conteneur ch
   webhook signe -> FED credite par l'ancien Fedow.
 - Cartes locales (anonymes) : recharge en especes sur un terminal « Recharge » de la caisse
   LaBoutik -> monnaie locale (TLF) creditee dans fedow_core.
+- Banc sans ancien Fedow (banc.json : « sans_ancien_fedow ») : toutes les cartes sont
+  locales. Chacune recoit une recharge de MONTANT_D_UNE_RECHARGE_LOCALE_SANS_FEDOW, payee
+  une fois sur deux en carte bancaire, une fois sur deux en especes.
 
 Ce temps est lui-meme une premiere mesure (campagne KF0, SPEC §11) : la duree de chaque
 recharge est notee. A la fin, il ecrit `argent.json` a cote de banc.json : le solde de
@@ -37,6 +40,13 @@ NOMBRE_DE_RECHARGES_EN_PARALLELE = int(
     os.environ.get("BANC_RECHARGES_EN_PARALLELE", "6")
 )
 
+# Banc sans ancien Fedow : montant de la recharge locale de chaque carte. Il remplace le
+# FED de 100 EUR des cartes FED : la mesure doit vendre sans tomber sur des cartes vides.
+# / Without the old Fedow: each card's local refill amount (replaces the 100 EUR FED).
+MONTANT_D_UNE_RECHARGE_LOCALE_SANS_FEDOW = int(
+    os.environ.get("BANC_RECHARGE_LOCALE_CENTIMES", "10000")
+)
+
 
 class SessionDuBanc(requests.Session):
     """
@@ -63,11 +73,25 @@ def recharger_une_carte_fed(adresse_du_lieu, carte, numero):
         return carte["tag"], 0, time.time() - debut, str(erreur)
 
 
-def recharger_les_cartes_locales(festival):
+def panier_d_une_recharge(articles_de_recharge, montant_vise_en_centimes):
     """
-    Recharges en especes sur un terminal « Recharge » du festival, une carte apres l'autre
-    (un caissier). Le montant est un des articles de recharge du point de vente.
-    / Cash refills on a "Recharge" terminal, one card after another.
+    Panier d'une recharge d'environ `montant_vise_en_centimes` : l'article de recharge le
+    plus gros, repete autant de fois qu'il faut.
+    / Refill cart: the biggest refill article, repeated up to the target amount.
+    """
+    plus_gros_article = max(articles_de_recharge, key=lambda article: article["centimes"])
+    nombre_d_articles = max(1, montant_vise_en_centimes // plus_gros_article["centimes"])
+    return [plus_gros_article] * nombre_d_articles
+
+
+def recharger_les_cartes_locales(festival, sans_ancien_fedow):
+    """
+    Recharges sur un terminal « Recharge » du festival, une carte apres l'autre (un
+    caissier).
+    - Banc habituel : en especes, d'un des articles de recharge du point de vente.
+    - Banc sans ancien Fedow : MONTANT_D_UNE_RECHARGE_LOCALE_SANS_FEDOW par carte, payee
+      une fois sur deux en carte bancaire, une fois sur deux en especes.
+    / Refills on a "Recharge" terminal, one card after another.
     """
     soldes_locaux = {}
     durees = []
@@ -87,14 +111,25 @@ def recharger_les_cartes_locales(festival):
     )
     caisse = commun.CaisseConnectee(session, f"https://{festival['domaine']}", terminal)
     caisse.ouvrir()
-    for tag_de_la_carte in festival["cartes_locales"]:
-        article = random.choice(articles_de_recharge)
+    for index_de_la_carte, tag_de_la_carte in enumerate(festival["cartes_locales"]):
+        if sans_ancien_fedow:
+            panier = panier_d_une_recharge(
+                articles_de_recharge, MONTANT_D_UNE_RECHARGE_LOCALE_SANS_FEDOW
+            )
+            if index_de_la_carte % 2 == 0:
+                moyen_de_paiement = "carte_bancaire"
+            else:
+                moyen_de_paiement = "espece"
+        else:
+            panier = [random.choice(articles_de_recharge)]
+            moyen_de_paiement = "espece"
         debut = time.time()
-        resultat = caisse.vendre([article], "espece", tag_de_la_carte)
+        resultat = caisse.vendre(panier, moyen_de_paiement, tag_de_la_carte)
         durees.append(time.time() - debut)
         if resultat == "succes":
+            montant_du_panier = sum(article["centimes"] for article in panier)
             soldes_locaux[tag_de_la_carte] = (
-                soldes_locaux.get(tag_de_la_carte, 0) + article["centimes"]
+                soldes_locaux.get(tag_de_la_carte, 0) + montant_du_panier
             )
         else:
             erreurs.append(f"{tag_de_la_carte} : {resultat}")
@@ -145,7 +180,7 @@ def main():
         # / 2. Local cards, on a refill terminal.
         debut = time.time()
         soldes_locaux, durees_locales, erreurs_locales = recharger_les_cartes_locales(
-            festival
+            festival, banc.get("sans_ancien_fedow", False)
         )
         for tag, montant in soldes_locaux.items():
             soldes_de_depart.setdefault(tag, {"fed": 0, "local": 0})["local"] += montant

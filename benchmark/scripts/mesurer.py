@@ -353,6 +353,27 @@ def nombre_d_appareils(banc, tireuses_actives, visiteurs):
     return terminaux, tireuses, visiteurs
 
 
+def nombre_de_terminaux_de_recharge(banc, recharges_par_minute):
+    """
+    Terminaux « Recharge » qui rechargent pendant la mesure : seulement si
+    --recharges-par-minute est positif, et dans les festivals qui ont des cartes locales.
+    Meme regle que TERMINAUX_DE_RECHARGE dans locust/locustfile.py.
+    / Refill terminals active during the measurement; same rule as the locustfile.
+    """
+    if recharges_par_minute <= 0:
+        return 0
+    terminaux_de_recharge = 0
+    for festival in banc["festivals"]:
+        for terminal in festival["terminaux"]:
+            if (
+                terminal["role"] == "recharge"
+                and festival["cartes_locales"]
+                and festival["points_de_vente"][terminal["point_de_vente"]]["recharges"]
+            ):
+                terminaux_de_recharge += 1
+    return terminaux_de_recharge
+
+
 def lancer_locust(identifiant, options, nombre_total_d_utilisateurs):
     dossier_brut = f"/mnt/bruts/{identifiant}"
     commande = COMPOSE + [
@@ -363,6 +384,8 @@ def lancer_locust(identifiant, options, nombre_total_d_utilisateurs):
         "charge_locust",
         "-e",
         f"BANC_VENTES_PAR_MINUTE={options.ventes_par_minute}",
+        "-e",
+        f"BANC_RECHARGES_PAR_MINUTE={options.recharges_par_minute}",
         "-e",
         f"BANC_TIREUSES={1 if options.tireuses else 0}",
         "-e",
@@ -409,7 +432,8 @@ def attendre_le_generateur_externe(identifiant, options, nombre_total_d_utilisat
     fichier_de_fin = os.path.join(dossier_brut, "generateur_termine")
     print(
         "Generateur externe : lancer, sur la machine du generateur :\n"
-        f"  bash benchmark/scripts/generateur_externe.sh {identifiant} "
+        f"  BANC_RECHARGES_PAR_MINUTE={options.recharges_par_minute} "
+        f"bash benchmark/scripts/generateur_externe.sh {identifiant} "
         f"{options.ventes_par_minute} {options.duree} {1 if options.tireuses else 0} "
         f"{options.visiteurs} {options.pages_par_minute} ({nombre_total_d_utilisateurs} appareils)",
         flush=True,
@@ -501,9 +525,12 @@ def scenario_depuis_une_ligne(
     }
 
 
-def construire_les_scenarios(statistiques, options, terminaux, tireuses):
+def construire_les_scenarios(
+    statistiques, options, terminaux, tireuses, terminaux_de_recharge
+):
     duree = options.duree
     debit_vise_des_ventes = terminaux * options.ventes_par_minute / 60.0
+    debit_vise_des_recharges = terminaux_de_recharge * options.recharges_par_minute / 60.0
     definitions = [
         (
             ("VENTE", "vente complete"),
@@ -541,6 +568,30 @@ def construire_les_scenarios(statistiques, options, terminaux, tireuses):
             ("GET", "caisse lecture NFC"),
             "S1 caisse — ecran de lecture NFC",
             "GET /laboutik/paiement/lire_nfc/",
+            "caisse",
+            SEUIL_CAISSE_P95_MS,
+            None,
+        ),
+        (
+            ("RECHARGE", "recharge complete"),
+            "S1 caisse — recharge complete",
+            "geste complet (2 requetes, CB ou especes)",
+            "caisse",
+            SEUIL_CAISSE_P95_MS,
+            debit_vise_des_recharges,
+        ),
+        (
+            ("POST", "recharge payer (carte_bancaire)"),
+            "S1 caisse — recharge payee en CB",
+            "POST /laboutik/paiement/payer/ (recharge, carte bancaire)",
+            "caisse",
+            SEUIL_CAISSE_P95_MS,
+            None,
+        ),
+        (
+            ("POST", "recharge payer (espece)"),
+            "S1 caisse — recharge payee en especes",
+            "POST /laboutik/paiement/payer/ (recharge, especes)",
             "caisse",
             SEUIL_CAISSE_P95_MS,
             None,
@@ -835,6 +886,12 @@ def main():
         "--visiteurs", type=int, default=20, help="Visiteurs web anonymes."
     )
     analyseur.add_argument(
+        "--recharges-par-minute",
+        type=float,
+        default=0.0,
+        help="Recharges par minute et par terminal de recharge (0 = aucune pendant la mesure).",
+    )
+    analyseur.add_argument(
         "--pages-par-minute",
         type=float,
         default=6.0,
@@ -896,6 +953,9 @@ def main():
     terminaux, tireuses, visiteurs = nombre_d_appareils(
         banc, options.tireuses, options.visiteurs
     )
+    terminaux_de_recharge = nombre_de_terminaux_de_recharge(
+        banc, options.recharges_par_minute
+    )
     configuration["echelle"] = {
         "festivals": len(banc["festivals"]),
         "terminaux_de_vente": terminaux,
@@ -905,9 +965,13 @@ def main():
             len(f["cartes_fed"]) + len(f["cartes_locales"]) for f in banc["festivals"]
         ),
         "ventes_par_minute_et_par_terminal": options.ventes_par_minute,
+        "terminaux_de_recharge": terminaux_de_recharge,
+        "recharges_par_minute_et_par_terminal": options.recharges_par_minute,
+        "sans_ancien_fedow": banc.get("sans_ancien_fedow", False),
     }
     print(
-        f"Mesure {identifiant} : {terminaux} terminaux, {tireuses} tireuses, {visiteurs} visiteurs, {options.duree} s"
+        f"Mesure {identifiant} : {terminaux} terminaux, {terminaux_de_recharge} terminaux de recharge, "
+        f"{tireuses} tireuses, {visiteurs} visiteurs, {options.duree} s"
     )
 
     heure_de_debut = maintenant.isoformat(timespec="seconds")
@@ -935,11 +999,15 @@ def main():
 
     if options.generateur_externe:
         code_de_locust = attendre_le_generateur_externe(
-            identifiant, options, terminaux + tireuses + visiteurs
+            identifiant,
+            options,
+            terminaux + terminaux_de_recharge + tireuses + visiteurs,
         )
     else:
         code_de_locust = lancer_locust(
-            identifiant, options, terminaux + tireuses + visiteurs
+            identifiant,
+            options,
+            terminaux + terminaux_de_recharge + tireuses + visiteurs,
         )
     if profileur is not None:
         profileur.wait(timeout=600)
@@ -948,7 +1016,9 @@ def main():
     duree_totale = round(time.time() - debut)
 
     statistiques = lire_les_statistiques_de_locust(identifiant)
-    scenarios = construire_les_scenarios(statistiques, options, terminaux, tireuses)
+    scenarios = construire_les_scenarios(
+        statistiques, options, terminaux, tireuses, terminaux_de_recharge
+    )
     controles, processus_tues = controler(banc, heure_de_debut)
     if code_de_locust not in (0, 1):
         controles.append(

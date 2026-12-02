@@ -31,6 +31,13 @@ CE QU'ELLE CREE, POUR CHAQUE FESTIVAL :
    (80 % par defaut) sont liees a une personne : leur FED arrivera par la recharge en
    ligne (temps 2). Les autres restent anonymes : elles seront rechargees en caisse.
 
+VARIANTE `--sans-ancien-fedow` (moteur Lespass seul) : les festivals ne sont jamais relies a
+l'ancien Fedow. Aucune carte n'y est creee, aucune carte primaire n'y est declaree, et
+toutes les cartes clientes sont locales (rechargees en caisse au temps 2). La caisse ne
+parle alors qu'a fedow_core : chaque appel a l'ancien Fedow y est garde par
+`FedowConfig.can_fedow()`, faux pour un lieu jamais relie.
+/ `--sans-ancien-fedow`: festivals never linked to the old Fedow, all cards local.
+
 A LA FIN, elle ecrit `banc.json` : tout ce que le generateur doit savoir (domaines,
 cles API, cartes, articles de chaque point de vente). Ce fichier contient des cles du
 banc : il va dans benchmark/instantanes/ (ignore par git).
@@ -135,6 +142,11 @@ class Command(BaseCommand):
             help="Part des cartes en FED (defaut 0.8).",
         )
         parser.add_argument(
+            "--sans-ancien-fedow",
+            action="store_true",
+            help="Festivals jamais relies a l'ancien Fedow ; toutes les cartes sont locales.",
+        )
+        parser.add_argument(
             "--sortie",
             default="/DjangoFiles/benchmark/instantanes/en_cours/banc.json",
             help="Chemin du fichier banc.json a ecrire.",
@@ -162,6 +174,14 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------ point d'entree
     def handle(self, *args, **options):
         self.verifier_qu_on_est_sur_la_base_du_banc()
+
+        # Lu par configurer_le_lieu et par la creation des cartes.
+        # / Read by configurer_le_lieu and by card creation.
+        self.sans_ancien_fedow = options["sans_ancien_fedow"]
+        part_fed = options["part_fed"]
+        if self.sans_ancien_fedow:
+            part_fed = 0
+            self.stdout.write("Variante sans ancien Fedow : toutes les cartes sont locales.")
 
         nombre_de_festivals = options["festivals"]
         plan_des_festivals = []
@@ -192,11 +212,13 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("Passage a blanc : rien n'est ecrit."))
             return
 
-        description_du_banc = {"domaine": DOMAINE_DU_BANC, "festivals": []}
+        description_du_banc = {
+            "domaine": DOMAINE_DU_BANC,
+            "sans_ancien_fedow": self.sans_ancien_fedow,
+            "festivals": [],
+        }
         for festival in plan_des_festivals:
-            description_du_festival = self.preparer_un_festival(
-                festival, options["part_fed"]
-            )
+            description_du_festival = self.preparer_un_festival(festival, part_fed)
             description_du_banc["festivals"].append(description_du_festival)
 
         dossier_de_sortie = os.path.dirname(options["sortie"])
@@ -306,8 +328,9 @@ class Command(BaseCommand):
 
     def configurer_le_lieu(self, lieu, festival):
         """
-        Modules du festival, puis liaison avec l'ancien Fedow (FedowAPI() cree la place).
-        / Festival modules, then link to the old Fedow (FedowAPI() creates the place).
+        Modules du festival, puis liaison avec l'ancien Fedow (FedowAPI() cree la place),
+        sauf dans la variante sans ancien Fedow.
+        / Festival modules, then link to the old Fedow, except without the old Fedow.
         """
         from AuthBillet.utils import get_or_create_user
         from BaseBillet.models import Configuration
@@ -334,6 +357,17 @@ class Command(BaseCommand):
         configuration.module_tireuse = festival["tireuses"] > 0
         configuration.module_kiosk = False
         configuration.save()
+
+        # Variante sans ancien Fedow : on ne cree JAMAIS FedowAPI(). Son constructeur
+        # cree la place chez l'ancien Fedow, et le lieu serait relie.
+        # / Without the old Fedow: never build FedowAPI(), its constructor links the venue.
+        if self.sans_ancien_fedow:
+            if FedowConfig.get_solo().can_fedow():
+                raise CommandError(
+                    f"{lieu.schema_name} : le lieu est deja relie a l'ancien Fedow. "
+                    "Preparer le banc sans ancien Fedow sur une base neuve."
+                )
+            return
 
         FedowAPI()
         if not FedowConfig.get_solo().can_fedow():
@@ -559,6 +593,7 @@ class Command(BaseCommand):
         Cree les cartes chez l'ancien Fedow (par paquets de 500), puis en local
         (CarteCashless, schema public), avec le meme uuid de qrcode des deux cotes.
         Une carte deja presente en local n'est pas renvoyee a l'ancien Fedow.
+        Variante sans ancien Fedow : les cartes sont creees en local seulement.
         / Creates cards on the old Fedow (batches of 500), then locally, same qrcode uuid.
         """
         from fedow_connect.fedow_api import FedowAPI
@@ -573,20 +608,21 @@ class Command(BaseCommand):
         if not tags_a_creer:
             return
 
-        api_de_l_ancien_fedow = FedowAPI()
-        taille_d_un_paquet = 500
-        for debut in range(0, len(tags_a_creer), taille_d_un_paquet):
-            paquet = tags_a_creer[debut : debut + taille_d_un_paquet]
-            cartes_du_paquet = []
-            for tag_id in paquet:
-                cartes_du_paquet.append(
-                    {
-                        "first_tag_id": tag_id,
-                        "qrcode_uuid": uuid_du_qrcode(tag_id),
-                        "number_printed": tag_id,
-                    }
-                )
-            api_de_l_ancien_fedow.NFCcard.create(cartes_du_paquet)
+        if not self.sans_ancien_fedow:
+            api_de_l_ancien_fedow = FedowAPI()
+            taille_d_un_paquet = 500
+            for debut in range(0, len(tags_a_creer), taille_d_un_paquet):
+                paquet = tags_a_creer[debut : debut + taille_d_un_paquet]
+                cartes_du_paquet = []
+                for tag_id in paquet:
+                    cartes_du_paquet.append(
+                        {
+                            "first_tag_id": tag_id,
+                            "qrcode_uuid": uuid_du_qrcode(tag_id),
+                            "number_printed": tag_id,
+                        }
+                    )
+                api_de_l_ancien_fedow.NFCcard.create(cartes_du_paquet)
 
         detail_du_banc, _cree = Detail.objects.get_or_create(
             slug=f"banc-{lieu.schema_name}",
@@ -631,8 +667,12 @@ class Command(BaseCommand):
         tags_fed = tags[:nombre_de_cartes_fed]
         tags_locaux = tags[nombre_de_cartes_fed:]
 
-        api_de_l_ancien_fedow = FedowAPI()
+        # FedowAPI() n'est cree que s'il y a des cartes FED : son constructeur relie le
+        # lieu a l'ancien Fedow (variante sans ancien Fedow : part_fed vaut 0).
+        # / FedowAPI() only when there are FED cards: its constructor links the venue.
         cartes_fed_decrites = []
+        if tags_fed:
+            api_de_l_ancien_fedow = FedowAPI()
         for index_de_la_carte, tag_id in enumerate(tags_fed):
             email_de_la_personne = f"client-{tag_id.lower()}@{DOMAINE_DU_BANC}"
             carte = CarteCashless.objects.get(tag_id=tag_id)

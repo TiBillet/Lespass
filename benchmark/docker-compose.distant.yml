@@ -65,8 +65,11 @@ services:
   tls:
     profiles: ["banc_local_seulement"]
 
+  # BANC_CPUSET_FEDOW : coeurs de l'ancien Fedow et des services simules. Par defaut 2-3
+  # (son propre VPS en production). « 0-3 » mesure toute la pile sur un seul serveur.
+  # / Old Fedow and simulated services cores. Default 2-3; 0-3 = whole stack on one server.
   fedow:
-    cpuset: "2-3"
+    cpuset: "${BANC_CPUSET_FEDOW:-2-3}"
     networks:
       frontend: {}
     labels:
@@ -78,12 +81,12 @@ services:
       - "traefik.http.services.banc-fedow.loadbalancer.server.port=8000"
 
   fedow_memcached:
-    cpuset: "2-3"
+    cpuset: "${BANC_CPUSET_FEDOW:-2-3}"
     mem_limit: 100m
     memswap_limit: 100m
 
   faux-stripe:
-    cpuset: "2-3"
+    cpuset: "${BANC_CPUSET_FEDOW:-2-3}"
     environment:
       FAUX_STRIPE_WEBHOOK_FEDOW: "https://fedow.${BANC_DOMAINE}/webhook_stripe/"
       # Autorites du systeme : les certificats du serveur sont de vrais certificats.
@@ -91,7 +94,7 @@ services:
       SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
 
   mailpit:
-    cpuset: "2-3"
+    cpuset: "${BANC_CPUSET_FEDOW:-2-3}"
     mem_limit: 200m
     memswap_limit: 200m
 

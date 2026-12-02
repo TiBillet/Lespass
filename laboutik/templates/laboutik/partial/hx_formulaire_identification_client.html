@@ -109,8 +109,9 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
         {# --- Bouton VALIDER --- #}
         {# L'id client-btn-valider est liste dans hx-disabled-elt de #addition-form     #}
         {# (cotton/addition.html) : htmx le grise pendant la requete identifier_client. #}
-        {# Un double appui est ignore par hx-sync="this:drop" du meme formulaire.       #}
-        {# / Listed in #addition-form hx-disabled-elt: greyed while the request runs.   #}
+        {# soumettreIdentificationEmail() ne repart pas tant qu'il est grise.            #}
+        {# / Listed in #addition-form hx-disabled-elt: greyed while the request runs,   #}
+        {# and soumettreIdentificationEmail() refuses to resend while it is greyed.     #}
         <button type="button"
                 id="client-btn-valider"
                 class="card-valider"
@@ -178,6 +179,19 @@ tactile (Sunmi V3 Mix : moitie basse de l'ecran) ne couvre pas les champs.
       // Validation minimale cote client (le serveur valide aussi via le serializer)
       // / Minimal client-side validation (server also validates via serializer)
       if (!email || !prenom || !nom) {
+        return;
+      }
+
+      // Un seul envoi a la fois. Pendant la requete, htmx grise le bouton VALIDER
+      // (hx-disabled-elt de #addition-form). Un 2e appui (VALIDER ou Entree) s'arrete ici.
+      // INDISPENSABLE malgre hx-sync="this:drop" : additionManageForm rappelle
+      // htmx.process(#addition-form). Pendant la requete, le formulaire porte la classe
+      // htmx-request : htmx croit ses attributs changes, le re-initialise, et oublie la
+      // requete en cours. hx-sync ne bloque alors plus rien.
+      // / One submission at a time: htmx greys VALIDER during the request. Required
+      // despite hx-sync: htmx.process re-inits the form mid-request and forgets it.
+      var boutonValider = document.querySelector('#client-btn-valider');
+      if (boutonValider.disabled) {
         return;
       }
 

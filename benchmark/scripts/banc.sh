@@ -9,6 +9,8 @@
 #   preparer [echelle]   pile neuve, Lespass installe, fixtures (temps 1), argent (temps 2),
 #                        puis instantane. echelle = petite | moyenne | complete (defaut moyenne).
 #                        DETRUIT les volumes du banc (jamais ceux de dev).
+#                        BANC_SANS_ANCIEN_FEDOW=1 : festivals jamais relies a l'ancien Fedow,
+#                        cartes toutes locales (moteur Lespass seul). Instantane « <echelle>_sans_fedow ».
 #   instantane           dump SQL de Lespass + copie SQLite de l'ancien Fedow + faux Stripe
 #   recharger [id]       recharge un instantane depuis zero (defaut : le dernier)
 #   mesurer              une mesure (benchmark/scripts/mesurer.py), JSON + compte rendu HTML
@@ -81,7 +83,7 @@ attendre_lespass() {
 demarrer_les_services_de_base() {
     bash scripts/fabriquer_certificats.sh
     python3 scripts/fabriquer_env_banc.py
-    mkdir -p pile/logs pile/www pile/fedow_logs pile/fedow_www pile/faux_stripe instantanes bruts
+    mkdir -p pile/logs pile/www pile/fedow_logs pile/fedow_www pile/faux_stripe instantanes bruts resultats comptes-rendus
     "${COMPOSE[@]}" up -d postgres redis memcached fedow_memcached faux-stripe mailpit
     # shellcheck disable=SC2086  # vide en distant / empty when remote
     "${COMPOSE[@]}" up -d --no-deps fedow $SERVICE_TLS_DU_BANC
@@ -97,7 +99,16 @@ preparer() {
     local echelle="${1:-moyenne}"
     local arguments
     arguments=$(arguments_de_l_echelle "$echelle")
-    echo "== Preparation du banc, echelle $echelle (les volumes du banc sont recrees) =="
+    local nom_de_l_instantane="$echelle"
+    # Variante sans ancien Fedow : l'ancien Fedow tourne quand meme pendant la preparation
+    # (l'installation de Lespass l'attend), mais aucun festival ne lui est relie. Le nom de
+    # l'instantane ne contient pas de tiret : mesurer.py lit l'echelle apres le dernier.
+    # / Without the old Fedow: it runs during preparation, but no festival is linked to it.
+    if [ "${BANC_SANS_ANCIEN_FEDOW:-0}" = "1" ]; then
+        arguments="$arguments --sans-ancien-fedow"
+        nom_de_l_instantane="${echelle}_sans_fedow"
+    fi
+    echo "== Preparation du banc, echelle $nom_de_l_instantane (les volumes du banc sont recrees) =="
 
     # La preparation n'est pas une mesure : Django y a plus de RAM que le gabarit, sinon
     # Celery (6 enfants chauds, un mail par recharge) est tue en boucle et les mails de
@@ -134,7 +145,7 @@ preparer() {
     "${COMPOSE[@]}" run --rm --no-deps --entrypoint python locust /mnt/locust/construire_argent.py | tee pile/logs/argent.log
     echo "Temps 2 : $((SECONDS - debut_temps_2)) s"
 
-    instantane "$echelle"
+    instantane "$nom_de_l_instantane"
 }
 
 instantane() {
@@ -225,9 +236,15 @@ recharger() {
     cp "$dossier/argent.json" instantanes/en_cours/argent.json 2> /dev/null || true
 
     # 5. Redemarrage, puis migrations du code courant (l'instantane peut etre plus vieux).
-    #    L'ancien Fedow fait son `migrate` a son demarrage.
-    # / 5. Restart, then current-code migrations. The old Fedow migrates at startup.
-    "${COMPOSE[@]}" up -d --no-deps fedow > /dev/null
+    #    L'ancien Fedow fait son `migrate` a son demarrage. Instantane sans ancien Fedow :
+    #    il reste ARRETE. Un appel oublie vers lui sortirait en erreur dans la mesure.
+    # / 5. Restart, then migrations. Without the old Fedow: it stays STOPPED, so a
+    #   forgotten call shows up as an error in the measurement.
+    if grep -q '"sans_ancien_fedow": true' "$dossier/banc.json"; then
+        echo "Instantane sans ancien Fedow : l'ancien Fedow reste arrete."
+    else
+        "${COMPOSE[@]}" up -d --no-deps fedow > /dev/null
+    fi
     django_jetable "poetry run python manage.py migrate_schemas --executor=multiprocessing > logs/migrate_rechargement.log 2>&1"
     demarrer_lespass
     echo "Instantane recharge."

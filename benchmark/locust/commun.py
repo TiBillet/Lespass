@@ -283,18 +283,26 @@ class CaisseConnectee:
             donnees[cle] = str(int(donnees.get(cle, 0)) + 1)
         return donnees
 
-    def vendre(self, articles, moyen_de_paiement, tag_de_la_carte_cliente=None):
+    def vendre(
+        self,
+        articles,
+        moyen_de_paiement,
+        tag_de_la_carte_cliente=None,
+        prefixe_des_noms="caisse",
+    ):
         """
         Une vente : choix du moyen de paiement, ecran de lecture de la carte (NFC
         seulement), paiement. Renvoie « succes », « fonds insuffisants », « complement »
         ou « erreur ».
-        / One sale; returns the outcome.
+        `prefixe_des_noms` range les requetes dans Locust : « caisse » pour une vente,
+        « recharge » pour une recharge (meme parcours, comptee a part).
+        / One sale; returns the outcome. The prefix files the requests in Locust.
         """
         donnees = self.donnees_du_panier(articles)
         reponse = self.client.post(
             f"{self.adresse_du_lieu}/laboutik/paiement/moyens_paiement/",
             data=donnees,
-            name="caisse moyens de paiement",
+            name=f"{prefixe_des_noms} moyens de paiement",
         )
         trouve = re.search(
             r'cle_idempotence_paiement[^>]*value="([^"]+)"', reponse.text
@@ -308,7 +316,7 @@ class CaisseConnectee:
             self.client.get(
                 f"{self.adresse_du_lieu}/laboutik/paiement/lire_nfc/",
                 params={"total": total_en_centimes},
-                name="caisse lecture NFC",
+                name=f"{prefixe_des_noms} lecture NFC",
             )
             donnees["tag_id"] = tag_de_la_carte_cliente
         else:
@@ -318,7 +326,7 @@ class CaisseConnectee:
         reponse = self.client.post(
             f"{self.adresse_du_lieu}/laboutik/paiement/payer/",
             data=donnees,
-            name=f"caisse payer ({moyen_de_paiement})",
+            name=f"{prefixe_des_noms} payer ({moyen_de_paiement})",
         )
         return lire_le_resultat_du_paiement(reponse)
 

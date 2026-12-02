@@ -34,6 +34,7 @@
 #   BANC_SERVEUR, BANC_PORT_SSH, BANC_DOMAINE    obligatoires (BANC_PORT_SSH : 22 par defaut)
 #   BANC_DOSSIER_DISTANT       dossier du banc sur le serveur (banc/Lespass/benchmark)
 #   BANC_TERMINAUX_PAR_MINUTE  connexions de terminaux par minute pendant la montee (9)
+#   BANC_RECHARGES_PAR_MINUTE  recharges par minute et par terminal de recharge (0 : aucune)
 #   BANC_COEURS_DU_GENERATEUR  coeurs de Locust sur cette machine (12-19)
 
 set -euo pipefail
@@ -54,6 +55,7 @@ PORT_SSH="${BANC_PORT_SSH:-22}"
 DOMAINE="${BANC_DOMAINE:?BANC_DOMAINE manquant (ex. futur.devtib.fr)}"
 DOSSIER_DISTANT="${BANC_DOSSIER_DISTANT:-banc/Lespass/benchmark}"
 TERMINAUX_PAR_MINUTE="${BANC_TERMINAUX_PAR_MINUTE:-9}"
+RECHARGES_PAR_MINUTE="${BANC_RECHARGES_PAR_MINUTE:-0}"
 COEURS_DU_GENERATEUR="${BANC_COEURS_DU_GENERATEUR:-12-19}"
 IMAGE_LOCUST="${BANC_IMAGE_LOCUST:-locustio/locust:2.43.1}"
 
@@ -71,15 +73,18 @@ scp -q -P "$PORT_SSH" \
 
 # 2. Nombre d'appareils : meme calcul que mesurer.py (nombre_d_appareils).
 # / 2. Number of devices: same rule as mesurer.py.
-NOMBRE_D_APPAREILS=$(python3 - "$DOSSIER_DE_TRAVAIL/instantanes/en_cours/banc.json" "$TIREUSES" "$VISITEURS" <<'EOF'
+NOMBRE_D_APPAREILS=$(python3 - "$DOSSIER_DE_TRAVAIL/instantanes/en_cours/banc.json" "$TIREUSES" "$VISITEURS" "$RECHARGES_PAR_MINUTE" <<'EOF'
 import json, sys
 banc = json.load(open(sys.argv[1]))
 tireuses_actives = sys.argv[2] == "1"
 visiteurs = int(sys.argv[3])
+recharges_actives = float(sys.argv[4]) > 0
 terminaux = 0
 for festival in banc["festivals"]:
     for terminal in festival["terminaux"]:
         if terminal["role"] == "vente" and festival["points_de_vente"][terminal["point_de_vente"]]["articles"]:
+            terminaux += 1
+        if recharges_actives and terminal["role"] == "recharge" and festival["cartes_locales"] and festival["points_de_vente"][terminal["point_de_vente"]]["recharges"]:
             terminaux += 1
 tireuses = sum(len(f["tireuses"]) for f in banc["festivals"]) if tireuses_actives else 0
 print(terminaux + tireuses + visiteurs)
@@ -106,6 +111,7 @@ docker run --rm --name charge_locust_externe \
     -e BANC_DOMAINE="$DOMAINE" \
     -e BANC_AUTORITE= \
     -e BANC_VENTES_PAR_MINUTE="$VENTES_PAR_MINUTE" \
+    -e BANC_RECHARGES_PAR_MINUTE="$RECHARGES_PAR_MINUTE" \
     -e BANC_TIREUSES="$TIREUSES" \
     -e BANC_VISITEURS_WEB="$VISITEURS" \
     -e BANC_PAGES_PAR_MINUTE="$PAGES_PAR_MINUTE" \

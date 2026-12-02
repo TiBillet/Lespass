@@ -8,6 +8,9 @@ Scenarios de cette version (TECH_DOC/SESSIONS/CHARGE/SPEC.md §7.3) :
 - S1 caisse : un utilisateur Locust = un terminal LaBoutik. Bridge, carte primaire, puis
   une vente toutes les N secondes : 80 % NFC sur une carte FED, 20 % NFC sur une carte
   locale, 10 % des ventes en especes.
+- S1 recharges en caisse (BANC_RECHARGES_PAR_MINUTE > 0) : un utilisateur = un terminal
+  « Recharge ». Il recharge une carte locale au hasard, payee une fois sur deux en carte
+  bancaire, une fois sur deux en especes. Ses requetes sont nommees « recharge ... ».
 - S5 tireuses : un utilisateur = une tireuse, qui imite le Pi (controlvanne/Pi/) :
   authorize, pour_start, un pour_update par seconde, pour_end, et card_removed seulement
   quand la carte suivante tarde plus que les 3 s de grace.
@@ -18,6 +21,8 @@ S8 recharge en ligne pendant la mesure (elle sert deja au temps 2, construire_ar
 
 RYTHMES (variables d'environnement, posees par mesurer.sh) :
 - BANC_VENTES_PAR_MINUTE : ventes par minute et par terminal (palier C2 = 2) ;
+- BANC_RECHARGES_PAR_MINUTE : recharges par minute et par terminal de recharge (0 = les
+  terminaux de recharge ne font rien pendant la mesure) ;
 - BANC_TIREUSES : 1 pour faire servir les tireuses, 0 sinon ;
 - BANC_VISITEURS_WEB : nombre de visiteurs anonymes ; BANC_PAGES_PAR_MINUTE : pages par
   minute et par visiteur.
@@ -51,6 +56,7 @@ BANC = commun.lire_banc_json()
 FESTIVALS = BANC["festivals"]
 
 VENTES_PAR_MINUTE = float(os.environ.get("BANC_VENTES_PAR_MINUTE", "2"))
+RECHARGES_PAR_MINUTE = float(os.environ.get("BANC_RECHARGES_PAR_MINUTE", "0"))
 TIREUSES_ACTIVES = os.environ.get("BANC_TIREUSES", "1") == "1"
 NOMBRE_DE_VISITEURS_WEB = int(os.environ.get("BANC_VISITEURS_WEB", "10"))
 PAGES_PAR_MINUTE = float(os.environ.get("BANC_PAGES_PAR_MINUTE", "6"))
@@ -69,12 +75,24 @@ for festival in FESTIVALS:
             and festival["points_de_vente"][terminal["point_de_vente"]]["articles"]
         ):
             TERMINAUX_DE_VENTE.append((festival, terminal))
+# Les terminaux de recharge des festivals qui ont des cartes locales a recharger.
+# / Refill terminals of festivals that have local cards to refill.
+TERMINAUX_DE_RECHARGE = []
+for festival in FESTIVALS:
+    for terminal in festival["terminaux"]:
+        if (
+            terminal["role"] == "recharge"
+            and festival["cartes_locales"]
+            and festival["points_de_vente"][terminal["point_de_vente"]]["recharges"]
+        ):
+            TERMINAUX_DE_RECHARGE.append((festival, terminal))
 TIREUSES = []
 for festival in FESTIVALS:
     for tireuse in festival["tireuses"]:
         TIREUSES.append((festival, tireuse))
 
 compteur_des_terminaux = itertools.count()
+compteur_des_terminaux_de_recharge = itertools.count()
 compteur_des_tireuses = itertools.count()
 compteur_des_visiteurs = itertools.count()
 
@@ -212,6 +230,63 @@ class TerminalDeCaisse(HttpUser):
             "ISSUE",
             f"vente {moyen_de_paiement} {type_de_carte} : {resultat}",
             0,
+        )
+
+
+class TerminalDeRecharge(HttpUser):
+    """
+    S1 — un terminal « Recharge » qui recharge des cartes locales a rythme fixe : un a
+    trois articles de recharge, payes une fois sur deux en carte bancaire, une fois sur
+    deux en especes.
+    / A refill register topping up local cards at a fixed pace, card or cash.
+    """
+
+    fixed_count = len(TERMINAUX_DE_RECHARGE) if RECHARGES_PAR_MINUTE > 0 else 0
+    wait_time = (
+        rythme_fixe_avec_alea(60.0 / RECHARGES_PAR_MINUTE, ALEA_DU_RYTHME_DES_TERMINAUX)
+        if RECHARGES_PAR_MINUTE > 0
+        else constant(3600)
+    )
+    host = f"https://{commun.DOMAINE_DU_BANC}"
+
+    def on_start(self):
+        numero = next(compteur_des_terminaux_de_recharge)
+        self.festival, terminal = TERMINAUX_DE_RECHARGE[
+            numero % len(TERMINAUX_DE_RECHARGE)
+        ]
+        # Des IP apres celles des terminaux de vente (un appareil = une IP).
+        # / IPs after the sale terminals' (one device = one IP).
+        commun.preparer_une_session(
+            self.client, commun.ip_d_un_appareil(len(TERMINAUX_DE_VENTE) + numero)
+        )
+        self.articles_de_recharge = self.festival["points_de_vente"][
+            terminal["point_de_vente"]
+        ]["recharges"]
+        self.caisse = commun.CaisseConnectee(
+            self.client, f"https://{self.festival['domaine']}", terminal
+        )
+        gevent.sleep(random.uniform(0, 60.0 / max(RECHARGES_PAR_MINUTE, 0.1)))
+        self.caisse.ouvrir()
+
+    @task
+    def recharger(self):
+        nombre_d_articles = random.randint(1, 3)
+        panier = []
+        for _numero in range(nombre_d_articles):
+            panier.append(random.choice(self.articles_de_recharge))
+        moyen_de_paiement = random.choice(["carte_bancaire", "espece"])
+        tag_de_la_carte = random.choice(self.festival["cartes_locales"])
+        debut = time.time()
+        resultat = self.caisse.vendre(
+            panier, moyen_de_paiement, tag_de_la_carte, prefixe_des_noms="recharge"
+        )
+        duree_en_ms = (time.time() - debut) * 1000
+        erreur = RuntimeError(resultat) if resultat == "erreur" else None
+        signaler_une_issue(
+            self.environment, "RECHARGE", "recharge complete", duree_en_ms, erreur
+        )
+        signaler_une_issue(
+            self.environment, "ISSUE", f"recharge {moyen_de_paiement} : {resultat}", 0
         )
 
 

@@ -148,8 +148,14 @@ Chaque affichage des moyens de paiement donne une nouvelle cle. Un double appui 
             {# un comptoir qui refuse les especes ne doit pas proposer un paiement que le   #}
             {# serveur refusera.                                                            #}
             {# / The button follows the actually available methods, like CASHLESS above.    #}
+            {# data-loading-disable INDISPENSABLE : grise le bouton pendant la requete payer, #}
+            {# donc un double appui ne renvoie rien. hx-sync="this:drop" de #addition-form   #}
+            {# ne protege pas ce chemin : additionManageForm('submit') rappelle               #}
+            {# htmx.process(form), et htmx oublie alors la requete en cours.                  #}
+            {# / Greys the button during payer: a double tap sends nothing. hx-sync does not  #}
+            {# cover this path (htmx.process mid-request makes htmx forget the request).      #}
             {% if 'espece' in moyens_paiement %}
-              <c-V2.bt.paiement name='{% translate "ESPÈCE" %}' icon="bills" onclick="askAdditionManageForm('updateInput','#addition-moyen-paiement','espece'); askAdditionManageForm('postUrl',null,'{% url 'laboutik-paiement-payer' %}'); askAdditionManageForm('submit')" data-testid="deposit-btn-especes" />
+              <c-V2.bt.paiement name='{% translate "ESPÈCE" %}' icon="bills" onclick="askAdditionManageForm('updateInput','#addition-moyen-paiement','espece'); askAdditionManageForm('postUrl',null,'{% url 'laboutik-paiement-payer' %}'); askAdditionManageForm('submit')" data-loading-disable data-testid="deposit-btn-especes" />
             {% endif %}
           </div>
 
