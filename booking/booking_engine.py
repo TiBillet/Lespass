@@ -47,10 +47,16 @@ from booking.montants import (
     minimum_horaire_d_un_creneau,
     montant_de_la_reservation,
 )
-from BaseBillet.models import Configuration, Paiement_stripe, LigneArticle, SaleOrigin, PaymentMethod, PromotionalCode
+from BaseBillet.models import Configuration, Paiement_stripe, LigneArticle, SaleOrigin, PaymentMethod, PriceSold, PromotionalCode
 from root_billet.models import RootConfiguration
 from BaseBillet.models_vente import Vente
-from BaseBillet.services_vente import ajouter_article, encaisser_vente, ouvrir_vente
+from BaseBillet.services_vente import (
+    ajouter_article,
+    ajouter_reglement,
+    encaisser_vente,
+    obtenir_ou_creer_produit_vendu,
+    ouvrir_vente,
+)
 from laboutik.views import _taux_tva_de_la_ligne_de_caisse
 from PaiementStripe.views import CreationPaiementStripe
 from booking.models import Booking
@@ -263,20 +269,6 @@ def generate_theoretical_slots(opening_entries, open_intervals, window: Interval
 
 # ─── E — Capacité restante / Remaining capacity ───────────────────────────────
 
-def slot_overlaps_booking(slot, booking):
-    """
-    Vrai si le créneau chevauche la réservation (pure).
-    / True if the slot overlaps the booking (pure).
-    """
-    booking_interval = Interval(
-        start=booking.start_datetime,
-        end=booking.start_datetime + datetime.timedelta(
-            minutes=booking.slot_duration_minutes * booking.slot_count
-        ),
-    )
-    return slot.interval.overlaps(booking_interval)
-
-
 def compute_remaining_capacity(slot, capacity, existing_bookings):
     """
     Retourne capacity − |{réservations chevauchant slot}|, toujours ≥ 0 (pure).
@@ -293,21 +285,24 @@ def compute_remaining_capacity(slot, capacity, existing_bookings):
     """
     overlap_count = 0
     for booking in existing_bookings:
-        # Un blocage de l'administrateur prend toute la capacité, quelle qu'elle soit.
-        # getattr : les tests passent des objets simples, sans statut.
-        # / An admin block takes the whole capacity. getattr: tests pass plain objects.
-        if getattr(booking, "status", None) == "BK":
-            if slot_overlaps_booking(slot, booking):
-                return 0
-            continue
         booking_interval = Interval(
             start=booking.start_datetime,
             end=booking.start_datetime + datetime.timedelta(
                 minutes=booking.slot_duration_minutes * booking.slot_count
             ),
         )
-        if slot.interval.overlaps(booking_interval):
-            overlap_count += 1
+        if not slot.interval.overlaps(booking_interval):
+            continue
+
+        # Un blocage de l'administrateur prend toute la capacité, quelle qu'elle soit.
+        # getattr est INDISPENSABLE : les tests du moteur passent des objets simples,
+        # sans attribut status.
+        # / An admin block takes the whole capacity. getattr: engine tests pass plain
+        # objects without a status attribute.
+        booking_est_un_blocage = getattr(booking, "status", None) == Booking.BLOCKED_BY_ADMIN
+        if booking_est_un_blocage:
+            return 0
+        overlap_count += 1
 
     return max(0, capacity - overlap_count)
 
@@ -1360,13 +1355,39 @@ def verifier_que_l_admin_peut_poser_sur(resource, start_datetime, end_datetime, 
             "Annulez-les d'abord, puis bloquez la ressource."
         ) % {"nombre": nombre_de_reservations})
 
+    if bloquer:
+        return None
+
     # Une réservation chevauchante qui est un blocage rend la ressource pleine, quelle
     # que soit sa capacité.
     # / An overlapping block makes the resource full whatever its capacity.
     un_blocage_existe = reservations_sur_la_periode.filter(
         status=Booking.BLOCKED_BY_ADMIN
     ).exists()
-    if not bloquer and (un_blocage_existe or nombre_de_reservations >= resource.capacity):
+    if un_blocage_existe:
+        return str(_("La ressource est déjà complète ou bloquée sur cette période."))
+
+    # La ressource est pleine si, à un instant de la période, il y a déjà autant de
+    # réservations EN MÊME TEMPS que de places. Compter toutes les réservations de la
+    # période ne suffit pas : 9h-10h et 10h-11h n'occupent qu'une place à la fois.
+    # L'occupation ne peut monter qu'au début de la période ou au début d'une
+    # réservation : on ne regarde que ces instants.
+    # / Full if, at some instant, as many bookings run AT THE SAME TIME as there are
+    # places. Occupancy only rises at the period start or at a booking start.
+    instants_a_verifier = [start_datetime]
+    for reservation in reservations_sur_la_periode:
+        if reservation.start_datetime > start_datetime:
+            instants_a_verifier.append(reservation.start_datetime)
+
+    occupation_maximale = 0
+    for instant in instants_a_verifier:
+        occupation_a_cet_instant = 0
+        for reservation in reservations_sur_la_periode:
+            if reservation.start_datetime <= instant < reservation.end_datetime:
+                occupation_a_cet_instant += 1
+        occupation_maximale = max(occupation_maximale, occupation_a_cet_instant)
+
+    if occupation_maximale >= resource.capacity:
         return str(_("La ressource est déjà complète ou bloquée sur cette période."))
 
     return None
@@ -1409,12 +1430,6 @@ def creer_booking_par_admin(
     :return: le Booking créé
     :raises ValueError: si la période n'est pas libre (le formulaire l'a déjà vérifié)
     """
-    from BaseBillet.models import PriceSold
-    from BaseBillet.services_vente import (
-        ajouter_reglement,
-        obtenir_ou_creer_produit_vendu,
-    )
-
     refus = verifier_que_l_admin_peut_poser_sur(resource, start_datetime, end_datetime, bloquer)
     if refus is not None:
         raise ValueError(refus)
@@ -1454,9 +1469,18 @@ def creer_booking_par_admin(
         # place, Stripe n'est jamais appelé (même chemin que la billetterie de l'admin).
         # / Not get_or_create_price_sold: it asks Stripe for a price. Paid on site.
         produit_vendu = obtenir_ou_creer_produit_vendu(produit=price.product, evenement=None)
-        prix_vendu, _cree = PriceSold.objects.get_or_create(
+        # PriceSold : photo du tarif au montant payé. Le modèle n'interdit pas les
+        # doublons (la billetterie en ligne en crée) : get_or_create lèverait alors
+        # MultipleObjectsReturned. On prend le premier, sinon on le crée.
+        # / PriceSold duplicates are allowed: get_or_create would raise
+        # MultipleObjectsReturned. Take the first one, else create it.
+        prix_vendu = PriceSold.objects.filter(
             productsold=produit_vendu, price=price, prix=montant,
-        )
+        ).first()
+        if prix_vendu is None:
+            prix_vendu = PriceSold.objects.create(
+                productsold=produit_vendu, price=price, prix=montant,
+            )
 
         vente = ouvrir_vente(
             origine=SaleOrigin.ADMIN,

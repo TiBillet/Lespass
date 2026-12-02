@@ -13,12 +13,11 @@
 (function () {
     "use strict";
 
+    // Lit le JSON posé par le serveur. Pas de try/catch : un JSON invalide est un bug
+    // du serveur, l'erreur doit rester visible dans la console.
+    // / Reads the JSON set by the server. No try/catch: invalid JSON is a server bug.
     function lireLeJson(element, nomAttribut) {
-        try {
-            return JSON.parse(element.getAttribute(nomAttribut) || "{}");
-        } catch (erreur) {
-            return {};
-        }
+        return JSON.parse(element.getAttribute(nomAttribut) || "{}");
     }
 
     function init() {
@@ -35,7 +34,9 @@
             for (var i = 0; i < selectTarif.options.length; i++) {
                 var option = selectTarif.options[i];
                 if (option.value === "") {
-                    continue; // « Choisir un tarif » reste toujours là
+                    // « Choisir un tarif » reste toujours affiché.
+                    // / The empty "Choose a rate" option always stays visible.
+                    continue;
                 }
                 var tarifAutorise = produitParTarif[option.value] === produitChoisi;
                 option.hidden = !tarifAutorise;

@@ -6,6 +6,14 @@ LOCALISATION : booking/tests/test_booking_par_admin.py
 
 Code testé : booking/booking_engine.py, creer_booking_par_admin() et
 verifier_que_l_admin_peut_poser_sur().
+Le formulaire de l'admin est testé à part :
+tests/pytest/test_booking_admin_ajout_reservation.py.
+
+Chaque test tourne dans une transaction annulée à la fin (fixture salle_et_tarif) :
+une vente encaissée ne peut pas être supprimée (registre comptable), on ne la crée
+donc jamais pour de vrai.
+/ Each test runs in a transaction rolled back at the end: a settled sale cannot be
+deleted (accounting ledger).
 
 Lancement / Run:
     docker exec lespass_django poetry run pytest booking/tests/test_booking_par_admin.py -v
@@ -18,32 +26,15 @@ import pytest
 from django.db import transaction
 from django_tenants.utils import tenant_context
 
-from booking.tests.test_booking_engine import (
-    TEST_PREFIX,
-    _get_test_user,
-    _make_calendar,
-    _make_resource,
-    _make_weekly_opening,
-    _aware,
-)
-
-
-def _creer_salle(nom, capacity=1):
-    """
-    Salle SANS aucun créneau hebdomadaire : l'admin doit pouvoir réserver quand même.
-    Le produit reçoit un tarif de 10 €/h.
-    / Room with NO weekly slot: the admin must be able to book anyway. Price 10 €/h.
-    """
-    from BaseBillet.models import Price
-
-    salle = _make_resource(nom, _make_calendar(nom), _make_weekly_opening(nom), capacity=capacity)
-    tarif = Price.objects.create(
-        product=salle.product, name="Tarif horaire", prix=Decimal("10.00"), publish=True,
-    )
-    return salle, tarif
+from booking.tests.fabriques import creer_salle_sans_creneau_avec_tarif_horaire
+from booking.tests.test_booking_engine import _aware, _get_test_user
 
 
 def _deux_heures_dans_le_futur():
+    """
+    Rend le début et la fin d'une période de 2 h, loin dans le futur.
+    / Returns the start and end of a 2-hour period, far in the future.
+    """
     debut = _aware(2030, 1, 7, 14, 0)
     return debut, debut + datetime.timedelta(hours=2)
 
@@ -51,18 +42,22 @@ def _deux_heures_dans_le_futur():
 @pytest.fixture
 def salle_et_tarif(tenant):
     """
-    Tout est créé dans une transaction annulée à la fin du test : une vente réglée ne
-    peut pas être supprimée (registre comptable), donc on ne la crée jamais pour de vrai.
-    / Everything is created in a transaction rolled back at the end: a settled sale
-    cannot be deleted (accounting ledger).
+    Une salle de capacité 1, sans créneau, avec un tarif de 10 €/h.
+    Tout est annulé à la fin du test (transaction.set_rollback).
+    / A room of capacity 1, no slot, 10 €/h rate. Rolled back at the end.
     """
     with tenant_context(tenant):
         with transaction.atomic():
-            yield _creer_salle(f"admin {uuid4().hex[:8]}")
+            yield creer_salle_sans_creneau_avec_tarif_horaire(f"admin {uuid4().hex[:8]}")
             transaction.set_rollback(True)
 
 
 def test_reservation_sur_place_hors_planning_payee_en_especes(tenant, salle_et_tarif):
+    """
+    Une réservation payée en espèces, sur une salle sans créneau, est créée payée :
+    20 € pour 2 h à 10 €/h, une ligne validée, réglée en espèces.
+    / A cash booking on a room with no slot is created paid: 20 € for 2 h at 10 €/h.
+    """
     from BaseBillet.models import LigneArticle, PaymentMethod
     from booking.booking_engine import creer_booking_par_admin
     from booking.models import Booking
@@ -78,14 +73,17 @@ def test_reservation_sur_place_hors_planning_payee_en_especes(tenant, salle_et_t
         assert booking.status == Booking.PAID_BY_USER
         assert booking.slot_duration_minutes == 120
         assert booking.slot_count == 1
-        # 10 €/h pendant 2 h = 20 €, ligne validée, règlement en espèces.
         assert booking.total_paid() == Decimal("20.00")
-        ligne = booking.lignearticles.get()
-        assert ligne.status == LigneArticle.VALID
-        assert ligne.payment_method == PaymentMethod.CASH
+        ligne_du_creneau = booking.lignearticles.get()
+        assert ligne_du_creneau.status == LigneArticle.VALID
+        assert ligne_du_creneau.payment_method == PaymentMethod.CASH
 
 
 def test_reservation_sur_place_avec_montant_saisi(tenant, salle_et_tarif):
+    """
+    Le montant saisi par l'admin remplace le calcul tarif × durée.
+    / The amount typed by the admin replaces the rate × duration computation.
+    """
     from BaseBillet.models import PaymentMethod
     from booking.booking_engine import creer_booking_par_admin
 
@@ -101,6 +99,10 @@ def test_reservation_sur_place_avec_montant_saisi(tenant, salle_et_tarif):
 
 
 def test_reservation_offerte_est_gratuite(tenant, salle_et_tarif):
+    """
+    Une réservation « offerte » prend un statut de réservation gratuite.
+    / An "offered" booking gets a free booking status.
+    """
     from BaseBillet.models import PaymentMethod
     from booking.booking_engine import creer_booking_par_admin
     from booking.models import Booking
@@ -114,10 +116,15 @@ def test_reservation_offerte_est_gratuite(tenant, salle_et_tarif):
             price=tarif, payment_method=PaymentMethod.FREE,
         )
         assert booking.status in (Booking.FREERES, Booking.FREERES_USERACTIV)
+        assert booking.total_paid() == 0
 
 
-def test_blocage_occupe_la_ressource_sans_vente(tenant, salle_et_tarif):
-    from booking.booking_engine import creer_booking_par_admin, verifier_que_l_admin_peut_poser_sur
+def test_blocage_cree_sans_vente_avec_son_motif(tenant, salle_et_tarif):
+    """
+    Un blocage a le statut BLOCKED_BY_ADMIN, aucune ligne de vente, et garde son motif.
+    / A block has the BLOCKED_BY_ADMIN status, no sale line, and keeps its reason.
+    """
+    from booking.booking_engine import creer_booking_par_admin
     from booking.models import Booking
 
     salle, _tarif = salle_et_tarif
@@ -130,12 +137,31 @@ def test_blocage_occupe_la_ressource_sans_vente(tenant, salle_et_tarif):
         assert blocage.status == Booking.BLOCKED_BY_ADMIN
         assert blocage.lignearticles.count() == 0
         assert blocage.custom_form == {"Motif": "Réparation"}
-        # La ressource est maintenant prise : une réservation est refusée.
+
+
+def test_reservation_refusee_sur_une_periode_bloquee(tenant, salle_et_tarif):
+    """
+    Une fois la salle bloquée, l'admin ne peut plus y poser de réservation.
+    / Once the room is blocked, the admin cannot place a booking on it.
+    """
+    from booking.booking_engine import creer_booking_par_admin, verifier_que_l_admin_peut_poser_sur
+
+    salle, _tarif = salle_et_tarif
+    debut, fin = _deux_heures_dans_le_futur()
+    with tenant_context(tenant):
+        creer_booking_par_admin(
+            resource=salle, start_datetime=debut, end_datetime=fin,
+            administrateur=_get_test_user(), bloquer=True,
+        )
         refus = verifier_que_l_admin_peut_poser_sur(salle, debut, fin, bloquer=False)
         assert refus is not None
 
 
 def test_blocage_prend_toute_la_capacite(tenant):
+    """
+    Sur une salle de capacité 3, un seul blocage ramène la capacité restante à 0.
+    / On a room of capacity 3, a single block brings the remaining capacity to 0.
+    """
     from booking.booking_engine import (
         Interval, compute_remaining_capacity, creer_booking_par_admin,
     )
@@ -143,24 +169,32 @@ def test_blocage_prend_toute_la_capacite(tenant):
 
     with tenant_context(tenant):
         with transaction.atomic():
-            salle, _tarif = _creer_salle(f"capacite {uuid4().hex[:8]}", capacity=3)
+            salle, _tarif = creer_salle_sans_creneau_avec_tarif_horaire(
+                f"capacite {uuid4().hex[:8]}", capacity=3,
+            )
             debut, fin = _deux_heures_dans_le_futur()
             creer_booking_par_admin(
                 resource=salle, start_datetime=debut, end_datetime=fin,
                 administrateur=_get_test_user(), bloquer=True,
             )
 
+            # Un créneau d'une heure au début du blocage.
+            # / A one-hour slot at the start of the block.
             class _Creneau:
                 interval = Interval(start=debut, end=debut + datetime.timedelta(hours=1))
 
-            restant = compute_remaining_capacity(
+            capacite_restante = compute_remaining_capacity(
                 _Creneau(), salle.capacity, Booking.objects.filter(resource=salle),
             )
-            assert restant == 0
+            assert capacite_restante == 0
             transaction.set_rollback(True)
 
 
 def test_blocage_refuse_s_il_reste_une_reservation(tenant, salle_et_tarif):
+    """
+    Un blocage est refusé tant qu'une réservation existe sur la période.
+    / A block is refused while a booking exists over the period.
+    """
     from BaseBillet.models import PaymentMethod
     from booking.booking_engine import creer_booking_par_admin
 
@@ -180,9 +214,104 @@ def test_blocage_refuse_s_il_reste_une_reservation(tenant, salle_et_tarif):
 
 
 def test_fin_avant_debut_refusee(tenant, salle_et_tarif):
+    """
+    Une période dont la fin précède le début est refusée.
+    / A period whose end comes before its start is refused.
+    """
     from booking.booking_engine import verifier_que_l_admin_peut_poser_sur
 
     salle, _tarif = salle_et_tarif
     debut, fin = _deux_heures_dans_le_futur()
     with tenant_context(tenant):
-        assert verifier_que_l_admin_peut_poser_sur(salle, fin, debut, bloquer=False) is not None
+        refus = verifier_que_l_admin_peut_poser_sur(salle, fin, debut, bloquer=False)
+        assert refus is not None
+
+
+def test_reservation_refusee_quand_la_salle_est_pleine(tenant, salle_et_tarif):
+    """
+    Sur une salle de capacité 1 déjà réservée, une deuxième réservation est refusée.
+    / On a capacity-1 room already booked, a second booking is refused.
+    """
+    from BaseBillet.models import PaymentMethod
+    from booking.booking_engine import creer_booking_par_admin, verifier_que_l_admin_peut_poser_sur
+
+    salle, tarif = salle_et_tarif
+    debut, fin = _deux_heures_dans_le_futur()
+    with tenant_context(tenant):
+        creer_booking_par_admin(
+            resource=salle, start_datetime=debut, end_datetime=fin,
+            administrateur=_get_test_user(), member=_get_test_user(),
+            price=tarif, payment_method=PaymentMethod.CASH,
+        )
+        refus = verifier_que_l_admin_peut_poser_sur(salle, debut, fin, bloquer=False)
+        assert refus is not None
+
+
+def _salle_de_deux_places_reservee_de_14h_a_15h_puis_de_15h_a_16h():
+    """
+    Salle de 2 places : une personne de 14 h à 15 h, une autre de 15 h à 16 h.
+    Il reste donc toujours une place libre entre 14 h et 16 h.
+    Appeler dans un tenant_context et une transaction annulée.
+    / 2-place room booked 14-15 and 15-16: one place is always free from 14 to 16.
+    """
+    from BaseBillet.models import PaymentMethod
+    from booking.booking_engine import creer_booking_par_admin
+
+    salle, tarif = creer_salle_sans_creneau_avec_tarif_horaire(
+        f"deux places {uuid4().hex[:8]}", capacity=2,
+    )
+    debut, fin = _deux_heures_dans_le_futur()
+    milieu = debut + datetime.timedelta(hours=1)
+    creer_booking_par_admin(
+        resource=salle, start_datetime=debut, end_datetime=milieu,
+        administrateur=_get_test_user(), member=_get_test_user(),
+        price=tarif, payment_method=PaymentMethod.CASH,
+    )
+    creer_booking_par_admin(
+        resource=salle, start_datetime=milieu, end_datetime=fin,
+        administrateur=_get_test_user(), member=_get_test_user(),
+        price=tarif, payment_method=PaymentMethod.CASH,
+    )
+    return salle, tarif
+
+
+def test_reservation_acceptee_si_les_reservations_ne_se_chevauchent_pas(tenant):
+    """
+    Salle de 2 places, réservée de 14 h à 15 h puis de 15 h à 16 h : une seule place
+    est prise à la fois. L'admin peut donc poser 14 h - 16 h.
+    / 2-place room booked 14-15 then 15-16: only one place is taken at a time, so
+    the admin can place 14-16.
+    """
+    from booking.booking_engine import verifier_que_l_admin_peut_poser_sur
+
+    with tenant_context(tenant):
+        with transaction.atomic():
+            salle, _tarif = _salle_de_deux_places_reservee_de_14h_a_15h_puis_de_15h_a_16h()
+            debut, fin = _deux_heures_dans_le_futur()
+            refus = verifier_que_l_admin_peut_poser_sur(salle, debut, fin, bloquer=False)
+            assert refus is None
+            transaction.set_rollback(True)
+
+
+def test_reservation_refusee_si_deux_reservations_se_chevauchent(tenant):
+    """
+    Salle de 2 places : après 14 h - 15 h, 15 h - 16 h et une 3e réservation 14 h - 16 h,
+    les deux places sont prises en même temps. Une 4e réservation est refusée.
+    / 2-place room: with 14-15, 15-16 and a third booking 14-16, both places are taken
+    at the same time. A fourth booking is refused.
+    """
+    from BaseBillet.models import PaymentMethod
+    from booking.booking_engine import creer_booking_par_admin, verifier_que_l_admin_peut_poser_sur
+
+    with tenant_context(tenant):
+        with transaction.atomic():
+            salle, tarif = _salle_de_deux_places_reservee_de_14h_a_15h_puis_de_15h_a_16h()
+            debut, fin = _deux_heures_dans_le_futur()
+            creer_booking_par_admin(
+                resource=salle, start_datetime=debut, end_datetime=fin,
+                administrateur=_get_test_user(), member=_get_test_user(),
+                price=tarif, payment_method=PaymentMethod.CASH,
+            )
+            refus = verifier_que_l_admin_peut_poser_sur(salle, debut, fin, bloquer=False)
+            assert refus is not None
+            transaction.set_rollback(True)

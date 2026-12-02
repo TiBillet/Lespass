@@ -33,3 +33,41 @@ def creer_produit_de_ressource(nom):
         publish=True,
     )
     return produit
+
+
+def creer_salle_sans_creneau_avec_tarif_horaire(nom, capacity=1):
+    """
+    Crée une salle SANS aucun créneau hebdomadaire, avec un tarif de 10 €/h.
+    Rend le couple (salle, tarif).
+    / Creates a room with NO weekly slot and a 10 €/h rate. Returns (room, rate).
+
+    Sert aux tests de la réservation par un administrateur : l'admin doit pouvoir
+    réserver ou bloquer même sans créneau au planning.
+    Utilisée par booking/tests/test_booking_par_admin.py et
+    tests/pytest/test_booking_admin_ajout_reservation.py.
+
+    Appeler dans un tenant_context, à l'intérieur d'une transaction annulée à la fin :
+    une vente encaissée ne se supprime pas (registre comptable).
+    / Call inside a tenant_context and a rolled-back transaction: a settled sale
+    cannot be deleted.
+    """
+    from BaseBillet.models import Price
+    from booking.models import Calendar, Resource, WeeklyOpening
+
+    calendrier_sans_fermeture = Calendar.objects.create(name=nom)
+    semaine_type_sans_creneau = WeeklyOpening.objects.create(name=nom)
+    produit_de_la_salle = creer_produit_de_ressource(nom)
+    salle = Resource.objects.create(
+        name=nom,
+        calendar=calendrier_sans_fermeture,
+        weekly_opening=semaine_type_sans_creneau,
+        capacity=capacity,
+        product=produit_de_la_salle,
+    )
+    tarif_horaire = Price.objects.create(
+        product=produit_de_la_salle,
+        name="Tarif horaire",
+        prix=Decimal("10.00"),
+        publish=True,
+    )
+    return salle, tarif_horaire

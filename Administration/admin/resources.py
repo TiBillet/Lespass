@@ -36,7 +36,7 @@ from Administration.admin.site import staff_admin_site, sanitize_textfields
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from AuthBillet.models import TibilletUser
 from AuthBillet.utils import get_or_create_user
-from BaseBillet.models import Configuration, PaymentMethod, Price, Product
+from BaseBillet.models import PaymentMethod, Price, Product
 from booking.booking_engine import creer_booking_par_admin, verifier_que_l_admin_peut_poser_sur
 from booking.models import (
     Booking,
@@ -175,7 +175,7 @@ class BookingAddForm(ModelForm):
     email = forms.EmailField(
         required=False,
         widget=UnfoldAdminEmailInputWidget(),
-        label="Email",
+        label=_("Email"),
         help_text=_("Pour une réservation. Le compte est créé s'il n'existe pas, sans mail de validation."),
     )
     price = forms.ChoiceField(
@@ -240,18 +240,6 @@ class BookingAddForm(ModelForm):
             produit_de_chaque_tarif
         )
 
-    @staticmethod
-    def _en_heure_du_lieu(date_saisie):
-        """
-        Le formulaire lit l'heure saisie dans le fuseau du serveur. L'administrateur,
-        lui, la pense à l'heure du lieu : on garde l'heure affichée, on change le fuseau.
-        / The form reads the typed time in the server timezone; the admin means venue
-        time. Keep the wall clock, swap the timezone.
-        """
-        fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
-        heure_sans_fuseau = date_saisie.replace(tzinfo=None)
-        return timezone.make_aware(heure_sans_fuseau, fuseau_du_lieu)
-
     def clean(self):
         cleaned_data = super().clean()
         if self.errors:
@@ -259,10 +247,11 @@ class BookingAddForm(ModelForm):
 
         est_un_blocage = cleaned_data["kind"] == self.KIND_BLOCK
         resource = cleaned_data["resource"]
-        debut = self._en_heure_du_lieu(cleaned_data["start"])
-        fin = self._en_heure_du_lieu(cleaned_data["end"])
-        cleaned_data["start"] = debut
-        cleaned_data["end"] = fin
+        # Début et fin sont déjà à l'heure du lieu : Customers/views.py
+        # (TimezoneMiddleware) active le fuseau du lieu pour lire les formulaires.
+        # / Start and end are already in venue time (TimezoneMiddleware).
+        debut = cleaned_data["start"]
+        fin = cleaned_data["end"]
 
         if not est_un_blocage:
             # Une réservation demande la personne, le tarif et le moyen de paiement.
@@ -293,6 +282,12 @@ class BookingAddForm(ModelForm):
         ce que l'on renvoie : sans effet, le booking est déjà complet.
         / Creates the booking via the engine. Django admin then calls obj.save() on it:
         harmless.
+
+        INDISPENSABLE : self.administrateur est posé par BookingAdmin.get_form, sur la
+        classe du formulaire, à chaque requête. Hors de l'admin, ce formulaire ne marche
+        pas : la ligne « administrateur=self.administrateur » lève AttributeError.
+        / self.administrateur is set by BookingAdmin.get_form on each request. Outside
+        the admin, this form raises AttributeError.
         """
         donnees = self.cleaned_data
         est_un_blocage = donnees["kind"] == self.KIND_BLOCK

@@ -15078,7 +15078,7 @@ msgid "Canceled by user"
 msgstr "Annulé par l'utilisateur"
 
 #: booking/models.py:526
-msgid "Resource blocked by an admin"
+msgid "Ressource bloquée par un administrateur"
 msgstr "Ressource bloquée par un administrateur"
 
 #: booking/models.py:554

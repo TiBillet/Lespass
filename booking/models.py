@@ -523,7 +523,7 @@ class Booking(models.Model):
         (FREERES, _('Email verification still pending')),
         (FREERES_USERACTIV, _('Email verified')),
         (USER_CANCELED, _('Canceled by user')),
-        (BLOCKED_BY_ADMIN, _('Resource blocked by an admin')),
+        (BLOCKED_BY_ADMIN, _('Ressource bloquée par un administrateur')),
     ]
 
     # Les statuts de LigneArticle comptés comme « payé ».

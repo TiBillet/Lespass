@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='booking',
             name='status',
-            field=models.CharField(choices=[('WP', 'Waiting for payment'), ('CA', 'Cancelled'), ('WA', 'Waiting for admin validation'), ('VA', 'Confirmed by admin, waiting for payment'), ('PA', 'Paid by user'), ('AU', 'Confirmed by system'), ('FR', 'Email verification still pending'), ('FU', 'Email verified'), ('UC', 'Canceled by user'), ('BK', 'Resource blocked by an admin')], default='WP', help_text="Changer le statut à la main n'envoie aucun mail et ne touche pas la vente. Pour une demande à valider, utilisez les boutons « Valider » et « Refuser » en haut de la fiche.", max_length=2, verbose_name='Status'),
+            field=models.CharField(choices=[('WP', 'Waiting for payment'), ('CA', 'Cancelled'), ('WA', 'Waiting for admin validation'), ('VA', 'Confirmed by admin, waiting for payment'), ('PA', 'Paid by user'), ('AU', 'Confirmed by system'), ('FR', 'Email verification still pending'), ('FU', 'Email verified'), ('UC', 'Canceled by user'), ('BK', 'Ressource bloquée par un administrateur')], default='WP', help_text="Changer le statut à la main n'envoie aucun mail et ne touche pas la vente. Pour une demande à valider, utilisez les boutons « Valider » et « Refuser » en haut de la fiche.", max_length=2, verbose_name='Status'),
         ),
     ]

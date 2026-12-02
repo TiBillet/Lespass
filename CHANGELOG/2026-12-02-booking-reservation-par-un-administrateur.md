@@ -40,6 +40,44 @@ sur la même ressource (quelques ms) peuvent sur-réserver d'une place. Voir
 | `Administration/admin/resources.py` | `BookingAddForm`, ajout autorisé, champs conditionnels |
 | `Administration/static/admin/js/booking_price_by_resource.js` | Ne propose que les tarifs de la ressource choisie |
 | `locale/fr`, `locale/en` | Traductions |
-| `booking/tests/test_booking_par_admin.py`, `booking/tests/test_booking_admin_form.py` | Tests |
+| `booking/tests/test_booking_par_admin.py` | Tests du moteur |
+| `tests/pytest/test_booking_admin_ajout_reservation.py` | Tests du formulaire d'ajout de l'admin |
+| `booking/tests/fabriques.py` | `creer_salle_sans_creneau_avec_tarif_horaire` (salle sans créneau, 10 €/h) |
 
 ---
+
+## Comment tester (a la main) / Manual test
+
+Prérequis : `migrate_schemas` lancé (`booking.0011`), module « Réservation de ressources »
+actif, une ressource avec un tarif horaire (exemple : 10 €/h), capacité 1.
+
+### Test 1 — réservation sur place, payée en espèces
+1. Admin > Réservations > Ajouter.
+2. Type « Réservation pour une personne », choisir la ressource.
+3. Vérifier que la liste « Tarif » ne propose que les tarifs de cette ressource.
+4. Début demain 10:00, fin demain 12:00 (même hors des créneaux habituels).
+5. Email d'une personne, le tarif, moyen de paiement « Espèces ». Laisser le montant vide.
+6. Enregistrer. Attendu : la réservation apparaît avec le statut « Paid by user »,
+   total payé 20 €. Aucun mail n'est envoyé.
+7. Admin > Ventes : une vente d'origine admin, réglée en espèces, de 20 €.
+
+### Test 2 — blocage de la ressource
+1. Ajouter, type « Blocage de la ressource », la même ressource, après-demain 9:00 à 18:00,
+   motif « Réparation ».
+2. Attendu : statut « Ressource bloquée par un administrateur », le motif s'affiche sous
+   la fiche, aucune vente.
+3. Côté public (/booking/), les créneaux de cette période sont complets.
+4. Le compte de l'admin (Mon compte > Mes réservations) n'affiche PAS ce blocage.
+5. Lever le blocage : passer le statut à « Cancelled ». Les créneaux redeviennent libres.
+
+### Test 3 — refus
+1. Blocage sur la période du test 1 : refusé (« Il y a déjà 1 réservation(s)… »).
+2. Réservation sur une période bloquée : refusée (« déjà complète ou bloquée »).
+3. Fin avant le début : refusée.
+4. Tarif à prix libre sans montant : erreur sur « Montant total payé ».
+
+### Verifs automatiques
+```bash
+docker exec lespass_django poetry run pytest booking/tests/test_booking_par_admin.py \
+  tests/pytest/test_booking_admin_ajout_reservation.py -v
+```
