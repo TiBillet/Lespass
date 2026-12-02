@@ -202,7 +202,9 @@ def _nouvelles_reservations_de_ressources(debut, fin):
     """
     Réservations de ressources faites dans la période, hors statuts non aboutis,
     annulés ou à valider (les demandes à valider ont leur propre rubrique).
-    / Resource bookings made in the period, without unfinished, cancelled or pending ones.
+    Un blocage posé par un admin (travaux, réparation) n'est pas une réservation.
+    / Resource bookings made in the period, without unfinished, cancelled or pending
+    ones. An admin block is not a booking.
     """
     return Booking.objects.filter(booked_at__gte=debut, booked_at__lt=fin).exclude(
         status__in=[
@@ -210,6 +212,7 @@ def _nouvelles_reservations_de_ressources(debut, fin):
             Booking.ADMIN_WAITING,
             Booking.ADMIN_CANCELED,
             Booking.USER_CANCELED,
+            Booking.BLOCKED_BY_ADMIN,
         ]
     )
 

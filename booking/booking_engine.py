@@ -1337,10 +1337,13 @@ def verifier_que_l_admin_peut_poser_sur(resource, start_datetime, end_datetime, 
 
     L'administrateur n'est PAS soumis au planning hebdomadaire ni aux périodes de
     fermeture : il peut poser sur un créneau inhabituel, ou sur une ressource fermée.
-    Il reste soumis à la capacité : on ne sur-réserve pas sans le dire.
-    - Réservation : refusée si la ressource est déjà pleine sur la période.
+    Il reste soumis à l'occupation réelle : on ne sur-réserve pas sans le dire.
+    - Réservation : refusée si un événement occupe la ressource (Event.ressource_bloquee),
+      si un blocage existe, ou si la ressource est déjà pleine sur la période.
     - Blocage : refusé s'il reste une réservation sur la période (à annuler d'abord).
-    / The admin ignores the weekly schedule and closures, not the capacity.
+      Un blocage pendant un événement est accepté : la salle est déjà indisponible.
+    / The admin ignores the weekly schedule and closures, not real occupancy (events,
+    blocks, capacity).
     """
     if end_datetime <= start_datetime:
         return str(_("La fin doit être après le début."))
@@ -1357,6 +1360,12 @@ def verifier_que_l_admin_peut_poser_sur(resource, start_datetime, end_datetime, 
 
     if bloquer:
         return None
+
+    # Un événement qui occupe la salle la rend indisponible, comme côté public.
+    # / An event occupying the room makes it unavailable, as on the public side.
+    evenements_qui_occupent_la_ressource = get_event_intervals_blocking_resource(resource, fenetre)
+    if evenements_qui_occupent_la_ressource:
+        return str(_("Un événement occupe la ressource sur cette période."))
 
     # Une réservation chevauchante qui est un blocage rend la ressource pleine, quelle
     # que soit sa capacité.
@@ -1506,9 +1515,14 @@ def creer_booking_par_admin(
 
         # Statut final : payé sur place, ou gratuit (offert, ou total de 0).
         # / Final status: paid on site, or free.
+        # Gratuit : toujours FREERES_USERACTIV. Le compte peut être inactif (créé sans
+        # mail), mais aucun mail de validation ne part : FREERES (« vérification en
+        # attente ») resterait affiché pour toujours. L'admin a vu la personne.
+        # / Free: always FREERES_USERACTIV. No validation mail is sent on this path, so
+        # FREERES would stay forever. The admin has seen the person.
         booking.refresh_from_db()
         if est_offert or ligne.total_catalogue == 0:
-            booking.status = Booking.FREERES_USERACTIV if member.is_active else Booking.FREERES
+            booking.status = Booking.FREERES_USERACTIV
         else:
             booking.status = Booking.PAID_BY_USER
         booking.save()

@@ -4663,10 +4663,14 @@ class EventMVT(viewsets.ViewSet):
         number_of_scanned_tickets = 0
         number_of_canceled_tickets = 0
         number_of_pending_tickets = 0
+        # Somme payée pour les billets valides (scannés ou non). Un billet offert compte 0.
+        # / Amount paid for valid tickets (scanned or not). A free ticket counts 0.
+        total_amount_of_valid_tickets = Decimal("0")
         for reservation in all_reservations_of_the_event:
             for ticket in reservation.tickets.all():
                 if ticket.status in [Ticket.NOT_SCANNED, Ticket.SCANNED]:
                     number_of_valid_tickets += 1
+                    total_amount_of_valid_tickets += ticket.paid()
                 if ticket.status == Ticket.SCANNED:
                     number_of_scanned_tickets += 1
                 if ticket.status == Ticket.CANCELED:
@@ -4736,6 +4740,7 @@ class EventMVT(viewsets.ViewSet):
             "number_of_scanned_tickets": number_of_scanned_tickets,
             "number_of_canceled_tickets": number_of_canceled_tickets,
             "number_of_pending_tickets": number_of_pending_tickets,
+            "total_amount_of_valid_tickets": total_amount_of_valid_tickets,
             "valid_tickets_percent": valid_tickets_percent,
             "form_questions": form_questions,
             "email_filter": filters_serializer.initial_data.get('email', ''),
@@ -4961,7 +4966,7 @@ def _build_tickets_table(tickets):
     from django.template.loader import render_to_string
     from django.utils.formats import date_format
 
-    headers = [_("Email"), _("Tarif"), _("Statut"), _("Moyen de paiement"), _("Montant"), _("Réservé le")]
+    headers = [_("Email"), _("Tarif"), _("Statut"), _("Moyen de paiement"), _("Montant"), _("Réservé le"), _("Scan")]
     rows = []
     for ticket in tickets:
         ticket_admin_url = reverse("staff_admin:BaseBillet_ticket_change", args=[ticket.pk])
@@ -4984,10 +4989,59 @@ def _build_tickets_table(tickets):
         booking_date_cell = date_format(timezone.localtime(ticket.reservation.datetime), "d/m/Y H:i")
 
         rows.append({
-            "cols": [email_cell, price_cell, status_cell, payment_method_cell, ticket.paid(), booking_date_cell],
+            "cols": [
+                email_cell, price_cell, status_cell, payment_method_cell, ticket.paid(), booking_date_cell,
+                _build_scan_buttons_cell(ticket),
+            ],
             "attrs": {"data-testid": "admin-event-detail-ticket-row"},
         })
     return {"headers": headers, "rows": rows}
+
+
+def _build_scan_buttons_cell(ticket):
+    """
+    Cellule « Scan » du tableau des billets : les mêmes boutons que la colonne « Scan »
+    de la liste des billets (TicketAdmin.scan, Administration/admin_tenant.py).
+    / "Scan" cell of the tickets table: same buttons as the ticket list's "Scan" column.
+
+    - « SCAN 1 » scanne ce billet.
+    - « SCAN N » scanne tous les billets de la réservation. Il n'apparaît que si
+      la réservation a plusieurs billets.
+    Un billet déjà scanné, annulé ou en attente n'a pas de bouton.
+
+    FLUX : clic -> GET staff_admin:ticket-scann (TicketAdmin.scanner) -> le billet
+    passe en « scanné » -> retour à la page précédente (HTTP_REFERER), donc à la
+    fiche avec ses filtres.
+    / Flow: click -> TicketAdmin.scanner -> ticket scanned -> back to the detail page.
+
+    reservation.tickets.all() est préchargé par la vue : pas de requête par ligne.
+    / reservation.tickets.all() is prefetched by the view: no query per row.
+    """
+    if ticket.status != Ticket.NOT_SCANNED:
+        return "—"
+
+    scan_url = reverse("staff_admin:ticket-scann", args=[ticket.pk])
+    button_classes = "bg-primary-600 rounded-default px-3 py-1 text-sm font-medium whitespace-nowrap"
+
+    scan_one_button = format_html(
+        '<a href="{}" class="{}" style="color: #ffffff;" data-testid="admin-event-detail-scan-one">{}</a>',
+        scan_url,
+        button_classes,
+        _("SCAN 1"),
+    )
+
+    number_of_tickets_in_reservation = len(ticket.reservation.tickets.all())
+    if number_of_tickets_in_reservation <= 1:
+        return scan_one_button
+
+    scan_all_button = format_html(
+        '<a href="{}?all=True" class="{}" style="color: #ffffff;" data-testid="admin-event-detail-scan-all">{} {}</a>',
+        scan_url,
+        button_classes,
+        _("SCAN"),
+        number_of_tickets_in_reservation,
+    )
+    return format_html('<span class="flex flex-row gap-2">{} {}</span>', scan_one_button, scan_all_button)
 
 
 def _build_form_answers_table(form_questions, reservations_with_answers):

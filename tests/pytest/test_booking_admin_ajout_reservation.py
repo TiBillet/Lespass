@@ -224,3 +224,31 @@ def test_fin_avant_debut_refusee_par_le_formulaire(deux_salles, admin_client):
     assert reponse.status_code == 200
     assert reponse.context["adminform"].form.non_field_errors()
     assert Booking.objects.filter(resource=deux_salles["salle"]).count() == 0
+
+
+def test_adresse_marquee_en_erreur_refusee(deux_salles, admin_client):
+    """
+    Une adresse marquée en erreur (un ancien mail n'a pas été distribué) est refusée
+    par une erreur sur le champ email, sans plantage, et aucun booking n'est créé.
+    / An address flagged as failing is refused with a field error, no crash, no booking.
+    """
+    from AuthBillet.models import TibilletUser
+    from booking.models import Booking
+
+    adresse_en_erreur = f"rebond-{uuid4().hex[:8]}@example.org"
+    TibilletUser.objects.create(
+        email=adresse_en_erreur,
+        username=adresse_en_erreur,
+        espece=TibilletUser.TYPE_HUM,
+        email_error=True,
+    )
+    donnees = _donnees_du_formulaire(
+        deux_salles["salle"],
+        email=adresse_en_erreur,
+        price=str(deux_salles["tarif"].pk),
+        payment_method="CA",
+    )
+    reponse = _poster_le_formulaire(admin_client, donnees)
+    assert reponse.status_code == 200
+    assert "email" in reponse.context["adminform"].form.errors
+    assert Booking.objects.filter(resource=deux_salles["salle"]).count() == 0

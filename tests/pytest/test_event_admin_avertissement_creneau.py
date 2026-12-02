@@ -156,6 +156,18 @@ def test_une_ressource_deja_bloquee_par_un_autre_evenement_donne_un_seul_avertis
     assert "TEST répétition" in avertissements[0]
 
 
+def test_l_avertissement_ressource_bloquee_donne_le_lien_et_l_horaire_de_l_evenement(lieu):
+    repetition = creer_evenement("TEST répétition", a_l_heure(9), a_l_heure(11), ressource=lieu)
+    evenement = creer_evenement("TEST concert", a_l_heure(10), a_l_heure(12), ressource=lieu)
+
+    avertissements = avertissements_apres_enregistrement(evenement)
+
+    # Le nom mène à la fiche admin de l'événement, et l'horaire suit le nom.
+    # / The name links to the event's admin page, and the time slot follows it.
+    assert f'href="/admin/BaseBillet/event/{repetition.pk}/change/"' in avertissements[0]
+    assert "→" in avertissements[0]
+
+
 def test_un_autre_evenement_sur_le_meme_creneau_donne_un_avertissement(lieu):
     creer_evenement("TEST marché", a_l_heure(9), a_l_heure(11))
     evenement = creer_evenement("TEST concert", a_l_heure(10), a_l_heure(12))
@@ -165,6 +177,29 @@ def test_un_autre_evenement_sur_le_meme_creneau_donne_un_avertissement(lieu):
     assert len(avertissements) == 1
     assert "D'autres événements" in avertissements[0]
     assert "TEST marché" in avertissements[0]
+
+
+def test_l_avertissement_autre_evenement_donne_le_lien_et_l_horaire_de_l_evenement(lieu):
+    marche = creer_evenement("TEST marché", a_l_heure(9), a_l_heure(11))
+    evenement = creer_evenement("TEST concert", a_l_heure(10), a_l_heure(12))
+
+    avertissements = avertissements_apres_enregistrement(evenement)
+
+    assert f'href="/admin/BaseBillet/event/{marche.pk}/change/"' in avertissements[0]
+    assert "→" in avertissements[0]
+
+
+def test_le_nom_de_l_evenement_est_echappe_dans_l_avertissement(lieu):
+    # Le message contient du HTML (le lien) : le nom saisi par un gestionnaire ne
+    # doit pas pouvoir y injecter de balise.
+    # / The message holds HTML (the link): a typed event name must not inject tags.
+    creer_evenement("TEST <b>marché</b>", a_l_heure(9), a_l_heure(11))
+    evenement = creer_evenement("TEST concert", a_l_heure(10), a_l_heure(12))
+
+    avertissements = avertissements_apres_enregistrement(evenement)
+
+    assert "<b>" not in avertissements[0]
+    assert "&lt;b&gt;" in avertissements[0]
 
 
 def test_un_evenement_sans_date_de_fin_a_la_meme_heure_donne_un_avertissement(lieu):

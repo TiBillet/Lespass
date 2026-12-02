@@ -318,6 +318,25 @@ class TestAnnuleeLe(RecapQuotidienTestCase):
         assert booking.status == Booking.ADMIN_CANCELED
         assert booking.annulee_le == moment
 
+    def test_lever_un_blocage_dans_l_admin_ne_pose_pas_annulee_le(self):
+        """
+        Passer un blocage (BLOCKED_BY_ADMIN) à annulé lève le blocage : ce n'est pas
+        une annulation, il ne doit pas sortir dans le récap du matin.
+        / Lifting a block is not a cancellation: no annulee_le, not in the recap.
+        """
+        booking = self._creer_un_booking()
+        Booking.objects.filter(pk=booking.pk).update(status=Booking.BLOCKED_BY_ADMIN)
+        booking.refresh_from_db()
+        booking.status = Booking.ADMIN_CANCELED
+        formulaire_factice = SimpleNamespace(changed_data=["status"])
+        requete = RequestFactory().post("/")
+        BookingAdmin(Booking, staff_admin_site).save_model(
+            requete, booking, formulaire_factice, change=True
+        )
+        booking.refresh_from_db()
+        assert booking.status == Booking.ADMIN_CANCELED
+        assert booking.annulee_le is None
+
     def test_annuler_une_adhesion_par_l_admin_pose_annulee_le(self):
         moment = heure_de_paris(2026, 10, 13, 8, 10)
         administrateur = creer_utilisateur()
@@ -625,6 +644,7 @@ class TestLesRubriques(RecapQuotidienTestCase):
             Booking.WAITING_PAYMENT,
             Booking.ADMIN_CANCELED,
             Booking.USER_CANCELED,
+            Booking.BLOCKED_BY_ADMIN,
         ]:
             with self.subTest(statut=statut):
                 self._booking(self.hier, status=statut)

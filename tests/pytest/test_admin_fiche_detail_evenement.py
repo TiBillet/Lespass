@@ -374,3 +374,87 @@ def test_le_bouton_voir_de_la_liste_est_un_lien_classique(admin_client, tenant):
     contenu = reponse.content.decode()
     assert f"href='/event/{evenement.pk}/admin_show_event_detail/'" in contenu
     assert "hx-get='/event/" not in contenu
+
+
+def test_la_fiche_affiche_le_total_des_billets_valides(admin_client, tenant):
+    """Le total additionne le prix des billets valides. Un billet annulé n'y compte pas.
+    / The total adds up valid tickets' prices. A canceled ticket does not count."""
+    from decimal import Decimal
+
+    from ApiBillet.serializers import get_or_create_price_sold
+    from BaseBillet.models import PaymentMethod, Reservation, Ticket
+
+    with tenant_context(tenant):
+        with catalogue_stripe_simule():
+            with taches_celery_enregistrees():
+                concert = creer_evenement_avec_tarif(prix="10.00")
+                tarif_vendu = get_or_create_price_sold(price=concert.tarif, event=concert.evenement)
+                reservation = Reservation.objects.create(
+                    user_commande=creer_utilisateur(), event=concert.evenement,
+                )
+                for statut in [Ticket.NOT_SCANNED, Ticket.SCANNED, Ticket.CANCELED]:
+                    Ticket.objects.create(
+                        reservation=reservation,
+                        pricesold=tarif_vendu,
+                        payment_method=PaymentMethod.STRIPE_NOFED,
+                        status=statut,
+                    )
+                evenement = concert.evenement
+
+    reponse = afficher_la_fiche_detail(admin_client, tenant, evenement)
+
+    assert reponse.context["total_amount_of_valid_tickets"] == Decimal("20.00")
+    assert 'data-testid="admin-event-detail-total-amount"' in reponse.content.decode()
+
+
+def test_un_billet_non_scanne_a_le_bouton_scan_1(admin_client, tenant):
+    """Une réservation d'un seul billet : « SCAN 1 » seulement, vers la vue de scan de l'admin.
+    / One-ticket reservation: only "SCAN 1", pointing to the admin scan view."""
+    from django.urls import reverse
+
+    evenement, reservations = creer_un_evenement_avec_formulaire(tenant, [{}])
+    with tenant_context(tenant):
+        billet = reservations[0].tickets.get()
+        adresse_du_scan = reverse("staff_admin:ticket-scann", args=[billet.pk])
+
+    contenu = afficher_la_fiche_detail(admin_client, tenant, evenement).content.decode()
+
+    assert f'href="{adresse_du_scan}"' in contenu
+    assert 'data-testid="admin-event-detail-scan-one"' in contenu
+    assert 'data-testid="admin-event-detail-scan-all"' not in contenu
+
+
+def test_une_reservation_de_plusieurs_billets_a_le_bouton_scan_tous(admin_client, tenant):
+    """Deux billets dans la réservation : « SCAN 2 » scanne toute la réservation.
+    / Two tickets in the reservation: "SCAN 2" scans the whole reservation."""
+    from django.urls import reverse
+
+    from BaseBillet.models import Ticket
+
+    evenement, reservations = creer_un_evenement_avec_formulaire(tenant, [{}])
+    with tenant_context(tenant):
+        Ticket.objects.create(reservation=reservations[0], status=Ticket.NOT_SCANNED)
+        premier_billet = reservations[0].tickets.first()
+        adresse_du_scan = reverse("staff_admin:ticket-scann", args=[premier_billet.pk])
+
+    contenu = afficher_la_fiche_detail(admin_client, tenant, evenement).content.decode()
+
+    assert f'href="{adresse_du_scan}?all=True"' in contenu
+    assert "SCAN 2" in contenu
+
+
+def test_un_billet_deja_scanne_n_a_pas_de_bouton_scan(admin_client, tenant):
+    """Un billet scanné ne se scanne pas deux fois : pas de bouton.
+    / A scanned ticket is not scanned twice: no button."""
+    from BaseBillet.models import Ticket
+
+    evenement, reservations = creer_un_evenement_avec_formulaire(tenant, [{}])
+    with tenant_context(tenant):
+        reservations[0].tickets.update(status=Ticket.SCANNED)
+
+    contenu = afficher_la_fiche_detail(
+        admin_client, tenant, evenement, {"ticket_status": Ticket.SCANNED}
+    ).content.decode()
+
+    assert nombre_de_lignes_billets(contenu) == 1
+    assert 'data-testid="admin-event-detail-scan-one"' not in contenu

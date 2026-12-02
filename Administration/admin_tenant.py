@@ -71,7 +71,7 @@ from django.urls import path, reverse, NoReverseMatch
 from django.contrib import admin
 from django.contrib.admin.options import ModelAdmin
 from django.contrib.admin.utils import unquote
-from django.db.models import Model, F, ExpressionWrapper, FloatField
+from django.db.models import Model, F
 from django.forms import ValidationError
 from django.http import HttpRequest
 
@@ -86,7 +86,6 @@ from django.core.exceptions import ValidationError
 from django.core.signing import TimestampSigner
 from django.db import models, connection, IntegrityError, transaction as db_transaction
 from django.db.models import Count, Q, Prefetch, F, Exists, OuterRef, Subquery, Sum
-from django.db.models.functions import NullIf
 from django.db import OperationalError
 from django.forms import ModelForm, Form
 from django.http import HttpResponse
@@ -4544,7 +4543,6 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         'name',
         # 'categorie',
         'display_valid_tickets_count',
-        'display_valid_tickets_percentage',
         'display_datetime_with_weekday',
         'published',
         'statut_communication',
@@ -4653,16 +4651,6 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 # / Preloaded here instead of one exists() per row: Unfold
                 #   renders every section of every row on every page load.
                 section_children_count=Count('children', distinct=True),
-            )
-            .annotate(
-                # NullIf transforme une jauge à 0 en NULL. Diviser par NULL donne NULL :
-                # pas de pourcentage. Sans NullIf, PostgreSQL lève « division by zero »
-                # et toute la liste des événements du lieu tombe en erreur 500.
-                # / NullIf turns a zero capacity into NULL: no percentage instead of an SQL error.
-                valid_tickets_percentage=ExpressionWrapper(
-                    100.0 * F("valid_tickets_count_annotated") / NullIf(F("jauge_max"), 0),
-                    output_field=FloatField()
-                ),
             )
         )
 
@@ -4794,12 +4782,16 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 ).exclude(pk=evenement.pk).order_by('datetime')
             )
             if evenements_qui_bloquent_deja_la_ressource:
-                titres = []
+                liens_des_evenements = []
                 for autre_evenement in evenements_qui_bloquent_deja_la_ressource:
-                    titres.append(f"« {autre_evenement.name} »")
-                messages.warning(request, _(
-                    "La ressource « %(ressource)s » est déjà bloquée sur ce créneau par : %(evenements)s."
-                ) % {'ressource': ressource.name, 'evenements': ", ".join(titres)})
+                    liens_des_evenements.append(self._lien_et_horaire_de_l_evenement(autre_evenement))
+                # Chaque lien est déjà échappé par format_html : la jointure reste sûre.
+                # / Each link is already escaped by format_html: joining them stays safe.
+                messages.warning(request, format_html(
+                    _("La ressource « {ressource} » est déjà bloquée sur ce créneau par : {evenements}."),
+                    ressource=ressource.name,
+                    evenements=mark_safe(", ".join(liens_des_evenements)),
+                ))
 
         # 3. D'autres événements ont-ils lieu sur le même créneau ?
         # / 3. Do other events take place in the same time slot?
@@ -4822,15 +4814,58 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 .exclude(parent_id=evenement.parent_id)
             )
 
-        titres = []
+        liens_des_evenements = []
         for autre_evenement in autres_evenements_sur_le_creneau:
             deja_signale_pour_la_ressource = autre_evenement in evenements_qui_bloquent_deja_la_ressource
             if not deja_signale_pour_la_ressource:
-                titres.append(f"« {autre_evenement.name} »")
-        if titres:
-            messages.warning(request, _(
-                "D'autres événements ont lieu sur ce créneau : %(evenements)s."
-            ) % {'evenements': ", ".join(titres)})
+                liens_des_evenements.append(self._lien_et_horaire_de_l_evenement(autre_evenement))
+        if liens_des_evenements:
+            # Chaque lien est déjà échappé par format_html : la jointure reste sûre.
+            # / Each link is already escaped by format_html: joining them stays safe.
+            messages.warning(request, format_html(
+                _("D'autres événements ont lieu sur ce créneau : {evenements}."),
+                evenements=mark_safe(", ".join(liens_des_evenements)),
+            ))
+
+    def _lien_et_horaire_de_l_evenement(self, evenement: Event):
+        """
+        Rend le nom de l'événement, cliquable vers sa fiche dans l'admin,
+        suivi de son horaire. Exemple : « Concert » (Sam 5 mars 2035 10:00 → 12:00).
+        / Returns the event name, linked to its admin page, followed by its time slot.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Utilisé par _avertir_si_le_creneau_est_deja_occupe() pour les avertissements
+        « déjà bloquée » et « d'autres événements ».
+        / Used by _avertir_si_le_creneau_est_deja_occupe() for both warnings.
+        """
+        url_de_la_fiche = reverse(
+            f"{self.admin_site.name}:BaseBillet_event_change", args=[evenement.pk],
+        )
+
+        # Les dates en base sont en UTC : localtime les passe au fuseau du lieu.
+        # / Dates are stored in UTC: localtime converts them to the venue's time zone.
+        debut_local = timezone.localtime(evenement.datetime)
+        jour_de_la_semaine_abrege = date_format(debut_local, "D").capitalize()
+        horaire = f"{jour_de_la_semaine_abrege} {date_format(debut_local, 'DATETIME_FORMAT')}"
+
+        if evenement.end_datetime:
+            fin_locale = timezone.localtime(evenement.end_datetime)
+            # Même jour : l'heure de fin suffit. Sinon : la date de fin en entier.
+            # / Same day: the end time is enough. Otherwise: the full end date.
+            fin_le_meme_jour = fin_locale.date() == debut_local.date()
+            if fin_le_meme_jour:
+                horaire = f"{horaire} → {date_format(fin_locale, 'TIME_FORMAT')}"
+            else:
+                horaire = f"{horaire} → {date_format(fin_locale, 'DATETIME_FORMAT')}"
+
+        return format_html(
+            '<a href="{}" style="text-decoration: underline;" '
+            'data-testid="event-warning-creneau-link">« {} »</a> ({})',
+            url_de_la_fiche,
+            evenement.name,
+            horaire,
+        )
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
@@ -4882,24 +4917,13 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
     def has_custom_actions_row_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 
-    @display(description=_("Valid tickets"))
+    @display(description=_("Billets"))
     def display_valid_tickets_count(self, instance: Event):
         # Use annotated value to avoid N+1; fallback to method if not present (e.g., detail page)
         count = getattr(instance, 'valid_tickets_count_annotated', None)
         if count is None:
             count = instance.valid_tickets_count()
         return f"{count} / {instance.jauge_max}"
-
-    @display(description=_("Pourcentage de ticket valide"))
-    def display_valid_tickets_percentage(self, instance: Event):
-        # Use annotated value to avoid N+1; fallback to method if not present (e.g., detail page)
-        valid_tickets_percentage = getattr(instance, 'valid_tickets_percentage', None)
-        # None quand la jauge vaut 0 : un pourcentage n'a pas de sens, on affiche un tiret.
-        # / None when the capacity is 0: a percentage is meaningless, show a dash.
-        if valid_tickets_percentage is None:
-            return "—"
-        return f"{round(valid_tickets_percentage, 1)}%"
-    display_valid_tickets_percentage.admin_order_field = "valid_tickets_percentage"
 
     @display(description=_("Ressource utilisée"), boolean=True, ordering="ressource_bloquee")
     def display_ressource_utilisee(self, instance: Event):

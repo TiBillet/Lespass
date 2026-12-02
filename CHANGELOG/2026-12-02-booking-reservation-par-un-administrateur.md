@@ -20,9 +20,17 @@ créer deux sortes de réservations sur une ressource partagée.
    / Block: new status taking the whole capacity over its period, no sale.
 
 Début et fin sont libres, à l'heure du lieu : le planning hebdomadaire et les fermetures ne
-s'appliquent pas à l'admin. La capacité reste respectée.
+s'appliquent pas à l'admin. L'occupation réelle reste respectée : capacité (réservations
+simultanées), blocages, et événements qui occupent la ressource (`Event.ressource_bloquee`).
 / Start and end are free, in venue time: weekly schedule and closures do not apply to the admin.
-Capacity is still enforced.
+Real occupancy is still enforced: capacity, blocks and events occupying the resource.
+
+Un blocage n'apparaît pas dans les nouvelles réservations du récap quotidien, et le lever
+(statut « Cancelled ») ne compte pas comme une annulation. Une réservation « offerte » est
+confirmée (`FREERES_USERACTIV`) même pour un compte neuf. Une adresse marquée en erreur est
+refusée sur le champ email.
+/ A block is not listed in the daily recap; lifting it is not a cancellation. An offered
+booking is confirmed even for a new account. An address flagged as failing is refused.
 
 **Pourquoi / Why :** Demandes des lieux : réserver pour quelqu'un au comptoir, et bloquer une
 ressource en travaux.
@@ -38,10 +46,12 @@ sur la même ressource (quelques ms) peuvent sur-réserver d'une place. Voir
 | `booking/migrations/0011_booking_statut_bloque.py` | Migration du statut |
 | `booking/booking_engine.py` | `creer_booking_par_admin`, `verifier_que_l_admin_peut_poser_sur`, un blocage prend toute la capacité |
 | `Administration/admin/resources.py` | `BookingAddForm`, ajout autorisé, champs conditionnels |
+| `Administration/recap_quotidien.py` | Un blocage n'est pas une nouvelle réservation |
 | `Administration/static/admin/js/booking_price_by_resource.js` | Ne propose que les tarifs de la ressource choisie |
 | `locale/fr`, `locale/en` | Traductions |
 | `booking/tests/test_booking_par_admin.py` | Tests du moteur |
 | `tests/pytest/test_booking_admin_ajout_reservation.py` | Tests du formulaire d'ajout de l'admin |
+| `tests/pytest/test_recap_quotidien.py` | Blocage exclu du récap, lever un blocage n'est pas une annulation |
 | `booking/tests/fabriques.py` | `creer_salle_sans_creneau_avec_tarif_horaire` (salle sans créneau, 10 €/h) |
 
 ---
@@ -75,6 +85,16 @@ actif, une ressource avec un tarif horaire (exemple : 10 €/h), capacité 1.
 2. Réservation sur une période bloquée : refusée (« déjà complète ou bloquée »).
 3. Fin avant le début : refusée.
 4. Tarif à prix libre sans montant : erreur sur « Montant total payé ».
+5. Un événement qui bloque la ressource (fiche événement > « Ressource bloquée ») sur la
+   période : réservation refusée (« Un événement occupe la ressource »), blocage accepté.
+6. Ressource de 2 places réservée de 9 h à 10 h puis de 10 h à 11 h : une réservation
+   9 h - 11 h est acceptée (une place reste libre à chaque instant).
+7. Email d'un compte marqué en erreur : erreur sur le champ email, pas de page 500.
+
+### Test 4 — récap quotidien
+1. Poser un blocage, puis le lever (statut « Cancelled »).
+2. Le lendemain matin, le récap ne cite ce blocage ni dans les nouvelles réservations,
+   ni dans les annulations.
 
 ### Verifs automatiques
 ```bash

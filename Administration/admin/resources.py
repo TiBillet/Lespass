@@ -262,6 +262,22 @@ class BookingAddForm(ModelForm):
             if self.errors:
                 return cleaned_data
 
+            # INDISPENSABLE : get_or_create_user (appelé par save) rend None pour une
+            # adresse marquée en erreur (un ancien mail n'a pas été distribué). Sans
+            # ce contrôle, la réservation partirait sans personne et la page planterait.
+            # / get_or_create_user returns None for an address flagged as failing:
+            # refuse it here, or save() would crash.
+            email_en_minuscules = cleaned_data["email"].lower()
+            adresse_marquee_en_erreur = TibilletUser.objects.filter(
+                email=email_en_minuscules, email_error=True,
+            ).exists()
+            if adresse_marquee_en_erreur:
+                self.add_error("email", _(
+                    "Cette adresse est marquée en erreur : un ancien mail n'a pas été "
+                    "distribué. Corrigez-la sur la fiche de l'utilisateur."
+                ))
+                return cleaned_data
+
             tarif = Price.objects.filter(pk=cleaned_data["price"]).select_related("product").first()
             if tarif is None or tarif.product_id != resource.product_id:
                 self.add_error("price", _("Ce tarif n'appartient pas à cette ressource."))
@@ -420,13 +436,22 @@ class BookingAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelA
         """
         Pose la date d'annulation quand l'admin passe le statut à annulé.
         La date d'annulation sert au récap du matin.
+        Lever un blocage (statut BLOCKED_BY_ADMIN passé à annulé) n'est pas une
+        annulation : la date n'est pas posée, le blocage ne sort pas dans le récap.
         / Sets the cancellation date when the admin switches the status to cancelled.
+        Lifting a block is not a cancellation: no date, not in the morning recap.
 
         LOCALISATION : Administration/admin/resources.py
         """
         statut_change = "status" in form.changed_data
         statut_annule = obj.status in (Booking.ADMIN_CANCELED, Booking.USER_CANCELED)
-        if change and statut_change and statut_annule and obj.annulee_le is None:
+        # Le statut d'avant est relu en base : obj porte déjà le nouveau statut.
+        # / The previous status is read from the database: obj already has the new one.
+        statut_avant_la_modification = (
+            Booking.objects.filter(pk=obj.pk).values_list("status", flat=True).first()
+        )
+        etait_un_blocage = statut_avant_la_modification == Booking.BLOCKED_BY_ADMIN
+        if change and statut_change and statut_annule and obj.annulee_le is None and not etait_un_blocage:
             obj.annulee_le = timezone.now()
         super().save_model(request, obj, form, change)
 

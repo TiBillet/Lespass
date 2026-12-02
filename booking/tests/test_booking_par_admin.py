@@ -98,11 +98,14 @@ def test_reservation_sur_place_avec_montant_saisi(tenant, salle_et_tarif):
         assert booking.total_paid() == Decimal("15.00")
 
 
-def test_reservation_offerte_est_gratuite(tenant, salle_et_tarif):
+def test_reservation_offerte_a_un_compte_neuf_est_gratuite_et_confirmee(tenant, salle_et_tarif):
     """
-    Une réservation « offerte » prend un statut de réservation gratuite.
-    / An "offered" booking gets a free booking status.
+    Une réservation « offerte » à une personne dont le compte vient d'être créé (donc
+    inactif) est gratuite et confirmée (FREERES_USERACTIV) : aucun mail de validation
+    ne part sur ce chemin, « vérification en attente » resterait affiché pour toujours.
+    / An "offered" booking for a brand-new (inactive) account is free and confirmed.
     """
+    from AuthBillet.utils import get_or_create_user
     from BaseBillet.models import PaymentMethod
     from booking.booking_engine import creer_booking_par_admin
     from booking.models import Booking
@@ -110,12 +113,16 @@ def test_reservation_offerte_est_gratuite(tenant, salle_et_tarif):
     salle, tarif = salle_et_tarif
     debut, fin = _deux_heures_dans_le_futur()
     with tenant_context(tenant):
+        personne_au_compte_neuf = get_or_create_user(
+            f"offert-{uuid4().hex[:8]}@example.org", send_mail=False,
+        )
+        assert personne_au_compte_neuf.is_active is False
         booking = creer_booking_par_admin(
             resource=salle, start_datetime=debut, end_datetime=fin,
-            administrateur=_get_test_user(), member=_get_test_user(),
+            administrateur=_get_test_user(), member=personne_au_compte_neuf,
             price=tarif, payment_method=PaymentMethod.FREE,
         )
-        assert booking.status in (Booking.FREERES, Booking.FREERES_USERACTIV)
+        assert booking.status == Booking.FREERES_USERACTIV
         assert booking.total_paid() == 0
 
 
@@ -315,3 +322,46 @@ def test_reservation_refusee_si_deux_reservations_se_chevauchent(tenant):
             refus = verifier_que_l_admin_peut_poser_sur(salle, debut, fin, bloquer=False)
             assert refus is not None
             transaction.set_rollback(True)
+
+
+def test_reservation_refusee_pendant_un_evenement_qui_occupe_la_salle(tenant, salle_et_tarif):
+    """
+    Un événement qui occupe la salle (Event.ressource_bloquee) empêche l'admin d'y
+    poser une réservation sur la même période.
+    / An event occupying the room prevents the admin from booking it at the same time.
+    """
+    from BaseBillet.models import Event
+    from booking.booking_engine import verifier_que_l_admin_peut_poser_sur
+
+    salle, _tarif = salle_et_tarif
+    debut, fin = _deux_heures_dans_le_futur()
+    with tenant_context(tenant):
+        Event.objects.create(
+            name=f"concert {uuid4().hex[:8]}",
+            datetime=debut,
+            end_datetime=debut + datetime.timedelta(minutes=30),
+            ressource_bloquee=salle,
+        )
+        refus = verifier_que_l_admin_peut_poser_sur(salle, debut, fin, bloquer=False)
+        assert refus is not None
+
+
+def test_blocage_accepte_pendant_un_evenement_qui_occupe_la_salle(tenant, salle_et_tarif):
+    """
+    Bloquer une salle pendant un événement est accepté : elle est déjà indisponible.
+    / Blocking a room during an event is accepted: it is already unavailable.
+    """
+    from BaseBillet.models import Event
+    from booking.booking_engine import verifier_que_l_admin_peut_poser_sur
+
+    salle, _tarif = salle_et_tarif
+    debut, fin = _deux_heures_dans_le_futur()
+    with tenant_context(tenant):
+        Event.objects.create(
+            name=f"concert {uuid4().hex[:8]}",
+            datetime=debut,
+            end_datetime=debut + datetime.timedelta(minutes=30),
+            ressource_bloquee=salle,
+        )
+        refus = verifier_que_l_admin_peut_poser_sur(salle, debut, fin, bloquer=True)
+        assert refus is None
