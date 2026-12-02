@@ -14,6 +14,19 @@ from django.db.models import Q, CharField
 from django.db.models.functions import Cast
 
 
+def instruction_au_scan_du_billet(ticket):
+    """
+    Instruction du tarif du billet pour la personne qui scanne (ex. « Billet -12 ans »).
+    Chaîne vide si le billet n'a pas de tarif ou si le tarif n'en a pas.
+    / The ticket price's instruction for the scanning person; empty string if none.
+
+    LOCALISATION : BaseBillet/views_scan.py
+    """
+    if ticket.pricesold is None:
+        return ""
+    return ticket.pricesold.price.instruction_au_scan
+
+
 
 class check_allow_any(APIView):
     permission_classes = [AllowAny]
@@ -156,6 +169,7 @@ class check_ticket(APIView):
                     "product": ticket.pricesold.productsold.product.name if ticket.pricesold and hasattr(
                         ticket.pricesold, 'productsold') else None,
                     "scanned_by": str(ticket.scanned_by.uuid) if ticket.scanned_by else None,
+                    "scan_instruction": instruction_au_scan_du_billet(ticket),
                     "custom_form": ticket.reservation.custom_form
                 },
                 "reservation": {
@@ -249,11 +263,22 @@ class ticket(APIView):
             # Count the number of tickets in the same reservation
             reservation_tickets_count = ticket.reservation.tickets.count()
 
-            # Check if the ticket is already scanned
-            if ticket.status == Ticket.SCANNED:
+            # Seul un billet valide et pas encore scanné peut entrer.
+            # L'application Scan affiche « Billet refusé : <message> », sauf pour
+            # « Ticket already scanned » qu'elle reconnaît.
+            # / Only a valid, unscanned ticket may enter. The Scan app recognises the
+            # "Ticket already scanned" message: do not change it.
+            if ticket.status != Ticket.NOT_SCANNED:
+                if ticket.status == Ticket.SCANNED:
+                    message_de_refus = "Ticket already scanned"
+                elif ticket.status == Ticket.CANCELED:
+                    message_de_refus = "Ticket canceled"
+                else:
+                    message_de_refus = "Ticket not valid"
+
                 return Response({
                     "success": False,
-                    "message": "Ticket already scanned",
+                    "message": message_de_refus,
                     "ticket": {
                         "uuid": str(ticket.uuid),
                         "status": ticket.get_status_display(),
@@ -264,6 +289,7 @@ class ticket(APIView):
                         "product": ticket.pricesold.productsold.product.name if ticket.pricesold and hasattr(
                             ticket.pricesold, 'productsold') else None,
                         "scanned_by": str(ticket.scanned_by.uuid) if ticket.scanned_by else None,
+                        "scan_instruction": instruction_au_scan_du_billet(ticket),
                         "custom_form": ticket.reservation.custom_form # dans le futur serializer, rendre le custom form avec les clé non sluggé
                     },
                     "reservation": {
@@ -292,6 +318,7 @@ class ticket(APIView):
                     "product": ticket.pricesold.productsold.product.name if ticket.pricesold and hasattr(
                         ticket.pricesold, 'productsold') else None,
                     "scanned_by": str(ticket.scanned_by.uuid) if ticket.scanned_by else None,
+                    "scan_instruction": instruction_au_scan_du_billet(ticket),
                     "custom_form": ticket.reservation.custom_form # dans le futur serializer, rendre le custom form avec les clé non sluggé
                 },
                 "reservation": {
@@ -389,6 +416,7 @@ class list_tickets(APIView):
                     "email": getattr(getattr(t.reservation, 'user_commande', None), 'email', None),
                     "price": t.pricesold.price.name if t.pricesold else None,
                     "product": t.pricesold.productsold.product.name if t.pricesold and getattr(t.pricesold, 'productsold', None) else None,
+                    "scan_instruction": instruction_au_scan_du_billet(t),
                     "reservation_uuid": str(t.reservation.uuid),
                     "status": t.get_status_display(),
                     "reservation_datetime": getattr(t.reservation, 'datetime', None),
@@ -470,6 +498,7 @@ class search_ticket(APIView):
                     "email": getattr(getattr(t.reservation, 'user_commande', None), 'email', None),
                     "price": t.pricesold.price.name if t.pricesold else None,
                     "product": t.pricesold.productsold.product.name if t.pricesold and getattr(t.pricesold, 'productsold', None) else None,
+                    "scan_instruction": instruction_au_scan_du_billet(t),
                     "reservation_uuid": str(t.reservation.uuid),
                     "status": t.get_status_display(),
                     "reservation_datetime": getattr(t.reservation, 'datetime', None),

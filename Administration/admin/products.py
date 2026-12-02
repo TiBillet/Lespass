@@ -781,6 +781,7 @@ class TicketPriceInline(BasePriceInline):
         ("stock", "max_per_user"),
         "adhesions_obligatoires",
         "vendu_seulement_accompagne",
+        "instruction_au_scan",
         ("publish", "order"),
         # Trigger billet : recompense le wallet de l'acheteur au scan du billet
         # (champ reward_on_ticket_scanned, consomme dans signals.py:check_reward
@@ -2009,6 +2010,7 @@ class PassPriceInline(TicketPriceInline):
         ("stock", "max_per_user"),
         "adhesions_obligatoires",
         "vendu_seulement_accompagne",
+        "instruction_au_scan",
         "publish",
         "reward_on_ticket_scanned",
         ("fedow_reward_asset", "fedow_reward_amount"),

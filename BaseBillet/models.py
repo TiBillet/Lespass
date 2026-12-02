@@ -2182,6 +2182,18 @@ class Price(models.Model):
         ),
     )
 
+    # Lu par l'API de l'application Scan (BaseBillet/views_scan.py), qui l'affiche en
+    # orange quand le billet est accepté. Lu en direct : un texte modifié après la vente
+    # s'affiche aussi pour les billets déjà vendus.
+    # / Read live by the Scan app API, shown in orange when the ticket is accepted.
+    instruction_au_scan = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        verbose_name=_("Instruction au scan"),
+        help_text=_("Consigne affichée en orange au scan de ce billet. Ex. : « Billet -12 ans »."),
+    )
+
     def out_of_stock(self, event=None, quantite_demandee=1):
         """
         Vrai si le stock du tarif ne peut pas accueillir `quantite_demandee` de plus. Avec la
