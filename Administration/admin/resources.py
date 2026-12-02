@@ -4,6 +4,8 @@ Enregistrements de l'administration Django pour le module booking.
 
 LOCALISATION : booking/admin.py
 """
+import json
+
 from django.contrib import admin
 from django.db import connection, models
 from django.db.models import Q, Sum
@@ -34,7 +36,8 @@ from Administration.admin.site import staff_admin_site, sanitize_textfields
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from AuthBillet.models import TibilletUser
 from AuthBillet.utils import get_or_create_user
-from BaseBillet.models import Price, Product
+from BaseBillet.models import Configuration, PaymentMethod, Price, Product
+from booking.booking_engine import creer_booking_par_admin, verifier_que_l_admin_peut_poser_sur
 from booking.models import (
     Booking,
     Calendar,
@@ -116,10 +119,212 @@ class WeeklyOpeningAdmin(ModelAdmin):
         return TenantAdminPermissionWithRequest(request)
 
 
+class BookingAddForm(ModelForm):
+    """
+    Formulaire d'ajout d'une réservation par un administrateur.
+    / Form for an admin to add a booking.
+
+    LOCALISATION : Administration/admin/resources.py
+
+    Deux usages :
+    - « Réservation » : une personne présente sur place demande une ressource. Elle paie
+      sur place (espèces, CB, chèque…), sans passer par Stripe.
+    - « Blocage » : la ressource est indisponible (réparation, travaux). Aucune vente.
+    Dans les deux cas, l'administrateur choisit librement le début et la fin : le
+    planning hebdomadaire et les fermetures ne s'appliquent pas à lui.
+    / Two uses: a booking for a person on site (paid on site), or a block. The weekly
+    schedule and closures do not apply to the admin.
+    """
+
+    KIND_BOOKING = "booking"
+    KIND_BLOCK = "block"
+
+    kind = forms.ChoiceField(
+        required=True,
+        choices=[
+            (KIND_BOOKING, _("Réservation pour une personne")),
+            (KIND_BLOCK, _("Blocage de la ressource (réparation, travaux…)")),
+        ],
+        initial=KIND_BOOKING,
+        widget=UnfoldAdminSelectWidget(),
+        label=_("Type"),
+    )
+    resource = forms.ModelChoiceField(
+        required=True,
+        queryset=Resource.objects.none(),
+        widget=UnfoldAdminSelectWidget(),
+        label=_("Resource"),
+    )
+    start = forms.SplitDateTimeField(
+        required=True,
+        widget=UnfoldAdminSplitDateTimeWidget(),
+        label=_("Début"),
+    )
+    end = forms.SplitDateTimeField(
+        required=True,
+        widget=UnfoldAdminSplitDateTimeWidget(),
+        label=_("Fin"),
+    )
+    reason = forms.CharField(
+        required=False,
+        max_length=250,
+        widget=UnfoldAdminTextInputWidget(),
+        label=_("Motif du blocage"),
+        help_text=_("Pour un blocage seulement. Exemple : réparation de la machine."),
+    )
+    email = forms.EmailField(
+        required=False,
+        widget=UnfoldAdminEmailInputWidget(),
+        label="Email",
+        help_text=_("Pour une réservation. Le compte est créé s'il n'existe pas, sans mail de validation."),
+    )
+    price = forms.ChoiceField(
+        required=False,
+        # Select simple : le JS cache les tarifs des autres ressources (Select2 ne le permet pas).
+        # / Plain select: the JS hides other resources' rates (Select2 would not allow it).
+        widget=UnfoldAdminSelectWidget(),
+        label=_("Rate"),
+        help_text=_("Pour une réservation. Le tarif doit être celui de la ressource choisie."),
+    )
+    payment_method = forms.ChoiceField(
+        required=False,
+        choices=[("", _("Sélectionner un moyen de paiement"))] + PaymentMethod.classic(),
+        widget=UnfoldAdminSelectWidget(),
+        label=_("Payment method"),
+    )
+    amount = forms.DecimalField(
+        required=False,
+        min_value=0,
+        decimal_places=2,
+        widget=UnfoldAdminTextInputWidget(attrs={"type": "number", "step": "0.01", "min": "0"}),
+        label=_("Montant total payé"),
+        help_text=_("Laissez vide pour le prix du tarif × la durée. Obligatoire pour un prix libre."),
+    )
+
+    class Meta:
+        model = Booking
+        fields = []
+
+    class Media:
+        # Cache les tarifs qui ne sont pas ceux de la ressource choisie.
+        # / Hides the rates that do not belong to the chosen resource.
+        js = ("admin/js/booking_price_by_resource.js",)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        ressources = Resource.objects.all().order_by("name")
+        self.fields["resource"].queryset = ressources
+
+        # Pour le JS : quel produit pour chaque ressource, et pour chaque tarif.
+        # / For the JS: which product for each resource, and for each rate.
+        produit_de_chaque_ressource = {}
+        for ressource in ressources:
+            produit_de_chaque_ressource[str(ressource.pk)] = str(ressource.product_id)
+        self.fields["resource"].widget.attrs["data-product-of-resource"] = json.dumps(
+            produit_de_chaque_ressource
+        )
+        produit_de_chaque_tarif = {}
+
+        # Un choix par tarif de produit « ressource » non archivé.
+        # / One choice per non-archived price of a resource product.
+        choix_des_tarifs = [("", _("Choisir un tarif"))]
+        tarifs = Price.objects.filter(
+            product__categorie_article=Product.RESOURCE, archived=False,
+        ).select_related("product").order_by("product__name", "name")
+        for tarif in tarifs:
+            libelle = f"{tarif.product.name} - {tarif.name} - {tarif.prix}€/h"
+            choix_des_tarifs.append((str(tarif.pk), libelle))
+            produit_de_chaque_tarif[str(tarif.pk)] = str(tarif.product_id)
+        self.fields["price"].choices = choix_des_tarifs
+        self.fields["price"].widget.attrs["data-product-of-price"] = json.dumps(
+            produit_de_chaque_tarif
+        )
+
+    @staticmethod
+    def _en_heure_du_lieu(date_saisie):
+        """
+        Le formulaire lit l'heure saisie dans le fuseau du serveur. L'administrateur,
+        lui, la pense à l'heure du lieu : on garde l'heure affichée, on change le fuseau.
+        / The form reads the typed time in the server timezone; the admin means venue
+        time. Keep the wall clock, swap the timezone.
+        """
+        fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+        heure_sans_fuseau = date_saisie.replace(tzinfo=None)
+        return timezone.make_aware(heure_sans_fuseau, fuseau_du_lieu)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if self.errors:
+            return cleaned_data
+
+        est_un_blocage = cleaned_data["kind"] == self.KIND_BLOCK
+        resource = cleaned_data["resource"]
+        debut = self._en_heure_du_lieu(cleaned_data["start"])
+        fin = self._en_heure_du_lieu(cleaned_data["end"])
+        cleaned_data["start"] = debut
+        cleaned_data["end"] = fin
+
+        if not est_un_blocage:
+            # Une réservation demande la personne, le tarif et le moyen de paiement.
+            # / A booking needs the person, the rate and the payment method.
+            for nom_du_champ in ("email", "price", "payment_method"):
+                if not cleaned_data.get(nom_du_champ):
+                    self.add_error(nom_du_champ, _("Obligatoire pour une réservation."))
+            if self.errors:
+                return cleaned_data
+
+            tarif = Price.objects.filter(pk=cleaned_data["price"]).select_related("product").first()
+            if tarif is None or tarif.product_id != resource.product_id:
+                self.add_error("price", _("Ce tarif n'appartient pas à cette ressource."))
+                return cleaned_data
+            if tarif.free_price and cleaned_data.get("amount") is None:
+                self.add_error("amount", _("Indiquez le montant pour un tarif à prix libre."))
+                return cleaned_data
+            cleaned_data["tarif"] = tarif
+
+        refus = verifier_que_l_admin_peut_poser_sur(resource, debut, fin, est_un_blocage)
+        if refus is not None:
+            raise forms.ValidationError(refus)
+        return cleaned_data
+
+    def save(self, commit=True):
+        """
+        Crée la réservation par le moteur. L'admin Django rappelle ensuite obj.save() sur
+        ce que l'on renvoie : sans effet, le booking est déjà complet.
+        / Creates the booking via the engine. Django admin then calls obj.save() on it:
+        harmless.
+        """
+        donnees = self.cleaned_data
+        est_un_blocage = donnees["kind"] == self.KIND_BLOCK
+
+        membre = None
+        if not est_un_blocage:
+            membre = get_or_create_user(donnees["email"], send_mail=False)
+
+        booking = creer_booking_par_admin(
+            resource=donnees["resource"],
+            start_datetime=donnees["start"],
+            end_datetime=donnees["end"],
+            administrateur=self.administrateur,
+            bloquer=est_un_blocage,
+            motif=donnees.get("reason") or "",
+            member=membre,
+            price=donnees.get("tarif"),
+            payment_method=donnees.get("payment_method"),
+            montant_total=donnees.get("amount"),
+        )
+        self.instance = booking
+        # L'admin Django appelle save_m2m après save(commit=False) : rien à enregistrer.
+        # / Django admin calls save_m2m after save(commit=False): nothing to save.
+        self.save_m2m = self._rien_a_enregistrer
+        return booking
+
+    def _rien_a_enregistrer(self):
+        return None
+
+
 @admin.register(Booking, site=staff_admin_site)
 class BookingAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdmin):
-
-    #TODO : Create a calendar view (reuse from lespass maybe) to create bookings
 
     ordering = ("-booked_at",)
 
@@ -233,8 +438,42 @@ class BookingAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelA
     def has_delete_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 
+    # Formulaire d'ajout : réservation sur place ou blocage de la ressource.
+    # / Add form: on-site booking or resource block.
+    add_form = BookingAddForm
+
+    # Un blocage n'a ni personne, ni tarif, ni paiement : ces champs n'apparaissent que
+    # pour une réservation. Le motif n'apparaît que pour un blocage.
+    # / A block has no person, rate or payment: those fields only show for a booking.
+    conditional_fields = {
+        "email": "kind == 'booking'",
+        "price": "kind == 'booking'",
+        "payment_method": "kind == 'booking'",
+        "amount": "kind == 'booking'",
+        "reason": "kind == 'block'",
+    }
+
+    def get_form(self, request, obj=None, **kwargs):
+        defaults = {}
+        if obj is None:
+            defaults["form"] = self.add_form
+        defaults.update(kwargs)
+        form_class = super().get_form(request, obj, **defaults)
+        if obj is None:
+            # Le formulaire a besoin de l'administrateur connecté (utilisateur d'un blocage).
+            # / The form needs the logged-in admin (user of a block).
+            form_class.administrateur = request.user
+        return form_class
+
+    def get_readonly_fields(self, request, obj=None):
+        # À l'ajout, rien n'est en lecture seule : ces champs n'existent pas dans le formulaire.
+        # / On add, nothing is read-only: these fields are not in the add form.
+        if obj is None:
+            return []
+        return super().get_readonly_fields(request, obj)
+
     def has_add_permission(self, request):
-        return False
+        return TenantAdminPermissionWithRequest(request)
 
     def has_change_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)

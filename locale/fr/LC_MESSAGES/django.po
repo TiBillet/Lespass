@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: 1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-02 09:11+0000\n"
+"POT-Creation-Date: 2026-12-02 10:31+0000\n"
 "PO-Revision-Date: 2025-03-12 09:37+0100\n"
 "Last-Translator: Diane Alma Kay <pro@kayathommy.fr>\n"
 "Language-Team: French\n"
@@ -139,7 +139,7 @@ msgstr ""
 msgid "Passés"
 msgstr ""
 
-#: Administration/admin/benevolat.py:695 Administration/admin/products.py:1354
+#: Administration/admin/benevolat.py:695 Administration/admin/products.py:1355
 #: Administration/admin_tenant.py:4419
 #: Administration/templates/admin/reservation/event_detail.html:138
 #: laboutik/templates/cotton/categories.html:9
@@ -158,7 +158,7 @@ msgstr ""
 msgid "Sans inscrit·e"
 msgstr "Sans inscrit·e"
 
-#: Administration/admin/benevolat.py:769 booking/models.py:1366
+#: Administration/admin/benevolat.py:769 booking/models.py:1372
 msgid "Jour"
 msgstr "Jour"
 
@@ -176,12 +176,12 @@ msgid "Fermé : %(libelle)s"
 msgstr ""
 
 #: Administration/admin/benevolat.py:834 booking/benevolat.py:70
-#: booking/models.py:1601
+#: booking/models.py:1607
 msgid "Bénévole"
 msgstr "Bénévole"
 
-#: Administration/admin/benevolat.py:838 booking/models.py:1256
-#: booking/models.py:1353
+#: Administration/admin/benevolat.py:838 booking/models.py:1262
+#: booking/models.py:1359
 msgid "Planning"
 msgstr "Planning"
 
@@ -273,7 +273,7 @@ msgid "Ticket products"
 msgstr "Produits de billetterie"
 
 #: Administration/admin/dashboard.py:374 BaseBillet/models.py:1752
-#: BaseBillet/models.py:1753 BaseBillet/models.py:3213
+#: BaseBillet/models.py:1753 BaseBillet/models.py:3225
 msgid "Pass"
 msgstr "Pass"
 
@@ -286,7 +286,7 @@ msgid "Promotional codes"
 msgstr "Codes promotionnels"
 
 #: Administration/admin/dashboard.py:398 BaseBillet/models.py:251
-#: BaseBillet/models.py:2581 crowds/models.py:116 pages/models.py:1316
+#: BaseBillet/models.py:2593 crowds/models.py:116 pages/models.py:1316
 #: pages/templates/cotton/V2/event_card.html:84
 #: pages/templates/pages/V2/vues/evenement.html:184
 msgid "Tags"
@@ -296,8 +296,8 @@ msgstr "Tags"
 msgid "Addresses"
 msgstr "Adresses"
 
-#: Administration/admin/dashboard.py:412 BaseBillet/models.py:3196
-#: BaseBillet/models.py:6211 MetaBillet/models.py:355
+#: Administration/admin/dashboard.py:412 BaseBillet/models.py:3208
+#: BaseBillet/models.py:6223 MetaBillet/models.py:355
 msgid "Events"
 msgstr "Évènements"
 
@@ -309,7 +309,7 @@ msgstr "Réservations"
 
 #: Administration/admin/dashboard.py:433 Administration/admin/laboutik.py:1407
 #: Administration/templates/admin/cloture/rapport_before.html:461
-#: BaseBillet/models.py:4824 BaseBillet/models.py:6215
+#: BaseBillet/models.py:4836 BaseBillet/models.py:6227
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:402
 msgid "Tickets"
 msgstr "Billets"
@@ -319,7 +319,7 @@ msgid "Scan App"
 msgstr "Application de Scan"
 
 #: Administration/admin/dashboard.py:466 Administration/admin/laboutik.py:290
-#: BaseBillet/models.py:266 BaseBillet/models.py:6637
+#: BaseBillet/models.py:266 BaseBillet/models.py:6649
 #: BaseBillet/templates/emails/membership_renewal_reminder.html:34
 #: pages/templates/pages/V2/vues/compte/reservations.html:89
 msgid "Options"
@@ -450,7 +450,7 @@ msgstr "Paiements"
 msgid "Produit ressources"
 msgstr "Produit ressources"
 
-#: Administration/admin/dashboard.py:911 Administration/admin/products.py:2233
+#: Administration/admin/dashboard.py:911 Administration/admin/products.py:2235
 #: BaseBillet/views.py:443 booking/templates/booking/views/resource.html:56
 #: booking/templates/booking/views/resources_list.html:24
 #: booking/templates/booking/views/resources_list.html:26
@@ -472,15 +472,15 @@ msgstr "Période d'ouverture"
 msgid "Réservations de ressources"
 msgstr "Réservations de ressources"
 
-#: Administration/admin/dashboard.py:952 booking/models.py:1104
+#: Administration/admin/dashboard.py:952 booking/models.py:1110
 msgid "Plannings bénévoles"
 msgstr "Plannings bénévoles"
 
-#: Administration/admin/dashboard.py:958 booking/models.py:1404
+#: Administration/admin/dashboard.py:958 booking/models.py:1410
 msgid "Besoins bénévoles"
 msgstr "Besoins bénévoles"
 
-#: Administration/admin/dashboard.py:964 booking/models.py:1633
+#: Administration/admin/dashboard.py:964 booking/models.py:1639
 msgid "Inscriptions bénévoles"
 msgstr "Inscriptions bénévoles"
 
@@ -904,7 +904,7 @@ msgid ""
 "Ouvrir vos salles, machines et équipements à la réservation par créneaux."
 msgstr ""
 
-#: Administration/admin/dashboard.py:2487 BaseBillet/models.py:6238
+#: Administration/admin/dashboard.py:2487 BaseBillet/models.py:6250
 #: BaseBillet/views.py:452 booking/templates/booking/benevolat/liste.html:21
 #: booking/templates/booking/benevolat/liste.html:23
 #: booking/templates/booking/benevolat/liste.html:24
@@ -1162,7 +1162,7 @@ msgstr "Date"
 msgid "Produit / Product"
 msgstr "Produit"
 
-#: Administration/admin/inventaire.py:341
+#: Administration/admin/inventaire.py:341 Administration/admin/resources.py:148
 #: laboutik/templates/laboutik/partial/_ventes_historique_recap.html:62
 #: pages/admin.py:390 pages/templates/admin/pages/widgets/ligne_lieu.html:42
 msgid "Type"
@@ -1250,12 +1250,12 @@ msgid ""
 "s'affichent tout seuls, en plus des produits de la liste « Produits »."
 msgstr ""
 
-#: Administration/admin/laboutik.py:220 Administration/admin/products.py:2346
-#: Administration/admin/products.py:2804 Administration/admin/products.py:3152
+#: Administration/admin/laboutik.py:220 Administration/admin/products.py:2348
+#: Administration/admin/products.py:2806 Administration/admin/products.py:3154
 msgid "— Aucune icône —"
 msgstr ""
 
-#: Administration/admin/laboutik.py:222 Administration/admin/products.py:3154
+#: Administration/admin/laboutik.py:222 Administration/admin/products.py:3156
 #: BaseBillet/models.py:1180 laboutik/models.py:828 laboutik/models.py:1056
 msgid "Icon"
 msgstr "Icône"
@@ -1271,14 +1271,14 @@ msgid ""
 msgstr ""
 
 #: Administration/admin/laboutik.py:280 Administration/admin/laboutik.py:394
-#: Administration/admin/prices.py:248 Administration/admin/products.py:1386
-#: Administration/admin/products.py:2154 Administration/admin/products.py:2259
-#: Administration/admin/products.py:2570
+#: Administration/admin/prices.py:248 Administration/admin/products.py:1387
+#: Administration/admin/products.py:2156 Administration/admin/products.py:2261
+#: Administration/admin/products.py:2572
 msgid "General"
 msgstr "General"
 
 #: Administration/admin/laboutik.py:301 BaseBillet/models.py:1682
-#: BaseBillet/models.py:2577 BaseBillet/models.py:6212 laboutik/models.py:955
+#: BaseBillet/models.py:2589 BaseBillet/models.py:6224 laboutik/models.py:955
 msgid "Products"
 msgstr "Produits"
 
@@ -1454,7 +1454,7 @@ msgstr "Numéro"
 #: Administration/admin/laboutik.py:1275
 #: Administration/templates/admin/cloture/rapport_before.html:24
 #: Administration/templates/admin/cloture/rapport_before.html:559
-#: BaseBillet/models.py:5283 controlvanne/models.py:190 laboutik/models.py:964
+#: BaseBillet/models.py:5295 controlvanne/models.py:190 laboutik/models.py:964
 #: laboutik/models.py:1807 laboutik/models.py:2004
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:35
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:496
@@ -1482,12 +1482,13 @@ msgstr "Totaux par moyen de paiement."
 
 #: Administration/admin/laboutik.py:1284 Administration/admin/laboutik.py:1363
 #: Administration/admin/laboutik.py:1373 Administration/admin/laboutik.py:2214
-#: Administration/admin_tenant.py:1719 Administration/admin_tenant.py:5435
+#: Administration/admin/resources.py:189 Administration/admin_tenant.py:1719
+#: Administration/admin_tenant.py:5435
 #: Administration/templates/admin/cloture/rapport_before.html:80
 #: Administration/templates/admin/cloture/rapport_before.html:316
 #: Administration/templates/admin/cloture/rapport_before.html:359
-#: BaseBillet/models.py:4664 BaseBillet/models.py:5226
-#: BaseBillet/models.py:5819
+#: BaseBillet/models.py:4676 BaseBillet/models.py:5238
+#: BaseBillet/models.py:5831
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:48
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:265
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:306
@@ -1615,8 +1616,8 @@ msgstr "Catégorie"
 #: Administration/templates/admin/cloture/rapport_before.html:314
 #: Administration/templates/admin/cloture/rapport_before.html:357
 #: BaseBillet/models.py:1681 BaseBillet/models.py:1860
-#: BaseBillet/models.py:2080 BaseBillet/models.py:3392
-#: BaseBillet/models.py:6617 BaseBillet/tasks.py:598 api_v2/serializers.py:1312
+#: BaseBillet/models.py:2080 BaseBillet/models.py:3404
+#: BaseBillet/models.py:6629 BaseBillet/tasks.py:598 api_v2/serializers.py:1312
 #: laboutik/models.py:1271
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:104
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:263
@@ -1656,7 +1657,7 @@ msgstr "HT"
 #: Administration/importers/lignearticle_exporter.py:22
 #: Administration/templates/admin/cloture/rapport_before.html:151
 #: Administration/templates/admin/cloture/rapport_before.html:254
-#: BaseBillet/models.py:5205 BaseBillet/templates/invoice/invoice.html:176
+#: BaseBillet/models.py:5217 BaseBillet/templates/invoice/invoice.html:176
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:112
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:209
 msgid "VAT"
@@ -1691,9 +1692,10 @@ msgstr "Bénéfice"
 msgid "VAT breakdown"
 msgstr "Détail de la TVA"
 
-#: Administration/admin/laboutik.py:1321 Administration/admin_tenant.py:5390
+#: Administration/admin/laboutik.py:1321 Administration/admin/resources.py:182
+#: Administration/admin_tenant.py:5390
 #: Administration/templates/admin/cloture/rapport_before.html:252
-#: BaseBillet/models.py:2406
+#: BaseBillet/models.py:2418
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:207
 msgid "Rate"
 msgstr "Tarif"
@@ -1800,7 +1802,7 @@ msgstr "Quantité"
 
 #: Administration/admin/laboutik.py:1372
 #: Administration/templates/admin/cloture/rapport_before.html:353
-#: BaseBillet/models.py:6216
+#: BaseBillet/models.py:6228
 #: BaseBillet/templates/htmx/components/panier_content.html:63
 #: laboutik/models.py:857
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:300
@@ -1864,8 +1866,8 @@ msgstr "Recharge médiane"
 
 #: Administration/admin/laboutik.py:1408
 #: Administration/templates/admin/cloture/rapport_before.html:465
-#: BaseBillet/models.py:3195 BaseBillet/models.py:4789
-#: BaseBillet/models.py:6317
+#: BaseBillet/models.py:3207 BaseBillet/models.py:4801
+#: BaseBillet/models.py:6329
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:406
 msgid "Event"
 msgstr "Évènement"
@@ -1950,7 +1952,7 @@ msgstr ""
 "dessus."
 
 #: Administration/admin/prices.py:161 Administration/admin/products.py:546
-#: Administration/admin/products.py:877
+#: Administration/admin/products.py:878
 msgid "A rate cannot be between 0€ and 1€"
 msgstr "Un tarif ne peut pas être entre 0€ et 1€"
 
@@ -1991,7 +1993,7 @@ msgid "Emeraude"
 msgstr "Émeraude"
 
 #: Administration/admin/products.py:87 Administration/admin/products.py:168
-#: Administration/admin/products.py:170 Administration/admin/products.py:2685
+#: Administration/admin/products.py:170 Administration/admin/products.py:2687
 msgid "Violet"
 msgstr "Violet"
 
@@ -2018,7 +2020,7 @@ msgid "Bordeaux"
 msgstr "Bordeaux"
 
 #: Administration/admin/products.py:95 Administration/admin/products.py:208
-#: Administration/admin/products.py:210 Administration/admin/products.py:2693
+#: Administration/admin/products.py:210 Administration/admin/products.py:2695
 msgid "Indigo"
 msgstr "Indigo"
 
@@ -2056,7 +2058,7 @@ msgid "Peche"
 msgstr "Pêche"
 
 #: Administration/admin/products.py:111 Administration/admin/products.py:178
-#: Administration/admin/products.py:180 Administration/admin/products.py:2687
+#: Administration/admin/products.py:180 Administration/admin/products.py:2689
 msgid "Rose"
 msgstr "Rose"
 
@@ -2073,7 +2075,7 @@ msgid "Couleur invalide : utilisez le format #rrggbb."
 msgstr ""
 
 #: Administration/admin/products.py:158 Administration/admin/products.py:160
-#: Administration/admin/products.py:2683
+#: Administration/admin/products.py:2685
 msgid "Bleu"
 msgstr ""
 
@@ -2142,7 +2144,7 @@ msgid "Ambre soutenu"
 msgstr ""
 
 #: Administration/admin/products.py:193 Administration/admin/products.py:195
-#: Administration/admin/products.py:2690
+#: Administration/admin/products.py:2692
 msgid "Orange"
 msgstr "Orange"
 
@@ -2163,7 +2165,7 @@ msgid "Corail soutenu"
 msgstr "Corail soutenu"
 
 #: Administration/admin/products.py:203 Administration/admin/products.py:205
-#: Administration/admin/products.py:2692
+#: Administration/admin/products.py:2694
 msgid "Citron vert"
 msgstr ""
 
@@ -2676,33 +2678,33 @@ msgstr ""
 "Nombre maximal de billets qu'un·e utilisateur·ice peut réserver pour ce "
 "tarif. Laissez vide pour illimité."
 
-#: Administration/admin/products.py:882
+#: Administration/admin/products.py:883
 msgid "Choisissez la monnaie d'un tarif en points ou en temps."
 msgstr ""
 
-#: Administration/admin/products.py:889
+#: Administration/admin/products.py:890
 msgid "Un tarif en points ou en temps vaut plus de 0."
 msgstr ""
 
-#: Administration/admin/products.py:893
+#: Administration/admin/products.py:894
 msgid "Un tarif en points ou en temps n'est pas à prix libre."
 msgstr ""
 
-#: Administration/admin/products.py:897
+#: Administration/admin/products.py:898
 msgid "Un tarif en points ou en temps n'est pas vendu au poids."
 msgstr ""
 
-#: Administration/admin/products.py:936
+#: Administration/admin/products.py:937
 msgid ""
 "Un tarif en points n'est possible que sur un article de vente ou une "
 "adhésion."
 msgstr ""
 
-#: Administration/admin/products.py:1010
+#: Administration/admin/products.py:1011
 msgid "Choices"
 msgstr "Choix"
 
-#: Administration/admin/products.py:1012
+#: Administration/admin/products.py:1013
 msgid ""
 "For Single select (menu), Radio or Multiple select, enter choices separated "
 "by commas. Example: Rock, Electro, Jazz"
@@ -2710,34 +2712,34 @@ msgstr ""
 "Pour les selecteurs multiples, entrez les choix séparés par des virgules. "
 "Exemple : Rock, Electro, Jazz."
 
-#: Administration/admin/products.py:1166
+#: Administration/admin/products.py:1167
 msgid "Product image is displayed at a 16/9 ratio."
 msgstr "L'image produit sera affichée en 16/9ème."
 
-#: Administration/admin/products.py:1172 Administration/admin/products.py:2301
+#: Administration/admin/products.py:1173 Administration/admin/products.py:2303
 #: BaseBillet/models.py:1359
 msgid "Select a category"
 msgstr "Sélectionner une catégorie"
 
-#: Administration/admin/products.py:1173 Administration/admin/products.py:1935
-#: Administration/admin/products.py:2032 BaseBillet/models.py:1360
+#: Administration/admin/products.py:1174 Administration/admin/products.py:1936
+#: Administration/admin/products.py:2034 BaseBillet/models.py:1360
 msgid "Ticket booking"
 msgstr "Réservation de billets"
 
-#: Administration/admin/products.py:1174 Administration/admin/products.py:1936
-#: Administration/admin/products.py:2033
+#: Administration/admin/products.py:1175 Administration/admin/products.py:1937
+#: Administration/admin/products.py:2035
 #: Administration/management/commands/batch_new_tenant.py:228
-#: BaseBillet/models.py:1361 BaseBillet/models.py:5243
-#: BaseBillet/validators.py:1584
+#: BaseBillet/models.py:1361 BaseBillet/models.py:5255
+#: BaseBillet/validators.py:1586
 msgid "Free booking"
 msgstr "Réservation gratuite"
 
-#: Administration/admin/products.py:1175 Administration/admin/products.py:2090
+#: Administration/admin/products.py:1176 Administration/admin/products.py:2092
 #: BaseBillet/models.py:1367
 msgid "Subscription or membership"
 msgstr "Adhésion ou abonnement"
 
-#: Administration/admin/products.py:1176
+#: Administration/admin/products.py:1177
 #: Administration/importers/resources_bookings_exporters.py:41
 #: BaseBillet/models.py:1370 booking/tasks.py:144 booking/tasks.py:193
 #: booking/tasks.py:251 booking/tasks.py:301
@@ -2746,19 +2748,19 @@ msgstr "Adhésion ou abonnement"
 msgid "Ressource"
 msgstr "Ressource"
 
-#: Administration/admin/products.py:1177
+#: Administration/admin/products.py:1178
 msgid "Un fut"
 msgstr ""
 
-#: Administration/admin/products.py:1180 Administration/admin/products.py:1939
-#: Administration/admin/products.py:2036 Administration/admin/products.py:2093
-#: Administration/admin/products.py:2236 Administration/admin/products.py:2304
-#: Administration/admin/products.py:2758 BaseBillet/models.py:1380
-#: BaseBillet/models.py:3308
+#: Administration/admin/products.py:1181 Administration/admin/products.py:1940
+#: Administration/admin/products.py:2038 Administration/admin/products.py:2095
+#: Administration/admin/products.py:2238 Administration/admin/products.py:2306
+#: Administration/admin/products.py:2760 BaseBillet/models.py:1380
+#: BaseBillet/models.py:3320
 msgid "Product type"
 msgstr "Catégorie de produit"
 
-#: Administration/admin/products.py:1224
+#: Administration/admin/products.py:1225
 msgid ""
 "Your Stripe account is not activated. To create paid items, please go to "
 "Settings/Stripe/Onboard."
@@ -2766,58 +2768,58 @@ msgstr ""
 "Votre compte Stripe n'est pas activé. Pour créer des articles payant, "
 "veuillez lancer la procédure dans Paramètres/Stripe/Onboard."
 
-#: Administration/admin/products.py:1251
+#: Administration/admin/products.py:1252
 msgid "Validation manuelle"
 msgstr "Validation manuelle"
 
-#: Administration/admin/products.py:1253
+#: Administration/admin/products.py:1254
 msgid ""
 "Si coché, un clic sur un créneau envoie une demande à l'équipe. Le créneau "
 "est retenu jusqu'à la validation ou au refus par un administrateur. La "
 "personne reçoit ensuite une confirmation ou un lien de paiement par mail."
 msgstr ""
 
-#: Administration/admin/products.py:1348 crowds/views.py:1130
+#: Administration/admin/products.py:1349 crowds/views.py:1130
 #: laboutik/models.py:580
 msgid "Archivé"
 msgstr "Archivé"
 
-#: Administration/admin/products.py:1353
+#: Administration/admin/products.py:1354
 msgid "Archivés"
 msgstr "Archivés"
 
-#: Administration/admin/products.py:1435
+#: Administration/admin/products.py:1436
 msgid "Duplicate product"
 msgstr "Dupliquer le produit"
 
-#: Administration/admin/products.py:1461
+#: Administration/admin/products.py:1462
 #, python-format
 msgid ""
 "Le produit '%(source)s' a été dupliqué avec succès sous le nom '%(copie)s'"
 msgstr ""
 "Le produit '%(source)s' a été dupliqué avec succès sous le nom '%(copie)s'"
 
-#: Administration/admin/products.py:1472
+#: Administration/admin/products.py:1473
 #, python-format
 msgid "Erreur lors de la duplication : %(err)s"
 msgstr "Erreur lors de la duplication : %(err)s"
 
-#: Administration/admin/products.py:1625 Administration/admin_tenant.py:5029
+#: Administration/admin/products.py:1626 Administration/admin_tenant.py:5029
 #: Administration/admin_tenant.py:7352 BaseBillet/models.py:1389
-#: BaseBillet/models.py:2509 fedow_core/models.py:169
+#: BaseBillet/models.py:2521 fedow_core/models.py:169
 msgid "Archive"
 msgstr "Archiver"
 
-#: Administration/admin/products.py:1633
+#: Administration/admin/products.py:1634
 #, python-format
 msgid "%(name)s archived"
 msgstr "%(name)s archivé"
 
-#: Administration/admin/products.py:1637
+#: Administration/admin/products.py:1638
 msgid "Desarchive"
 msgstr "Désarchiver"
 
-#: Administration/admin/products.py:1654
+#: Administration/admin/products.py:1655
 #, python-format
 msgid ""
 "A product named « %(name)s » already exists. Rename one of them before "
@@ -2826,147 +2828,147 @@ msgstr ""
 "Un produit nommé « %(name)s » existe déjà. Renommez l'un des deux avant de "
 "le désarchiver."
 
-#: Administration/admin/products.py:1663
+#: Administration/admin/products.py:1664
 #, python-format
 msgid "%(name)s unarchived"
 msgstr "%(name)s désarchivé"
 
-#: Administration/admin/products.py:1812 BaseBillet/models.py:3237
+#: Administration/admin/products.py:1813 BaseBillet/models.py:3249
 msgid "Événement du pass"
 msgstr "Événement du pass"
 
-#: Administration/admin/products.py:1813 BaseBillet/models.py:3238
+#: Administration/admin/products.py:1814 BaseBillet/models.py:3250
 #: BaseBillet/templates/htmx/components/panier_item.html:25
 msgid "Événements du pass"
 msgstr "Événements du pass"
 
-#: Administration/admin/products.py:1923
+#: Administration/admin/products.py:1924
 msgid "Please add at least one rate to this product."
 msgstr "Merci d'ajouter au moins un tarif à ce produit."
 
-#: Administration/admin/products.py:1954
+#: Administration/admin/products.py:1955
 msgid "Nombre maximum de pass"
 msgstr "Nombre maximum de pass"
 
-#: Administration/admin/products.py:1956
+#: Administration/admin/products.py:1957
 msgid ""
 "Tous événements confondus. Vide : pas de limite, en dehors des places de "
 "chaque événement."
 msgstr ""
 
-#: Administration/admin/products.py:1960
+#: Administration/admin/products.py:1961
 msgid "Maximum de pass par personne"
 msgstr ""
 
-#: Administration/admin/products.py:1961
+#: Administration/admin/products.py:1962
 msgid "Vide : pas de limite."
 msgstr ""
 
-#: Administration/admin/products.py:1964
+#: Administration/admin/products.py:1965
 msgid ""
 "Le prix ci-contre est le minimum. Chaque événement reçoit son prix dans le "
 "pass, puis le reste du montant payé est partagé à parts égales."
 msgstr ""
 
-#: Administration/admin/products.py:1969
+#: Administration/admin/products.py:1970
 msgid ""
 "Le portefeuille est crédité à chaque billet scanné : un pass de 2 événements "
 "crédite 2 fois."
 msgstr ""
 
-#: Administration/admin/products.py:2054
+#: Administration/admin/products.py:2056
 msgid ""
 "Un pass doit couvrir au moins 2 événements, chacun avec son prix dans le "
 "pass."
 msgstr ""
 
-#: Administration/admin/products.py:2063
+#: Administration/admin/products.py:2065
 msgid ""
 "Un pass n'a qu'un seul tarif : son prix est la somme des prix par événement."
 msgstr ""
 
-#: Administration/admin/products.py:2067
+#: Administration/admin/products.py:2069
 msgid "Un pass gratuit ne peut pas être à prix libre."
 msgstr ""
 
-#: Administration/admin/products.py:2074
+#: Administration/admin/products.py:2076
 msgid ""
 "Un pass gratuit reçoit son tarif à 0 € automatiquement : n'en ajoutez pas."
 msgstr ""
 
-#: Administration/admin/products.py:2115
+#: Administration/admin/products.py:2117
 msgid ""
 "Votre produit d'adhésion doit avoir au moins un tarif publié (un tarif "
 "gratuit fonctionne)."
 msgstr ""
 
-#: Administration/admin/products.py:2189
+#: Administration/admin/products.py:2191
 #, python-format
 msgid "Prix du pass : %(prix)s € (somme des prix par événement)."
 msgstr ""
 
-#: Administration/admin/products.py:2195
+#: Administration/admin/products.py:2197
 #, python-format
 msgid "Le pass est maintenant proposé sur « %(evenement)s »."
 msgstr ""
 
-#: Administration/admin/products.py:2200
+#: Administration/admin/products.py:2202
 #, python-format
 msgid "Le pass n'est plus proposé sur « %(evenement)s »."
 msgstr ""
 
-#: Administration/admin/products.py:2319 BaseBillet/models.py:1559
+#: Administration/admin/products.py:2321 BaseBillet/models.py:1559
 msgid "POS method"
 msgstr "Méthode de caisse"
 
-#: Administration/admin/products.py:2333 Administration/admin/products.py:2794
+#: Administration/admin/products.py:2335 Administration/admin/products.py:2796
 #: BaseBillet/models.py:1584
 msgid "POS background color"
 msgstr "Couleur de fond de la caisse"
 
-#: Administration/admin/products.py:2335
+#: Administration/admin/products.py:2337
 msgid ""
 "Couleur du bouton en caisse. Le texte s'affiche en foncé. Aucune : le bouton "
 "prend la couleur de sa catégorie."
 msgstr ""
 
-#: Administration/admin/products.py:2339
+#: Administration/admin/products.py:2341
 msgid "Aucune (couleur de la catégorie)"
 msgstr "Aucune (couleur de la catégorie)"
 
-#: Administration/admin/products.py:2348 Administration/admin/products.py:2806
+#: Administration/admin/products.py:2350 Administration/admin/products.py:2808
 #: BaseBillet/models.py:1609
 msgid "POS icon"
 msgstr "Icône de caisse"
 
-#: Administration/admin/products.py:2350 Administration/admin/products.py:2808
+#: Administration/admin/products.py:2352 Administration/admin/products.py:2810
 msgid ""
 "Si une image produit est définie ci-dessous, elle sera affichée à la place "
 "de cette icône. / If a product image is set below, it will be displayed "
 "instead of this icon."
 msgstr ""
 
-#: Administration/admin/products.py:2364
+#: Administration/admin/products.py:2366
 msgid ""
 "TVA appliquée à la vente de cet article. Vide : TVA par défaut du lieu (pas "
 "celle de la catégorie). Pour donner à tous les articles la TVA de leur "
 "catégorie : bouton « Synchroniser la TVA » de la catégorie."
 msgstr ""
 
-#: Administration/admin/products.py:2376
+#: Administration/admin/products.py:2378
 msgid ""
 "Prix auquel vous achetez cet article, en centimes, par unité de vente (kg, "
 "litre, pièce). Il sert à calculer le bénéfice. 0 = inconnu. Le prix de vente "
 "se règle plus bas, dans les tarifs."
 msgstr ""
 
-#: Administration/admin/products.py:2448
+#: Administration/admin/products.py:2450
 msgid ""
 "Choisissez la consigne que ce retour rembourse (par exemple le gobelet). "
 "Sans elle, la caisse ne sait pas quel prix rendre."
 msgstr ""
 
-#: Administration/admin/products.py:2465
+#: Administration/admin/products.py:2467
 #, python-format
 msgid ""
 "La consigne « %(nom)s » n'a pas de tarif en euros publié pour la caisse. "
@@ -2974,7 +2976,7 @@ msgid ""
 "caisse ne sait pas quel prix rendre."
 msgstr ""
 
-#: Administration/admin/products.py:2545 Administration/admin/products.py:3018
+#: Administration/admin/products.py:2547 Administration/admin/products.py:3020
 msgid ""
 "Warning: the stock unit is 'Pieces' (UN). Weight/volume sales require grams "
 "(GR) or centiliters (CL). Please change the unit in the stock settings."
@@ -2983,7 +2985,7 @@ msgstr ""
 "nécessitent des grammes (GR) ou des centilitres (CL). Veuillez modifier "
 "l'unité dans les paramètres de stock."
 
-#: Administration/admin/products.py:2563
+#: Administration/admin/products.py:2565
 msgid ""
 "Stock automatically created in grams (quantity=0). Remember to add stock via "
 "a reception."
@@ -2991,123 +2993,123 @@ msgstr ""
 "Stock créé automatiquement en grammes (quantité=0). Pensez à ajouter du "
 "stock via une réception."
 
-#: Administration/admin/products.py:2584
+#: Administration/admin/products.py:2586
 msgid "POS display"
 msgstr "Affichage caisse"
 
-#: Administration/admin/products.py:2601 Administration/admin/products.py:3060
+#: Administration/admin/products.py:2603 Administration/admin/products.py:3062
 #: reseaux_sociaux/models.py:514
 msgid "Publication"
 msgstr "Publication"
 
-#: Administration/admin/products.py:2684
+#: Administration/admin/products.py:2686
 msgid "Sarcelle"
 msgstr "Sarcelle"
 
-#: Administration/admin/products.py:2686
+#: Administration/admin/products.py:2688
 msgid "Vert"
 msgstr ""
 
-#: Administration/admin/products.py:2688
+#: Administration/admin/products.py:2690
 msgid "Olive"
 msgstr "Olive"
 
-#: Administration/admin/products.py:2689
+#: Administration/admin/products.py:2691
 msgid "Brun"
 msgstr ""
 
-#: Administration/admin/products.py:2691
+#: Administration/admin/products.py:2693
 msgid "Rouge"
 msgstr ""
 
-#: Administration/admin/products.py:2755 BaseBillet/models.py:1371
+#: Administration/admin/products.py:2757 BaseBillet/models.py:1371
 msgid "Keg (connected tap)"
 msgstr "Fût (tireuse connectée)"
 
-#: Administration/admin/products.py:2767
+#: Administration/admin/products.py:2769
 msgid "— Aucune palette —"
 msgstr ""
 
-#: Administration/admin/products.py:2770
+#: Administration/admin/products.py:2772
 msgid "Color palette"
 msgstr "Palette de couleurs"
 
-#: Administration/admin/products.py:2772
+#: Administration/admin/products.py:2774
 msgid ""
 "Choisissez une combinaison de couleurs prête à l'emploi. Elle remplacera les "
 "champs couleur ci-dessous. / Choose a ready-to-use color combination. It "
 "will override the color fields below."
 msgstr ""
 
-#: Administration/admin/products.py:2784 BaseBillet/models.py:1577
+#: Administration/admin/products.py:2786 BaseBillet/models.py:1577
 msgid "POS text color"
 msgstr "Couleur du texte en caisse"
 
-#: Administration/admin/products.py:2785 Administration/admin/products.py:2795
+#: Administration/admin/products.py:2787 Administration/admin/products.py:2797
 msgid "Par défaut, couleur de la catégorie. / Default: category color."
 msgstr ""
 
-#: Administration/admin/products.py:2824
+#: Administration/admin/products.py:2826
 msgid "Nom de la bière"
 msgstr "Nom de la bière"
 
-#: Administration/admin/products.py:2825
+#: Administration/admin/products.py:2827
 msgid "Grand titre de l'écran de la tireuse."
 msgstr ""
 
-#: Administration/admin/products.py:2828 Administration/admin/products.py:2931
+#: Administration/admin/products.py:2830 Administration/admin/products.py:2933
 msgid "Brasserie"
 msgstr "Brasserie"
 
-#: Administration/admin/products.py:2829
+#: Administration/admin/products.py:2831
 msgid "Exemple : « Brasserie de la Loire (42) ». Affiché sous l'étiquette."
 msgstr ""
 
-#: Administration/admin/products.py:2832
+#: Administration/admin/products.py:2834
 msgid "Description de la bière"
 msgstr "Description de la bière"
 
-#: Administration/admin/products.py:2833
+#: Administration/admin/products.py:2835
 msgid "Texte affiché sur l'écran de la tireuse, quand personne ne se sert."
 msgstr ""
 
-#: Administration/admin/products.py:2836
+#: Administration/admin/products.py:2838
 msgid "Caractéristiques (style, degré, IBU…)"
 msgstr ""
 
-#: Administration/admin/products.py:2837
+#: Administration/admin/products.py:2839
 msgid ""
 "Une pastille par tag, triées par ordre alphabétique. La première est mise en "
 "couleur. Exemple : « 4,4° », « Blanche », « IBU 25 »."
 msgstr ""
 
-#: Administration/admin/products.py:2841
+#: Administration/admin/products.py:2843
 msgid "Étiquette de la bière"
 msgstr ""
 
-#: Administration/admin/products.py:2842
+#: Administration/admin/products.py:2844
 msgid "Image affichée sur l'écran de la tireuse et en caisse."
 msgstr ""
 
-#: Administration/admin/products.py:2845
+#: Administration/admin/products.py:2847
 msgid "Couleur principale lié au fût"
 msgstr ""
 
-#: Administration/admin/products.py:2846
+#: Administration/admin/products.py:2848
 msgid "Couleur principale sur l'écran kiosk de la tireuse."
 msgstr ""
 
-#: Administration/admin/products.py:2911
+#: Administration/admin/products.py:2913
 msgid "Prix au litre"
 msgstr "Prix au litre"
 
-#: Administration/admin/products.py:2913
+#: Administration/admin/products.py:2915
 msgid ""
 "Le client paie le volume réellement servi. Exemple : 15 € le litre = 3,75 € "
 "les 25 cl."
 msgstr ""
 
-#: Administration/admin/products.py:3036
+#: Administration/admin/products.py:3038
 msgid ""
 "Stock automatically created in centiliters (quantity=0). Remember to add "
 "stock via a reception."
@@ -3115,43 +3117,43 @@ msgstr ""
 "Stock créé automatiquement en centilitres (quantité=0). Pensez à ajouter du "
 "stock via une réception."
 
-#: Administration/admin/products.py:3046
+#: Administration/admin/products.py:3048
 msgid "Écran de la tireuse"
 msgstr ""
 
-#: Administration/admin/products.py:3139 BaseBillet/models.py:1194
+#: Administration/admin/products.py:3141 BaseBillet/models.py:1194
 msgid "Background color"
 msgstr "Couleur de fond"
 
-#: Administration/admin/products.py:3141
+#: Administration/admin/products.py:3143
 msgid ""
 "Couleur du bouton de la catégorie, et des articles qui n'ont pas leur propre "
 "couleur. Le texte s'affiche en foncé."
 msgstr ""
 
-#: Administration/admin/products.py:3145
+#: Administration/admin/products.py:3147
 msgid "Aucune (couleur par défaut)"
 msgstr ""
 
-#: Administration/admin/products.py:3156
+#: Administration/admin/products.py:3158
 msgid ""
 "Icône affichée sur le bouton de catégorie dans l'interface caisse. / Icon "
 "displayed on the category button in the POS interface."
 msgstr ""
 
-#: Administration/admin/products.py:3236
+#: Administration/admin/products.py:3238
 msgid "Apparence / Appearance"
 msgstr "Apparence / Appearance"
 
-#: Administration/admin/products.py:3245
+#: Administration/admin/products.py:3247
 msgid "Accounting / Comptabilite"
 msgstr "Accounting / Comptabilite"
 
-#: Administration/admin/products.py:3300
+#: Administration/admin/products.py:3302
 msgid "Cette catégorie n'a pas de TVA à synchroniser."
 msgstr ""
 
-#: Administration/admin/products.py:3307
+#: Administration/admin/products.py:3309
 #, python-format
 msgid "TVA de %(taux)s %% appliquée aux %(nombre)s articles de la catégorie."
 msgstr ""
@@ -3397,7 +3399,7 @@ msgstr ""
 msgid "Date prévue"
 msgstr "Date prévue"
 
-#: Administration/admin/reseaux_sociaux.py:999 BaseBillet/models.py:3222
+#: Administration/admin/reseaux_sociaux.py:999 BaseBillet/models.py:3234
 #: BaseBillet/templates/emails/buy_confirmation.html:51
 #: comptabilite/presentation.py:1572
 #: pages/templates/pages/V2/partials/explorer_coquille.html:47
@@ -3459,7 +3461,82 @@ msgstr ""
 msgid "Aucune publication programmée."
 msgstr "Aucune publication programmée."
 
-#: Administration/admin/resources.py:355
+#: Administration/admin/resources.py:143
+msgid "Réservation pour une personne"
+msgstr "Réservation pour une personne"
+
+#: Administration/admin/resources.py:144
+msgid "Blocage de la ressource (réparation, travaux…)"
+msgstr ""
+
+#: Administration/admin/resources.py:154
+#: BaseBillet/templates/htmx/components/panier_item.html:91
+#: booking/models.py:149 booking/models.py:545
+msgid "Resource"
+msgstr "Ressource"
+
+#: Administration/admin/resources.py:159 booking/models.py:1282
+#: booking/models.py:1378 comptabilite/presentation.py:569
+#: comptabilite/templates/comptabilite/views/rapport_temps_reel.html:34
+msgid "Début"
+msgstr ""
+
+#: Administration/admin/resources.py:164 booking/models.py:1289
+#: booking/models.py:1385 comptabilite/presentation.py:575
+#: comptabilite/templates/comptabilite/views/rapport_temps_reel.html:45
+msgid "Fin"
+msgstr ""
+
+#: Administration/admin/resources.py:170
+msgid "Motif du blocage"
+msgstr "Motif du blocage"
+
+#: Administration/admin/resources.py:171
+msgid "Pour un blocage seulement. Exemple : réparation de la machine."
+msgstr ""
+
+#: Administration/admin/resources.py:177
+msgid ""
+"Pour une réservation. Le compte est créé s'il n'existe pas, sans mail de "
+"validation."
+msgstr "Pour une réservation. Le compte est créé s'il n'existe pas, sans mail de validation."
+
+#: Administration/admin/resources.py:183
+msgid "Pour une réservation. Le tarif doit être celui de la ressource choisie."
+msgstr ""
+
+#: Administration/admin/resources.py:187 Administration/admin_tenant.py:5433
+msgid "Sélectionner un moyen de paiement"
+msgstr "Sélectionner un moyen de paiement"
+
+#: Administration/admin/resources.py:196
+msgid "Montant total payé"
+msgstr "Montant total payé"
+
+#: Administration/admin/resources.py:197
+msgid ""
+"Laissez vide pour le prix du tarif × la durée. Obligatoire pour un prix "
+"libre."
+msgstr ""
+
+#: Administration/admin/resources.py:210 Administration/admin_tenant.py:5362
+msgid "Choisir un tarif"
+msgstr "Choisir un tarif"
+
+#: Administration/admin/resources.py:248
+msgid "Obligatoire pour une réservation."
+msgstr "Obligatoire pour une réservation."
+
+#: Administration/admin/resources.py:254 BaseBillet/services_panier.py:1081
+#: booking/booking_engine.py:681
+msgid "Ce tarif n'appartient pas à cette ressource."
+msgstr ""
+
+#: Administration/admin/resources.py:257
+msgid "Indiquez le montant pour un tarif à prix libre."
+msgstr ""
+
+#: Administration/admin/resources.py:559
 msgid "Product Name"
 msgstr "Nom du produit"
 
@@ -3795,7 +3872,7 @@ msgid "Attente de paiement"
 msgstr "Attente de paiement"
 
 #: Administration/admin_tenant.py:1893 BaseBillet/models.py:1963
-#: BaseBillet/models.py:4653 kiosk/models.py:75
+#: BaseBillet/models.py:4665 kiosk/models.py:75
 msgid "Canceled"
 msgstr "Annulé"
 
@@ -3821,7 +3898,7 @@ msgstr "Ventes / Lignes comptables"
 #: Administration/admin_tenant.py:2002
 #: Administration/templates/admin/cloture/rapport_before.html:415
 #: Administration/templates/admin/membership/wallet_info.html:97
-#: ApiBillet/templates/ticket/ticket.html:199 BaseBillet/models.py:5203
+#: ApiBillet/templates/ticket/ticket.html:199 BaseBillet/models.py:5215
 #: laboutik/templates/laboutik/pdf/rapport_comptable.html:358
 #: pages/templates/pages/V2/vues/compte/partials/ticket_accordion.html:40
 #: pages/templates/pages/V2/vues/compte/partials/transaction_history.html:9
@@ -3865,7 +3942,7 @@ msgstr "Statut"
 
 #: Administration/admin_tenant.py:2179 AuthBillet/models.py:488
 #: BaseBillet/templates/emails/qrcode_scan_pay/payment_success_admin.html:32
-#: booking/models.py:545
+#: booking/models.py:551
 msgid "User"
 msgstr "Utilisateur·ice"
 
@@ -3978,7 +4055,7 @@ msgstr "Articles"
 
 #: Administration/admin_tenant.py:2998
 #: Administration/templates/admin/membership/partials/ajouter_paiement_form.html:29
-#: BaseBillet/models.py:6549 BaseBillet/tasks.py:706 BaseBillet/tasks.py:791
+#: BaseBillet/models.py:6561 BaseBillet/tasks.py:706 BaseBillet/tasks.py:791
 #: BaseBillet/tasks.py:905 BaseBillet/tasks.py:968 BaseBillet/tasks.py:1031
 #: BaseBillet/templates/commun/adhesion/already_has_membership.html:15
 #: BaseBillet/templates/commun/adhesion/free_confirmed.html:16
@@ -4058,7 +4135,7 @@ msgid "Montant"
 msgstr "Montant"
 
 #: Administration/admin_tenant.py:3248 BaseBillet/models.py:2001
-#: BaseBillet/models.py:5375 BaseBillet/models_vente.py:70
+#: BaseBillet/models.py:5387 BaseBillet/models_vente.py:70
 #: BaseBillet/models_vente.py:222 BaseBillet/models_vente.py:306
 #: fedow_core/models.py:453 inventaire/models.py:23
 #: laboutik/affichage_des_ventes.py:73 laboutik/models.py:1239
@@ -4305,13 +4382,13 @@ msgstr "Propositions approuvées"
 msgid "Regular events"
 msgstr "Événements réguliers"
 
-#: Administration/admin_tenant.py:4508 BaseBillet/models.py:6214
-#: booking/models.py:641
+#: Administration/admin_tenant.py:4508 BaseBillet/models.py:6226
+#: booking/models.py:647
 msgid "Bookings"
 msgstr "Réservations"
 
 #: Administration/admin_tenant.py:4519 BaseBillet/models.py:1295
-#: BaseBillet/models.py:2093 BaseBillet/models.py:2500
+#: BaseBillet/models.py:2093 BaseBillet/models.py:2512
 msgid "Publish"
 msgstr "Publier"
 
@@ -4354,7 +4431,7 @@ msgstr "Pourcentage de ticket valide"
 msgid "Ressource utilisée"
 msgstr "Ressource utilisée"
 
-#: Administration/admin_tenant.py:4993 BaseBillet/models.py:2466
+#: Administration/admin_tenant.py:4993 BaseBillet/models.py:2478
 msgid "Event start"
 msgstr "Début de l'évènement"
 
@@ -4408,10 +4485,6 @@ msgstr "Proposition approuvée et publiée."
 msgid "Invalids"
 msgstr "Non valides"
 
-#: Administration/admin_tenant.py:5362
-msgid "Choisir un tarif"
-msgstr "Choisir un tarif"
-
 #: Administration/admin_tenant.py:5391
 msgid ""
 "Tarif d'un évènement à venir. Le produit vendu est créé automatiquement si "
@@ -4429,10 +4502,6 @@ msgid ""
 "Montant payé pour UN billet (multiplié par la quantité). Obligatoire pour un "
 "tarif à prix libre."
 msgstr ""
-
-#: Administration/admin_tenant.py:5433
-msgid "Sélectionner un moyen de paiement"
-msgstr "Sélectionner un moyen de paiement"
 
 #: Administration/admin_tenant.py:5444 laboutik/models.py:1281
 msgid "Quantity"
@@ -4549,12 +4618,12 @@ msgstr "Certains articles n'ont pas pu être annulés/remboursés : %(errors)s"
 msgid "Price"
 msgstr "Prix"
 
-#: Administration/admin_tenant.py:6408 booking/models.py:588
+#: Administration/admin_tenant.py:6408 booking/models.py:594
 msgid "Booked at"
 msgstr "Réservé le"
 
-#: Administration/admin_tenant.py:6419 BaseBillet/models.py:5860
-#: BaseBillet/models.py:5912
+#: Administration/admin_tenant.py:6419 BaseBillet/models.py:5872
+#: BaseBillet/models.py:5924
 msgid "State"
 msgstr "Statut"
 
@@ -4622,7 +4691,7 @@ msgstr "Affichage des lieux"
 msgid "Fédération automatique par tags"
 msgstr "Fédération automatique par tags"
 
-#: Administration/admin_tenant.py:6862 booking/models.py:1014
+#: Administration/admin_tenant.py:6862 booking/models.py:1020
 #: onboard/templates/onboard/partials/progress_panel.html:120
 #: onboard/templates/onboard/partials/progress_panel.html:124
 msgid "Présentation"
@@ -4640,7 +4709,7 @@ msgstr "Voir le site"
 msgid "Included tags"
 msgstr "Labels inclus"
 
-#: Administration/admin_tenant.py:6940 BaseBillet/models.py:6480
+#: Administration/admin_tenant.py:6940 BaseBillet/models.py:6492
 msgid "Excluded tags"
 msgstr "Labels exclus"
 
@@ -4648,7 +4717,7 @@ msgstr "Labels exclus"
 msgid "Api Key inserted"
 msgstr "Clé API insérée"
 
-#: Administration/admin_tenant.py:7119 BaseBillet/models.py:6296
+#: Administration/admin_tenant.py:7119 BaseBillet/models.py:6308
 msgid "Api key"
 msgstr "Clé API"
 
@@ -4767,7 +4836,7 @@ msgid "Moyens de la vente"
 msgstr "Moyens de la vente"
 
 #: Administration/importers/lignearticle_exporter.py:34
-#: BaseBillet/models.py:5250
+#: BaseBillet/models.py:5262
 msgid "Product entry status"
 msgstr "Statut des entrées comptables"
 
@@ -4776,7 +4845,7 @@ msgid "User Email"
 msgstr "Adresse mail"
 
 #: Administration/importers/lignearticle_exporter.py:36
-#: BaseBillet/models.py:1986 BaseBillet/models.py:5185
+#: BaseBillet/models.py:1986 BaseBillet/models.py:5197
 msgid "Stripe payment"
 msgstr "Paiement Stripe"
 
@@ -5150,7 +5219,7 @@ msgid "Informations"
 msgstr "Informations"
 
 #: Administration/templates/admin/asset/asset_change_form_before.html:19
-#: BaseBillet/models.py:2471 Customers/models.py:13 booking/models.py:1099
+#: BaseBillet/models.py:2483 Customers/models.py:13 booking/models.py:1105
 #: fedow_public/models.py:17 inventaire/models.py:217
 msgid "Créé le"
 msgstr "Créé le"
@@ -5177,7 +5246,7 @@ msgstr "Ventilation par lieu"
 #: Administration/templates/admin/asset/asset_change_form_before.html:60
 #: Administration/templates/admin/membership/wallet_info.html:167
 #: Administration/templates/admin/membership/wallet_info.html:196
-#: BaseBillet/models.py:6476
+#: BaseBillet/models.py:6488
 #: BaseBillet/templates/emails/buy_confirmation.html:54
 #: BaseBillet/views.py:7308 comptabilite/presentation.py:529
 #: fedow_public/templates/fedow_public/retrieve_bank_deposits.html:45
@@ -6393,7 +6462,7 @@ msgstr "Évènements"
 
 #: Administration/templates/admin/human_user/right_and_wallet_info.html:19
 #: Administration/templates/admin/human_user/right_and_wallet_info.html:51
-#: BaseBillet/models.py:3675
+#: BaseBillet/models.py:3687
 msgid "Évènement"
 msgstr "Évènement"
 
@@ -6584,7 +6653,7 @@ msgid "Chaque action est tracée dans le journal des mouvements de stock."
 msgstr ""
 
 #: Administration/templates/admin/inventaire/stock_actions_partial.html:107
-#: inventaire/models.py:180
+#: booking/booking_engine.py:1426 inventaire/models.py:180
 #: laboutik/templates/laboutik/partial/article_panel_stock.html:94
 msgid "Motif"
 msgstr ""
@@ -7768,14 +7837,14 @@ msgstr "Les adhésions doivent avoir une durée."
 msgid "Tag creation error"
 msgstr "Erreur de création de label"
 
-#: ApiBillet/serializers.py:1437 BaseBillet/models.py:3103
+#: ApiBillet/serializers.py:1421 BaseBillet/models.py:3115
 #: api_v2/serializers.py:497
 msgid "La fin de l'évènement doit être après son début."
 msgstr ""
 
 #: ApiBillet/templates/ticket/ticket.html:187
 #: BaseBillet/templates/htmx/components/panier_content.html:70
-#: booking/models.py:640
+#: booking/models.py:646
 #: pages/templates/pages/V2/vues/compte/partials/ticket_accordion.html:28
 #: pages/templates/pages/classic/vues/compte/partials/ticket_accordion.html:28
 msgid "Booking"
@@ -7920,17 +7989,17 @@ msgstr "Adresse mail confirmée"
 msgid "Adresse e-mail confirmée"
 msgstr "Adresse e-mail confirmée"
 
-#: AuthBillet/models.py:136 BaseBillet/models.py:1945 BaseBillet/models.py:4640
-#: BaseBillet/models.py:5826 BaseBillet/templates/commun/adhesion/form.html:224
-#: MetaBillet/models.py:241 booking/models.py:618
+#: AuthBillet/models.py:136 BaseBillet/models.py:1945 BaseBillet/models.py:4652
+#: BaseBillet/models.py:5838 BaseBillet/templates/commun/adhesion/form.html:224
+#: MetaBillet/models.py:241 booking/models.py:624
 #: booking/templates/booking/partials/book_form.html:357
 #: pages/templates/pages/V2/vues/compte/preferences.html:56
 #: pages/templates/pages/classic/vues/compte/preferences.html:43
 msgid "First name"
 msgstr "Prénom"
 
-#: AuthBillet/models.py:137 BaseBillet/models.py:1949 BaseBillet/models.py:4641
-#: BaseBillet/models.py:5832 MetaBillet/models.py:245 booking/models.py:624
+#: AuthBillet/models.py:137 BaseBillet/models.py:1949 BaseBillet/models.py:4653
+#: BaseBillet/models.py:5844 MetaBillet/models.py:245 booking/models.py:630
 #: pages/templates/pages/V2/vues/compte/preferences.html:61
 #: pages/templates/pages/classic/vues/compte/preferences.html:51
 msgid "Last name"
@@ -8416,7 +8485,7 @@ msgstr "Nom de l'adresse"
 msgid "It will help with finding it quickly later."
 msgstr "Ça aidera à la retrouver facilement plus tard."
 
-#: BaseBillet/models.py:290 BaseBillet/models.py:2632 crowds/models.py:142
+#: BaseBillet/models.py:290 BaseBillet/models.py:2644 crowds/models.py:142
 msgid "Main image"
 msgstr "Image principale"
 
@@ -8428,7 +8497,7 @@ msgstr ""
 "L'image principale de l'adresse. S'affiche sur les évènements s'ils n'ont "
 "pas d'adresse."
 
-#: BaseBillet/models.py:305 BaseBillet/models.py:2647 crowds/models.py:180
+#: BaseBillet/models.py:305 BaseBillet/models.py:2659 crowds/models.py:180
 msgid "Sticker image"
 msgstr "Image vignette"
 
@@ -8536,17 +8605,17 @@ msgstr "URL du lien"
 msgid "Collective name"
 msgstr "Nom du collectif"
 
-#: BaseBillet/models.py:463 BaseBillet/models.py:1284 BaseBillet/models.py:2494
+#: BaseBillet/models.py:463 BaseBillet/models.py:1284 BaseBillet/models.py:2506
 #: MetaBillet/models.py:64 crowds/models.py:75
 msgid "Short description"
 msgstr "Description courte"
 
-#: BaseBillet/models.py:464 BaseBillet/models.py:1291 BaseBillet/models.py:2495
+#: BaseBillet/models.py:464 BaseBillet/models.py:1291 BaseBillet/models.py:2507
 #: MetaBillet/models.py:65
 msgid "Long description"
 msgstr "Description longue"
 
-#: BaseBillet/models.py:466 BaseBillet/models.py:2492
+#: BaseBillet/models.py:466 BaseBillet/models.py:2504
 msgid "Adresse postale"
 msgstr "Adresse postale"
 
@@ -8936,7 +9005,7 @@ msgid "Hexadecimal color code for background (e.g. #000000)."
 msgstr "Code couleur hexadécimal pour l'arrière-plan (ex. #000000)."
 
 #: BaseBillet/models.py:1199 BaseBillet/models.py:1393
-#: BaseBillet/models.py:2088 BaseBillet/models.py:6633 laboutik/models.py:909
+#: BaseBillet/models.py:2088 BaseBillet/models.py:6645 laboutik/models.py:909
 #: laboutik/models.py:1092
 msgid "Display order"
 msgstr "Ordre d'affichage"
@@ -9054,11 +9123,11 @@ msgstr "Nom et prénom des destinataires des billets requis."
 msgid "Smallest appears first."
 msgstr "Le plus petit apparait en premier."
 
-#: BaseBillet/models.py:1400 BaseBillet/models.py:2262
+#: BaseBillet/models.py:1400 BaseBillet/models.py:2274
 msgid "Maximum per user"
 msgstr "Maximum par utilisateur·ice"
 
-#: BaseBillet/models.py:1401 BaseBillet/models.py:2263
+#: BaseBillet/models.py:1401 BaseBillet/models.py:2275
 msgid ""
 "Limit the quantity per user. Leave this field blank if the number is "
 "unlimited."
@@ -9120,7 +9189,7 @@ msgstr "Carte vide"
 msgid "Split payment"
 msgstr "Paiement fractionné"
 
-#: BaseBillet/models.py:1549 BaseBillet/models.py:4823
+#: BaseBillet/models.py:1549 BaseBillet/models.py:4835
 #: pages/templates/pages/V2/vues/compte/partials/ticket_accordion.html:13
 #: pages/templates/pages/V2/vues/compte/reservations.html:39
 #: pages/templates/pages/classic/vues/compte/partials/ticket_accordion.html:13
@@ -9196,7 +9265,7 @@ msgid ""
 msgstr ""
 
 #: BaseBillet/models.py:1636 BaseBillet/models.py:2150
-#: BaseBillet/models.py:5227 crowds/models.py:111 fedow_core/models.py:215
+#: BaseBillet/models.py:5239 crowds/models.py:111 fedow_core/models.py:215
 #: fedow_core/models.py:355 fedow_core/models.py:551
 msgid "Asset"
 msgstr "Type d'actif"
@@ -9298,7 +9367,7 @@ msgid "Creation date"
 msgstr "Date de création"
 
 #: BaseBillet/models.py:1898 BaseBillet/models.py:2012
-#: BaseBillet/models.py:5207
+#: BaseBillet/models.py:5219
 #: BaseBillet/templates/commun/formulaires/reservation.html:524
 msgid "Promotional code"
 msgstr "Code promotionnel"
@@ -9325,18 +9394,18 @@ msgstr "Brouillon"
 msgid "Pending payment"
 msgstr "Paiement en attente"
 
-#: BaseBillet/models.py:1962 BaseBillet/models.py:4872 laboutik/models.py:1207
+#: BaseBillet/models.py:1962 BaseBillet/models.py:4884 laboutik/models.py:1207
 msgid "Paid"
 msgstr "Payé"
 
-#: BaseBillet/models.py:1964 BaseBillet/models.py:4870
+#: BaseBillet/models.py:1964 BaseBillet/models.py:4882
 #: pages/templates/pages/V2/vues/compte/membership/membership_card.html:54
 #: pages/templates/pages/V2/vues/compte/membership/membership_card.html:135
 #: pages/templates/pages/classic/vues/compte/membership/membership_card.html:126
 msgid "Expired"
 msgstr "A expiré"
 
-#: BaseBillet/models.py:1970 BaseBillet/models.py:3710
+#: BaseBillet/models.py:1970 BaseBillet/models.py:3722
 msgid "Order status"
 msgstr "Statut de réservation"
 
@@ -9348,8 +9417,8 @@ msgstr "Créé le"
 msgid "Paid at"
 msgstr "Payé le"
 
-#: BaseBillet/models.py:2024 BaseBillet/models.py:3689
-#: BaseBillet/models.py:5796 booking/models.py:609 laboutik/models.py:1266
+#: BaseBillet/models.py:2024 BaseBillet/models.py:3701
+#: BaseBillet/models.py:5808 booking/models.py:615 laboutik/models.py:1266
 msgid "Order"
 msgstr "Commande"
 
@@ -9374,7 +9443,7 @@ msgstr "Prix libre"
 msgid "The amount will be asked on the Stripe checkout page."
 msgstr "Le montant sera demandé sur la page d'encaissement Stripe."
 
-#: BaseBillet/models.py:2102 BaseBillet/models.py:2326
+#: BaseBillet/models.py:2102 BaseBillet/models.py:2338
 msgid "Non applicable"
 msgstr "Non applicable"
 
@@ -9398,7 +9467,7 @@ msgstr "2,2 %"
 msgid "VAT rate"
 msgstr "Taux TVA"
 
-#: BaseBillet/models.py:2116 BaseBillet/models.py:2484
+#: BaseBillet/models.py:2116 BaseBillet/models.py:2496
 msgid "Maximum capacity"
 msgstr "Jauge maximale"
 
@@ -9471,11 +9540,20 @@ msgid ""
 "le même événement, dans le même achat. Exemple : un tarif enfant."
 msgstr ""
 
-#: BaseBillet/models.py:2312
+#: BaseBillet/models.py:2193
+msgid "Instruction au scan"
+msgstr ""
+
+#: BaseBillet/models.py:2194
+msgid ""
+"Consigne affichée en orange au scan de ce billet. Ex. : « Billet -12 ans »."
+msgstr ""
+
+#: BaseBillet/models.py:2324
 msgid "Subscriptions required"
 msgstr "Abonnements requis"
 
-#: BaseBillet/models.py:2314
+#: BaseBillet/models.py:2326
 msgid ""
 "Rate available to subscribers only (OR logic: having at least one of the "
 "selected subscriptions is enough). Only works for reservation-type products. "
@@ -9487,51 +9565,51 @@ msgstr ""
 "réservation. Le tarif sera visible si l'utilisateur·ice est connecté·e ET a "
 "payé au moins une de ces adhésions."
 
-#: BaseBillet/models.py:2327
+#: BaseBillet/models.py:2339
 msgid "1 hour"
 msgstr "1 heure"
 
-#: BaseBillet/models.py:2328
+#: BaseBillet/models.py:2340
 msgid "1 day"
 msgstr "1 jour"
 
-#: BaseBillet/models.py:2329
+#: BaseBillet/models.py:2341
 msgid "1 week"
 msgstr "1 semaine"
 
-#: BaseBillet/models.py:2330
+#: BaseBillet/models.py:2342
 msgid "1 Month"
 msgstr "1 Mois"
 
-#: BaseBillet/models.py:2331
+#: BaseBillet/models.py:2343
 msgid "1st of the month"
 msgstr "Le 1er du mois"
 
-#: BaseBillet/models.py:2332
+#: BaseBillet/models.py:2344
 msgid "365 days"
 msgstr "365 jours"
 
-#: BaseBillet/models.py:2333
+#: BaseBillet/models.py:2345
 msgid "Calendar year : 1st of January"
 msgstr "Année civile : 1er janvier"
 
-#: BaseBillet/models.py:2334
+#: BaseBillet/models.py:2346
 msgid "School year: 1st of September"
 msgstr "Année scolaire : 1er septembre"
 
-#: BaseBillet/models.py:2335
+#: BaseBillet/models.py:2347
 msgid "valid for life"
 msgstr "Valide a vie"
 
-#: BaseBillet/models.py:2341
+#: BaseBillet/models.py:2353
 msgid "Subscription duration"
 msgstr "Durée d'adhésion"
 
-#: BaseBillet/models.py:2342
+#: BaseBillet/models.py:2354
 msgid "Valid membership period for each payment"
 msgstr "Période de validité de l'adhésion pour chaque paiement"
 
-#: BaseBillet/models.py:2346 BaseBillet/tasks.py:619
+#: BaseBillet/models.py:2358 BaseBillet/tasks.py:619
 #: BaseBillet/templates/commun/adhesion/form.html:49
 #: BaseBillet/templates/commun/adhesion/form.html:137
 #: pages/templates/pages/V2/vues/compte/membership/membership_card.html:58
@@ -9539,16 +9617,16 @@ msgstr "Période de validité de l'adhésion pour chaque paiement"
 msgid "Recurring payment"
 msgstr "Paiement récurrent"
 
-#: BaseBillet/models.py:2348
+#: BaseBillet/models.py:2360
 msgid "Monthly payment through Stripe, limited to one product at checkout."
 msgstr ""
 "Paiement mensuel via Stripe, limité à un seul produit lors du paiement."
 
-#: BaseBillet/models.py:2351
+#: BaseBillet/models.py:2363
 msgid "Max number of recurrences"
 msgstr "Nombre de récurences maximales"
 
-#: BaseBillet/models.py:2353
+#: BaseBillet/models.py:2365
 msgid ""
 "A rate with a monthly period and iterations=2 will last two months with two "
 "payments: one on day D and another the following month."
@@ -9557,11 +9635,11 @@ msgstr ""
 "abonnement de deux mois avec deux paiements : un le jour J et un autre le "
 "mois suivant. Laissez vide pour ne pas limiter."
 
-#: BaseBillet/models.py:2355
+#: BaseBillet/models.py:2367
 msgid "Commitment to the duration of the iteration."
 msgstr "Engagement sur la durée de l'itération."
 
-#: BaseBillet/models.py:2357
+#: BaseBillet/models.py:2369
 msgid ""
 "If checked, the user will not be able to cancel the automatic debit from "
 "their account. You will always be able to interrupt the automatic debit on "
@@ -9571,11 +9649,11 @@ msgstr ""
 "prélèvement automatique sur son compte. Vous pourrez toujours interrompre le "
 "prélèvement automatique depuis l'interface Stripe."
 
-#: BaseBillet/models.py:2361
+#: BaseBillet/models.py:2373
 msgid "Need manual validation"
 msgstr "Validation manuelle requise"
 
-#: BaseBillet/models.py:2363
+#: BaseBillet/models.py:2375
 msgid ""
 "If selected, an administrator will have to manually approve the membership "
 "before sending the payment link by email. An email will be sent to the "
@@ -9585,187 +9663,187 @@ msgstr ""
 "manuellement l'adhésion. Un mail avec le lien de paiement par e-mail sera "
 "ensuite envoyé à l'utilisateur."
 
-#: BaseBillet/models.py:2368
+#: BaseBillet/models.py:2380
 msgid "Top-up user wallet on payment (Fedow)"
 msgstr "Charger le portefeuille de l'utilisateur.ice après le paiement."
 
-#: BaseBillet/models.py:2369
+#: BaseBillet/models.py:2381
 msgid ""
 "If enabled, after a successful payment, the user wallet will receive tokens."
 msgstr ""
 "Si cette option est activée, après un paiement réussi, le portefeuille de "
 "l'utilisateur sera crédité."
 
-#: BaseBillet/models.py:2374
+#: BaseBillet/models.py:2386
 msgid "Reward user wallet on ticket scanning"
 msgstr "Charger le portefeuille de l'utilisateur.ice après le scan du billet"
 
-#: BaseBillet/models.py:2375
+#: BaseBillet/models.py:2387
 msgid ""
 "If enabled, after scanning a ticket, the user wallet will receive tokens."
 msgstr ""
 "Si cette option est activée, après le scan du billet, le portefeuille de "
 "l'utilisateur sera crédité."
 
-#: BaseBillet/models.py:2381
+#: BaseBillet/models.py:2393
 msgid "Fedow Asset"
 msgstr "Type d'actif"
 
-#: BaseBillet/models.py:2382
+#: BaseBillet/models.py:2394
 msgid "Asset to send from the place to the user wallet."
 msgstr "Actif à envoyer au portfeuille de l'utilisateur.ice."
 
-#: BaseBillet/models.py:2388
+#: BaseBillet/models.py:2400
 msgid "Token amount to send"
 msgstr "Montant à créditer"
 
-#: BaseBillet/models.py:2389
+#: BaseBillet/models.py:2401
 msgid "Raw token amount."
 msgstr "Montant en décimale"
 
-#: BaseBillet/models.py:2407
+#: BaseBillet/models.py:2419
 msgid "Rates"
 msgstr "Tarifs"
 
-#: BaseBillet/models.py:2463
+#: BaseBillet/models.py:2475
 msgid "Event name"
 msgstr "Nom de l'évènement"
 
-#: BaseBillet/models.py:2467
+#: BaseBillet/models.py:2479
 msgid "Event end"
 msgstr "Fin de l'évènement"
 
-#: BaseBillet/models.py:2468
+#: BaseBillet/models.py:2480
 msgid "Second date / time optional"
 msgstr "Deuxième date / heure facultative"
 
-#: BaseBillet/models.py:2473
+#: BaseBillet/models.py:2485
 msgid "Created by"
 msgstr "Créé par"
 
-#: BaseBillet/models.py:2485
+#: BaseBillet/models.py:2497
 msgid "Show gauge"
 msgstr "Afficher la jauge"
 
-#: BaseBillet/models.py:2488
+#: BaseBillet/models.py:2500
 msgid "Maximum bookings per user"
 msgstr "Maximum de réservations par utilisateur·ice"
 
-#: BaseBillet/models.py:2489
+#: BaseBillet/models.py:2501
 msgid "The same email can be used for multiple tickets."
 msgstr "Le même email peut être utilisé pour plusieurs billets."
 
-#: BaseBillet/models.py:2496
+#: BaseBillet/models.py:2508
 msgid "External event"
 msgstr "Évènement externe"
 
-#: BaseBillet/models.py:2497
+#: BaseBillet/models.py:2509
 msgid "The event is handled outside of this platform (ex: Facebook event)."
 msgstr ""
 "L'évènement est géré en-dehors de cette plateforme (ex : évènement Facebook)."
 
-#: BaseBillet/models.py:2503
+#: BaseBillet/models.py:2515
 msgid "Public proposal"
 msgstr "Proposition publique"
 
-#: BaseBillet/models.py:2505
+#: BaseBillet/models.py:2517
 msgid ""
 "Event submitted via the public proposal wizard, awaiting admin validation."
 msgstr ""
 "Événement soumis via le formulaire de proposition public, en attente de "
 "validation par l'administrateur."
 
-#: BaseBillet/models.py:2510
+#: BaseBillet/models.py:2522
 msgid "Non-federable event"
 msgstr "Évènement non fédéré"
 
-#: BaseBillet/models.py:2511
+#: BaseBillet/models.py:2523
 msgid "Will not be displayed on shared calendars."
 msgstr "Ne sera pas affiché sur les calendriers partagés."
 
-#: BaseBillet/models.py:2522
+#: BaseBillet/models.py:2534
 msgid "Commentaire interne"
 msgstr "Commentaire interne"
 
-#: BaseBillet/models.py:2523
+#: BaseBillet/models.py:2535
 msgid ""
 "Notes pour l'équipe. Jamais publiées : visibles seulement dans "
 "l'administration."
 msgstr ""
 
-#: BaseBillet/models.py:2540
+#: BaseBillet/models.py:2552
 msgid "Pas besoin de com'"
 msgstr "Pas besoin de com'"
 
-#: BaseBillet/models.py:2541
+#: BaseBillet/models.py:2553
 msgid "Com' à faire"
 msgstr ""
 
-#: BaseBillet/models.py:2542
+#: BaseBillet/models.py:2554
 msgid "Programmée"
 msgstr "Programmée"
 
-#: BaseBillet/models.py:2543
+#: BaseBillet/models.py:2555
 msgid "Faite"
 msgstr "Faite"
 
-#: BaseBillet/models.py:2549
+#: BaseBillet/models.py:2561
 msgid "Statut de la com'"
 msgstr "Statut de la com'"
 
-#: BaseBillet/models.py:2563
+#: BaseBillet/models.py:2575
 msgid "Ressource bloquée"
 msgstr "Ressource bloquée"
 
-#: BaseBillet/models.py:2565
+#: BaseBillet/models.py:2577
 msgid ""
 "Les créneaux de cette ressource qui chevauchent l'événement ne sont plus "
 "réservables. La date de fin devient obligatoire."
 msgstr ""
 
-#: BaseBillet/models.py:2589
+#: BaseBillet/models.py:2601
 msgid "Thématique"
 msgstr "Thématique"
 
-#: BaseBillet/models.py:2590
+#: BaseBillet/models.py:2602
 msgid "Valide uniquement pour le thème graphique Faire Festival"
 msgstr "Valide uniquement pour le thème graphique Faire Festival"
 
-#: BaseBillet/models.py:2594
+#: BaseBillet/models.py:2606
 msgid "Single choice menu"
 msgstr "Options à choix unique"
 
-#: BaseBillet/models.py:2596
+#: BaseBillet/models.py:2608
 msgid "Des cases à cocher pendant la reservation. Un seul choix possible."
 msgstr "Des cases à cocher pendant la réservation. Un seul choix possible."
 
-#: BaseBillet/models.py:2600
+#: BaseBillet/models.py:2612
 msgid "Des cases à cocher pendant la reservation. Plusieurs choix possibles."
 msgstr "Des cases à cocher pendant la réservation. Plusieurs choix possibles."
 
-#: BaseBillet/models.py:2605
+#: BaseBillet/models.py:2617
 msgid "Minimum value of cashless refill"
 msgstr "Montant minimal de recharge cashless"
 
-#: BaseBillet/models.py:2608
+#: BaseBillet/models.py:2620
 msgid "Button name for reservation"
 msgstr "Nom du bouton pour la réservation"
 
-#: BaseBillet/models.py:2609
+#: BaseBillet/models.py:2621
 msgid "If empty : I want to reserve one or more seats."
 msgstr "Si vide : Je veux réserver une ou plusieurs places."
 
-#: BaseBillet/models.py:2617
+#: BaseBillet/models.py:2629
 msgid "Désactiver le panier"
 msgstr "Désactiver le panier"
 
-#: BaseBillet/models.py:2618
+#: BaseBillet/models.py:2630
 msgid ""
 "Les billets de cet événement ne peuvent pas être ajoutés au panier : "
 "réservation directe uniquement."
 msgstr ""
 
-#: BaseBillet/models.py:2634
+#: BaseBillet/models.py:2646
 msgid ""
 "The main image of the event, displayed in the head of the event page and for "
 "social shares. If empty, the address image is displayed."
@@ -9773,7 +9851,7 @@ msgstr ""
 "L'image principale de l'événement, affichée tout en haut de la page de "
 "l'événement. Si vide, l'image de l'adresse s'affiche."
 
-#: BaseBillet/models.py:2649 crowds/models.py:182
+#: BaseBillet/models.py:2661 crowds/models.py:182
 msgid ""
 "The small image displayed in the events list. If None, img will be "
 "displayed. 4x3 ratio."
@@ -9781,99 +9859,99 @@ msgstr ""
 "La petite image affichée dans la liste des événements. Si elle est nulle, "
 "c'est l'image principale qui sera affichée. Rapport 4x3."
 
-#: BaseBillet/models.py:2652
+#: BaseBillet/models.py:2664
 msgid "Afficher l'heure de l'évènement"
 msgstr "Afficher l'heure de l'événement"
 
-#: BaseBillet/models.py:2740
+#: BaseBillet/models.py:2752
 msgid "Carousel slides"
 msgstr "Images du carrousel"
 
-#: BaseBillet/models.py:2742
+#: BaseBillet/models.py:2754
 msgid "Images that will be displayed in the program section."
 msgstr "Images qui seront affichées dans la section programme"
 
-#: BaseBillet/models.py:2752
+#: BaseBillet/models.py:2764
 msgid "Concert"
 msgstr "Concert"
 
-#: BaseBillet/models.py:2753 Customers/models.py:22 MetaBillet/models.py:204
+#: BaseBillet/models.py:2765 Customers/models.py:22 MetaBillet/models.py:204
 msgid "Festival"
 msgstr "Festival"
 
-#: BaseBillet/models.py:2754
+#: BaseBillet/models.py:2766
 msgid "Meeting"
 msgstr "Réunion"
 
-#: BaseBillet/models.py:2755
+#: BaseBillet/models.py:2767
 msgid "Conference"
 msgstr "Conférence"
 
-#: BaseBillet/models.py:2756
+#: BaseBillet/models.py:2768
 msgid "Catering"
 msgstr "Restauration"
 
-#: BaseBillet/models.py:2757
+#: BaseBillet/models.py:2769
 msgid "Workcamp"
 msgstr "Chantier"
 
-#: BaseBillet/models.py:2758
+#: BaseBillet/models.py:2770
 msgid "Volunteering"
 msgstr "Volontariat"
 
-#: BaseBillet/models.py:2762
+#: BaseBillet/models.py:2774
 msgid "Event category"
 msgstr "Catégorie d'évènement"
 
-#: BaseBillet/models.py:2773
+#: BaseBillet/models.py:2785
 msgid "Refund deadline (days)"
 msgstr "Limite de remboursement (jours)"
 
-#: BaseBillet/models.py:2775
+#: BaseBillet/models.py:2787
 msgid "Number of days before the event to obtain a refund."
 msgstr ""
 "Nombre de jours limite avant l'événement pour obtenir un remboursement."
 
-#: BaseBillet/models.py:2782
+#: BaseBillet/models.py:2794
 msgid "Refuser l'annulation par le client"
 msgstr ""
 
-#: BaseBillet/models.py:2784
+#: BaseBillet/models.py:2796
 msgid ""
 "Le client ne peut pas annuler depuis son compte, et il en est informé avant "
 "l'achat. L'annulation reste possible depuis l'administration. S'applique "
 "aussi aux réservations déjà faites."
 msgstr ""
 
-#: BaseBillet/models.py:2793
+#: BaseBillet/models.py:2805
 msgid ""
 "Billet daté, non échangeable et non remboursable (sauf annulation ou report "
 "de l'événement par l'organisateur)."
 msgstr ""
 
-#: BaseBillet/models.py:2797
+#: BaseBillet/models.py:2809
 msgid "Quick booking"
 msgstr "Réservation rapide"
 
-#: BaseBillet/models.py:2798
+#: BaseBillet/models.py:2810
 msgid "One-click booking for logged-in user."
 msgstr "Réservation en un clic pour les utilisateur·ices connecté·es."
 
-#: BaseBillet/models.py:2802
+#: BaseBillet/models.py:2814
 msgid "Personalized text in the booking confirmation e-mail."
 msgstr "Texte personnalisé dans l'e-mail de confirmation de la réservation."
 
-#: BaseBillet/models.py:2804
+#: BaseBillet/models.py:2816
 msgid "Not required: You can add additional information to be sent by e-mail."
 msgstr ""
 "Vous pouvez ajouter des informations supplémentaires qui seront envoyées "
 "dans le mail d'adhésion."
 
-#: BaseBillet/models.py:2806
+#: BaseBillet/models.py:2818
 msgid "Restaurant mode / scheduler"
 msgstr "Mode restaurant / booking"
 
-#: BaseBillet/models.py:2808
+#: BaseBillet/models.py:2820
 msgid ""
 "The event will be visible at the top of the home page, allowing the user to "
 "book a specific date."
@@ -9881,217 +9959,217 @@ msgstr ""
 "Si activé, l'évènement sera visible en haut de la page d'accueil. "
 "L'utilisateur·ice pourra sélectionner une date."
 
-#: BaseBillet/models.py:3228
+#: BaseBillet/models.py:3240
 msgid "Prix dans le pass"
 msgstr "Prix dans le pass"
 
-#: BaseBillet/models.py:3229
+#: BaseBillet/models.py:3241
 msgid "La part du prix du pass qui revient à cet événement."
 msgstr ""
 
-#: BaseBillet/models.py:3558
+#: BaseBillet/models.py:3570
 msgid ""
 "Un billet de ce pass a déjà été scanné : le pass ne peut plus être annulé."
 msgstr ""
 
-#: BaseBillet/models.py:3562
+#: BaseBillet/models.py:3574
 #, python-format
 msgid ""
 "Un billet « %(tarif)s » de cet achat a déjà été scanné : il ne peut pas "
 "rester sans accompagnant, l'annulation est refusée."
 msgstr ""
 
-#: BaseBillet/models.py:3590 BaseBillet/models.py:4467
-#: BaseBillet/models.py:4490
+#: BaseBillet/models.py:3602 BaseBillet/models.py:4479
+#: BaseBillet/models.py:4502
 msgid "Ticket does not have a matching LigneArticle."
 msgstr "Le ticket n'a pas de LigneArticle correspondant."
 
-#: BaseBillet/models.py:3665 BaseBillet/models.py:5197
+#: BaseBillet/models.py:3677 BaseBillet/models.py:5209
 #: BaseBillet/templates/fonctionnel/event_wizard/_events_inner.html:127
 #: MetaBillet/models.py:214 fedow_core/models.py:612 kiosk/models.py:60
 #: onboard/templates/onboard/partials/event_row_form.html:84
 msgid "Date et heure"
 msgstr "Date et heure"
 
-#: BaseBillet/models.py:3666 onboard/models.py:98 reseaux_sociaux/models.py:510
+#: BaseBillet/models.py:3678 onboard/models.py:98 reseaux_sociaux/models.py:510
 msgid "Créée le"
 msgstr "Créée le"
 
-#: BaseBillet/models.py:3667 BaseBillet/models.py:5776 booking/models.py:591
+#: BaseBillet/models.py:3679 BaseBillet/models.py:5788 booking/models.py:597
 msgid "Annulée le"
 msgstr "Annulée le"
 
-#: BaseBillet/models.py:3672
+#: BaseBillet/models.py:3684
 msgid "Personne qui réserve"
 msgstr ""
 
-#: BaseBillet/models.py:3691
+#: BaseBillet/models.py:3703
 msgid ""
 "Renseignée uniquement si la reservation a été créée via un panier multi-"
 "items. / Only set if the reservation was created via a multi-item cart."
 msgstr ""
 
-#: BaseBillet/models.py:3698 BaseBillet/models.py:4875
-#: BaseBillet/models.py:5238 BaseBillet/models.py:5853 booking/models.py:513
+#: BaseBillet/models.py:3710 BaseBillet/models.py:4887
+#: BaseBillet/models.py:5250 BaseBillet/models.py:5865 booking/models.py:518
 #: laboutik/models.py:1208 laboutik/models.py:1311
 msgid "Cancelled"
 msgstr "Annulé"
 
-#: BaseBillet/models.py:3699 BaseBillet/models.py:4649
+#: BaseBillet/models.py:3711 BaseBillet/models.py:4661
 msgid "Created"
 msgstr "Créé"
 
-#: BaseBillet/models.py:3700
+#: BaseBillet/models.py:3712
 msgid "Payment still pending"
 msgstr "Paiement en attente"
 
-#: BaseBillet/models.py:3701 booking/models.py:518
+#: BaseBillet/models.py:3713 booking/models.py:523
 msgid "Email verification still pending"
 msgstr "Vérification du mail en attente"
 
-#: BaseBillet/models.py:3702 booking/models.py:519
+#: BaseBillet/models.py:3714 booking/models.py:524
 msgid "Email verified"
 msgstr "Adresse mail vérifiée"
 
-#: BaseBillet/models.py:3703
+#: BaseBillet/models.py:3715
 #: BaseBillet/templates/emails/qrcode_scan_pay/payment_success_user.html:13
 msgid "Payment confirmed"
 msgstr "Paiement confirmé"
 
-#: BaseBillet/models.py:3704
+#: BaseBillet/models.py:3716
 msgid "Payment confirmed but invalid email"
 msgstr "Paiement confirmé mais adresse mail non valide"
 
-#: BaseBillet/models.py:3705
+#: BaseBillet/models.py:3717
 msgid "Payment confirmed but email not sent"
 msgstr "Paiement confirmé mais mail non envoyé"
 
-#: BaseBillet/models.py:3706 BaseBillet/models.py:5245
+#: BaseBillet/models.py:3718 BaseBillet/models.py:5257
 msgid "Confirmed"
 msgstr "Confirmé"
 
-#: BaseBillet/models.py:3725 BaseBillet/models.py:5846
+#: BaseBillet/models.py:3737 BaseBillet/models.py:5858
 msgid "Custom Form"
 msgstr "Formulaire sur mesure"
 
-#: BaseBillet/models.py:3851 BaseBillet/models.py:4730
+#: BaseBillet/models.py:3863 BaseBillet/models.py:4742
 msgid "Le délai d'annulation est dépassé : contactez l'organisateur."
 msgstr ""
 
-#: BaseBillet/models.py:3853 BaseBillet/models.py:4732
+#: BaseBillet/models.py:3865 BaseBillet/models.py:4744
 msgid "Annulation en ligne impossible : contactez l'organisateur."
 msgstr ""
 
-#: BaseBillet/models.py:3863 booking/models.py:799
+#: BaseBillet/models.py:3875 booking/models.py:805
 msgid "The deadline for getting a refund has passed."
 msgstr "La date limite pour obtenir un remboursement est dépassée."
 
-#: BaseBillet/models.py:3873 booking/models.py:797
+#: BaseBillet/models.py:3885 booking/models.py:803
 msgid "You will be refunded to the credit card used to make the reservation."
 msgstr ""
 "Le remboursement sera effectué sur la carte de crédit utilisée pour "
 "effectuer la réservation."
 
-#: BaseBillet/models.py:4164 tests/pytest/test_stripe_refund.py:233
+#: BaseBillet/models.py:4176 tests/pytest/test_stripe_refund.py:233
 msgid "This reservation has already been canceled."
 msgstr "Cette réservation a déjà été annulée."
 
-#: BaseBillet/models.py:4167
+#: BaseBillet/models.py:4179
 msgid "You cannot cancel a reservation that has been scanned."
 msgstr "Vous ne pouvez pas annuler une réservation avec des billets scannés."
 
-#: BaseBillet/models.py:4279 BaseBillet/models.py:4282
-#: BaseBillet/models.py:4530 BaseBillet/models.py:4533
+#: BaseBillet/models.py:4291 BaseBillet/models.py:4294
+#: BaseBillet/models.py:4542 BaseBillet/models.py:4545
 #: tests/pytest/test_stripe_refund.py:294
 msgid "Aucun paiement remboursable n'a été trouvé. Rien n'a été annulé."
 msgstr ""
 
-#: BaseBillet/models.py:4304 BaseBillet/models.py:4560
+#: BaseBillet/models.py:4316 BaseBillet/models.py:4572
 msgid ""
 "Réglé sur place : pour un éventuel remboursement, contactez l'organisateur."
 msgstr ""
 
-#: BaseBillet/models.py:4339 BaseBillet/models.py:4446
+#: BaseBillet/models.py:4351 BaseBillet/models.py:4458
 msgid "Ticket does not belong to this reservation."
 msgstr "Le billet n'appartient pas à cette réservation."
 
-#: BaseBillet/models.py:4349 BaseBillet/models.py:4444
+#: BaseBillet/models.py:4361 BaseBillet/models.py:4456
 msgid "This ticket has already been canceled."
 msgstr "Ce billet a déjà été annulé."
 
-#: BaseBillet/models.py:4448
+#: BaseBillet/models.py:4460
 msgid "You cannot cancel a ticket that has been scanned."
 msgstr "Vous ne pouvez pas annuler une réservation avec des billets scannés."
 
-#: BaseBillet/models.py:4561
+#: BaseBillet/models.py:4573
 msgid "Ticket cancelled."
 msgstr "Ticket annulé avec succes"
 
-#: BaseBillet/models.py:4609
+#: BaseBillet/models.py:4621
 msgid "Terminal user"
 msgstr "Utilisateur terminal"
 
-#: BaseBillet/models.py:4610
+#: BaseBillet/models.py:4622
 msgid "TermUser linked (V2 bridge flow). Null for legacy V1 keys."
 msgstr "TermUser lié (flux de pont V2). Null pour les clés V1 historiques."
 
-#: BaseBillet/models.py:4622
+#: BaseBillet/models.py:4634
 msgid "Nom de l'application"
 msgstr "Nom de l'application"
 
-#: BaseBillet/models.py:4629
+#: BaseBillet/models.py:4641
 msgid "Archivée"
 msgstr "Archivée"
 
-#: BaseBillet/models.py:4631
+#: BaseBillet/models.py:4643
 msgid "Appairée"
 msgstr ""
 
-#: BaseBillet/models.py:4650
+#: BaseBillet/models.py:4662
 msgid "Inactive"
 msgstr "Inactive"
 
-#: BaseBillet/models.py:4651
+#: BaseBillet/models.py:4663
 msgid "Valid and not scanned"
 msgstr "Valide et non scanné"
 
-#: BaseBillet/models.py:4652
+#: BaseBillet/models.py:4664
 msgid "Valid and scanned"
 msgstr "Valide et scanné"
 
-#: BaseBillet/models.py:4657
+#: BaseBillet/models.py:4669
 msgid "Scanning status"
 msgstr "État du scan"
 
-#: BaseBillet/models.py:4659
+#: BaseBillet/models.py:4671
 msgid "L"
 msgstr "L"
 
-#: BaseBillet/models.py:4662 BaseBillet/models.py:5224
+#: BaseBillet/models.py:4674 BaseBillet/models.py:5236
 msgid "Payment source"
 msgstr "Origine du paiement"
 
-#: BaseBillet/models.py:4667
+#: BaseBillet/models.py:4679
 msgid "Metadata"
 msgstr "Métadonnées"
 
-#: BaseBillet/models.py:4667
+#: BaseBillet/models.py:4679
 msgid "Custom metadata"
 msgstr "Metadata"
 
-#: BaseBillet/models.py:4677
+#: BaseBillet/models.py:4689
 msgid "Pass vendu"
 msgstr "Pass vendu"
 
-#: BaseBillet/models.py:4796
+#: BaseBillet/models.py:4808
 msgid "Booking date"
 msgstr "Date de réservation"
 
-#: BaseBillet/models.py:4846
+#: BaseBillet/models.py:4858
 msgid "Stripe checkout URL"
 msgstr "URL Stripe Checkout"
 
-#: BaseBillet/models.py:4848
+#: BaseBillet/models.py:4860
 msgid ""
 "URL Stripe Checkout persistée après création — permet de rediriger "
 "l'utilisateur vers le paiement sans rappeler Stripe. / Stripe Checkout URL "
@@ -10099,149 +10177,149 @@ msgid ""
 "recalling Stripe."
 msgstr ""
 
-#: BaseBillet/models.py:4863 BaseBillet/models.py:6187
+#: BaseBillet/models.py:4875 BaseBillet/models.py:6199
 #: QrcodeCashless/models.py:72
 msgid "Utilisateur·ice"
 msgstr "Utilisateur·ice"
 
-#: BaseBillet/models.py:4867
+#: BaseBillet/models.py:4879
 msgid "Payment link not generated"
 msgstr "Le lien de paiement n'a pas pu être généré."
 
-#: BaseBillet/models.py:4868
+#: BaseBillet/models.py:4880
 msgid "Sent to Stripe"
 msgstr "Envoyé à Stripe"
 
-#: BaseBillet/models.py:4869 BaseBillet/models.py:5852 booking/models.py:512
+#: BaseBillet/models.py:4881 BaseBillet/models.py:5864 booking/models.py:517
 msgid "Waiting for payment"
 msgstr "En attente de paiement"
 
-#: BaseBillet/models.py:4871 BaseBillet/models.py:5246
+#: BaseBillet/models.py:4883 BaseBillet/models.py:5258
 msgid "Failed"
 msgstr "Échoué"
 
-#: BaseBillet/models.py:4873
+#: BaseBillet/models.py:4885
 msgid "Paid and confirmed"
 msgstr "Payé et confirmé"
 
-#: BaseBillet/models.py:4874
+#: BaseBillet/models.py:4886
 msgid "Paid but issues with LaBoutik sync"
 msgstr "Payé mais problèmes avec la synchronisation LeBoutik"
 
-#: BaseBillet/models.py:4876 BaseBillet/models.py:5239
+#: BaseBillet/models.py:4888 BaseBillet/models.py:5251
 msgid "Refunded"
 msgstr "Remboursé"
 
-#: BaseBillet/models.py:4877
+#: BaseBillet/models.py:4889
 msgid "Partiellement remboursé"
 msgstr "Partiellement remboursé"
 
-#: BaseBillet/models.py:4885
+#: BaseBillet/models.py:4897
 msgid "No processing ongoing"
 msgstr "Pas de traitement en cours"
 
-#: BaseBillet/models.py:4886
+#: BaseBillet/models.py:4898
 msgid "From Stripe webhook"
 msgstr "Depuis le webhook Stripe"
 
-#: BaseBillet/models.py:4887
+#: BaseBillet/models.py:4899
 msgid "From Get"
 msgstr "Depuis Get"
 
-#: BaseBillet/models.py:4888
+#: BaseBillet/models.py:4900
 msgid "From invoice webhook"
 msgstr "Depuis le webhook des factures"
 
-#: BaseBillet/models.py:4900
+#: BaseBillet/models.py:4912
 msgid "From QR code scan"
 msgstr "Depuis un scan de QR code"
 
-#: BaseBillet/models.py:4901
+#: BaseBillet/models.py:4913
 msgid "From API"
 msgstr "Depuis l'API"
 
-#: BaseBillet/models.py:4902
+#: BaseBillet/models.py:4914
 msgid "From ticketing app"
 msgstr "Depuis la billetterie"
 
-#: BaseBillet/models.py:4903
+#: BaseBillet/models.py:4915
 msgid "From Crowds app"
 msgstr "Depuis Contrib"
 
-#: BaseBillet/models.py:4904
+#: BaseBillet/models.py:4916
 msgid "From invoice"
 msgstr "Depuis facture"
 
-#: BaseBillet/models.py:4905
+#: BaseBillet/models.py:4917
 msgid "Stripe Transfert"
 msgstr "Transfert"
 
-#: BaseBillet/models.py:4924
+#: BaseBillet/models.py:4936
 msgid "Vente d'origine"
 msgstr "Vente d'origine"
 
-#: BaseBillet/models.py:4933
+#: BaseBillet/models.py:4945
 msgid "Montant encaissé (centimes)"
 msgstr "Montant encaissé (centimes)"
 
-#: BaseBillet/models.py:4951
+#: BaseBillet/models.py:4963
 msgid "Moyen de paiement Stripe"
 msgstr "Moyen de paiement Stripe"
 
-#: BaseBillet/models.py:5186
+#: BaseBillet/models.py:5198
 msgid "Stripe payments"
 msgstr "Paiements Stripe"
 
-#: BaseBillet/models.py:5200
+#: BaseBillet/models.py:5212
 msgid "Product sold"
 msgstr "Produit vendu"
 
-#: BaseBillet/models.py:5215
+#: BaseBillet/models.py:5227
 msgid "Reservation"
 msgstr "Réservation"
 
-#: BaseBillet/models.py:5217
+#: BaseBillet/models.py:5229
 msgid "Linked subscription"
 msgstr "Abonnement lié"
 
-#: BaseBillet/models.py:5219
+#: BaseBillet/models.py:5231
 msgid "Resources reservation"
 msgstr "Réservation de ressources"
 
-#: BaseBillet/models.py:5230
+#: BaseBillet/models.py:5242
 #: tests/pytest/test_une_ligne_par_article_lecteurs.py:1022
 msgid "Wallet from"
 msgstr "Tirelire"
 
-#: BaseBillet/models.py:5240
+#: BaseBillet/models.py:5252
 msgid "Credit note"
 msgstr "Avoir"
 
-#: BaseBillet/models.py:5241
+#: BaseBillet/models.py:5253
 msgid "Not sent to payment"
 msgstr "Non envoyé en paiement"
 
-#: BaseBillet/models.py:5242
+#: BaseBillet/models.py:5254
 msgid "Not paid"
 msgstr "Impayé"
 
-#: BaseBillet/models.py:5244
+#: BaseBillet/models.py:5256
 msgid "Paid but not confirmed"
 msgstr "Payé mais non validé"
 
-#: BaseBillet/models.py:5252
+#: BaseBillet/models.py:5264
 msgid "Sended to LaBoutik"
 msgstr "Envoyé sur LaBoutik"
 
-#: BaseBillet/models.py:5265
+#: BaseBillet/models.py:5277
 msgid "Idempotency key"
 msgstr "Clé d'idempotence"
 
-#: BaseBillet/models.py:5272
+#: BaseBillet/models.py:5284
 msgid "Credit note for"
 msgstr "Avoir pour"
 
-#: BaseBillet/models.py:5285
+#: BaseBillet/models.py:5297
 msgid ""
 "Point de vente ou cette vente a ete realisee. / Point of sale where this "
 "sale was made."
@@ -10249,19 +10327,19 @@ msgstr ""
 "Point de vente ou cette vente a ete realisee. / Point of sale where this "
 "sale was made."
 
-#: BaseBillet/models.py:5299
+#: BaseBillet/models.py:5311
 msgid "Transaction ID"
 msgstr "Identifiant de transaction"
 
-#: BaseBillet/models.py:5300
+#: BaseBillet/models.py:5312
 msgid "Groups all lines from the same payment for reprinting."
 msgstr "Regroupe toutes les lignes d'un même paiement pour la réimpression."
 
-#: BaseBillet/models.py:5312 laboutik/models.py:1959
+#: BaseBillet/models.py:5324 laboutik/models.py:1959
 msgid "HMAC hash"
 msgstr "HMAC hash"
 
-#: BaseBillet/models.py:5314
+#: BaseBillet/models.py:5326
 msgid ""
 "HMAC-SHA256 de cette ligne, chainee avec la precedente. / HMAC-SHA256 of "
 "this line, chained with the previous one."
@@ -10269,11 +10347,11 @@ msgstr ""
 "HMAC-SHA256 de cette ligne, chainee avec la precedente. / HMAC-SHA256 of "
 "this line, chained with the previous one."
 
-#: BaseBillet/models.py:5322
+#: BaseBillet/models.py:5334
 msgid "Previous HMAC"
 msgstr "HMAC précédent"
 
-#: BaseBillet/models.py:5324
+#: BaseBillet/models.py:5336
 msgid ""
 "HMAC de la LigneArticle precedente dans la chaine. / HMAC of the previous "
 "LigneArticle in the chain."
@@ -10281,11 +10359,11 @@ msgstr ""
 "HMAC de la LigneArticle precedente dans la chaine. / HMAC of the previous "
 "LigneArticle in the chain."
 
-#: BaseBillet/models.py:5335
+#: BaseBillet/models.py:5347
 msgid "Total HT (cents)"
 msgstr ""
 
-#: BaseBillet/models.py:5337
+#: BaseBillet/models.py:5349
 msgid ""
 "Total hors taxes en centimes. Calcule : TTC / (1 + taux_tva/100). / Total "
 "excluding tax in cents. Computed: TTC / (1 + vat_rate/100)."
@@ -10293,238 +10371,238 @@ msgstr ""
 "Total hors taxes en centimes. Calcule : TTC / (1 + taux_tva/100). / Total "
 "excluding tax in cents. Computed: TTC / (1 + vat_rate/100)."
 
-#: BaseBillet/models.py:5352
+#: BaseBillet/models.py:5364
 msgid "Quantity by weight/volume"
 msgstr "Quantité en poids/volume"
 
-#: BaseBillet/models.py:5354
+#: BaseBillet/models.py:5366
 msgid ""
 "Amount entered by cashier in stock unit (g or cl). Null for standard sales."
 msgstr ""
 "Montant saisi par le caissier dans l'unité de stock (g ou cl). Vide pour les "
 "ventes standards."
 
-#: BaseBillet/models.py:5381
+#: BaseBillet/models.py:5393
 msgid "Total catalogue (centimes)"
 msgstr "Total catalogue (centimes)"
 
-#: BaseBillet/models.py:5388
+#: BaseBillet/models.py:5400
 msgid "Part offerte (centimes)"
 msgstr ""
 
-#: BaseBillet/models.py:5395
+#: BaseBillet/models.py:5407
 msgid "Offert par le lieu"
 msgstr "Offert par le lieu"
 
-#: BaseBillet/models.py:5396
+#: BaseBillet/models.py:5408
 msgid "Jetons cadeau"
 msgstr "Jetons cadeau"
 
-#: BaseBillet/models.py:5403
+#: BaseBillet/models.py:5415
 msgid "Source de l'offert"
 msgstr "Source de l'offert"
 
-#: BaseBillet/models.py:5413
+#: BaseBillet/models.py:5425
 msgid "Part payée en jetons (centimes)"
 msgstr "Part payée en jetons (centimes)"
 
-#: BaseBillet/models.py:5415
+#: BaseBillet/models.py:5427
 msgid ""
 "Centimes du net vendu payés en jetons cadeau. Cette part est vendue hors "
 "TVA ; la TVA de l'article porte sur le reste."
 msgstr ""
 
-#: BaseBillet/models.py:5423
+#: BaseBillet/models.py:5435
 msgid "Net vendu TTC (centimes)"
 msgstr ""
 
-#: BaseBillet/models.py:5429 comptabilite/models.py:124
+#: BaseBillet/models.py:5441 comptabilite/models.py:124
 msgid "Total TVA (centimes)"
 msgstr ""
 
-#: BaseBillet/models.py:5437
+#: BaseBillet/models.py:5449
 msgid "Coût d'achat (centimes)"
 msgstr "Coût d'achat (centimes)"
 
-#: BaseBillet/models.py:5445
+#: BaseBillet/models.py:5457
 msgid "Hors chiffre d'affaires"
 msgstr ""
 
-#: BaseBillet/models.py:5683
+#: BaseBillet/models.py:5695
 msgid "No Stripe send"
 msgstr "Pas d'envoi Stripe"
 
-#: BaseBillet/models.py:5778
+#: BaseBillet/models.py:5790
 msgid "Product / price"
 msgstr "Produit / prix"
 
-#: BaseBillet/models.py:5798
+#: BaseBillet/models.py:5810
 msgid ""
 "Renseignée uniquement si l'adhésion a été créée via un panier multi-items. / "
 "Only set if the membership was created via a multi-item cart."
 msgstr ""
 
-#: BaseBillet/models.py:5805
+#: BaseBillet/models.py:5817
 #: pages/templates/pages/V2/vues/compte/index.html:106
 msgid "Numéro de carte"
 msgstr ""
 
-#: BaseBillet/models.py:5807
+#: BaseBillet/models.py:5819
 msgid "Date added"
 msgstr "Date ajouté"
 
-#: BaseBillet/models.py:5809 BaseBillet/templates/invoice/invoice.html:206
+#: BaseBillet/models.py:5821 BaseBillet/templates/invoice/invoice.html:206
 msgid "Payment date"
 msgstr "Date de paiement"
 
-#: BaseBillet/models.py:5814
+#: BaseBillet/models.py:5826
 msgid "Presence"
 msgstr "Présence"
 
-#: BaseBillet/models.py:5816 BaseBillet/tasks.py:599 BaseBillet/tasks.py:707
+#: BaseBillet/models.py:5828 BaseBillet/tasks.py:599 BaseBillet/tasks.py:707
 #: crowds/tasks.py:170
 #: pages/templates/pages/V2/vues/compte/membership/membership_card.html:78
 #: pages/templates/pages/classic/vues/compte/membership/membership_card.html:54
 msgid "Contribution"
 msgstr "Contribution"
 
-#: BaseBillet/models.py:5821
+#: BaseBillet/models.py:5833
 msgid "End of current subscription"
 msgstr "Fin de l'abonnement en cours"
 
-#: BaseBillet/models.py:5839
+#: BaseBillet/models.py:5851
 msgid "I want to receive the collective's newsletter."
 msgstr "Je veux recevoir la newsletter du collectif."
 
-#: BaseBillet/models.py:5854 booking/models.py:514
+#: BaseBillet/models.py:5866 booking/models.py:519
 msgid "Waiting for admin validation"
 msgstr "En attente de validation"
 
-#: BaseBillet/models.py:5855 booking/models.py:515
+#: BaseBillet/models.py:5867 booking/models.py:520
 msgid "Confirmed by admin, waiting for payment"
 msgstr "Confirmé par l'administrateur, en attente de paiement"
 
-#: BaseBillet/models.py:5856 booking/models.py:516
+#: BaseBillet/models.py:5868 booking/models.py:521
 msgid "Paid by user"
 msgstr "Payé par l'utilisateur"
 
-#: BaseBillet/models.py:5857 booking/models.py:517
+#: BaseBillet/models.py:5869 booking/models.py:522
 msgid "Confirmed by system"
 msgstr "Confirmé"
 
-#: BaseBillet/models.py:5893 crowds/models.py:343
+#: BaseBillet/models.py:5905 crowds/models.py:343
 #: crowds/templates/crowds/partial/contributions.html:43
 #: crowds/templates/crowds/partial/contributions.html:46
 #: crowds/templates/crowds/partial/contributions.html:49
 msgid "En attente de paiement"
 msgstr "En attente de paiement"
 
-#: BaseBillet/models.py:5895
+#: BaseBillet/models.py:5907
 msgid "Créé via l'administration"
 msgstr "Créé via l'administration"
 
-#: BaseBillet/models.py:5896
+#: BaseBillet/models.py:5908
 msgid "Importé depuis un fichier"
 msgstr "Importé depuis un fichier"
 
-#: BaseBillet/models.py:5897
+#: BaseBillet/models.py:5909
 msgid "Créé via la caisse"
 msgstr "Créé via la caisse"
 
-#: BaseBillet/models.py:5900
+#: BaseBillet/models.py:5912
 msgid "En attente de validation par un admin"
 msgstr "En attente de validation par un admin"
 
-#: BaseBillet/models.py:5901
+#: BaseBillet/models.py:5913
 msgid "Confirmé par un admin, en attente de paiement"
 msgstr "Confirmé par un admin, en attente de paiement"
 
-#: BaseBillet/models.py:5902
+#: BaseBillet/models.py:5914
 msgid "Paiement soumis, en attente de validation bancaire"
 msgstr "Paiement soumis, en attente de validation bancaire"
 
-#: BaseBillet/models.py:5904
+#: BaseBillet/models.py:5916
 msgid "Payé en ligne"
 msgstr "Payé en ligne"
 
-#: BaseBillet/models.py:5905
+#: BaseBillet/models.py:5917
 msgid "Payé en ligne (récurrent)"
 msgstr "Payé en ligne (récurrent)"
 
-#: BaseBillet/models.py:5907
+#: BaseBillet/models.py:5919
 msgid "Annulé par l'utilisateur"
 msgstr "Annulé par l'utilisateur"
 
-#: BaseBillet/models.py:5908
+#: BaseBillet/models.py:5920
 msgid "Annulé par un admin"
 msgstr "Annulé par un admin"
 
-#: BaseBillet/models.py:5936 BaseBillet/models.py:5937
+#: BaseBillet/models.py:5948 BaseBillet/models.py:5949
 msgid "Adhésion / Abonnement / Pass"
 msgstr "Adhésion / Abonnement / Pass"
 
-#: BaseBillet/models.py:5944
+#: BaseBillet/models.py:5956
 msgid "Anonymous "
 msgstr "Anonyme "
 
-#: BaseBillet/models.py:6138 laboutik/affichage_des_ventes.py:58
+#: BaseBillet/models.py:6150 laboutik/affichage_des_ventes.py:58
 #: laboutik/reports.py:754 laboutik/views.py:644
 msgid "Points ou temps"
 msgstr "Points ou temps"
 
-#: BaseBillet/models.py:6183
+#: BaseBillet/models.py:6195
 msgid "Nom de la clé"
 msgstr "Nom de la clé"
 
-#: BaseBillet/models.py:6187
+#: BaseBillet/models.py:6199
 msgid "User who created this key."
 msgstr "Utilisateur·ice qui a créé cette clé."
 
-#: BaseBillet/models.py:6194
+#: BaseBillet/models.py:6206
 msgid "Confirm to generate key. It will not appear before."
 msgstr "Confirmer pour générer la clé. Elle n'apparaîtra pas avant."
 
-#: BaseBillet/models.py:6194
+#: BaseBillet/models.py:6206
 msgid "Clé"
 msgstr "Clé"
 
-#: BaseBillet/models.py:6198
+#: BaseBillet/models.py:6210
 msgid "Ip source"
 msgstr "Ip source"
 
-#: BaseBillet/models.py:6199
+#: BaseBillet/models.py:6211
 msgid "API key works with any IP unless specified."
 msgstr "La clé API fonctionne avec n'importe quelle IP si non définie."
 
-#: BaseBillet/models.py:6206
+#: BaseBillet/models.py:6218
 msgid "Dernière modification"
 msgstr "Dernière modification"
 
-#: BaseBillet/models.py:6218
+#: BaseBillet/models.py:6230
 msgid "Wallets"
 msgstr "Tirelires"
 
-#: BaseBillet/models.py:6220
+#: BaseBillet/models.py:6232
 msgid "Sales"
 msgstr "Ventes"
 
-#: BaseBillet/models.py:6221
+#: BaseBillet/models.py:6233
 msgid "Crowds"
 msgstr "Financement participatif"
 
-#: BaseBillet/models.py:6226
+#: BaseBillet/models.py:6238
 msgid "Pages / Site web"
 msgstr ""
 
-#: BaseBillet/models.py:6233
+#: BaseBillet/models.py:6245
 msgid "Comptabilité (lecture)"
 msgstr ""
 
-#: BaseBillet/models.py:6257
+#: BaseBillet/models.py:6269
 msgid "Wallet refill (asset)"
 msgstr "Recharge de portefeuille (actif)"
 
-#: BaseBillet/models.py:6258
+#: BaseBillet/models.py:6270
 msgid ""
 "If set, this key can top-up this asset (gift, time, loyalty or badge — non-"
 "fiat) via /api/v2/wallet-refills/."
@@ -10532,17 +10610,17 @@ msgstr ""
 "Si définie, cette clé peut recharger cet actif (cadeau, temps, fidélité ou "
 "badge — non monétaire) via /api/v2/wallet-refills/."
 
-#: BaseBillet/models.py:6297
+#: BaseBillet/models.py:6309
 msgid "Api keys"
 msgstr "Clés API"
 
-#: BaseBillet/models.py:6304 booking/models.py:1023 fedow_core/models.py:160
+#: BaseBillet/models.py:6316 booking/models.py:1029 fedow_core/models.py:160
 #: fedow_public/templates/fedow_public/retrieve_bank_deposits.html:32
 #: laboutik/models.py:736
 msgid "Actif"
 msgstr "Actif"
 
-#: BaseBillet/models.py:6307
+#: BaseBillet/models.py:6319
 msgid ""
 "Astuce Dev' : pour tester un webhook, lancez un petit serveur HTTP qui "
 "affiche le contenu de la requete : https://gist.github.com/mdonkers/"
@@ -10552,246 +10630,246 @@ msgstr ""
 "affiche le contenu de la requête : https://gist.github.com/mdonkers/"
 "63e115cc0c79b4f6b8b3a6b797e485c7"
 
-#: BaseBillet/models.py:6308
+#: BaseBillet/models.py:6320
 msgid "URL de destination"
 msgstr ""
 
-#: BaseBillet/models.py:6312
+#: BaseBillet/models.py:6324
 msgid "Confirmed subscription"
 msgstr "Abonnement confirmé"
 
-#: BaseBillet/models.py:6313
+#: BaseBillet/models.py:6325
 msgid "Confirmed booking"
 msgstr "Réservation confirmée"
 
-#: BaseBillet/models.py:6318
+#: BaseBillet/models.py:6330
 msgid "Dernière réponse"
 msgstr "Dernière réponse"
 
-#: BaseBillet/models.py:6341
+#: BaseBillet/models.py:6353
 msgid "Alphabétique"
 msgstr "Alphabétique"
 
-#: BaseBillet/models.py:6342
+#: BaseBillet/models.py:6354
 msgid "Par prochain événement"
 msgstr "Par prochain événement"
 
-#: BaseBillet/models.py:6347
+#: BaseBillet/models.py:6359
 msgid "Afficher les lieux sans adresse"
 msgstr "Afficher les lieux sans adresse"
 
-#: BaseBillet/models.py:6349
+#: BaseBillet/models.py:6361
 msgid ""
 "Si activé, la liste inclut aussi les lieux du réseau sans adresse "
 "géolocalisée (ils apparaissent dans la liste mais pas sur la carte)."
 msgstr ""
 
-#: BaseBillet/models.py:6355
+#: BaseBillet/models.py:6367
 msgid "Afficher seulement les lieux avec un événement à venir"
 msgstr "Afficher seulement les lieux avec un événement à venir"
 
-#: BaseBillet/models.py:6357
+#: BaseBillet/models.py:6369
 msgid ""
 "Si activé, seuls les lieux ayant au moins un événement publié à venir sont "
 "affichés."
 msgstr ""
 
-#: BaseBillet/models.py:6363
+#: BaseBillet/models.py:6375
 msgid "Afficher les lieux qui me fédèrent"
 msgstr "Afficher les lieux qui me fédèrent"
 
-#: BaseBillet/models.py:6365
+#: BaseBillet/models.py:6377
 msgid ""
 "Si activé, affiche aussi les lieux qui m'ont ajouté à leur réseau, même si "
 "je ne les ai pas ajoutés au mien."
 msgstr ""
 
-#: BaseBillet/models.py:6372
+#: BaseBillet/models.py:6384
 msgid "Texte d'introduction"
 msgstr "Texte d'introduction"
 
-#: BaseBillet/models.py:6373
+#: BaseBillet/models.py:6385
 msgid "Texte affiché en haut de la page Autour de nous."
 msgstr ""
 
-#: BaseBillet/models.py:6379
+#: BaseBillet/models.py:6391
 msgid "Tri des lieux"
 msgstr "Tri des lieux"
 
-#: BaseBillet/models.py:6380
+#: BaseBillet/models.py:6392
 msgid "Ordre d'affichage de la liste des lieux."
 msgstr ""
 
-#: BaseBillet/models.py:6395
+#: BaseBillet/models.py:6407
 msgid "Fédérer automatiquement tous les évènements avec ces tags"
 msgstr "Fédérer automatiquement tous les évènements avec ces tags"
 
-#: BaseBillet/models.py:6396
+#: BaseBillet/models.py:6408
 msgid ""
 "Affiche dans votre agenda et votre carte les évènements de tout le réseau "
 "TiBillet portant un de ces tags, en plus de votre fédération habituelle. "
 "Laisser vide pour ne rien ajouter."
 msgstr ""
 
-#: BaseBillet/models.py:6410
+#: BaseBillet/models.py:6422
 msgid "Activer l'agenda participatif"
 msgstr "Activer l'agenda participatif"
 
-#: BaseBillet/models.py:6411
+#: BaseBillet/models.py:6423
 msgid ""
 "Affiche un formulaire sur la page agenda pour que le public propose des "
 "évènements. Les propositions sont à valider dans l'admin."
 msgstr ""
 
-#: BaseBillet/models.py:6420
+#: BaseBillet/models.py:6432
 msgid "Autoriser les propositions anonymes"
 msgstr "Autoriser les propositions anonymes"
 
-#: BaseBillet/models.py:6421
+#: BaseBillet/models.py:6433
 msgid ""
 "Si activé, les visiteurs non connectés peuvent proposer des évènements "
 "(nécessite l'agenda participatif)."
 msgstr ""
 
-#: BaseBillet/models.py:6433
+#: BaseBillet/models.py:6445
 msgid "Permettre de choisir ou de créer un autre lieu"
 msgstr ""
 
-#: BaseBillet/models.py:6435
+#: BaseBillet/models.py:6447
 msgid ""
 "Si coché, le formulaire d'évènement permet de choisir une autre adresse ou "
 "de créer un nouveau lieu. Si décoché, les évènements prennent l'adresse de "
 "votre lieu."
 msgstr ""
 
-#: BaseBillet/models.py:6448
+#: BaseBillet/models.py:6460
 msgid "Tag automatique des évènements proposés"
 msgstr "Tag automatique des évènements proposés"
 
-#: BaseBillet/models.py:6449
+#: BaseBillet/models.py:6461
 msgid ""
 "Tag ajouté automatiquement aux évènements proposés via l'agenda participatif."
 msgstr ""
 
-#: BaseBillet/models.py:6453 BaseBillet/models.py:6454
-#: BaseBillet/models.py:6457
+#: BaseBillet/models.py:6465 BaseBillet/models.py:6466
+#: BaseBillet/models.py:6469
 msgid "Options de fédération"
 msgstr "Options de fédération"
 
-#: BaseBillet/models.py:6477
+#: BaseBillet/models.py:6489
 msgid "Tag filters"
 msgstr "Filtrage de labels"
 
-#: BaseBillet/models.py:6478
+#: BaseBillet/models.py:6490
 msgid "Show only these tags."
 msgstr "Montrer seulement ces labels."
 
-#: BaseBillet/models.py:6481
+#: BaseBillet/models.py:6493
 msgid "Exclude those tags."
 msgstr "Labels exclus"
 
-#: BaseBillet/models.py:6483
+#: BaseBillet/models.py:6495
 msgid "Federate memberships and subscriptions"
 msgstr "Fédérer les adhésions et les abonnements"
 
-#: BaseBillet/models.py:6484
+#: BaseBillet/models.py:6496
 msgid "Display memberships and subscriptions for this site."
 msgstr ""
 "Affichez également les adhésions et les abonnements des structures fédérées."
 
-#: BaseBillet/models.py:6490
+#: BaseBillet/models.py:6502
 msgid "Federated space"
 msgstr "Espace fédéré"
 
-#: BaseBillet/models.py:6491
+#: BaseBillet/models.py:6503
 msgid "Federated spaces"
 msgstr "Espaces fédérés"
 
-#: BaseBillet/models.py:6525
+#: BaseBillet/models.py:6537
 msgid "Dernier journal Ghost"
 msgstr "Dernier journal Ghost"
 
-#: BaseBillet/models.py:6546
+#: BaseBillet/models.py:6558
 msgid "Identifiant d'environnement"
 msgstr "Identifiant d'environnement"
 
-#: BaseBillet/models.py:6552
+#: BaseBillet/models.py:6564
 msgid "Formbricks form"
 msgstr "Formulaire Formbricks"
 
-#: BaseBillet/models.py:6553
+#: BaseBillet/models.py:6565
 msgid "Formbricks forms"
 msgstr "Formulaires Formbricks"
 
-#: BaseBillet/models.py:6576 BaseBillet/models.py:6577
+#: BaseBillet/models.py:6588 BaseBillet/models.py:6589
 msgid "Formbrick settings"
 msgstr "Paramètres Formbricks"
 
-#: BaseBillet/models.py:6582
+#: BaseBillet/models.py:6594
 msgid "Dernier journal"
 msgstr "Dernier journal"
 
-#: BaseBillet/models.py:6593
+#: BaseBillet/models.py:6605
 msgid "Brevo setting"
 msgstr "Paramètre Brevo"
 
-#: BaseBillet/models.py:6594
+#: BaseBillet/models.py:6606
 msgid "Brevo settings"
 msgstr "Paramètres Brevo"
 
-#: BaseBillet/models.py:6604
+#: BaseBillet/models.py:6616
 msgid "Short text"
 msgstr "Texte court"
 
-#: BaseBillet/models.py:6605
+#: BaseBillet/models.py:6617
 msgid "Long text"
 msgstr "Texte long"
 
-#: BaseBillet/models.py:6606
+#: BaseBillet/models.py:6618
 msgid "Single select (menu)"
 msgstr "Sélection simple (menu)"
 
-#: BaseBillet/models.py:6607
+#: BaseBillet/models.py:6619
 msgid "Single select (radio)"
 msgstr "Sélection simple (bouton radio)"
 
-#: BaseBillet/models.py:6608
+#: BaseBillet/models.py:6620
 msgid "Multiple select"
 msgstr "Sélection multiple"
 
-#: BaseBillet/models.py:6609
+#: BaseBillet/models.py:6621
 msgid "Switch on/off"
 msgstr "Switch on/off"
 
-#: BaseBillet/models.py:6621
+#: BaseBillet/models.py:6633
 msgid "Key"
 msgstr "Clé"
 
-#: BaseBillet/models.py:6621
+#: BaseBillet/models.py:6633
 msgid "Unique per product"
 msgstr "Unique par produit"
 
-#: BaseBillet/models.py:6624 booking/models.py:254
+#: BaseBillet/models.py:6636 booking/models.py:254
 msgid "Label"
 msgstr "Nom du champ"
 
-#: BaseBillet/models.py:6626
+#: BaseBillet/models.py:6638
 msgid "Help text"
 msgstr "Texte d'aide"
 
-#: BaseBillet/models.py:6629
+#: BaseBillet/models.py:6641
 msgid "Field type"
 msgstr "Type de champ"
 
-#: BaseBillet/models.py:6630
+#: BaseBillet/models.py:6642
 msgid "Required"
 msgstr "Champ requis"
 
-#: BaseBillet/models.py:6641
+#: BaseBillet/models.py:6653
 msgid "Dynamic form field"
 msgstr "Formulaire dynamique"
 
-#: BaseBillet/models.py:6642
+#: BaseBillet/models.py:6654
 msgid "Dynamic form fields"
 msgstr "Formulaires dynamique"
 
@@ -10918,8 +10996,8 @@ msgstr "Réservation invalide : "
 #: BaseBillet/services_commande.py:525
 #: BaseBillet/templates/commun/adhesion/form.html:483
 #: BaseBillet/templates/commun/formulaires/reservation.html:419
-#: BaseBillet/validators.py:728 BaseBillet/validators.py:1269
-#: booking/booking_engine.py:725
+#: BaseBillet/validators.py:730 BaseBillet/validators.py:1271
+#: booking/booking_engine.py:747
 msgid "The amount must be 0 (free) or at least €0.50."
 msgstr "Le montant doit être 0 € (gratuit) ou au moins 0,50 €."
 
@@ -10993,12 +11071,12 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: BaseBillet/services_panier.py:302 BaseBillet/validators.py:784
-#: BaseBillet/validators.py:1042
+#: BaseBillet/services_panier.py:302 BaseBillet/validators.py:786
+#: BaseBillet/validators.py:1044
 msgid "Cet événement est complet."
 msgstr "Cet événement est complet."
 
-#: BaseBillet/services_panier.py:304 BaseBillet/validators.py:1044
+#: BaseBillet/services_panier.py:304 BaseBillet/validators.py:1046
 #, python-format
 msgid "Il ne reste que %(n)s place pour cet événement."
 msgid_plural "Il ne reste que %(n)s places pour cet événement."
@@ -11046,8 +11124,8 @@ msgstr "La quantité doit être positive."
 msgid "Event not found."
 msgstr "Événement introuvable."
 
-#: BaseBillet/services_panier.py:630 BaseBillet/validators.py:779
-#: BaseBillet/validators.py:781
+#: BaseBillet/services_panier.py:630 BaseBillet/validators.py:781
+#: BaseBillet/validators.py:783
 msgid "Cet événement n'est plus en vente."
 msgstr "Cet événement n'est plus en vente."
 
@@ -11065,12 +11143,12 @@ msgid "Price not found."
 msgstr "Prix introuvable."
 
 #: BaseBillet/services_panier.py:645 BaseBillet/services_panier.py:894
-#: BaseBillet/services_panier.py:1062 booking/booking_engine.py:664
+#: BaseBillet/services_panier.py:1062 booking/booking_engine.py:686
 msgid "This rate is not available."
 msgstr "Ce tarif n'est pas disponible."
 
 #: BaseBillet/services_panier.py:647 BaseBillet/services_panier.py:896
-#: BaseBillet/services_panier.py:1064 booking/booking_engine.py:666
+#: BaseBillet/services_panier.py:1064 booking/booking_engine.py:688
 msgid "This product is archived."
 msgstr "Ce produit est archivé."
 
@@ -11092,24 +11170,24 @@ msgid "Un pass n'accepte pas de code promo."
 msgstr ""
 
 #: BaseBillet/services_panier.py:738 BaseBillet/services_panier.py:961
-#: BaseBillet/services_panier.py:1108 booking/booking_engine.py:705
+#: BaseBillet/services_panier.py:1108 booking/booking_engine.py:727
 msgid "An amount is required for the free price."
 msgstr "Un montant est requis pour le prix libre."
 
 #: BaseBillet/services_panier.py:742 BaseBillet/services_panier.py:965
-#: BaseBillet/services_panier.py:1112 BaseBillet/validators.py:751
-#: BaseBillet/validators.py:755 booking/booking_engine.py:709
+#: BaseBillet/services_panier.py:1112 BaseBillet/validators.py:753
+#: BaseBillet/validators.py:757 booking/booking_engine.py:731
 msgid "Invalid amount."
 msgstr "Montant non valide."
 
 #: BaseBillet/services_panier.py:751 BaseBillet/services_panier.py:974
-#: BaseBillet/services_panier.py:1123 booking/booking_engine.py:711
+#: BaseBillet/services_panier.py:1123 booking/booking_engine.py:733
 msgid "The amount must be greater than or equal to the minimum."
 msgstr "Le montant doit être supérieur ou égal au minimum."
 
 #: BaseBillet/services_panier.py:754 BaseBillet/services_panier.py:977
-#: BaseBillet/services_panier.py:1126 BaseBillet/validators.py:745
-#: BaseBillet/validators.py:1284 booking/booking_engine.py:713
+#: BaseBillet/services_panier.py:1126 BaseBillet/validators.py:747
+#: BaseBillet/validators.py:1286 booking/booking_engine.py:735
 msgid "The amount is too high."
 msgstr "Le montant est trop élevé."
 
@@ -11142,8 +11220,8 @@ msgstr ""
 
 #: BaseBillet/services_panier.py:837 BaseBillet/services_panier.py:990
 #: BaseBillet/services_panier.py:1202 BaseBillet/services_panier.py:1325
-#: BaseBillet/services_panier.py:1327 BaseBillet/validators.py:829
-#: BaseBillet/validators.py:837 BaseBillet/views.py:8322
+#: BaseBillet/services_panier.py:1327 BaseBillet/validators.py:831
+#: BaseBillet/validators.py:839 BaseBillet/views.py:8322
 msgid "Invalid or inactive promotional code."
 msgstr "Code promotionnel invalide ou inactif."
 
@@ -11182,12 +11260,12 @@ msgstr ""
 msgid "This membership is already in your cart."
 msgstr "Cette adhésion est déjà dans votre panier."
 
-#: BaseBillet/services_panier.py:949 BaseBillet/validators.py:1292
-#: BaseBillet/validators.py:1299
+#: BaseBillet/services_panier.py:949 BaseBillet/validators.py:1294
+#: BaseBillet/validators.py:1301
 msgid "This product is limited in quantity per person."
 msgstr "Ce produit est disponible en quantité limitée par personne."
 
-#: BaseBillet/services_panier.py:955 BaseBillet/validators.py:1304
+#: BaseBillet/services_panier.py:955 BaseBillet/validators.py:1306
 msgid "This rate is sold out."
 msgstr "Ce tarif est épuisé."
 
@@ -11199,11 +11277,7 @@ msgstr "La ressource n'existe pas"
 msgid "This rate is not a resource."
 msgstr "Ce tarif n'est pas une ressource."
 
-#: BaseBillet/services_panier.py:1081 booking/booking_engine.py:659
-msgid "Ce tarif n'appartient pas à cette ressource."
-msgstr ""
-
-#: BaseBillet/services_panier.py:1087 booking/booking_engine.py:683
+#: BaseBillet/services_panier.py:1087 booking/booking_engine.py:705
 msgid "Ce tarif est réservé aux adhérents."
 msgstr ""
 
@@ -11966,7 +12040,7 @@ msgid "Please enter an amount."
 msgstr "Veuillez saisir un montant."
 
 #: BaseBillet/templates/commun/formulaires/reservation.html:423
-#: BaseBillet/validators.py:739 BaseBillet/validators.py:1280
+#: BaseBillet/validators.py:741 BaseBillet/validators.py:1282
 msgid "The amount must be greater than the minimum amount."
 msgstr "Le montant doit être supérieur au montant minimum."
 
@@ -12568,7 +12642,7 @@ msgid "Évènements ajoutés"
 msgstr "Évènements ajoutés"
 
 #: BaseBillet/templates/fonctionnel/event_wizard/_events_inner.html:51
-#: booking/models.py:895 booking/templates/booking/partials/book_form.html:49
+#: booking/models.py:901 booking/templates/booking/partials/book_form.html:49
 #: booking/templates/booking/partials/slot_unavailable.html:31
 #: booking/templates/booking/views/cancel_booking.html:31
 #: onboard/templates/onboard/partials/events_list.html:60
@@ -13205,11 +13279,6 @@ msgid_plural "%(n)s tickets"
 msgstr[0] "%(n)s billet"
 msgstr[1] "%(n)s billets"
 
-#: BaseBillet/templates/htmx/components/panier_item.html:91
-#: booking/models.py:149 booking/models.py:539
-msgid "Resource"
-msgstr "Ressource"
-
 #: BaseBillet/templates/htmx/components/panier_item.html:99
 #: booking/views.py:134
 #, python-format
@@ -13410,62 +13479,62 @@ msgstr "Étiquette de champ en double. Veuillez modifier l'étiquette."
 msgid "Un pass se vend pour tous ses événements à la fois."
 msgstr ""
 
-#: BaseBillet/validators.py:625
+#: BaseBillet/validators.py:627
 msgid "checkout strip not valid"
 msgstr "Encaissement Stripe non valide"
 
-#: BaseBillet/validators.py:695
+#: BaseBillet/validators.py:697
 msgid "Invalid quantity."
 msgstr "Quantitée invalide."
 
-#: BaseBillet/validators.py:794
+#: BaseBillet/validators.py:796
 msgid "Cette adresse e-mail ne correspond pas au compte connecté."
 msgstr "Cette adresse e-mail ne correspond pas au compte connecté."
 
-#: BaseBillet/validators.py:805
+#: BaseBillet/validators.py:807
 msgid "No event selected. Please retry."
 msgstr "Aucun événement n'a été sélectionné. Veuillez réessayer."
 
-#: BaseBillet/validators.py:811
+#: BaseBillet/validators.py:813
 #, python-format
 msgid "L'option « %(option)s » n'est pas proposée pour cet événement."
 msgstr ""
 
-#: BaseBillet/validators.py:840
+#: BaseBillet/validators.py:842
 msgid "Invalid promotional code."
 msgstr "Code promo invalide."
 
-#: BaseBillet/validators.py:872 BaseBillet/validators.py:1014
+#: BaseBillet/validators.py:874 BaseBillet/validators.py:1016
 msgid "Choisissez au moins un billet."
 msgstr "Choisissez au moins un billet."
 
-#: BaseBillet/validators.py:880
+#: BaseBillet/validators.py:882
 #, python-format
 msgid "Le pass « %(produit)s » s'achète par le panier : ajoutez-le au panier."
 msgstr ""
 
-#: BaseBillet/validators.py:910 BaseBillet/views.py:8382
+#: BaseBillet/validators.py:912 BaseBillet/views.py:8382
 msgid "The promotional code is not valid for the selected products."
 msgstr "Le code promotionnel n'est pas valable pour les produits sélectionnés."
 
-#: BaseBillet/validators.py:916
+#: BaseBillet/validators.py:918
 msgid ""
 "Vous avez déjà atteint le nombre maximum de billets par personne pour cet "
 "événement."
 msgstr ""
 
-#: BaseBillet/validators.py:923
+#: BaseBillet/validators.py:925
 #, python-format
 msgid ""
 "Vous avez déjà atteint le nombre maximum de billets « %(produit)s » par "
 "personne."
 msgstr ""
 
-#: BaseBillet/validators.py:929
+#: BaseBillet/validators.py:931
 msgid "Invalid product."
 msgstr "Produit non valide."
 
-#: BaseBillet/validators.py:946
+#: BaseBillet/validators.py:948
 #, python-format
 msgid ""
 "Limite de %(max)s billet « %(produit)s » par personne. Demandés : "
@@ -13476,19 +13545,19 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: BaseBillet/validators.py:961
+#: BaseBillet/validators.py:963
 #, python-format
 msgid ""
 "Vous avez déjà atteint le nombre maximum de billets au tarif « %(tarif)s » "
 "par personne."
 msgstr ""
 
-#: BaseBillet/validators.py:970
+#: BaseBillet/validators.py:972
 #, python-format
 msgid "Plus assez de places au tarif « %(tarif)s »."
 msgstr ""
 
-#: BaseBillet/validators.py:984
+#: BaseBillet/validators.py:986
 #, python-format
 msgid ""
 "Limite de %(max)s billet au tarif « %(tarif)s » par personne. Demandés : "
@@ -13499,12 +13568,12 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: BaseBillet/validators.py:1006
+#: BaseBillet/validators.py:1008
 #, python-format
 msgid "Le tarif « %(tarif)s » demande une adhésion à jour : %(adhesions)s."
 msgstr ""
 
-#: BaseBillet/validators.py:1026
+#: BaseBillet/validators.py:1028
 #, python-format
 msgid ""
 "Limite de %(max)s billet par personne pour cet événement. Demandés : "
@@ -13515,23 +13584,23 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: BaseBillet/validators.py:1064
+#: BaseBillet/validators.py:1066
 msgid "Vous avez déjà une réservation sur ce créneau horaire."
 msgstr ""
 
-#: BaseBillet/validators.py:1263
+#: BaseBillet/validators.py:1265
 msgid "The amount must be a positive number."
 msgstr "Le montant doit être un nombre positif."
 
-#: BaseBillet/validators.py:1635
+#: BaseBillet/validators.py:1637
 msgid "le format du tag NFC n'est pas bon"
 msgstr "Le format du tag NFC n'est pas bon"
 
-#: BaseBillet/validators.py:1647
+#: BaseBillet/validators.py:1649
 msgid "La carte n'existe pas"
 msgstr "La carte n'existe pas"
 
-#: BaseBillet/validators.py:1651
+#: BaseBillet/validators.py:1653
 msgid ""
 "La carte n'est pas liée à un.e utilisateur.ice. Merci de demander à la "
 "personne propriétaire de la lier en flashant le qrcode au dos de la carte."
@@ -13540,7 +13609,7 @@ msgstr ""
 "demander à la personne propriétaire de la lier en flashant le code QR au dos "
 "de la carte."
 
-#: BaseBillet/validators.py:1656
+#: BaseBillet/validators.py:1658
 msgid ""
 "Le portefeuille n'est pas liée à un.e utilisateur.ice. Merci de demander à "
 "la personne propriétaire de la lier en flashant le qrcode au dos de la carte."
@@ -13549,41 +13618,41 @@ msgstr ""
 "demander à la personne propriétaire de le lier en flashant le code QR au dos "
 "de la carte."
 
-#: BaseBillet/validators.py:1671
+#: BaseBillet/validators.py:1673
 msgid "Paiement introuvable."
 msgstr "Paiement introuvable."
 
-#: BaseBillet/validators.py:1883
+#: BaseBillet/validators.py:1885
 msgid "Le montant doit être positif."
 msgstr "Le montant doit être positif."
 
-#: BaseBillet/validators.py:1893
+#: BaseBillet/validators.py:1895
 msgid "Impossible d'utiliser 'Offert' avec un montant positif."
 msgstr "Impossible d'utiliser « Offert » avec un montant positif."
 
-#: BaseBillet/validators.py:1944 BaseBillet/views.py:7423
+#: BaseBillet/validators.py:1946 BaseBillet/views.py:7423
 #: BaseBillet/views.py:7650
 msgid "Merci d'indiquer votre adresse e-mail pour proposer un évènement."
 msgstr ""
 
-#: BaseBillet/validators.py:1959
+#: BaseBillet/validators.py:1961
 msgid "Adresse sélectionnée introuvable."
 msgstr ""
 
-#: BaseBillet/validators.py:1974
+#: BaseBillet/validators.py:1976
 msgid "Choisissez une adresse existante ou saisissez le nom d'un nouveau lieu."
 msgstr ""
 
-#: BaseBillet/validators.py:2031
+#: BaseBillet/validators.py:2033
 msgid "Ce champ est obligatoire."
 msgstr "Ce champ est obligatoire."
 
-#: BaseBillet/validators.py:2060 api_v2/serializers.py:640
+#: BaseBillet/validators.py:2062 api_v2/serializers.py:640
 #, python-brace-format
 msgid "La jauge ne peut pas dépasser {max_value} places."
 msgstr ""
 
-#: BaseBillet/validators.py:2088
+#: BaseBillet/validators.py:2090
 #, python-format
 msgid ""
 "Un tag fait au plus %(max)s caractères. Séparez les tags par des virgules."
@@ -14799,60 +14868,75 @@ msgstr[1] ""
 msgid "Couvert"
 msgstr "Couvert"
 
-#: booking/booking_engine.py:653
+#: booking/booking_engine.py:675
 msgid "Cannot book a slot that has already started."
 msgstr "Impossible de réserver un créneau qui a déjà commencé."
 
-#: booking/booking_engine.py:690
+#: booking/booking_engine.py:712
 msgid "Price amount is missing for resource booking."
 msgstr "Le montant du prix est manquant pour la réservation de ressource."
 
-#: booking/booking_engine.py:785
+#: booking/booking_engine.py:807
 #, python-format
 msgid "Slot starting at %(start)s is not available."
 msgstr "Le créneau commençant à %(start)s n'est pas disponible."
 
-#: booking/booking_engine.py:790
+#: booking/booking_engine.py:812
 #, python-format
 msgid "Slot starting at %(start)s is fully booked."
 msgstr "Le créneau commençant à %(start)s est complet."
 
-#: booking/booking_engine.py:874
+#: booking/booking_engine.py:896
 msgid ""
 "Un créneau a été réservé entre temps. Vérifiez les disponibilités ci-dessous."
 msgstr ""
 
-#: booking/booking_engine.py:967
+#: booking/booking_engine.py:989
 msgid "checkout stripe not valid"
 msgstr "encaissement stripe non valide"
 
-#: booking/booking_engine.py:1172
+#: booking/booking_engine.py:1194
 msgid "Invalid start datetime format."
 msgstr "Format de la date et heure de début invalide."
 
-#: booking/booking_engine.py:1219
+#: booking/booking_engine.py:1241
 msgid "Selected slot is not available."
 msgstr "Le créneau sélectionné n'est pas disponible."
 
-#: booking/booking_engine.py:1229
+#: booking/booking_engine.py:1251
 msgid "Invalid end time format."
 msgstr "Format de l'heure de fin invalide."
 
-#: booking/booking_engine.py:1242
+#: booking/booking_engine.py:1264
 msgid "End time must be after start time."
 msgstr "L'heure de fin doit être postérieure à l'heure de début."
 
-#: booking/booking_engine.py:1253
+#: booking/booking_engine.py:1275
 msgid "End time must match an available slot end."
 msgstr "L'heure de fin doit correspondre à la fin d'un créneau disponible."
 
-#: booking/booking_engine.py:1265
+#: booking/booking_engine.py:1287
 msgid "Selected duration is not a multiple of the slot duration."
 msgstr "La durée sélectionnée n'est pas un multiple de la durée du créneau."
 
-#: booking/booking_engine.py:1283
+#: booking/booking_engine.py:1305
 msgid "Invalid slot count."
 msgstr "Nombre de créneaux invalide."
+
+#: booking/booking_engine.py:1351
+msgid "La fin doit être après le début."
+msgstr "La fin doit être après le début."
+
+#: booking/booking_engine.py:1359
+#, python-format
+msgid ""
+"Il y a déjà %(nombre)s réservation(s) sur cette période. Annulez-les "
+"d'abord, puis bloquez la ressource."
+msgstr ""
+
+#: booking/booking_engine.py:1370
+msgid "La ressource est déjà complète ou bloquée sur cette période."
+msgstr "La ressource est déjà complète ou bloquée sur cette période."
 
 #: booking/models.py:54
 msgid ""
@@ -14951,11 +15035,11 @@ msgstr "Jour de semaine"
 msgid "Start time"
 msgstr "Heure de début"
 
-#: booking/models.py:361 booking/models.py:551
+#: booking/models.py:361 booking/models.py:557
 msgid "Slot duration (minutes)"
 msgstr "Durée du créneau (minutes)"
 
-#: booking/models.py:364 booking/models.py:554
+#: booking/models.py:364 booking/models.py:560
 msgid "Slot count"
 msgstr "Nombre de créneaux"
 
@@ -14989,325 +15073,317 @@ msgstr "L'heure de fin doit être le même jour que l'heure de début."
 msgid "This opening entry overlaps with \"%(sibling)s\"."
 msgstr "Cette entrée d'ouverture chevauche \"%(sibling)s\"."
 
-#: booking/models.py:520
+#: booking/models.py:525
 msgid "Canceled by user"
 msgstr "Annulé par l'utilisateur"
 
-#: booking/models.py:548
+#: booking/models.py:526
+msgid "Resource blocked by an admin"
+msgstr "Ressource bloquée par un administrateur"
+
+#: booking/models.py:554
 msgid "Slot begining"
 msgstr "Début du créneau"
 
-#: booking/models.py:574
+#: booking/models.py:580
 msgid "Slot end"
 msgstr "Fin du créneau"
 
-#: booking/models.py:580 kiosk/models.py:78 laboutik/models.py:1108
+#: booking/models.py:586 kiosk/models.py:78 laboutik/models.py:1108
 #: laboutik/models.py:1212 laboutik/models.py:1315
 #: pages/templates/pages/V2/vues/compte/partials/ticket_accordion.html:72
 #: pages/templates/pages/classic/vues/compte/partials/ticket_accordion.html:72
 msgid "Status"
 msgstr "Statut"
 
-#: booking/models.py:582
+#: booking/models.py:588
 msgid ""
 "Changer le statut à la main n'envoie aucun mail et ne touche pas la vente. "
 "Pour une demande à valider, utilisez les boutons « Valider » et « Refuser » "
 "en haut de la fiche."
 msgstr ""
 
-#: booking/models.py:599
+#: booking/models.py:605
 msgid "Motif du refus"
 msgstr "Motif du refus"
 
-#: booking/models.py:600
+#: booking/models.py:606
 msgid "Envoyé à la personne dans le mail de refus."
 msgstr ""
 
-#: booking/models.py:611
+#: booking/models.py:617
 msgid ""
 "Renseignée uniquement si la réservation a été créée via un panier multi-"
 "items. / Only set if the booking was created via a multi-item cart."
 msgstr ""
 
-#: booking/models.py:635
+#: booking/models.py:641
 msgid "Réponses au formulaire"
 msgstr "Réponses au formulaire"
 
-#: booking/models.py:840
+#: booking/models.py:846
 msgid "This booking is already cancelled."
 msgstr "Cette réservation est déjà annulée."
 
-#: booking/models.py:846 booking/tasks.py:62
+#: booking/models.py:852 booking/tasks.py:62
 #: tests/pytest/test_booking_validation_manuelle.py:457
 #: tests/pytest/test_booking_validation_manuelle.py:541
 msgid "Votre demande est annulée. Rien n'a été débité."
 msgstr "Votre demande est annulée. Rien n'a été débité."
 
-#: booking/models.py:889
+#: booking/models.py:895
 msgid ""
 "Votre réservation est annulée. Elle a été réglée sur place : pour un "
 "éventuel remboursement, contactez l'organisateur."
 msgstr ""
 
-#: booking/models.py:895
+#: booking/models.py:901
 msgid "de"
 msgstr ""
 
-#: booking/models.py:936 booking/models.py:995 booking/models.py:1249
-#: booking/models.py:1346 booking/models.py:1587
+#: booking/models.py:942 booking/models.py:1001 booking/models.py:1255
+#: booking/models.py:1352 booking/models.py:1593
 msgid "Identifiant"
 msgstr "Identifiant"
 
-#: booking/models.py:941
+#: booking/models.py:947
 msgid "Nom de la tâche"
 msgstr "Nom de la tâche"
 
-#: booking/models.py:942
+#: booking/models.py:948
 msgid "Par exemple : « Tenir le bar », « Faire le ménage »."
 msgstr ""
 
-#: booking/models.py:948
+#: booking/models.py:954
 #: booking/templates/booking/benevolat/emails/_creneau.html:31
 msgid "Consignes"
 msgstr "Consignes"
 
-#: booking/models.py:950
+#: booking/models.py:956
 msgid ""
 "Affichées sous le nom de la tâche sur le planning, et reprises dans le mail "
 "de confirmation : où aller, quoi apporter, à qui parler."
 msgstr ""
 
-#: booking/models.py:956
+#: booking/models.py:962
 msgid "Tâche bénévole"
 msgstr "Tâche bénévole"
 
-#: booking/models.py:957
+#: booking/models.py:963
 msgid "Tâches bénévoles"
 msgstr "Tâches bénévoles"
 
-#: booking/models.py:987
+#: booking/models.py:993
 msgid "Ponctuel"
 msgstr "Ponctuel"
 
-#: booking/models.py:988
+#: booking/models.py:994
 msgid "Chaque semaine"
 msgstr ""
 
-#: booking/models.py:1000
+#: booking/models.py:1006
 msgid "Nom du planning"
 msgstr "Nom du planning"
 
-#: booking/models.py:1001
+#: booking/models.py:1007
 msgid "Par exemple : « Bar associatif : octobre »."
 msgstr ""
 
-#: booking/models.py:1007
+#: booking/models.py:1013
 msgid "Adresse de la page"
 msgstr "Adresse de la page"
 
-#: booking/models.py:1008
+#: booking/models.py:1014
 msgid "La fin de l'adresse publique : /booking/benevolat/nom-du-planning/"
 msgstr ""
 
-#: booking/models.py:1015
+#: booking/models.py:1021
 msgid "Le texte affiché en haut de la page du planning."
 msgstr ""
 
-#: booking/models.py:1025
+#: booking/models.py:1031
 msgid ""
 "Actif : le planning est visible sur le site et, s'il est « Chaque semaine », "
 "il crée ses créneaux tout seul. Inactif : il est invisible et ne crée plus "
 "rien."
 msgstr ""
 
-#: booking/models.py:1039
+#: booking/models.py:1045
 msgid "Adhésions requises"
 msgstr "Adhésions requises"
 
-#: booking/models.py:1041
+#: booking/models.py:1047
 msgid ""
 "Laisser vide pour ouvrir le planning à toute personne connectée. Sinon, "
 "seules les personnes qui ont au moins une de ces adhésions peuvent "
 "s'inscrire."
 msgstr ""
 
-#: booking/models.py:1052
+#: booking/models.py:1058
 msgid "Calendrier des fermetures"
 msgstr "Calendrier des fermetures"
 
-#: booking/models.py:1054
+#: booking/models.py:1060
 msgid ""
 "Les jours fermés de ce calendrier ne reçoivent aucun créneau (vacances, "
 "fermeture d'été). Laisser vide : aucun jour fermé."
 msgstr ""
 
-#: booking/models.py:1061
+#: booking/models.py:1067
 msgid "Délai pour se retirer (heures)"
 msgstr ""
 
-#: booking/models.py:1063
+#: booking/models.py:1069
 msgid ""
 "Moins de ce nombre d'heures avant le créneau, la personne peut encore se "
 "retirer, mais l'équipe est prévenue par mail."
 msgstr ""
 
-#: booking/models.py:1072
+#: booking/models.py:1078
 msgid "Type de planning"
 msgstr "Type de planning"
 
-#: booking/models.py:1074
+#: booking/models.py:1080
 msgid ""
 "Ponctuel : vous saisissez les besoins jour par jour. Chaque semaine : "
 "enregistrez, puis saisissez la semaine type ; les besoins sont créés tout "
 "seuls, semaine après semaine."
 msgstr ""
 
-#: booking/models.py:1083
+#: booking/models.py:1089
 msgid "Semaines ouvertes à l'avance"
 msgstr ""
 
-#: booking/models.py:1084
+#: booking/models.py:1090
 msgid ""
 "Chaque semaine : combien de semaines d'avance sont ouvertes aux inscriptions "
 "(1 à 26)."
 msgstr ""
 
-#: booking/models.py:1094
+#: booking/models.py:1100
 msgid "Besoins créés jusqu'au"
 msgstr ""
 
-#: booking/models.py:1103
+#: booking/models.py:1109
 msgid "Planning bénévole"
 msgstr "Planning bénévole"
 
-#: booking/models.py:1124
+#: booking/models.py:1130
 msgid "Cette adresse est réservée. Choisissez-en une autre."
 msgstr ""
 
-#: booking/models.py:1190
+#: booking/models.py:1196
 #, python-format
 msgid "fermé à partir du %(debut)s"
 msgstr ""
 
-#: booking/models.py:1192
+#: booking/models.py:1198
 #, python-format
 msgid "fermé le %(debut)s"
 msgstr ""
 
-#: booking/models.py:1194
+#: booking/models.py:1200
 #, python-format
 msgid "fermé du %(debut)s au %(fin)s"
 msgstr ""
 
-#: booking/models.py:1213
+#: booking/models.py:1219
 msgid "Remplissez les deux heures, ou aucune pour toute la journée."
 msgstr ""
 
-#: booking/models.py:1217
+#: booking/models.py:1223
 msgid ""
 "Le début et la fin sont à la même heure. Pour toute la journée, laissez les "
 "deux heures vides."
 msgstr ""
 
-#: booking/models.py:1236
+#: booking/models.py:1242
 msgid "Lundi"
 msgstr ""
 
-#: booking/models.py:1237
+#: booking/models.py:1243
 msgid "Mardi"
 msgstr ""
 
-#: booking/models.py:1238
+#: booking/models.py:1244
 msgid "Mercredi"
 msgstr "Mercredi"
 
-#: booking/models.py:1239
+#: booking/models.py:1245
 msgid "Jeudi"
 msgstr ""
 
-#: booking/models.py:1240
+#: booking/models.py:1246
 msgid "Vendredi"
 msgstr ""
 
-#: booking/models.py:1241
+#: booking/models.py:1247
 msgid "Samedi"
 msgstr ""
 
-#: booking/models.py:1242
+#: booking/models.py:1248
 msgid "Dimanche"
 msgstr ""
 
-#: booking/models.py:1263
+#: booking/models.py:1269
 msgid "Jour de la semaine"
 msgstr "Jour de la semaine"
 
-#: booking/models.py:1270 booking/models.py:1362
+#: booking/models.py:1276 booking/models.py:1368
 #: booking/templates/booking/benevolat/partials/grille.html:21
 msgid "Tâche"
 msgstr ""
 
-#: booking/models.py:1276 booking/models.py:1372
-#: comptabilite/presentation.py:569
-#: comptabilite/templates/comptabilite/views/rapport_temps_reel.html:34
-msgid "Début"
-msgstr ""
-
-#: booking/models.py:1277 booking/models.py:1373
+#: booking/models.py:1283 booking/models.py:1379
 msgid "Laisser les deux heures vides pour toute la journée."
 msgstr ""
 
-#: booking/models.py:1283 booking/models.py:1379
-#: comptabilite/presentation.py:575
-#: comptabilite/templates/comptabilite/views/rapport_temps_reel.html:45
-msgid "Fin"
-msgstr ""
-
-#: booking/models.py:1284 booking/models.py:1380
+#: booking/models.py:1290 booking/models.py:1386
 msgid "Une fin plus tôt que le début veut dire le lendemain (21:00 → 00:00)."
 msgstr ""
 
-#: booking/models.py:1289 booking/models.py:1385
+#: booking/models.py:1295 booking/models.py:1391
 msgid "Nbr postes"
 msgstr "Nbr postes"
 
-#: booking/models.py:1293 booking/models.py:1399
+#: booking/models.py:1299 booking/models.py:1405
 msgid "Ligne de la semaine type"
 msgstr "Ligne de la semaine type"
 
-#: booking/models.py:1294
+#: booking/models.py:1300
 msgid "Semaine type"
 msgstr "Semaine type"
 
-#: booking/models.py:1316 booking/models.py:1429
+#: booking/models.py:1322 booking/models.py:1435
 msgid "journée"
 msgstr ""
 
-#: booking/models.py:1386
+#: booking/models.py:1392
 msgid ""
 "Un objectif, pas un plafond : d'autres personnes peuvent venir en renfort."
 msgstr ""
 
-#: booking/models.py:1403
+#: booking/models.py:1409
 msgid "Besoin bénévole"
 msgstr "Besoin bénévole"
 
-#: booking/models.py:1594
+#: booking/models.py:1600
 msgid "Besoin"
 msgstr ""
 
-#: booking/models.py:1608
+#: booking/models.py:1614
 msgid "Inscrit·e le"
 msgstr ""
 
-#: booking/models.py:1616
+#: booking/models.py:1622
 msgid "Rappel envoyé le"
 msgstr "Rappel envoyé le"
 
-#: booking/models.py:1628
+#: booking/models.py:1634
 msgid "Inscrit·e par"
 msgstr "Inscrit·e par"
 
-#: booking/models.py:1632
+#: booking/models.py:1638
 msgid "Inscription bénévole"
 msgstr "Inscription bénévole"
 
@@ -30843,9 +30919,6 @@ msgstr "Ancien rapport caisse"
 
 #~ msgid "TVA par taux"
 #~ msgstr "TVA par taux"
-
-#~ msgid "Aucune TVA collectée sur cette période."
-#~ msgstr "Aucune TVA collectée sur cette période."
 
 #~ msgid "CSV comptable"
 #~ msgstr "CSV comptable"

@@ -507,6 +507,11 @@ class Booking(models.Model):
     USER_CANCELED = "UC"
     FREERES = "FR"
     FREERES_USERACTIV = "FU"
+    # Ressource bloquée par un administrateur (travaux, réparation) : pas une vraie
+    # réservation, elle occupe toute la capacité sur sa période.
+    # / Resource blocked by an admin (works, repair): not a real booking, it takes the
+    # whole capacity over its period.
+    BLOCKED_BY_ADMIN = "BK"
 
     STATUS_CHOICES = [
         (WAITING_PAYMENT, _("Waiting for payment")),
@@ -518,6 +523,7 @@ class Booking(models.Model):
         (FREERES, _('Email verification still pending')),
         (FREERES_USERACTIV, _('Email verified')),
         (USER_CANCELED, _('Canceled by user')),
+        (BLOCKED_BY_ADMIN, _('Resource blocked by an admin')),
     ]
 
     # Les statuts de LigneArticle comptés comme « payé ».

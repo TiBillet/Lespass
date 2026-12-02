@@ -263,6 +263,20 @@ def generate_theoretical_slots(opening_entries, open_intervals, window: Interval
 
 # ─── E — Capacité restante / Remaining capacity ───────────────────────────────
 
+def slot_overlaps_booking(slot, booking):
+    """
+    Vrai si le créneau chevauche la réservation (pure).
+    / True if the slot overlaps the booking (pure).
+    """
+    booking_interval = Interval(
+        start=booking.start_datetime,
+        end=booking.start_datetime + datetime.timedelta(
+            minutes=booking.slot_duration_minutes * booking.slot_count
+        ),
+    )
+    return slot.interval.overlaps(booking_interval)
+
+
 def compute_remaining_capacity(slot, capacity, existing_bookings):
     """
     Retourne capacity − |{réservations chevauchant slot}|, toujours ≥ 0 (pure).
@@ -279,6 +293,13 @@ def compute_remaining_capacity(slot, capacity, existing_bookings):
     """
     overlap_count = 0
     for booking in existing_bookings:
+        # Un blocage de l'administrateur prend toute la capacité, quelle qu'elle soit.
+        # getattr : les tests passent des objets simples, sans statut.
+        # / An admin block takes the whole capacity. getattr: tests pass plain objects.
+        if getattr(booking, "status", None) == "BK":
+            if slot_overlaps_booking(slot, booking):
+                return 0
+            continue
         booking_interval = Interval(
             start=booking.start_datetime,
             end=booking.start_datetime + datetime.timedelta(
@@ -356,6 +377,7 @@ def get_existing_bookings_for_resource(resource, window: Interval = None):
             Booking.ADMIN_VALID,
             Booking.FREERES,
             Booking.FREERES_USERACTIV,
+            Booking.BLOCKED_BY_ADMIN,
         ])
         | Q(status=Booking.WAITING_PAYMENT, booked_at__gt=debut_des_paiements_en_cours)
     )
@@ -1304,3 +1326,166 @@ def validate_resource_booking_form(resource, post_data, price=None):
         'max_slot_count': max_slot_count,
         'window_end': window_end,
     }
+
+
+
+# ─── Réservation faite par un administrateur / Booking made by an admin ──────
+
+def verifier_que_l_admin_peut_poser_sur(resource, start_datetime, end_datetime, bloquer):
+    """
+    Dit si l'administrateur peut poser une réservation (ou un blocage) sur cette période.
+    Rend None si c'est possible, sinon le message du refus.
+    / Tells whether an admin can place a booking (or a block) over this period.
+    Returns None if possible, else the refusal message.
+
+    LOCALISATION : booking/booking_engine.py
+
+    L'administrateur n'est PAS soumis au planning hebdomadaire ni aux périodes de
+    fermeture : il peut poser sur un créneau inhabituel, ou sur une ressource fermée.
+    Il reste soumis à la capacité : on ne sur-réserve pas sans le dire.
+    - Réservation : refusée si la ressource est déjà pleine sur la période.
+    - Blocage : refusé s'il reste une réservation sur la période (à annuler d'abord).
+    / The admin ignores the weekly schedule and closures, not the capacity.
+    """
+    if end_datetime <= start_datetime:
+        return str(_("La fin doit être après le début."))
+
+    fenetre = Interval(start=start_datetime, end=end_datetime)
+    reservations_sur_la_periode = get_existing_bookings_for_resource(resource, fenetre)
+    nombre_de_reservations = reservations_sur_la_periode.count()
+
+    if bloquer and nombre_de_reservations > 0:
+        return str(_(
+            "Il y a déjà %(nombre)s réservation(s) sur cette période. "
+            "Annulez-les d'abord, puis bloquez la ressource."
+        ) % {"nombre": nombre_de_reservations})
+
+    # Une réservation chevauchante qui est un blocage rend la ressource pleine, quelle
+    # que soit sa capacité.
+    # / An overlapping block makes the resource full whatever its capacity.
+    un_blocage_existe = reservations_sur_la_periode.filter(
+        status=Booking.BLOCKED_BY_ADMIN
+    ).exists()
+    if not bloquer and (un_blocage_existe or nombre_de_reservations >= resource.capacity):
+        return str(_("La ressource est déjà complète ou bloquée sur cette période."))
+
+    return None
+
+
+def creer_booking_par_admin(
+        resource,
+        start_datetime,
+        end_datetime,
+        administrateur,
+        bloquer=False,
+        motif="",
+        member=None,
+        price=None,
+        payment_method=None,
+        montant_total=None,
+):
+    """
+    Crée une réservation posée par un administrateur : soit pour une personne présente
+    sur place (payée sur place, jamais par Stripe), soit un blocage de la ressource.
+    / Creates a booking placed by an admin: either for a person on site (paid on site,
+    never through Stripe), or a block of the resource.
+
+    LOCALISATION : booking/booking_engine.py
+    APPELÉ PAR : Administration/admin/resources.py (BookingAddForm.save)
+
+    Le booking garde la période exacte demandée : slot_count = 1, et
+    slot_duration_minutes = durée totale. Aucun créneau du planning n'est exigé.
+
+    BLOCAGE : l'utilisateur du booking est l'administrateur, le statut est
+    BLOCKED_BY_ADMIN, il n'y a ni vente ni ligne. Le motif est rangé dans custom_form.
+    / BLOCK: user is the admin, status BLOCKED_BY_ADMIN, no sale and no line.
+
+    RÉSERVATION : même écriture comptable que la billetterie de l'admin : une vente
+    d'origine ADMIN, une ligne, un règlement au moyen choisi (sauf « offert » ou total
+    de 0), encaissée aussitôt. Aucun mail n'est envoyé.
+    / BOOKING: same accounting as the admin ticket form. No mail is sent.
+
+    :param montant_total: total payé pour la période. None : tarif horaire × durée.
+    :return: le Booking créé
+    :raises ValueError: si la période n'est pas libre (le formulaire l'a déjà vérifié)
+    """
+    from BaseBillet.models import PriceSold
+    from BaseBillet.services_vente import (
+        ajouter_reglement,
+        obtenir_ou_creer_produit_vendu,
+    )
+
+    refus = verifier_que_l_admin_peut_poser_sur(resource, start_datetime, end_datetime, bloquer)
+    if refus is not None:
+        raise ValueError(refus)
+
+    duree_en_minutes = int((end_datetime - start_datetime).total_seconds() // 60)
+
+    with transaction.atomic():
+        if bloquer:
+            reponses = {str(_("Motif")): motif} if motif else None
+            return Booking.objects.create(
+                resource=resource,
+                user=administrateur,
+                start_datetime=start_datetime,
+                slot_duration_minutes=duree_en_minutes,
+                slot_count=1,
+                status=Booking.BLOCKED_BY_ADMIN,
+                custom_form=reponses,
+            )
+
+        # Montant du créneau : le montant saisi, sinon tarif horaire × durée.
+        # / Amount: the typed one, else hourly price × duration.
+        if montant_total is None:
+            montant = montant_de_la_reservation(price.prix, duree_en_minutes, 1)
+        else:
+            montant = Decimal(str(montant_total))
+
+        booking = Booking.objects.create(
+            resource=resource,
+            user=member,
+            start_datetime=start_datetime,
+            slot_duration_minutes=duree_en_minutes,
+            slot_count=1,
+            status=Booking.WAITING_PAYMENT,
+        )
+
+        # Pas de get_or_create_price_sold : il demande un prix à Stripe. Ici on paie sur
+        # place, Stripe n'est jamais appelé (même chemin que la billetterie de l'admin).
+        # / Not get_or_create_price_sold: it asks Stripe for a price. Paid on site.
+        produit_vendu = obtenir_ou_creer_produit_vendu(produit=price.product, evenement=None)
+        prix_vendu, _cree = PriceSold.objects.get_or_create(
+            productsold=produit_vendu, price=price, prix=montant,
+        )
+
+        vente = ouvrir_vente(
+            origine=SaleOrigin.ADMIN,
+            nature=Vente.Nature.VENTE,
+            client=member,
+        )
+        est_offert = payment_method == PaymentMethod.FREE
+        ligne = ajouter_article(
+            vente,
+            pricesold=prix_vendu,
+            quantite=1,
+            prix_unitaire=dec_to_int(montant),
+            taux_tva=_taux_tva_de_la_ligne_de_caisse(price.product, payment_method),
+            offert_en_totalite=est_offert,
+            payment_method=payment_method,
+            status=LigneArticle.VALID,
+            sale_origin=SaleOrigin.ADMIN,
+            booking=booking,
+        )
+        if not est_offert and ligne.total_catalogue != 0:
+            ajouter_reglement(vente, moyen=payment_method, montant=ligne.total_catalogue)
+        encaisser_vente(vente)
+
+        # Statut final : payé sur place, ou gratuit (offert, ou total de 0).
+        # / Final status: paid on site, or free.
+        booking.refresh_from_db()
+        if est_offert or ligne.total_catalogue == 0:
+            booking.status = Booking.FREERES_USERACTIV if member.is_active else Booking.FREERES
+        else:
+            booking.status = Booking.PAID_BY_USER
+        booking.save()
+        return booking
