@@ -639,19 +639,23 @@ class CommandeService:
             membership.save()
             membership.set_deadline()
 
-        # Reservations de la commande → FREERES/FREERES_USERACTIV selon user.is_active.
+        # Reservations de la commande → FREERES_USERACTIV (gratuite, compte activé).
+        # L'acheteur est toujours activé ici. Le panier exige d'être connecté
+        # (PanierMVT.get_permissions), et l'authentification refuse un compte non activé
+        # (SessionAuthentication de DRF et ModelBackend), même désactivé après sa connexion.
         # Au panier, TicketCreator ne pose jamais ce statut (create_checkout=False) : chaque
         # reservation est encore « creee ». Ce passage unique active et envoie tous ses billets
         # (machine a etats, signals.py), gratuits comme billets a 0 €.
-        # / Commande's reservations → FREERES/FREERES_USERACTIV per user.is_active. In the
-        # cart, TicketCreator never sets it: this single save activates and mails every ticket.
+        # / Commande's reservations → FREERES_USERACTIV: the cart requires login, and
+        # authentication rejects inactive accounts. This single save activates and mails
+        # every ticket.
         for reservation in commande.reservations.all():
-            user = reservation.user_commande
-            reservation.status = (
-                Reservation.FREERES_USERACTIV if user.is_active else Reservation.FREERES
-            )
+            reservation.status = Reservation.FREERES_USERACTIV
             reservation.save()
 
+        # TODO : même raisonnement que pour les réservations au-dessus. Non simplifié tant
+        # que les autres chemins de Booking.FREERES (bénévolat par l'API v2) ne sont pas vérifiés.
+        # / TODO: same reasoning as reservations above, pending a check of Booking.FREERES paths.
         for booking in commande.bookings.all():
             user = booking.user
             booking.status =  (

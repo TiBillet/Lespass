@@ -826,22 +826,6 @@ def get_near_event_by_date():
         return None
 
 
-def create_ticket(pricesold, customer, reservation):
-    statut = Ticket.CREATED
-
-    if pricesold.price.product.categorie_article == Product.FREERES:
-        statut = Ticket.NOT_ACTIV
-
-    ticket = Ticket.objects.create(
-        status=statut,
-        reservation=reservation,
-        pricesold=pricesold,
-        first_name=customer.get('first_name'),
-        last_name=customer.get('last_name'),
-    )
-
-    return ticket
-
 @atomic
 def get_or_create_price_sold(price: Price, event: Event = None,
                              promo_code:PromotionalCode = None,

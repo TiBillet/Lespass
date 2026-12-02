@@ -406,10 +406,12 @@ class TicketCreator():
             identifiants_des_passes = self._identifiants_des_passes_pour_ce_tarif(price, qty)
 
             # Fabrication d'un ticket par qty
-            # Dans la méthode reservation gratuite, le ticket est créé non pas en non payé mais en non actif
-            # Il sera actif une fois le mail de l'user vérifié
-            # La fonctione presave du fichier BaseBillet.signals
-            # mettra à jour le statut de la réservation et enverra le billet dés validation de l'email
+            # Le billet d'une réservation gratuite est créé « non actif » (Ticket.NOT_ACTIV).
+            # Il devient valide quand la réservation est validée (gratuite ou payée) :
+            # la machine à états (BaseBillet/signals.py, reservation_paid) passe alors le
+            # billet en NOT_SCANNED et l'envoie par mail.
+            # / A free-booking ticket starts NOT_ACTIV; reservation_paid activates and mails
+            # it once the reservation is validated (free or paid).
             for i in range(int(qty)):
                 ticket = Ticket.objects.create(
                     status=Ticket.NOT_ACTIV,
