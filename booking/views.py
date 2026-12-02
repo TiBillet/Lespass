@@ -35,7 +35,7 @@ from django.utils.translation import ngettext
 from rest_framework.decorators import action
 
 from BaseBillet.models import Configuration, Event, Paiement_stripe, Price, PaymentMethod, ProductFormField, Ticket
-from BaseBillet.services_libelle_prix import TYPE_RESSOURCE, formater_montant, libelle_prix
+from BaseBillet.services_libelle_prix import TYPE_RESSOURCE, formater_montant, libelle_prix, tarif_est_en_euros
 from BaseBillet.views import get_context, reponses_du_formulaire_personnalise_pour_le_panier
 from booking.benevolat import lire_la_semaine_demandee, lundi_de_la_semaine, titre_de_la_semaine
 from booking.booking_engine import Interval, compute_slots, confirmer_booking_gratuit, get_checkout_stripe, validate_new_booking
@@ -153,7 +153,8 @@ def libelle_prix_de_la_carte_d_une_ressource(resource):
     - plusieurs durées (ou aucune ouverture) : on ne peut pas choisir un créneau,
       on garde le prix horaire -> « De 15 à 20 € / h ».
     Les règles du texte (prix libre, gratuit, de… à…) restent celles de
-    BaseBillet/services_libelle_prix.py.
+    BaseBillet/services_libelle_prix.py, sauf pour un tarif fixe ET un prix libre
+    (voir _libelle_de_la_carte).
     / The DB price is hourly but bookers pay slots: one slot duration -> per-slot
     amounts; several durations or none -> hourly price with « / h ».
     """
@@ -167,7 +168,7 @@ def libelle_prix_de_la_carte_d_une_ressource(resource):
 
     une_seule_duree_de_creneau = len(durees_des_creneaux) == 1
     if not une_seule_duree_de_creneau:
-        return libelle_prix(tarifs_en_vente, TYPE_RESSOURCE, unite=gettext("/ h"))
+        return _libelle_de_la_carte(tarifs_en_vente, gettext("/ h"))
 
     duree_du_creneau = durees_des_creneaux.pop()
 
@@ -191,7 +192,51 @@ def libelle_prix_de_la_carte_d_une_ressource(resource):
         )
         tarifs_par_creneau.append(copie_du_tarif)
 
-    return libelle_prix(tarifs_par_creneau, TYPE_RESSOURCE, unite=gettext("/ créneau"))
+    return _libelle_de_la_carte(tarifs_par_creneau, gettext("/ créneau"))
+
+
+def _libelle_de_la_carte(tarifs, unite):
+    """
+    Le texte de prix d'une carte de ressource, à partir de tarifs déjà convertis
+    (par créneau ou horaires).
+    / The price text of a resource card, from already converted prices.
+
+    LOCALISATION : booking/views.py
+    Appelée par : libelle_prix_de_la_carte_d_une_ressource.
+
+    Une ressource peut avoir un tarif fixe payant ET un prix libre. La règle 1 de
+    libelle_prix n'afficherait alors que « Prix libre dès X », et le tarif fixe
+    disparaîtrait de la carte. On affiche donc le texte des tarifs fixes, suivi de
+    « , ou prix libre » : « 60 € / créneau, ou prix libre ».
+    Un tarif fixe à 0 € ne compte pas : « Gratuit, ou prix libre » n'aurait pas de
+    sens, on garde alors la règle commune (ici « Prix libre », le minimum valant 0).
+    Les événements et les adhésions n'utilisent pas cette fonction.
+    / Paid fixed price + open price: show the fixed price, then ", ou prix libre".
+    Otherwise the common rules of libelle_prix apply.
+
+    :param tarifs: des tarifs avec prix, free_price, asset_id, non_fiduciaire
+    :param unite: texte ajouté après un montant (« / créneau » ou « / h »)
+    :return: le texte (str), ou None si rien n'est à afficher
+    """
+    # On range les tarifs en euros : les fixes payants d'un côté, les prix libres de l'autre.
+    # Les tarifs hors euros (monnaie locale, temps) se vendent à la caisse : ignorés.
+    # / Sort euro prices: paid fixed prices on one side, open prices on the other.
+    tarifs_fixes_payants = []
+    il_y_a_un_prix_libre = False
+    for tarif in tarifs:
+        if not tarif_est_en_euros(tarif):
+            continue
+        if tarif.free_price:
+            il_y_a_un_prix_libre = True
+        elif tarif.prix > 0:
+            tarifs_fixes_payants.append(tarif)
+
+    il_y_a_des_tarifs_fixes_et_un_prix_libre = il_y_a_un_prix_libre and tarifs_fixes_payants
+    if il_y_a_des_tarifs_fixes_et_un_prix_libre:
+        texte_des_tarifs_fixes = libelle_prix(tarifs_fixes_payants, TYPE_RESSOURCE, unite=unite)
+        return gettext("%(prix)s, ou prix libre") % {"prix": texte_des_tarifs_fixes}
+
+    return libelle_prix(tarifs, TYPE_RESSOURCE, unite=unite)
 
 
 # ── ViewSet ──────────────────────────────────────────────────────────────────

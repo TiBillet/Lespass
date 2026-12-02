@@ -13,7 +13,8 @@ Reçoit un booking.Resource. Affiche son image (Resource.img), son nom, sa
 description (Resource.description, texte riche) et son texte de prix
 (ressource.libelle_prix, posé par booking/views.py BookingViewSet.list via
 libelle_prix_de_la_carte_d_une_ressource : prix d'un créneau, ex « De 45 à 60 € / créneau »,
-ou horaire « / h » si les durées de créneau varient ; absent, la carte n'affiche pas de prix).
+ou horaire « / h » si les durées de créneau varient, « …, ou prix libre » s'il y a aussi un
+prix libre ; absent, la carte n'affiche pas de prix).
 
 FLUX DU CLIC SUR « Réserver » : lien HTMX vers /booking/<pk>/resource/
 (hx-target="body"), le calendrier de la ressource.

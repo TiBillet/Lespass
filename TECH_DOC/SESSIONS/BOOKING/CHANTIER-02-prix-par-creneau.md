@@ -74,6 +74,10 @@ formulaire (`libelle_prix_de_la_carte_d_une_ressource`, `booking/views.py`) :
 « De 45 à 60 € / créneau », « Prix libre dès 15 € / créneau ». Quand les ouvertures de
 la ressource ont plusieurs durées de créneau (ou aucune), elle garde le prix horaire :
 « De 15 à 20 € / h ». « Gratuit » et « Prix libre » restent sans unité.
+Un tarif fixe payant et un prix libre : la carte montre le tarif fixe, suivi de
+« ou prix libre » : « 60 € / créneau, ou prix libre » (`_libelle_de_la_carte`). La règle 1
+commune de `libelle_prix` (« Prix libre dès X » seul) reste celle des événements et des
+adhésions. Un tarif fixe à 0 € ne compte pas : la règle commune s'applique.
 Tests : `tests/pytest/test_booking_carte_prix.py`.
 
 ## Tests
@@ -109,13 +113,6 @@ Tests : `tests/pytest/test_booking_carte_prix.py`.
 - Un vrai prix par créneau en base (10 € pile pour 3 h) demanderait un chantier à part :
   la durée est portée par chaque `OpeningEntry`, et une même ressource peut mélanger
   plusieurs durées.
-- Carte d'une ressource avec un tarif fixe et un prix libre : la règle commune de
-  `libelle_prix` (règle 1) n'affiche que « Prix libre dès X € / créneau », X étant le plus
-  bas de tous les tarifs ; le tarif fixe disparaît de la carte (demande d'un lieu qui a les
-  deux). Trouver un libellé propre aux ressources (ex : « De 45 € / créneau, ou prix
-  libre »), sans changer la règle des événements et des adhésions. Le fonctionnement actuel
-  est documenté par `test_la_carte_d_un_tarif_fixe_et_d_un_prix_libre_n_affiche_que_le_prix_libre`
-  (`tests/pytest/test_booking_carte_prix.py`).
 - Gabarit mort : `pages/templates/pages/V2/vues/services.html` (page « Adhésions & services »,
   créée le 2026-10-07, rendue par aucune vue depuis le revert `9226b5de`) et l'appel commenté
   à `ressource_card` dans `pages/V2/vues/adhesions.html`. À supprimer, après accord de NothRen.

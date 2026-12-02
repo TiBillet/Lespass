@@ -76,20 +76,64 @@ def test_la_carte_affiche_le_minimum_du_prix_libre_par_creneau(tenant):
     assert libelle == "Prix libre dès 15 € / créneau"
 
 
-def test_la_carte_d_un_tarif_fixe_et_d_un_prix_libre_n_affiche_que_le_prix_libre(tenant):
-    # Fonctionnement actuel, documenté (backlog CHANTIER-02) : dès qu'il y a un prix
-    # libre, la règle 1 de libelle_prix n'affiche que « Prix libre dès X », X étant le
-    # plus bas de tous les tarifs. Le tarif fixe (20 €/h, 60 € le créneau) disparaît.
-    # 20 €/h fixe + prix libre dès 15 €/h, créneaux de 180 minutes : dès 45 €.
-    # / Current behaviour, documented: with an open price, only "Prix libre dès X" is
-    # shown, X being the lowest of all prices. The fixed price is hidden.
+def test_la_carte_d_un_tarif_fixe_et_d_un_prix_libre_affiche_les_deux(tenant):
+    # 20 €/h fixe + prix libre dès 15 €/h, créneaux de 180 minutes : le tarif fixe
+    # (60 € le créneau) reste visible, suivi de « ou prix libre ».
+    # / Fixed + open price: the fixed price stays visible, then "ou prix libre".
     with tenant_context(tenant):
         location = creer_ressource_avec_tarif(prix="20.00", duree_du_creneau_en_minutes=180)
         ajouter_un_tarif(location.produit, prix="15.00", nom="Soutien", free_price=True)
 
         libelle = _libelle_de_la_carte_en_francais(location.ressource)
 
-    assert libelle == "Prix libre dès 45 € / créneau"
+    assert libelle == "60 € / créneau, ou prix libre"
+
+
+def test_la_carte_de_plusieurs_tarifs_fixes_et_d_un_prix_libre_affiche_la_fourchette(tenant):
+    # 15 et 20 €/h fixes + prix libre, créneaux de 180 minutes : 45 à 60 € le créneau.
+    # / Several fixed prices + open price: range of the fixed prices, then "ou prix libre".
+    with tenant_context(tenant):
+        location = creer_ressource_avec_tarif(prix="15.00", duree_du_creneau_en_minutes=180)
+        ajouter_un_tarif(location.produit, prix="20.00", nom="Plein tarif")
+        ajouter_un_tarif(location.produit, prix="5.00", nom="Soutien", free_price=True)
+
+        libelle = _libelle_de_la_carte_en_francais(location.ressource)
+
+    assert libelle == "De 45 à 60 € / créneau, ou prix libre"
+
+
+def test_la_carte_d_un_tarif_fixe_et_d_un_prix_libre_en_horaire(tenant):
+    # Durées mélangées (60 et 180 minutes) : prix horaire, avec « ou prix libre ».
+    # / Mixed durations: hourly price, then "ou prix libre".
+    from booking.models import OpeningEntry
+
+    with tenant_context(tenant):
+        location = creer_ressource_avec_tarif(prix="20.00", duree_du_creneau_en_minutes=60)
+        ajouter_un_tarif(location.produit, prix="15.00", nom="Soutien", free_price=True)
+        OpeningEntry.objects.create(
+            weekly_opening=location.ressource.weekly_opening,
+            weekday=0,
+            start_time=datetime.time(20, 0),
+            slot_duration_minutes=180,
+            slot_count=1,
+        )
+
+        libelle = _libelle_de_la_carte_en_francais(location.ressource)
+
+    assert libelle == "20 € / h, ou prix libre"
+
+
+def test_un_tarif_fixe_gratuit_ne_compte_pas_a_cote_d_un_prix_libre(tenant):
+    # Tarif fixe à 0 € + prix libre dès 5 €/h : pas de « Gratuit, ou prix libre ».
+    # La règle commune s'applique : le plus bas des montants vaut 0, donc « Prix libre ».
+    # / A free fixed price next to an open price: common rule, "Prix libre".
+    with tenant_context(tenant):
+        location = creer_ressource_avec_tarif(prix="0.00", duree_du_creneau_en_minutes=180)
+        ajouter_un_tarif(location.produit, prix="5.00", nom="Soutien", free_price=True)
+
+        libelle = _libelle_de_la_carte_en_francais(location.ressource)
+
+    assert libelle == "Prix libre"
 
 
 def test_la_carte_affiche_le_prix_horaire_quand_les_durees_sont_melangees(tenant):

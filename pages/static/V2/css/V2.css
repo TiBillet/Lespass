@@ -1620,6 +1620,12 @@ img { max-width: 100%; display: block; }
   margin-top: var(--space-3);
   border-top: 1px solid var(--color-border);
 }
+/* Carte de ressource : le prix peut être long (« De 45 à 60 € / créneau, ou prix
+   libre »). Le prix prend la place libre et passe sur deux lignes ; le bouton
+   « Réserver » reste à droite, à la même place que sur les autres cartes.
+   / Resource card: a long price wraps on two lines, the button stays on the right. */
+.offer-card-ressource .offer-card__price { flex: 1 1 0; min-width: 0; }
+.offer-card-ressource .offer-card__footer .btn { flex-shrink: 0; }
 /* Loséyan pour les liens (rôle « info · liens » de la DA) — jamais
    letchi, qui reste réservé à l'action principale. */
 .link {
