@@ -139,3 +139,34 @@ def test_seuls_les_tarifs_de_billetterie_publies_comptent_pour_un_evenement():
     tarifs = tarifs_publies_de_l_evenement(evenement)
 
     assert [tarif.prix for tarif in tarifs] == [Decimal("10")]
+
+
+# --- Unite (ressources) / Unit (resources) ---
+
+
+def _libelle_en_francais_avec_unite(tarifs, unite):
+    with translation.override("fr"):
+        return libelle_prix(tarifs, TYPE_RESSOURCE, unite=unite)
+
+
+def test_l_unite_s_ajoute_apres_un_montant_unique():
+    tarifs = [_tarif("36")]
+    assert _libelle_en_francais_avec_unite(tarifs, "/ créneau") == "36 € / créneau"
+
+
+def test_l_unite_s_ajoute_apres_une_fourchette_de_montants():
+    tarifs = [_tarif("45"), _tarif("60")]
+    assert _libelle_en_francais_avec_unite(tarifs, "/ créneau") == "De 45 à 60 € / créneau"
+
+
+def test_l_unite_s_ajoute_apres_un_prix_libre_avec_minimum():
+    tarifs = [_tarif("15", prix_libre=True)]
+    assert _libelle_en_francais_avec_unite(tarifs, "/ h") == "Prix libre dès 15 € / h"
+
+
+def test_l_unite_ne_s_ajoute_pas_sans_montant():
+    # « Gratuit » et « Prix libre » n'ont pas de montant : pas d'unite.
+    # / No amount, no unit.
+    assert _libelle_en_francais_avec_unite([_tarif("0")], "/ créneau") == "Gratuit"
+    tarifs_libres = [_tarif("0", prix_libre=True)]
+    assert _libelle_en_francais_avec_unite(tarifs_libres, "/ créneau") == "Prix libre"

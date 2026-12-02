@@ -67,6 +67,15 @@ Une fois « Soutien » choisi, il montre un champ de montant avec le texte indic
 
 La ligne d'une ressource dans le panier se lit « N × montant d'un créneau = total ».
 
+## Carte d'une ressource (liste `/booking/`)
+
+La carte affiche le prix d'un créneau, avec l'unité « / créneau », calculé comme le
+formulaire (`libelle_prix_de_la_carte_d_une_ressource`, `booking/views.py`) :
+« De 45 à 60 € / créneau », « Prix libre dès 15 € / créneau ». Quand les ouvertures de
+la ressource ont plusieurs durées de créneau (ou aucune), elle garde le prix horaire :
+« De 15 à 20 € / h ». « Gratuit » et « Prix libre » restent sans unité.
+Tests : `tests/pytest/test_booking_carte_prix.py`.
+
 ## Tests
 
 - Libellés du formulaire : `booking/tests/test_booking_form_prices.py`.
@@ -85,8 +94,6 @@ La ligne d'une ressource dans le panier se lit « N × montant d'un créneau = t
   manquant) et son commentaire de repli périmé.
 - Panier : rendre la ligne d'une ressource moins verbeuse (la durée apparaît encore
   deux fois, « slot » n'est ni traduit ni accordé).
-- Liste des ressources : le prix de la carte d'une ressource (« 10 € », `libelle_prix`
-  posé par `BookingViewSet.list`) est ambigu, sans unité ni sorte de tarif.
 - Formulaire : rendre plus visibles les contours gris trop pâles, surtout les boutons
   radio des tarifs.
 - Réservation : afficher la durée des créneaux en heures et minutes, pas seulement en
@@ -102,3 +109,13 @@ La ligne d'une ressource dans le panier se lit « N × montant d'un créneau = t
 - Un vrai prix par créneau en base (10 € pile pour 3 h) demanderait un chantier à part :
   la durée est portée par chaque `OpeningEntry`, et une même ressource peut mélanger
   plusieurs durées.
+- Carte d'une ressource avec un tarif fixe et un prix libre : la règle commune de
+  `libelle_prix` (règle 1) n'affiche que « Prix libre dès X € / créneau », X étant le plus
+  bas de tous les tarifs ; le tarif fixe disparaît de la carte (demande d'un lieu qui a les
+  deux). Trouver un libellé propre aux ressources (ex : « De 45 € / créneau, ou prix
+  libre »), sans changer la règle des événements et des adhésions. Le fonctionnement actuel
+  est documenté par `test_la_carte_d_un_tarif_fixe_et_d_un_prix_libre_n_affiche_que_le_prix_libre`
+  (`tests/pytest/test_booking_carte_prix.py`).
+- Gabarit mort : `pages/templates/pages/V2/vues/services.html` (page « Adhésions & services »,
+  créée le 2026-10-07, rendue par aucune vue depuis le revert `9226b5de`) et l'appel commenté
+  à `ressource_card` dans `pages/V2/vues/adhesions.html`. À supprimer, après accord de NothRen.

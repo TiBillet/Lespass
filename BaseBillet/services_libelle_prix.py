@@ -21,6 +21,11 @@ APPELE PAR :
 - BaseBillet/views.py : EventMVT (agenda, fiche, evenements federes) et MembershipMVT (liste)
 - booking/views.py : BookingViewSet.list
 
+UNITE (ressources seulement) : le parametre `unite` ajoute une unite apres un
+montant, ex : « De 45 à 60 € / créneau ». Les textes sans montant (« Gratuit »,
+« Prix libre ») restent sans unite. Les evenements et adhesions n'en ont pas.
+/ UNIT (resources only): `unite` appends a unit after an amount.
+
 Le texte est pose sur l'objet dans l'attribut `libelle_prix` (pas un champ du modele).
 Il est lu par cotton/V2/event_card.html, membership_card.html, ressource_card.html
 et pages/classic/partials/reservation_declencheur.html.
@@ -103,7 +108,19 @@ def tarifs_publies_de_l_evenement(event):
     return tarifs_publies
 
 
-def libelle_prix(tarifs, type_objet):
+def ajouter_l_unite(texte_du_prix, unite):
+    """
+    Ajoute l'unite apres un texte de prix qui contient un montant.
+    / Appends the unit after a price text that holds an amount.
+
+    Exemple : ("12 €", "/ créneau") -> "12 € / créneau". Sans unite : texte inchange.
+    """
+    if not unite:
+        return texte_du_prix
+    return f"{texte_du_prix} {unite}"
+
+
+def libelle_prix(tarifs, type_objet, unite=None):
     """
     Fabrique le texte du prix a partir d'une liste de tarifs.
     / Builds the price text from a list of prices.
@@ -113,6 +130,7 @@ def libelle_prix(tarifs, type_objet):
 
     :param tarifs: des Price deja filtres (publies, non archives)
     :param type_objet: TYPE_EVENEMENT, TYPE_ADHESION ou TYPE_RESSOURCE
+    :param unite: texte ajoute apres un montant (ex : « / créneau »), ou None
     :return: le texte (str), ou None si rien n'est a afficher
     """
     # On garde seulement les tarifs payables en euros.
@@ -137,9 +155,10 @@ def libelle_prix(tarifs, type_objet):
     if il_y_a_un_prix_libre:
         montant_le_plus_bas = min(montants)
         if montant_le_plus_bas > 0:
-            return gettext("Prix libre dès %(montant)s €") % {
+            texte_du_prix = gettext("Prix libre dès %(montant)s €") % {
                 "montant": formater_montant(montant_le_plus_bas),
             }
+            return ajouter_l_unite(texte_du_prix, unite)
         return gettext("Prix libre")
 
     # Regle 2 : uniquement des tarifs a la caisse -> pas de prix affiche.
@@ -166,13 +185,15 @@ def libelle_prix(tarifs, type_objet):
     montant_minimum = min(montants)
     montant_maximum = max(montants)
     if montant_minimum == montant_maximum:
-        return gettext("%(montant)s €") % {
+        texte_du_prix = gettext("%(montant)s €") % {
             "montant": formater_montant(montant_minimum),
         }
+        return ajouter_l_unite(texte_du_prix, unite)
 
     # Regle 5 : plusieurs montants -> le plus bas et le plus haut.
     # / Rule 5: several amounts -> lowest and highest.
-    return gettext("De %(minimum)s à %(maximum)s €") % {
+    texte_du_prix = gettext("De %(minimum)s à %(maximum)s €") % {
         "minimum": formater_montant(montant_minimum),
         "maximum": formater_montant(montant_maximum),
     }
+    return ajouter_l_unite(texte_du_prix, unite)
