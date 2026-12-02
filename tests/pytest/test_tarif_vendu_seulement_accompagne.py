@@ -215,7 +215,7 @@ def test_reservation_directe_refuse_un_tarif_enfant_seul(lieu):
     acheteur = creer_utilisateur()
 
     reponse = reserver_des_billets_sans_panier(
-        client_connecte(acheteur), acheteur, concert.evenement, {tarif_enfant: 1}
+        client_connecte(acheteur, langue="fr"), acheteur, concert.evenement, {tarif_enfant: 1}
     )
 
     assert MESSAGE_DEBUT in reponse.content.decode()

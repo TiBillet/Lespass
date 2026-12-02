@@ -194,20 +194,23 @@ def requete_avec_session(utilisateur=None):
     return requete
 
 
-def client_connecte(utilisateur=None):
+def client_connecte(utilisateur=None, langue="en"):
     """
     Client de test Django sur le tenant `lespass`, connecté si un utilisateur est donné.
     / Django test client on the `lespass` tenant, logged in when a user is given.
 
     Un client neuf par test : la session de `force_login` est écrite en base, et le rollback
     de fin de test l'efface. Un client partagé entre tests redeviendrait anonyme en silence.
-    `HTTP_ACCEPT_LANGUAGE="en"` : les messages sont rendus en anglais, comme les textes
-    source du panier.
     / A fresh client per test: the force_login session lives in the DB and is rolled back.
+
+    `langue` est envoyée dans l'en-tête Accept-Language : les messages de la réponse sont
+    rendus dans cette langue. Un test qui vérifie un texte français passe `langue="fr"`.
+    Avec "en", un texte qui a une traduction anglaise est rendu en anglais.
+    / `langue` is sent as Accept-Language. A test checking French text passes langue="fr".
     """
     from django.test import Client
 
-    client = Client(HTTP_HOST="lespass.tibillet.localhost", HTTP_ACCEPT_LANGUAGE="en")
+    client = Client(HTTP_HOST="lespass.tibillet.localhost", HTTP_ACCEPT_LANGUAGE=langue)
     if utilisateur is not None:
         client.force_login(utilisateur)
     return client

@@ -536,7 +536,7 @@ def test_reservation_directe_d_un_pass_est_refusee_sans_rien_creer(lieu):
     acheteur = creer_utilisateur()
 
     reponse = reserver_des_billets_sans_panier(
-        client_connecte(acheteur), acheteur, le_pass.samedi, {le_pass.tarif_pass: 1}
+        client_connecte(acheteur, langue="fr"), acheteur, le_pass.samedi, {le_pass.tarif_pass: 1}
     )
 
     assert "par le panier" in reponse.content.decode()
