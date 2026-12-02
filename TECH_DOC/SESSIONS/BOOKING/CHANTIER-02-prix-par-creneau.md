@@ -105,9 +105,6 @@ Tests : `tests/pytest/test_booking_carte_prix.py`.
 - Réservation : un délai minimum avant le début d'un créneau, réglable par ressource
   (demande d'un lieu). À trancher : unité, valeur par défaut, affichage dans le
   calendrier, créneau payé trop tard depuis le panier.
-- Admin : permettre aux administrateurs de réserver une ressource, y compris hors des
-  créneaux habituels (ressource en travaux). S'inspirer de la réservation par l'admin de
-  la billetterie.
 - Admin : créer par défaut un calendrier de fermeture vide (`Calendar`) et des créneaux
   hebdomadaires vides (`WeeklyOpening`), pour créer une ressource sans les créer d'abord.
 - Un vrai prix par créneau en base (10 € pile pour 3 h) demanderait un chantier à part :
@@ -116,3 +113,38 @@ Tests : `tests/pytest/test_booking_carte_prix.py`.
 - Gabarit mort : `pages/templates/pages/V2/vues/services.html` (page « Adhésions & services »,
   créée le 2026-10-07, rendue par aucune vue depuis le revert `9226b5de`) et l'appel commenté
   à `ressource_card` dans `pages/V2/vues/adhesions.html`. À supprimer, après accord de NothRen.
+
+## Réservation par un administrateur (fait)
+
+Admin > Réservations > Ajouter (`BookingAddForm`, `Administration/admin/resources.py`).
+Le moteur : `creer_booking_par_admin` (`booking/booking_engine.py`). Tests :
+`booking/tests/test_booking_par_admin.py`.
+
+- **Réservation sur place** : e-mail, tarif, moyen de paiement (espèces, CB, chèque…,
+  « offert »), montant total optionnel (défaut : tarif horaire × durée). Même écriture
+  comptable que la billetterie de l'admin : vente d'origine ADMIN, ligne validée,
+  règlement, encaissement. Jamais de Stripe, aucun mail envoyé.
+- **Blocage** : statut `BLOCKED_BY_ADMIN` (« BK »), utilisateur = l'administrateur, aucune
+  vente. Le motif est rangé dans `custom_form`. Il prend toute la capacité de la ressource
+  sur sa période. On l'annule en passant son statut à « Cancelled ».
+- Début et fin libres, à l'heure du lieu : le planning hebdomadaire et les fermetures ne
+  s'appliquent pas. La capacité reste respectée (refus si complet ; un blocage est refusé
+  tant qu'il reste une réservation sur la période).
+- À faire : les traductions EN des nouveaux libellés.
+
+### Limite connue : concurrence entre l'admin et le public
+
+`validate_new_booking` (réservation publique) protège le public contre le public par
+l'isolation SERIALIZABLE : les créneaux sont calculés, pas stockés, donc un
+`select_for_update` n'aurait rien à verrouiller (problème du « phantom row »).
+
+`creer_booking_par_admin` ne bénéficie pas de cette protection : l'admin Django enveloppe
+déjà la page dans une transaction, et PostgreSQL refuse de changer l'isolation en cours de
+transaction. Une réservation (ou un blocage) de l'admin et une réservation publique sur la
+même ressource, au même instant (quelques millisecondes), peuvent donc passer toutes les deux.
+
+- **Pire cas :** une place de trop sur un créneau, visible dans l'admin, corrigée à la main.
+- **Pas de correction :** il faudrait un verrou par ressource (`select_for_update` sur la
+  ligne `Resource`) sur le chemin public. Il mettrait en file toutes les réservations d'une
+  même ressource, et ne fermerait pas toute la faille (l'instantané d'une transaction
+  SERIALIZABLE est pris avant l'attente du verrou). Le coût dépasse le risque.
