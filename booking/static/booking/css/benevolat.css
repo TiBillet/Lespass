@@ -172,7 +172,7 @@
     border: 1px solid var(--bv-bord); border-radius: var(--bv-rayon-m);
     padding: 8px 12px 12px; display: grid; gap: 8px; background: var(--bv-blanc);
 }
-.bv-besoin--moi { background: var(--bv-signal-doux); border-color: transparent; box-shadow: inset 0 -3px 0 var(--bv-signal); }
+.bv-besoin--moi { background: var(--bv-signal-doux); border-color: transparent; }
 .bv-besoin--couvert { background: var(--bv-teinte); --bv-fond-pastille: var(--bv-blanc); }
 .bv-besoin__tete { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .bv-besoin__plage { font-weight: 700; font-size: .875rem; font-variant-numeric: tabular-nums; }
@@ -253,7 +253,7 @@
 }
 .bv-rappel {
     margin-top: 24px; background: var(--bv-teinte); border-radius: var(--bv-rayon-m);
-    padding: 16px; font-size: .875rem; max-width: 75ch;
+    padding: 16px; font-size: .875rem;
 }
 
 /* ---------- Fenêtre du nom / Name dialog ---------- */
@@ -281,7 +281,7 @@
 
 /* ---------- Lettre d'information / Newsletter ---------- */
 .bv-lettre {
-    margin-top: 32px; display: grid; gap: 12px; padding: 24px; max-width: 75ch;
+    margin-top: 32px; display: grid; gap: 12px; padding: 24px;
     background: var(--bv-papier); border: 1px solid var(--bv-bord); border-radius: var(--bv-rayon-l);
    
 }
