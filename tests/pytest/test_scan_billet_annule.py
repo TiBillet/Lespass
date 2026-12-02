@@ -7,7 +7,7 @@ LOCALISATION : tests/pytest/test_scan_billet_annule.py
 LA RÈGLE TESTÉE
 Seul un billet valide et pas encore scanné (`Ticket.NOT_SCANNED`) peut entrer : il passe
 en « scanné ». Un billet annulé, ou en attente de paiement, est refusé (`success: False`)
-et garde son statut. Avant la correction, il passait en « scanné » et entrait.
+et garde son statut.
 / Only a valid, unscanned ticket may enter; cancelled or unpaid tickets are refused.
 """
 

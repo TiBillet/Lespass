@@ -266,8 +266,8 @@ class ticket(APIView):
             # Seul un billet valide et pas encore scanné peut entrer.
             # L'application Scan affiche « Billet refusé : <message> », sauf pour
             # « Ticket already scanned » qu'elle reconnaît.
-            # / Only a valid, unscanned ticket may enter. The Scan app matches the
-            # "Ticket already scanned".
+            # / Only a valid, unscanned ticket may enter. The Scan app recognises the
+            # "Ticket already scanned" message: do not change it.
             if ticket.status != Ticket.NOT_SCANNED:
                 if ticket.status == Ticket.SCANNED:
                     message_de_refus = "Ticket already scanned"
