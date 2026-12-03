@@ -326,6 +326,12 @@ li {
   color: #555;
 }
 
+.numero-billet {
+  font-family: monospace;
+  font-size: 0.95em;
+  color: #333;
+}
+
 .status {
   font-size: 0.85em;
   color: #666;

@@ -73,6 +73,7 @@ document.addEventListener("deviceready", function () {
           ? `${t.first_name || ""} ${t.last_name || ""}`.trim()
           : t.email || "(Nom inconnu)",
       email: t.email || "—",
+      number: t.number || "",
       // si le back l’expose, on s’en servira pour valider via /scan/ticket/
       qrcode_data:
         t.qrcode_data ||
@@ -109,6 +110,7 @@ document.addEventListener("deviceready", function () {
       //  contenu principal
       let html = `
       <strong>${res.name}</strong>
+      ${res.number ? `<div class="numero-billet">N° ${res.number}</div>` : ""}
       <div class="email">${res.email}</div>
       <div class="status ${isScanned ? "scanned" : "not-scanned"}">
         ${isScanned ? " Déjà scanné" : " Non scanné"}
