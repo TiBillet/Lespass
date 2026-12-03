@@ -2882,3 +2882,23 @@ def notifier_une_contribution(uuid_de_la_contribution):
             texte_du_bouton=gettext("Voir le projet"),
             chemin_dans_l_admin=f"/admin/crowds/initiative/{projet.pk}/change/",
         )
+@app.task
+def envoyer_le_lien_de_paiement_ofn(uuid_du_lien):
+    """
+    Envoie le lien de paiement d'une commande OFN (CoopCircuit) à son client.
+    Lancée par la vue du webhook (BaseBillet/views_ofn.py) une fois le lien créé.
+    Elle reçoit seulement l'uuid du lien et relit le reste en base : la valeur lue
+    est toujours la plus récente.
+    / Sends an OFN (CoopCircuit) order's payment link to its customer. Started by
+    the webhook view once the link exists. It only gets the link's uuid and reads
+    the rest from the database, so it always sees the latest values.
+
+    COQUILLE VIDE : trouver ou créer l'utilisateur à partir de
+    l'e-mail, créer le paiement, envoyer l'e-mail, passer le lien à ENVOYE.
+    / EMPTY SHELL: get or create the user from the e-mail, create
+    the payment, send the e-mail, set the link to ENVOYE.
+    """
+    logger.info(
+        f"envoyer_le_lien_de_paiement_ofn : lien {uuid_du_lien}, "
+        f"envoi pas encore codé (lot 2)"
+    )
