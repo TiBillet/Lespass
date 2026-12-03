@@ -418,6 +418,10 @@ class list_tickets(APIView):
                     "product": t.pricesold.productsold.product.name if t.pricesold and getattr(t.pricesold, 'productsold', None) else None,
                     "scan_instruction": instruction_au_scan_du_billet(t),
                     "number": t.numero_uuid().upper(),
+                    # Booléen, à lire plutôt que `status` : ce libellé est traduit dans
+                    # la langue du lieu, l'application ne peut pas le comparer.
+                    # / Boolean to read instead of the translated `status` label.
+                    "is_scanned": t.status == Ticket.SCANNED,
                     "reservation_uuid": str(t.reservation.uuid),
                     "status": t.get_status_display(),
                     "reservation_datetime": getattr(t.reservation, 'datetime', None),
@@ -501,6 +505,7 @@ class search_ticket(APIView):
                     "product": t.pricesold.productsold.product.name if t.pricesold and getattr(t.pricesold, 'productsold', None) else None,
                     "scan_instruction": instruction_au_scan_du_billet(t),
                     "number": t.numero_uuid().upper(),
+                    "is_scanned": t.status == Ticket.SCANNED,
                     "reservation_uuid": str(t.reservation.uuid),
                     "status": t.get_status_display(),
                     "reservation_datetime": getattr(t.reservation, 'datetime', None),
