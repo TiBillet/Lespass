@@ -25,19 +25,14 @@ document.addEventListener("deviceready", function () {
   }
 
   function computeIsScanned(res) {
-    // 1) Si le back expose un booléen, on s'y fie
-    if (
-      truthyBool(res.scanned) ||
-      truthyBool(res.is_scanned) ||
-      truthyBool(res.checked_in) ||
-      truthyBool(res.is_checked_in) ||
-      truthyBool(res.already_scanned) ||
-      truthyBool(res.was_scanned)
-    ) {
-      return true;
+    // 1) Lespass renvoie le booléen `is_scanned` (repris dans `res.scanned` par
+    //    normalizeTicket). S'il est présent, on s'y fie dans les deux sens.
+    // / Lespass sends `is_scanned`: when present, trust it, true or false.
+    if (res.scanned !== null && res.scanned !== undefined) {
+      return truthyBool(res.scanned);
     }
 
-    // 2) Sinon, on interprète le libellé texte, mais prudemment
+    // 2) Si Lespass n'est pas à jour et ne renvoie pas le booléen
     const s = (res.status || res.ticket_status || res.state || "")
       .toString()
       .trim()
@@ -45,13 +40,12 @@ document.addEventListener("deviceready", function () {
 
     if (!s) return false;
 
-    // expressions “non scanné”
-    const neg = /\b(non\s+scann[ée]|not\s+scann(ed|é)|jamais\s+scann[ée])\b/;
+    // « non scanné » est testé en premier : il contient aussi « scann ».
+    // / "not scanned" is tested first: it also contains "scann".
+    const neg = /(non|not|jamais)\s+scann/;
     if (neg.test(s)) return false;
 
-    // expressions positives
-    const pos =
-      /\b(scann[ée]|scanned|checked[-\s]?in|valid[ée]|validated|check[ -]?in\s+ok)\b/;
+    const pos = /scann|checked[-\s]?in|validated/;
     return pos.test(s);
   }
 
