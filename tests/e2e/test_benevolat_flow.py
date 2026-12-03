@@ -14,7 +14,8 @@ Ce qui est vérifié ici, et que les tests pytest ne voient pas :
 - htmx remplace la zone du planning sans recharger la page ;
 - la fenêtre <dialog> s'ouvre, met le curseur dans le champ, « Annuler » ne crée rien ;
 - une réponse 422 est bien affichée (écouteur htmx:beforeOnLoad de planning.html) ;
-- la vue mobile (375 px) : liste par jour, aucun défilement horizontal de la page.
+- la vue mobile (375 px) : liste par jour, aucun défilement horizontal de la page ;
+- « Ajouter un créneau » (équipe) : le « + » d'un jour, la bascule du bloc « Tâche », la 422.
 
 Lancer / Run : make e2e-visible benevolat
 """
@@ -302,3 +303,145 @@ def test_annuler_la_confirmation_n_inscrit_personne(page, login_as_admin, django
 
     page.wait_for_timeout(800)
     assert nombre_d_inscriptions(django_shell, planning["besoin"]) == 0
+
+
+# ---------------------------------------------------------------------------
+# « Ajouter un créneau » : le « + » d'un jour (équipe du lieu)
+# / "Add a slot": a day's "+" button (venue team)
+# ---------------------------------------------------------------------------
+
+
+def supprimer_la_tache_et_ses_besoins(django_shell, nom_de_la_tache):
+    """Une tâche créée par le test : ses besoins d'abord (PROTECT), puis elle."""
+    django_shell(
+        "from booking.models import BesoinBenevole, TacheBenevole\n"
+        f"BesoinBenevole.objects.filter(tache__name={nom_de_la_tache!r}).delete()\n"
+        f"TacheBenevole.objects.filter(name={nom_de_la_tache!r}).delete()\n"
+    )
+
+
+def test_l_equipe_ajoute_un_creneau_avec_une_nouvelle_tache(page, login_as_admin, django_shell, planning):
+    """
+    Desktop : le « + » du jour ouvre la fenêtre (texte d'aide et lien vers l'admin).
+    « + Ajouter une nouvelle tâche » remplace la liste par nom et consignes ;
+    « ← Choisir une tâche existante » la remet. Puis une nouvelle tâche est créée avec
+    son créneau : la fenêtre se ferme, la grille montre la tâche, sans recharger.
+    / Desktop: "+" opens the dialog, the task block toggles, a new task and its slot
+    are created, the dialog closes, without reload.
+    """
+    nom_de_la_tache = f"E2E accueil {uuid.uuid4().hex[:6]}"
+    login_as_admin(page)
+    page.goto(f"/booking/benevolat/{planning['slug']}/")
+    poser_un_temoin_de_rechargement(page)
+
+    try:
+        page.locator(f'[data-testid="benevolat-ajouter-creneau-{planning["jour"]}"]').click()
+        fenetre = page.locator('[data-testid="benevolat-modale-prenom"]')
+        expect(fenetre).to_be_visible()
+        expect(page.locator('[data-testid="benevolat-creneau-aide"]')).to_contain_text("besoin ponctuel")
+        expect(page.locator('[data-testid="benevolat-creneau-lien-admin"]')).to_have_attribute(
+            "href", "/admin/booking/planningbenevole/" + django_shell(
+                "from booking.models import PlanningBenevole\n"
+                f"print(PlanningBenevole.objects.get(slug='{planning['slug']}').pk)\n"
+            ) + "/change/",
+        )
+
+        # Bascule liste → nouvelle tâche → liste → nouvelle tâche.
+        # / Toggle list → new task → list → new task.
+        liste_des_taches = page.locator('[data-testid="benevolat-creneau-tache"]')
+        champ_du_nom = page.locator('[data-testid="benevolat-creneau-nouvelle-tache-nom"]')
+        expect(liste_des_taches).to_be_visible()
+        page.locator('[data-testid="benevolat-creneau-nouvelle-tache"]').click()
+        expect(champ_du_nom).to_be_visible()
+        expect(liste_des_taches).to_have_count(0)
+        page.locator('[data-testid="benevolat-creneau-choisir-tache-existante"]').click()
+        expect(liste_des_taches).to_be_visible()
+        expect(champ_du_nom).to_have_count(0)
+        page.locator('[data-testid="benevolat-creneau-nouvelle-tache"]').click()
+
+        champ_du_nom.fill(nom_de_la_tache)
+        page.locator('[data-testid="benevolat-creneau-nouvelle-tache-consignes"]').fill("Badge à l'entrée.")
+        page.locator('[data-testid="benevolat-creneau-debut"]').fill("10:00")
+        page.locator('[data-testid="benevolat-creneau-fin"]').fill("12:30")
+        page.locator('[data-testid="benevolat-creneau-nombre"]').fill("3")
+        page.locator('[data-testid="benevolat-creneau-valider"]').click()
+
+        expect(fenetre).to_be_hidden()
+        grille = page.locator('[data-testid="benevolat-grille"]')
+        expect(grille).to_contain_text(nom_de_la_tache)
+        expect(grille).to_contain_text("Badge à l'entrée.")
+        expect(page.locator(".swal2-toast")).to_contain_text("Nouvelle tâche créée")
+        assert la_page_n_a_pas_ete_rechargee(page)
+
+        creneau_en_base = json.loads(django_shell(
+            "import json\n"
+            "from booking.models import BesoinBenevole\n"
+            f"besoin = BesoinBenevole.objects.get(tache__name={nom_de_la_tache!r})\n"
+            "print(json.dumps({'jour': besoin.date.isoformat(), 'debut': str(besoin.heure_debut),\n"
+            "    'fin': str(besoin.heure_fin), 'nombre': besoin.nombre_souhaite,\n"
+            "    'consignes': besoin.tache.description}))\n"
+        ))
+        assert creneau_en_base == {
+            "jour": planning["jour"], "debut": "10:00:00", "fin": "12:30:00", "nombre": 3,
+            "consignes": "Badge à l'entrée.",
+        }
+    finally:
+        supprimer_la_tache_et_ses_besoins(django_shell, nom_de_la_tache)
+
+
+def test_une_erreur_de_saisie_reste_dans_la_fenetre(page, login_as_admin, django_shell, planning):
+    """
+    Une seule heure remplie : la réponse 422 réaffiche la fenêtre avec le message,
+    la fenêtre reste ouverte, le champ de tâche garde le choix, rien n'est créé.
+    / One hour only: the 422 re-renders the dialog with the message; nothing created.
+    """
+    login_as_admin(page)
+    page.goto(f"/booking/benevolat/{planning['slug']}/")
+
+    page.locator(f'[data-testid="benevolat-ajouter-creneau-{planning["jour"]}"]').click()
+    page.locator('[data-testid="benevolat-creneau-tache"]').select_option(planning["tache"])
+    page.locator('[data-testid="benevolat-creneau-debut"]').fill("09:00")
+    page.locator('[data-testid="benevolat-creneau-valider"]').click()
+
+    expect(page.locator('[data-testid="benevolat-creneau-erreur-heures"]')).to_contain_text(
+        "Remplissez les deux heures"
+    )
+    expect(page.locator('[data-testid="benevolat-modale-prenom"]')).to_be_visible()
+    expect(page.locator('[data-testid="benevolat-creneau-tache"]')).to_have_value(planning["tache"])
+    assert django_shell(
+        "from booking.models import BesoinBenevole\n"
+        f"print(BesoinBenevole.objects.filter(planning__slug='{planning['slug']}').count())\n"
+    ) == "1"
+
+
+def test_ajouter_un_creneau_en_vue_mobile(page, login_as_admin, django_shell, planning):
+    """
+    375 px : le « + » du titre du jour ouvre la fenêtre, dont le contenu tient dans la
+    largeur (aucun défilement horizontal). Un créneau « journée » avec la tâche existante
+    apparaît dans la liste du jour.
+    / 375 px: the day title "+" opens a dialog that fits the screen; a whole-day slot
+    with the existing task appears in the day list.
+    """
+    page.set_viewport_size({"width": 375, "height": 800})
+    login_as_admin(page)
+    page.goto(f"/booking/benevolat/{planning['slug']}/")
+
+    page.locator(f'[data-testid="benevolat-ajouter-creneau-mobile-{planning["jour"]}"]').click()
+    fenetre = page.locator('[data-testid="benevolat-modale-prenom"]')
+    expect(fenetre).to_be_visible()
+    # Le navigateur borne déjà la largeur d'un <dialog> modal à l'écran. Ce qui peut
+    # casser, c'est le CONTENU : un champ trop large ferait défiler la fenêtre de côté.
+    # / The browser already caps a modal <dialog> width; check its content does not overflow.
+    assert fenetre.evaluate("element => element.scrollWidth <= element.clientWidth")
+
+    page.locator('[data-testid="benevolat-creneau-tache"]').select_option(planning["tache"])
+    page.locator('[data-testid="benevolat-creneau-valider"]').click()
+
+    expect(fenetre).to_be_hidden()
+    expect(page.locator(f'[data-testid="benevolat-jour-mobile-{planning["jour"]}"]')).to_contain_text("Journée")
+    largeur_de_la_page = page.evaluate("document.documentElement.scrollWidth")
+    assert largeur_de_la_page <= page.evaluate("window.innerWidth")
+    assert django_shell(
+        "from booking.models import BesoinBenevole\n"
+        f"print(BesoinBenevole.objects.filter(planning__slug='{planning['slug']}').count())\n"
+    ) == "2"

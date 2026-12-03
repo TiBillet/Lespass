@@ -1,0 +1,76 @@
+{% load i18n %}
+<!--
+BLOC « TÂCHE » DE LA FENÊTRE « AJOUTER UN CRÉNEAU »
+/ Task block of the "Add a slot" dialog
+
+LOCALISATION : booking/templates/booking/benevolat/partials/champ_de_la_tache.html
+
+Inclus par partials/ajouter_un_creneau.html, et rendu seul par
+BenevolatViewSet.champ_de_la_tache (booking/views_benevolat.py) quand on bascule
+d'un bloc à l'autre. Deux états :
+1. La liste des tâches existantes (champ « tache »), avec le bouton
+   « + Ajouter une nouvelle tâche ».
+2. Une nouvelle tâche : nom et consignes, avec le champ caché nouvelle_tache=1 qui dit
+   au serveur quel bloc lire. Le lien « Choisir une tâche existante » remet la liste.
+   Sans aucune tâche dans le lieu, ce lien n'apparaît pas.
+
+Le bloc se remplace lui-même (outerHTML) : il reste DANS le formulaire de la fenêtre.
+/ Two states: existing tasks list, or new-task fields. Swaps itself, stays in the form.
+-->
+<div id="benevolat-champ-tache" class="bv-fenetre__formulaire" aria-live="polite"
+     data-testid="benevolat-champ-tache">
+    {% if montrer_la_nouvelle_tache %}
+        <input type="hidden" name="nouvelle_tache" value="1">
+
+        <label for="benevolat-creneau-nouvelle-tache"><strong>{% translate "Nom de la nouvelle tâche" %}</strong></label>
+        {# autofocus : après la bascule (swap htmx), le curseur va dans ce champ. Pas quand #}
+        {# la fenêtre revient pour une AUTRE erreur (heures…) : la fenêtre remonterait. #}
+        {# / autofocus after the htmx swap; not when the dialog returns for another error. #}
+        <input id="benevolat-creneau-nouvelle-tache" name="nouvelle_tache_nom" maxlength="200" autocomplete="off" required
+               {% if not erreurs or erreurs.nouvelle_tache_nom %}autofocus{% endif %}
+               value="{{ valeurs.nouvelle_tache_nom|default:'' }}"
+               placeholder="{% translate 'Par exemple : Tenir le bar' %}"
+               {% if erreurs.nouvelle_tache_nom %}aria-invalid="true" aria-describedby="benevolat-creneau-erreur-nouvelle-tache"{% endif %}
+               data-testid="benevolat-creneau-nouvelle-tache-nom">
+        {% if erreurs.nouvelle_tache_nom %}
+            <p class="bv-erreur" id="benevolat-creneau-erreur-nouvelle-tache">{{ erreurs.nouvelle_tache_nom }}</p>
+        {% endif %}
+
+        <label for="benevolat-creneau-consignes"><strong>{% translate "Consignes (facultatif)" %}</strong></label>
+        <textarea id="benevolat-creneau-consignes" name="nouvelle_tache_consignes" rows="3"
+                  aria-describedby="benevolat-creneau-aide-consignes"
+                  data-testid="benevolat-creneau-nouvelle-tache-consignes">{{ valeurs.nouvelle_tache_consignes|default:'' }}</textarea>
+        <p id="benevolat-creneau-aide-consignes">
+            {% translate "Où aller, quoi apporter, à qui parler. Si une tâche porte déjà ce nom, elle est réutilisée telle quelle." %}
+        </p>
+
+        {% if il_y_a_des_taches %}
+            <button type="button" class="bv-btn-lien"
+                    hx-get="{% url 'benevolat-champ-de-la-tache' slug=planning.slug %}"
+                    hx-target="#benevolat-champ-tache" hx-swap="outerHTML"
+                    data-testid="benevolat-creneau-choisir-tache-existante">
+                <span aria-hidden="true">←</span> {% translate "Choisir une tâche existante" %}
+            </button>
+        {% endif %}
+    {% else %}
+        <label for="benevolat-creneau-tache"><strong>{% translate "Tâche" %}</strong></label>
+        <select id="benevolat-creneau-tache" name="tache" required
+                {% if erreurs.tache %}aria-invalid="true" aria-describedby="benevolat-creneau-erreur-tache"{% endif %}
+                data-testid="benevolat-creneau-tache">
+            <option value="">{% translate "Choisir une tâche" %}</option>
+            {% for tache in taches_existantes %}
+                <option value="{{ tache.pk }}" {% if valeurs.tache == tache.pk|stringformat:"s" %}selected{% endif %}>{{ tache.name }}</option>
+            {% endfor %}
+        </select>
+        {% if erreurs.tache %}
+            <p class="bv-erreur" id="benevolat-creneau-erreur-tache">{{ erreurs.tache }}</p>
+        {% endif %}
+
+        <button type="button" class="bv-btn-lien"
+                hx-get="{% url 'benevolat-champ-de-la-tache' slug=planning.slug %}?nouvelle=1"
+                hx-target="#benevolat-champ-tache" hx-swap="outerHTML"
+                data-testid="benevolat-creneau-nouvelle-tache">
+            <span aria-hidden="true">+</span> {% translate "Ajouter une nouvelle tâche" %}
+        </button>
+    {% endif %}
+</div>

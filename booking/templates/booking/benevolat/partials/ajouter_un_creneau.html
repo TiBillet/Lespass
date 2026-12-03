@@ -1,0 +1,75 @@
+{% load i18n %}
+<!--
+FENÊTRE « AJOUTER UN CRÉNEAU » — contenu du <dialog> #benevolat-modale
+/ "Add a slot" dialog content
+
+LOCALISATION : booking/templates/booking/benevolat/partials/ajouter_un_creneau.html
+
+Rendue par BenevolatViewSet.ajouter_un_creneau (booking/views_benevolat.py), en GET
+(clic sur le « + » d'un jour) ou en 422 (erreur de saisie). Équipe du lieu seulement.
+
+Les mêmes champs que la ligne « Besoin » de l'admin : tâche, début, fin, nombre de postes.
+Le jour est fixé par le « + » cliqué : il part dans un champ caché.
+
+Le bloc « Tâche » (partials/champ_de_la_tache.html) change sans quitter le formulaire :
+liste des tâches existantes, ou nom et consignes d'une nouvelle tâche (hx-get). Un seul
+envoi crée la tâche et le créneau ensemble.
+Le succès remplace la zone du planning et ferme la fenêtre (_reponse_zone).
+/ Same fields as the admin "need" row. One submit creates the task and the slot.
+-->
+<form class="bv-fenetre__formulaire" novalidate
+      hx-post="{% url 'benevolat-ajouter-un-creneau' slug=planning.slug %}"
+      hx-target="#benevolat-planning" hx-swap="outerHTML"
+      data-testid="benevolat-fenetre-creneau">
+    <h2 id="benevolat-modale-titre">
+        {% blocktranslate with jour=date_du_creneau|date:"l j F" %}Ajouter un créneau : {{ jour }}{% endblocktranslate %}
+    </h2>
+    <p data-testid="benevolat-creneau-aide">
+        {% translate "Formulaire rapide pour ajouter un besoin ponctuel. Pour les besoins récurrents, passez par" %}
+        <a href="{{ adresse_admin_du_planning }}" data-testid="benevolat-creneau-lien-admin">{% translate "l'admin" %}</a>.
+    </p>
+
+    <input type="hidden" name="date" value="{{ date_du_creneau|date:'Y-m-d' }}">
+    {% if erreurs.date %}<p class="bv-erreur" data-testid="benevolat-creneau-erreur-date">{{ erreurs.date }}</p>{% endif %}
+
+    {% include "booking/benevolat/partials/champ_de_la_tache.html" %}
+
+    <div class="bv-fenetre__heures">
+        <div class="bv-fenetre__champ">
+            <label for="benevolat-creneau-debut"><strong>{% translate "Début" %}</strong></label>
+            <input id="benevolat-creneau-debut" type="time" name="heure_debut"
+                   value="{{ valeurs.heure_debut|default:'' }}"
+                   {% if erreurs.heures or erreurs.heure_debut %}aria-invalid="true" aria-describedby="benevolat-creneau-erreur-heures"{% endif %}
+                   data-testid="benevolat-creneau-debut">
+        </div>
+        <div class="bv-fenetre__champ">
+            <label for="benevolat-creneau-fin"><strong>{% translate "Fin" %}</strong></label>
+            <input id="benevolat-creneau-fin" type="time" name="heure_fin"
+                   value="{{ valeurs.heure_fin|default:'' }}"
+                   {% if erreurs.heures or erreurs.heure_fin %}aria-invalid="true" aria-describedby="benevolat-creneau-erreur-heures"{% endif %}
+                   data-testid="benevolat-creneau-fin">
+        </div>
+    </div>
+    <p>{% translate "Laisser les deux heures vides pour toute la journée. Une fin plus tôt que le début veut dire le lendemain." %}</p>
+    {% if erreurs.heures or erreurs.heure_debut or erreurs.heure_fin %}
+        <p class="bv-erreur" id="benevolat-creneau-erreur-heures" data-testid="benevolat-creneau-erreur-heures">
+            {% firstof erreurs.heures erreurs.heure_debut erreurs.heure_fin %}
+        </p>
+    {% endif %}
+
+    <label for="benevolat-creneau-nombre"><strong>{% translate "Nbr postes" %}</strong></label>
+    <input id="benevolat-creneau-nombre" type="number" name="nombre_souhaite" min="1" required
+           value="{{ valeurs.nombre_souhaite|default:'1' }}"
+           {% if erreurs.nombre_souhaite %}aria-invalid="true" aria-describedby="benevolat-creneau-erreur-nombre"{% endif %}
+           data-testid="benevolat-creneau-nombre">
+    {% if erreurs.nombre_souhaite %}<p class="bv-erreur" id="benevolat-creneau-erreur-nombre">{{ erreurs.nombre_souhaite }}</p>{% endif %}
+
+    <div class="bv-fenetre__actions">
+        <button type="button" class="bv-btn bv-btn--secondaire"
+                onclick="this.closest('dialog').close()"
+                data-testid="benevolat-modale-annuler">{% translate "Fermer" %}</button>
+        <button type="submit" class="bv-btn bv-btn--principal" data-testid="benevolat-creneau-valider">
+            {% translate "Ajouter le créneau" %}
+        </button>
+    </div>
+</form>

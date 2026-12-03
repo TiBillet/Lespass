@@ -6,12 +6,16 @@ LOCALISATION : booking/admin.py
 """
 import json
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db import connection, models
 from django.db.models import Q, Sum
 from django.db.models.functions import Coalesce
 from django.forms import ModelForm
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django import forms
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tire de search_fields.
@@ -36,8 +40,13 @@ from Administration.admin.site import staff_admin_site, sanitize_textfields
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from AuthBillet.models import TibilletUser
 from AuthBillet.utils import get_or_create_user
-from BaseBillet.models import PaymentMethod, Price, Product
-from booking.booking_engine import creer_booking_par_admin, verifier_que_l_admin_peut_poser_sur
+from BaseBillet.models import Event, PaymentMethod, Price, Product
+from booking.booking_engine import (
+    Interval,
+    creer_booking_par_admin,
+    get_existing_bookings_for_resource,
+    verifier_que_l_admin_peut_poser_sur,
+)
 from booking.models import (
     Booking,
     Calendar,
@@ -415,7 +424,13 @@ class BookingAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelA
         - booking_du_panneau : le booking, seulement si c'est une demande non payée
           (en attente, ou validée sans paiement). Sinon le panneau ne s'affiche pas.
         - tarif_de_la_demande : le tarif du créneau, pour l'information « adhésion ».
+        - montant_de_la_demande : le montant de la ligne en centimes. Pour un prix
+          libre, c'est le montant proposé par la personne.
         - lien_de_paiement : l'adresse envoyée par mail (BookingViewSet.pay).
+
+        À l'affichage (GET) de n'importe quelle réservation, les autres occupants du
+        créneau sont signalés en haut de page (_avertir_si_le_creneau_est_occupe).
+        / On display (GET) of any booking, the slot's other occupants are flagged.
         """
         extra_context = extra_context or {}
         if object_id:
@@ -426,11 +441,150 @@ class BookingAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelA
                 ligne_du_creneau = booking.lignearticles.select_related("pricesold__price").first()
                 if ligne_du_creneau is not None:
                     extra_context["tarif_de_la_demande"] = ligne_du_creneau.pricesold.price
+                    extra_context["montant_de_la_demande"] = ligne_du_creneau.total_ttc
 
                 domaine_du_lieu = connection.tenant.get_primary_domain().domain
                 extra_context["lien_de_paiement"] = f"https://{domaine_du_lieu}/booking/{booking.pk}/pay/"
 
+            # INDISPENSABLE : seulement en GET. En POST (bouton « Enregistrer »), l'admin
+            # redirige : les avertissements s'afficheraient sur la page suivante, en plus
+            # de ceux de son propre GET.
+            # / GET only: on POST the admin redirects, the warnings would show twice.
+            if booking is not None and request.method == "GET":
+                self._avertir_si_le_creneau_est_occupe(request, booking)
+
         return super().changeform_view(request, object_id, form_url, extra_context)
+
+    def _horaire_lisible(self, debut, fin):
+        """
+        Rend un horaire lisible, à l'heure du lieu : « Sam 5 mars 2035 10:00 → 12:00 ».
+        Si la fin tombe un autre jour, la date de fin est écrite en entier.
+        / Returns a readable time range, in the venue's time zone.
+
+        LOCALISATION : Administration/admin/resources.py
+        """
+        # Les dates en base sont en UTC : localtime les passe au fuseau du lieu.
+        # / Dates are stored in UTC: localtime converts them to the venue's time zone.
+        debut_local = timezone.localtime(debut)
+        jour_de_la_semaine_abrege = date_format(debut_local, "D").capitalize()
+        horaire = f"{jour_de_la_semaine_abrege} {date_format(debut_local, 'DATETIME_FORMAT')}"
+
+        if fin is None:
+            return horaire
+
+        fin_locale = timezone.localtime(fin)
+        fin_le_meme_jour = fin_locale.date() == debut_local.date()
+        if fin_le_meme_jour:
+            return f"{horaire} → {date_format(fin_locale, 'TIME_FORMAT')}"
+        return f"{horaire} → {date_format(fin_locale, 'DATETIME_FORMAT')}"
+
+    def _avertir_si_le_creneau_est_occupe(self, request, booking):
+        """
+        Signale en haut de la fiche ce qui occupe déjà le créneau de cette réservation.
+        Ce sont des AVERTISSEMENTS : rien n'est bloqué, l'admin décide.
+        / Flags at the top of the page what already occupies this booking's slot.
+        Warnings only: nothing is blocked, the admin decides.
+
+        LOCALISATION : Administration/admin/resources.py
+
+        Appelée par changeform_view, en GET seulement.
+
+        Deux avertissements possibles :
+        1. Les autres réservations de la MÊME ressource sur le créneau, avec leur
+           statut et la personne qui les a faites (blocages admin compris). Elles sont
+           lues avec le filtre du moteur (get_existing_bookings_for_resource) : ce sont
+           les réservations qui occupent vraiment la ressource. Une réservation annulée
+           ou refusée n'y est pas.
+        2. Les événements du lieu sur le créneau. Ceux qui bloquent cette ressource
+           sont marqués. Les actions bénévoles ne sont pas listées : elles ont lieu
+           pendant leur événement parent et noieraient l'avertissement.
+
+        Un événement sans date de fin compte comme un instant : il chevauche le
+        créneau s'il commence pendant celui-ci.
+        / An event without an end date is an instant: it overlaps if it starts
+        during the slot.
+        """
+        debut = booking.start_datetime
+        fin = booking.end_datetime
+
+        # 1. Les autres réservations de la même ressource.
+        # / 1. The other bookings of the same resource.
+        autres_reservations_sur_le_creneau = (
+            get_existing_bookings_for_resource(booking.resource, window=Interval(start=debut, end=fin))
+            .exclude(pk=booking.pk)
+            .select_related("user")
+            .order_by("start_datetime")
+        )
+
+        lignes_des_reservations = []
+        for autre_reservation in autres_reservations_sur_le_creneau:
+            # Le nom saisi à la réservation d'abord, sinon celui du compte. L'e-mail
+            # est toujours affiché : c'est lui qui identifie la personne.
+            # / The name typed when booking first, else the account's. The email is always shown.
+            prenom = autre_reservation.first_name or autre_reservation.user.first_name or ""
+            nom = autre_reservation.last_name or autre_reservation.user.last_name or ""
+            prenom_et_nom = f"{prenom} {nom}".strip()
+            if prenom_et_nom:
+                qui_a_demande = f"{prenom_et_nom} ({autre_reservation.user.email})"
+            else:
+                qui_a_demande = autre_reservation.user.email
+
+            url_de_la_fiche = reverse(
+                f"{self.admin_site.name}:booking_booking_change", args=[autre_reservation.pk],
+            )
+            lignes_des_reservations.append(format_html(
+                '<a href="{}" style="text-decoration: underline;" '
+                'data-testid="booking-warning-creneau-reservation">{}</a> — {} ({})',
+                url_de_la_fiche,
+                qui_a_demande,
+                autre_reservation.get_status_display(),
+                self._horaire_lisible(autre_reservation.start_datetime, autre_reservation.end_datetime),
+            ))
+
+        if lignes_des_reservations:
+            # Chaque ligne est déjà échappée par format_html : la jointure reste sûre.
+            # / Each line is already escaped by format_html: joining them stays safe.
+            messages.warning(request, format_html(
+                _("La ressource « {ressource} » a d'autres réservations sur ce créneau : {reservations}."),
+                ressource=booking.resource.name,
+                reservations=mark_safe(" ; ".join(lignes_des_reservations)),
+            ))
+
+        # 2. Les événements du lieu sur le créneau.
+        # / 2. The venue's events in the slot.
+        evenements_sur_le_creneau = (
+            Event.objects.annotate(fin_ou_debut=Coalesce("end_datetime", "datetime"))
+            .filter(archived=False, datetime__lt=fin)
+            .filter(Q(fin_ou_debut__gt=debut) | Q(datetime=debut))
+            .exclude(categorie=Event.ACTION)
+            .order_by("datetime")
+        )
+
+        liens_des_evenements = []
+        for evenement in evenements_sur_le_creneau:
+            url_de_la_fiche = reverse(
+                f"{self.admin_site.name}:BaseBillet_event_change", args=[evenement.pk],
+            )
+            evenement_bloque_la_ressource = evenement.ressource_bloquee_id == booking.resource_id
+            mention_du_blocage = ""
+            if evenement_bloque_la_ressource:
+                mention_du_blocage = " — " + str(_("bloque cette ressource"))
+            liens_des_evenements.append(format_html(
+                '<a href="{}" style="text-decoration: underline;" '
+                'data-testid="booking-warning-creneau-evenement">« {} »</a> ({}){}',
+                url_de_la_fiche,
+                evenement.name,
+                self._horaire_lisible(evenement.datetime, evenement.end_datetime),
+                mention_du_blocage,
+            ))
+
+        if liens_des_evenements:
+            # Chaque lien est déjà échappé par format_html : la jointure reste sûre.
+            # / Each link is already escaped by format_html: joining them stays safe.
+            messages.warning(request, format_html(
+                _("Des événements ont lieu sur ce créneau : {evenements}."),
+                evenements=mark_safe(" ; ".join(liens_des_evenements)),
+            ))
 
     def save_model(self, request, obj, form, change):
         """

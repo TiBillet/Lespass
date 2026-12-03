@@ -539,6 +539,9 @@ def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
 
     return {
         "planning": planning,
+        # Le bouton « + Ajouter un créneau » de l'en-tête des jours (équipe du lieu).
+        # / The day headers' "add a slot" button (venue team).
+        "user_est_admin": user_est_admin,
         "jours": jours,
         "lignes": lignes,
         "il_y_a_des_evenements_sur_les_jours_affiches": il_y_a_des_evenements_sur_les_jours_affiches,

@@ -8,6 +8,7 @@ LOCALISATION : booking/templates/booking/benevolat/partials/grille.html
 Masquée sous 760 px (benevolat.css) : jours_mobile.html prend le relais.
 La couleur de l'en-tête vient de --remplissage (0 à 100), calculée côté serveur
 (booking/benevolat.py, taux_de_remplissage). L'état est aussi écrit en toutes lettres.
+Pour l'équipe du lieu, l'en-tête porte un bouton « + » : ajouter un créneau ce jour-là.
 / Hidden under 760 px. Header colour from --remplissage; the state is also written.
 -->
 <div class="bv-grille-cadre">
@@ -24,6 +25,7 @@ La couleur de l'en-tête vient de --remplissage (0 à 100), calculée côté ser
                         data-testid="benevolat-entete-jour-{{ jour.date|date:'Y-m-d' }}">
                         <span class="bv-jour__nom">{{ jour.date|date:"l j F"|capfirst }}</span>
                         <span class="bv-jour__etat">{{ jour.etat }}</span>
+                        {% include "booking/benevolat/partials/bouton_ajouter_un_creneau.html" with suffixe="" %}
                     </th>
                 {% endfor %}
             </tr>

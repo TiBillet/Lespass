@@ -52,6 +52,18 @@ urlpatterns = [
         BenevolatViewSet.as_view({"post": "lettre"}),
         name="benevolat-lettre",
     ),
+    # « Ajouter un créneau » (équipe du lieu) : la fenêtre, puis son bloc « Tâche ».
+    # / "Add a slot" (venue team): the dialog, then its task block.
+    path(
+        "benevolat/<slug:slug>/ajouter-un-creneau/",
+        BenevolatViewSet.as_view({"get": "ajouter_un_creneau", "post": "ajouter_un_creneau"}),
+        name="benevolat-ajouter-un-creneau",
+    ),
+    path(
+        "benevolat/<slug:slug>/ajouter-un-creneau/champ-tache/",
+        BenevolatViewSet.as_view({"get": "champ_de_la_tache"}),
+        name="benevolat-champ-de-la-tache",
+    ),
     path(
         "benevolat/desistement/<str:jeton>/",
         BenevolatViewSet.as_view({"get": "desistement", "post": "desistement"}),

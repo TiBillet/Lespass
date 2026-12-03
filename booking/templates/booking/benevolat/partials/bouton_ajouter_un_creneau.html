@@ -1,0 +1,24 @@
+{% load i18n %}
+<!--
+BOUTON « + » D'UN JOUR : ajouter un créneau ce jour-là (équipe du lieu seulement)
+/ A day's "+" button: add a slot that day (venue team only)
+
+LOCALISATION : booking/templates/booking/benevolat/partials/bouton_ajouter_un_creneau.html
+
+Inclus dans l'en-tête de chaque jour par grille.html (suffixe="") et jours_mobile.html
+(suffixe="mobile-"). Contexte : jour, planning, user_est_admin (construire_le_planning).
+Ouvre la fenêtre « Ajouter un créneau » (BenevolatViewSet.ajouter_un_creneau).
+La vue revérifie le droit : cacher ce bouton ne protège rien.
+hx-target explicite : la zone en pose un autre, que ce bouton hériterait sinon.
+/ Opens the "Add a slot" dialog. The view re-checks the right.
+-->
+{% if user_est_admin %}
+    <button type="button" class="bv-jour__ajouter"
+            hx-get="{% url 'benevolat-ajouter-un-creneau' slug=planning.slug %}?date={{ jour.date|date:'Y-m-d' }}"
+            hx-target="#benevolat-modale-contenu" hx-swap="innerHTML"
+            aria-label="{% blocktranslate with jour=jour.date|date:'l j F' %}Ajouter un créneau : {{ jour }}{% endblocktranslate %}"
+            title="{% translate 'Ajouter un créneau' %}"
+            data-testid="benevolat-ajouter-creneau-{{ suffixe }}{{ jour.date|date:'Y-m-d' }}">
+        <span aria-hidden="true">+</span>
+    </button>
+{% endif %}

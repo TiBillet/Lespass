@@ -16,7 +16,7 @@
  *   here (the repo's V2 skin doesn't carry them yet).
  *
  * En-têtes de jours (D8) : --remplissage (0 à 100) vient du serveur. 0 = letchi (rouge),
- * 100 = chouchou (vert). La couleur sert de liseré et de fond très clair, jamais de fond
+ * 100 = chouchou (vert). La couleur sert de fond très clair, jamais de fond plein
  * sous du texte : l'état est toujours écrit aussi.
  */
 
@@ -158,10 +158,25 @@
     --remplissage: 0;
     --bv-couleur-jour: color-mix(in oklch, var(--bv-chouchou) calc(var(--remplissage) * 1%), var(--bv-letchi));
     background: color-mix(in oklch, var(--bv-couleur-jour) 14%, var(--bv-papier)) !important;
-    box-shadow: inset 0 -5px 0 var(--bv-couleur-jour);
 }
 .bv-jour__nom { display: block; font-weight: 700; }
 .bv-jour__etat { display: block; font-size: .75rem; font-weight: 400; color: var(--bv-encre-douce); font-variant-numeric: tabular-nums; }
+
+/* Le bouton « + » d'un jour (équipe du lieu) : rond, en haut à droite de l'en-tête.
+ * L'en-tête qui le porte garde une marge à droite : le texte ne passe pas dessous.
+ * / A day's "+" button (venue team): round, top right of the header. */
+.bv-jour { position: relative; }
+.bv-jour:has(.bv-jour__ajouter) { padding-right: 44px !important; }
+.bv-jour__ajouter {
+    position: absolute; top: 8px; right: 8px;
+    display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
+    border: 1.5px solid var(--bv-bord-champ); border-radius: 999px;
+    background: var(--bv-blanc); color: var(--bv-encre);
+    font: inherit; font-size: 1.125rem; font-weight: 700; line-height: 1; cursor: pointer;
+    transition: background-color .15s ease, color .15s ease;
+}
+.bv-jour__ajouter:hover, .bv-jour__ajouter:focus-visible { background: var(--bv-encre); color: #fff; }
+.bv-jour__ajouter:focus-visible { outline: 2px solid var(--bv-encre); outline-offset: 2px; }
 
 /* ---------- Les événements d'un jour / A day's events ---------- */
 .bv-evenements { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: .8125rem; }
@@ -268,7 +283,7 @@
 .bv-fenetre__formulaire .bv-fenetre__public { background: var(--bv-alerte-douce); border-radius: var(--bv-rayon-s); padding: 8px 12px; color: var(--bv-encre); }
 /* Champs (DA v7.1) : 44 px, contour 1,5 px brun, coins de 12 px ; la recherche est une pilule.
  * / Fields: 44 px, 1.5 px brown border, 12 px corners; search is a pill. */
-.bv-fenetre__formulaire input, .bv-lettre input {
+.bv-fenetre__formulaire input, .bv-fenetre__formulaire select, .bv-fenetre__formulaire textarea, .bv-lettre input {
     box-sizing: border-box; min-height: 44px; padding: 0 14px; font: inherit; font-size: 1rem;
     border: 1.5px solid var(--bv-bord-champ); border-radius: var(--bv-rayon-m);
     background: var(--bv-blanc); color: var(--bv-encre);
@@ -277,6 +292,15 @@
 .bv-fenetre__formulaire input:focus-visible, .bv-lettre input:focus-visible { outline: none; border-color: var(--bv-encre); }
 .bv-fenetre__formulaire input[aria-invalid="true"], .bv-lettre input[aria-invalid="true"] { border: 2px solid var(--bv-erreur); }
 .bv-fenetre__actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+/* Fenêtre « Ajouter un créneau » : consignes sur plusieurs lignes, heures côte à côte,
+ * liens de bascule du bloc « Tâche » à gauche (pas étirés par la grille).
+ * / "Add a slot" dialog: multi-line notes, hours side by side, task toggles on the left. */
+.bv-fenetre__formulaire textarea { padding: 10px 14px; resize: vertical; }
+.bv-fenetre__formulaire select:focus-visible, .bv-fenetre__formulaire textarea:focus-visible { outline: none; border-color: var(--bv-encre); }
+.bv-fenetre__formulaire select[aria-invalid="true"] { border: 2px solid var(--bv-erreur); }
+.bv-fenetre__formulaire > .bv-btn-lien { justify-self: start; }
+.bv-fenetre__heures { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.bv-fenetre__champ { display: grid; gap: 6px; }
 .bv-erreur { color: var(--bv-erreur) !important; font-size: .875rem; font-weight: 700; }
 
 /* ---------- Lettre d'information / Newsletter ---------- */
@@ -310,6 +334,10 @@
 /* Cinq jours sur une seule ligne, même sur 320 px : les puces se partagent la largeur.
  * / Five days on one row, even at 320 px: chips share the width. */
 .bv-carte__jours .bv-puce-jour { min-width: 0; padding-inline: 4px; }
+/* Une colonne fait environ 47 px : « 16 libres » n'y tient pas sur une ligne. Le nombre
+ * et le mot passent toujours sur deux lignes (min-content), pour que toutes les puces
+ * aient la même forme. / A column is ~47 px wide: number and word always stack. */
+.bv-carte__jours .bv-puce-jour small { white-space: normal; width: min-content; text-align: center; line-height: 1.2; }
 .bv-carte .bv-btn { justify-self: start; }
 
 /* ---------- Inscription par l'équipe / Team sign-up ---------- */
