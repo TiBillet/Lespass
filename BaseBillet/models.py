@@ -6674,6 +6674,17 @@ class ProductFormField(models.Model):
         super().save(*args, **kwargs)
 
 
+class LienPaiementOFN(models.Model):
+    """
+    Lien de paiement envoyé à un client de CoopCircuit (OpenFoodNetwork).
+    Un lien par commande OFN.
+    Vide pour l'instant : les champs viendront avec les tests (TDD).
+    / Payment link sent to a CoopCircuit (OpenFoodNetwork) customer. One link per
+    OFN order. Empty for now: fields will come with the tests (TDD).
+    """
+    pass
+
+
 # Les modèles `Vente` et `Reglement` vivent dans BaseBillet/models_vente.py (ce fichier
 # dépasse 4 000 lignes). Cet import les fait connaître à Django. Il reste à la TOUTE FIN
 # du fichier : `models_vente` importe `SaleOrigin` et `PaymentMethod` d'ici, qui doivent
