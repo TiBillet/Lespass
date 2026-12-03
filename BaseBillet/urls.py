@@ -8,6 +8,7 @@ from BaseBillet.views_robots import robots_txt
 from BaseBillet.views_humans import humans_txt
 from BaseBillet.test_error_views import test_404, test_500
 import BaseBillet.views_scan as views_scan
+from BaseBillet.views_ofn import OFNWebhookViewSet
 
 router = routers.DefaultRouter()
 router.register(r'memberships', base_view.MembershipMVT, basename='membership_mvt')
@@ -80,6 +81,17 @@ urlpatterns = [
     # Test routes for error templates
 
     ### END SCAN TICKET API
+
+    # Webhook OpenFoodNetwork (CoopCircuit) : une adresse par lieu, avec un jeton
+    # secret. Seul POST est relié : un GET reçoit 405. Le convertisseur `uuid`
+    # répond 404 à un jeton mal formé. Voir BaseBillet/views_ofn.py.
+    # / OFN (CoopCircuit) webhook: one address per venue, with a secret token.
+    # Only POST is wired. The `uuid` converter answers 404 to a malformed token.
+    path(
+        'api/webhooks/ofn/<uuid:jeton>/',
+        OFNWebhookViewSet.as_view({'post': 'create'}),
+        name='ofn_webhook',
+    ),
 
     path('test-errors/404/', test_404, name='test_404'),
     path('test-errors/500/', test_500, name='test_500'),

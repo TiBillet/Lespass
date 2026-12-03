@@ -808,6 +808,20 @@ class Configuration(SingletonModel):
     # NEW V2 END
     currency_code = models.CharField(max_length=3, default="EUR", verbose_name=_("Code devise"))
 
+    # Jeton secret placé dans l'adresse du webhook OFN (CoopCircuit) :
+    # api/webhooks/ofn/<jeton>/. OFN ne signe pas ses webhooks, c'est donc ce jeton
+    # qui prouve que l'appel vient bien du compte OFN du lieu.
+    # Vide = le webhook est désactivé pour ce lieu.
+    # / Secret token in the OFN webhook address. OFN does not sign its webhooks,
+    # so this token proves the call comes from the venue's OFN account.
+    # Empty = the webhook is off for this venue.
+    jeton_webhook_ofn = models.UUIDField(
+        null=True,
+        blank=True,
+        verbose_name=_("Jeton du webhook OFN"),
+        help_text=_("Vide = webhook OFN désactivé pour ce lieu."),
+    )
+
     additional_text_in_membership_mail = models.TextField(
         blank=True,
         null=True,
@@ -6672,6 +6686,92 @@ class ProductFormField(models.Model):
                 candidate = f"{base}-{uuid_short}"
             self.name = candidate
         super().save(*args, **kwargs)
+
+
+class LienPaiementOFN(models.Model):
+    """
+    Lien de paiement envoyé à un client de CoopCircuit (OpenFoodNetwork).
+    Un lien par commande OFN : le numéro de commande est unique, ce qui évite les
+    doublons quand OFN renvoie le même webhook.
+    Le lien est créé par la vue du webhook (BaseBillet/views_ofn.py), sans
+    utilisateur. La tâche Celery trouve ou crée l'utilisateur, puis envoie le lien.
+    / Payment link sent to a CoopCircuit (OpenFoodNetwork) customer. One link per
+    OFN order: the order number is unique, which blocks duplicates when OFN resends
+    the same webhook. Created by the webhook view without a user; the Celery task
+    finds or creates the user, then sends the link.
+    """
+
+    # Les étapes de la vie d'un lien.
+    # / The steps in a link's life.
+    A_ENVOYER = "A_ENVOYER"
+    ENVOYE = "ENVOYE"
+    PAYE = "PAYE"
+    STATUTS = [
+        (A_ENVOYER, _("À envoyer")),
+        (ENVOYE, _("Envoyé")),
+        (PAYE, _("Payé")),
+    ]
+
+    uuid = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+
+    # Le numéro de la commande dans OFN, par exemple "R555555555".
+    # / The order number in OFN, e.g. "R555555555".
+    numero_de_commande = models.CharField(
+        max_length=50,
+        unique=True,
+        verbose_name=_("Numéro de commande OFN"),
+    )
+
+    # Le reste à payer de la commande (outstanding_balance), au plus 9 999,99.
+    # / The order's outstanding balance, at most 9,999.99.
+    montant = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        verbose_name=_("Montant"),
+    )
+
+    # L'adresse e-mail de la commande OFN : c'est là que le lien est envoyé.
+    # / The OFN order's e-mail address: the link is sent there.
+    email = models.EmailField(verbose_name=_("E-mail"))
+
+    # Le producteur ou la boutique qui vend, pour que le client sache ce qu'il paie.
+    # / The seller, so the customer knows what they are paying for.
+    nom_entreprise = models.CharField(
+        max_length=255,
+        verbose_name=_("Nom de l'entreprise"),
+    )
+
+    # Vide à la création : la tâche Celery le remplit.
+    # SET_NULL : supprimer un compte ne doit pas effacer la trace d'un paiement.
+    # / Empty at creation: the Celery task fills it.
+    # SET_NULL: deleting an account must not erase a payment record.
+    utilisateur = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="liens_paiement_ofn",
+        verbose_name=_("Utilisateur·ice"),
+    )
+
+    statut = models.CharField(
+        max_length=10,
+        choices=STATUTS,
+        default=A_ENVOYER,
+        verbose_name=_("Statut"),
+    )
+
+    date_creation = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name=_("Date de création"),
+    )
+
+    class Meta:
+        verbose_name = _("Lien de paiement OFN")
+        verbose_name_plural = _("Liens de paiement OFN")
+
+    def __str__(self):
+        return f"{self.numero_de_commande} - {self.montant} - {self.get_statut_display()}"
 
 
 # Les modèles `Vente` et `Reglement` vivent dans BaseBillet/models_vente.py (ce fichier
