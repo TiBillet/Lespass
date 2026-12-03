@@ -189,8 +189,7 @@ main {
 }
 
 /* Billet accepté avec une instruction du tarif : orange, texte en grand.
-   Reste affiché jusqu'au toucher (voir js/scanner.js).
-   / Accepted ticket with a price instruction: orange, large text, until tap. */
+   / Accepted ticket with a price instruction: orange, large text */
 #scan-feedback.warning {
   border: 4px solid #e67e00;
   background-color: #fff3e0;
