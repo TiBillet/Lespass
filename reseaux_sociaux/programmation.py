@@ -181,6 +181,9 @@ def verifier_avant_de_programmer(event, configuration_reseaux):
     - l'événement est publié et n'est pas archivé ;
     - au moins un réseau est connecté ;
     - les textes des réseaux connectés ne sont pas vides ;
+    - si un modèle de texte d'un réseau connecté utilise {description_courte}, la
+      description courte de l'événement n'est pas vide. Une description longue vide
+      ne bloque pas : sa ligne disparaît du texte ;
     - avec Instagram, le post et la story ont chacun une image : l'image de
       remplacement du format, sinon get_img().
 
@@ -202,7 +205,13 @@ def verifier_avant_de_programmer(event, configuration_reseaux):
         preparation = None
 
     if preparation is None:
-        erreurs.append(_("Ouvrez la fiche de l'événement et validez les textes."))
+        erreurs.append(
+            _(
+                "Les textes Instagram et Mastodon n'ont jamais été préparés : ouvrez "
+                "la fiche de l'événement, relisez l'onglet « Réseaux sociaux », puis "
+                "enregistrez."
+            )
+        )
 
     l_evenement_est_visible = event.published and not event.archived
     if not l_evenement_est_visible:
@@ -227,6 +236,38 @@ def verifier_avant_de_programmer(event, configuration_reseaux):
             erreurs.append(_("Le texte Mastodon est vide."))
         if mastodon_est_connecte and not preparation.texte_relance_mastodon.strip():
             erreurs.append(_("Le texte de relance Mastodon est vide."))
+
+    # Les textes sont fabriqués depuis les modèles du lieu à l'ouverture de la fiche.
+    # Une description courte vide laisse alors un trou dans le texte. On ne regarde
+    # que les modèles des réseaux connectés : les autres ne partiront pas.
+    # La description longue n'est pas vérifiée : vide, sa ligne disparaît du texte
+    # (textes.py, nettoyer_les_lignes_vides).
+    # / An empty short description leaves a gap: only the connected networks'
+    # templates are checked. An empty long description simply disappears.
+    modeles_de_texte_utilises = []
+    if instagram_est_connecte:
+        modeles_de_texte_utilises.append(configuration_reseaux.modele_texte_instagram)
+    if mastodon_est_connecte:
+        modeles_de_texte_utilises.append(configuration_reseaux.modele_texte_mastodon)
+        modeles_de_texte_utilises.append(
+            configuration_reseaux.modele_texte_relance_mastodon
+        )
+
+    un_modele_utilise_la_description_courte = False
+    for modele_de_texte in modeles_de_texte_utilises:
+        if "{description_courte}" in (modele_de_texte or ""):
+            un_modele_utilise_la_description_courte = True
+
+    la_description_courte_est_vide = not (event.short_description or "").strip()
+
+    if un_modele_utilise_la_description_courte and la_description_courte_est_vide:
+        erreurs.append(
+            _(
+                "La description courte de l'événement est vide, alors que vos modèles "
+                "de texte l'utilisent. Remplissez-la, cochez « Régénérer les textes "
+                "depuis le modèle » dans l'onglet « Réseaux sociaux », puis enregistrez."
+            )
+        )
 
     # Instagram ne publie rien sans image. Le post prend l'image du post (image_post),
     # sinon get_img() ; la story prend l'image de la story (image_story), sinon get_img().

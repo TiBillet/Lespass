@@ -1,0 +1,99 @@
+# Pile isolee pour la repetition A de la montee de Postgres 13 -> 17
+# / Isolated stack for rehearsal A of the Postgres 13 -> 17 upgrade
+#
+# LOCALISATION : scripts/montee_postgres_17/repetition.yml
+# Spec : TECH_DOC/SESSIONS/POSTGRES/SPEC.md, section 6.1.
+#
+# Trois conteneurs :
+# - repetition_pg13 : la prod simulee, chargee avec un dump de la prod ;
+# - repetition_pg17 : la cible, demarree par montee.sh a l'etape 5 seulement ;
+# - repetition_outil : l'image de prod (client pg_dump 17), qui lance pg_dump, pg_restore,
+#   psql et manage.py check, comme lespass_django le fera en prod.
+#
+# REGLES (la copie contient des donnees personnelles) :
+# - reseau `internal: true`, aucun port publie : rien ne sort, rien n'entre ;
+# - le .env est db-prod/.env.repetition (mot de passe et FERNET_KEY neufs), JAMAIS celui
+#   de la prod ;
+# - db-prod/ est ignore par git et par Docker (.gitignore, .dockerignore) ;
+# - a la fin : `docker compose -f scripts/montee_postgres_17/repetition.yml down -v`, puis
+#   effacer db-prod/pg17/ et db-prod/.env.repetition.
+#
+# TAILLE DE LA PROD : 2 vCPU et 3,9 Go pour toute la machine. Les trois conteneurs partagent
+# les deux memes coeurs (cpuset). Un seul Postgres tourne a la fois, comme en prod.
+# / Same size as production: the three containers share the same two cores.
+#
+# Les chemins relatifs partent du dossier de ce fichier.
+
+name: repetition_postgres_17
+
+# Les reglages faits a la main dans le postgresql.conf de la prod (SPEC.md, section 4.2),
+# plus max_locks_per_transaction du compose de prod. Les memes pour la 13 et la 17.
+# / The production hand-made settings, identical for 13 and 17.
+x-commande-postgres: &commande_postgres >-
+  postgres
+  -c max_locks_per_transaction=4096
+  -c max_connections=50
+  -c shared_buffers=256MB
+  -c work_mem=8MB
+  -c maintenance_work_mem=256MB
+
+services:
+  repetition_pg13:
+    image: postgres:13-bookworm
+    container_name: repetition_pg13
+    hostname: repetition_pg13
+    command: *commande_postgres
+    env_file: ../../db-prod/.env.repetition
+    volumes:
+      - repetition_pg13_data:/var/lib/postgresql/data
+    cpuset: "0,1"
+    mem_limit: 2900m
+    networks:
+      - repetition
+
+  repetition_pg17:
+    image: postgres:17-bookworm
+    container_name: repetition_pg17
+    hostname: repetition_pg17
+    command: *commande_postgres
+    # Memoire partagee de 256 Mo au lieu de 64 (defaut de Docker) : sans elle, pg_restore
+    # echoue en verifiant les cles etrangeres (« could not resize shared memory segment »,
+    # repetition A du 2026-12-02). Meme ligne dans les compose de prod et de dev (montee.sh).
+    # / 256 MB of shared memory instead of 64: pg_restore fails without it.
+    shm_size: 256mb
+    env_file: ../../db-prod/.env.repetition
+    volumes:
+      - repetition_pg17_data:/var/lib/postgresql/data
+    cpuset: "0,1"
+    mem_limit: 2900m
+    networks:
+      repetition:
+        # Django cherche sa base sous le nom « postgres » (TiBillet/settings.py, POSTGRES_HOST).
+        # / Django looks for its database under the name "postgres".
+        aliases:
+          - postgres
+
+  repetition_outil:
+    image: tibillet/lespass:latest
+    container_name: repetition_outil
+    hostname: repetition_outil
+    command: sleep infinity
+    working_dir: /DjangoFiles
+    env_file: ../../db-prod/.env.repetition
+    volumes:
+      - ../..:/DjangoFiles
+      - ../../db-prod:/Backup
+    cpuset: "0,1"
+    mem_limit: 1000m
+    networks:
+      - repetition
+
+networks:
+  repetition:
+    internal: true
+
+volumes:
+  repetition_pg13_data:
+    name: repetition_pg13_data
+  repetition_pg17_data:
+    name: repetition_pg17_data

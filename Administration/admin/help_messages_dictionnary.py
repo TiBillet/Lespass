@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 
 
@@ -38,18 +39,18 @@ HELP_MESSAGES_DICT = {
         "list_help_url":[
             {
                 "texte":DEFAULT_URL_TEXTE,
-                "url":"https://tibillet.github.io/documentation_v3/guide-des-lieux/billetterie-agenda-lespass/creer-des-adhesions-et-leurs-tarifs/creer-un-produit-adhesion/"
+                "url":settings.DOCUMENTATION_URL
             }
         ],
         "changeform_help_text" : _("Sur cette page vous pouvez créer un produit d'adhésion. Attention pour ajouter un prix il faut vous ajouter un compte stripe"),
         "changeform_help_url" : [
             {
                 "texte":"Créer un produit adhésion",
-                "url":"https://tibillet.github.io/documentation_v3/guide-des-lieux/billetterie-agenda-lespass/creer-des-adhesions-et-leurs-tarifs/creer-un-produit-adhesion/"
+                "url":settings.DOCUMENTATION_URL
             },
             {
                 "texte":"Créer son compte stripe",
-                "url":"https://tibillet.github.io/documentation_v3/guide-des-lieux/billetterie-agenda-lespass/gerer-ses-ventes-avec-stripe/creer-un-compte-stripe/"
+                "url":settings.DOCUMENTATION_URL
             }
         ]
     },
@@ -58,14 +59,14 @@ HELP_MESSAGES_DICT = {
         "list_help_url":[
             {
                 "texte": DEFAULT_URL_TEXTE,
-                "url":"https://tibillet.github.io/documentation_v3/guide-des-lieux/billetterie-agenda-lespass/creer-des-adhesions-et-leurs-tarifs/creer-une-adhesion-sur-place/"
+                "url":settings.DOCUMENTATION_URL
             }
         ],
         "changeform_help_text":_("Sur cette page vous pouvez créer manuellement des adhésion."),
         "changeform_help_url":[
             {
                 "texte": DEFAULT_URL_TEXTE,
-                "url":"https://tibillet.github.io/documentation_v3/guide-des-lieux/billetterie-agenda-lespass/creer-des-adhesions-et-leurs-tarifs/creer-une-adhesion-sur-place/"
+                "url":settings.DOCUMENTATION_URL
             }
         ]
     },

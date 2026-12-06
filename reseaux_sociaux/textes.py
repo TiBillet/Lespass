@@ -4,8 +4,11 @@ Les textes des annonces d'un événement : variables, mentions et longueur.
 
 LOCALISATION : reseaux_sociaux/textes.py
 
-Quatre fonctions :
+Fonctions :
+- description_longue_en_texte() : la description longue sans HTML, paragraphes gardés ;
 - remplacer_les_variables() : remplace {nom}, {date}, {heure}... par les valeurs de l'événement ;
+- nettoyer_les_lignes_vides() : retire les lignes vides en trop ;
+- texte_depuis_un_modele() : un texte, la description longue coupée pour tenir ;
 - textes_depuis_les_modeles() : les trois textes d'un événement, depuis les modèles du lieu ;
 - remplacer_les_mentions() : remplace {mentions} par les comptes à mentionner du réseau ;
 - erreurs_de_longueur() : les textes trop longs, mentions comprises.
@@ -19,19 +22,91 @@ Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.5)
 """
 
 import html
+import re
 
 from django.utils.formats import date_format
 from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
-from BaseBillet.models import Configuration
+from BaseBillet.models import Configuration, Price
 
 # La limite de caractères d'une légende Instagram.
 # / The character limit of an Instagram caption.
 LIMITE_INSTAGRAM = 2200
 
 
-def remplacer_les_variables(modele, event):
+def description_longue_en_texte(event):
+    """
+    La description longue de l'événement, en texte simple, paragraphes gardés.
+    / The event's long description as plain text, paragraphs kept.
+
+    LOCALISATION : reseaux_sociaux/textes.py
+
+    La description longue est du HTML (« <div>…</div><div>…</div> »). Retirer les
+    balises seules collerait les paragraphes (« …fin.Début… »). On met donc un retour
+    à la ligne à la fin de chaque bloc (</p>, </div>, </li>, </h1> à </h6>) et à
+    chaque <br>, AVANT de retirer les balises. Puis on décode les entités : sinon un
+    « & » partirait en « &amp; » sur les réseaux. Enfin, une seule ligne vide au plus
+    entre deux paragraphes.
+    / Line break at each block end and <br> BEFORE stripping tags, then decode the
+    entities, then at most one blank line between paragraphs.
+
+    :param event: l'événement (Event)
+    :return: la description longue en texte (str), vide s'il n'y en a pas
+    """
+    description_en_html = event.long_description or ""
+    description_avec_les_retours = re.sub(
+        r"(?i)<br\s*/?>|</(p|div|li|h[1-6])>", "\n", description_en_html
+    )
+    description_en_texte = html.unescape(strip_tags(description_avec_les_retours))
+    return nettoyer_les_lignes_vides(description_en_texte)
+
+
+def l_evenement_a_un_prix_libre(event):
+    """
+    Vrai si un tarif proposé de l'événement est à prix libre.
+    / True if an offered rate of the event is an open price.
+
+    LOCALISATION : reseaux_sociaux/textes.py
+
+    Un tarif compte s'il n'est pas archivé et qu'il est publié : un tarif caché
+    n'est pas proposé au public.
+    / A rate counts if it is neither archived nor hidden.
+
+    :param event: l'événement (Event)
+    :return: bool
+    """
+    return Price.objects.filter(
+        product__in=event.products.all(),
+        free_price=True,
+        archived=False,
+        publish=True,
+    ).exists()
+
+
+def nettoyer_les_lignes_vides(texte):
+    """
+    Retire les lignes vides en trop d'un texte.
+    / Removes a text's extra blank lines.
+
+    LOCALISATION : reseaux_sociaux/textes.py
+
+    Une variable vide (description, prix libre, mentions) laisse des lignes vides.
+    Trois retours à la ligne ou plus deviennent deux (une seule ligne vide), et le
+    texte perd ses espaces et retours du début et de la fin. Le navigateur envoie les
+    retours à la ligne d'un texte saisi dans l'admin sous la forme « \\r\\n » : ils
+    deviennent d'abord « \\n », sinon ces lignes vides ne seraient pas reconnues.
+    / Three or more line breaks become two; browser "\\r\\n" become "\\n" first.
+
+    :param texte: le texte (str)
+    :return: le texte nettoyé (str)
+    """
+    texte_avec_des_retours_unix = texte.replace("\r\n", "\n")
+    texte_sans_lignes_vides_en_trop = re.sub(r"\n{3,}", "\n\n", texte_avec_des_retours_unix)
+    return texte_sans_lignes_vides_en_trop.strip()
+
+
+def remplacer_les_variables(modele, event, description_longue_imposee=None):
     """
     Remplace les variables d'un modèle de texte par les valeurs de l'événement.
     / Replaces a text template's variables with the event's values.
@@ -44,13 +119,17 @@ def remplacer_les_variables(modele, event):
     - {lieu} : le nom de l'adresse de l'événement, ou rien ;
     - {lien} : l'adresse publique de l'événement ;
     - {description_courte} : la description courte ;
-    - {description_longue} : la description longue, sans les balises HTML.
+    - {description_longue} : la description longue, en texte (description_longue_en_texte) ;
+    - {prix_libre} : « Prix libre et conscient. » si un tarif proposé est à prix
+      libre, sinon rien.
 
     {mentions} n'est PAS remplacé ici : il est remplacé à l'envoi, réseau par réseau.
     / {mentions} is NOT replaced here.
 
     :param modele: le modèle de texte (str)
     :param event: l'événement (Event)
+    :param description_longue_imposee: une description longue déjà coupée, qui
+        remplace celle de l'événement (voir texte_depuis_un_modele) ; None = la vraie
     :return: le texte avec les variables remplacées (str)
     """
     # La date de l'événement est enregistrée en UTC : on la passe à l'heure du lieu.
@@ -64,12 +143,16 @@ def remplacer_les_variables(modele, event):
     if event.postal_address and event.postal_address.name:
         nom_du_lieu = event.postal_address.name
 
-    # La description longue est du HTML nettoyé : on retire les balises, puis on
-    # décode les entités. Sinon un « & » partirait en « &amp; » sur les réseaux.
-    # / The long description is cleaned HTML: strip tags, then decode entities.
-    description_longue_en_texte = html.unescape(
-        strip_tags(event.long_description or "")
-    )
+    if description_longue_imposee is None:
+        description_longue = description_longue_en_texte(event)
+    else:
+        description_longue = description_longue_imposee
+
+    # La requête des tarifs n'est faite que si le modèle utilise la variable.
+    # / The rates query only runs when the template uses the variable.
+    phrase_du_prix_libre = ""
+    if "{prix_libre}" in modele and l_evenement_a_un_prix_libre(event):
+        phrase_du_prix_libre = _("Prix libre et conscient.")
 
     texte = modele
     texte = texte.replace("{nom}", event.name or "")
@@ -78,14 +161,110 @@ def remplacer_les_variables(modele, event):
     texte = texte.replace("{lieu}", nom_du_lieu)
     texte = texte.replace("{lien}", event.full_url or "")
     texte = texte.replace("{description_courte}", event.short_description or "")
-    texte = texte.replace("{description_longue}", description_longue_en_texte)
+    texte = texte.replace("{description_longue}", description_longue)
+    texte = texte.replace("{prix_libre}", phrase_du_prix_libre)
     return texte
 
 
-def textes_depuis_les_modeles(event, configuration_reseaux):
+def couper_au_dernier_mot_entier(texte, longueur_maximale):
     """
-    Les trois textes d'un événement, fabriqués depuis les modèles du lieu.
-    / An event's three texts, built from the venue's templates.
+    Coupe un texte au dernier mot entier, et ajoute « … ». Le résultat, « … »
+    compris, fait au plus `longueur_maximale` + 1 caractères.
+    / Cuts a text at the last whole word and adds "…".
+
+    LOCALISATION : reseaux_sociaux/textes.py
+
+    :param texte: le texte à couper (str)
+    :param longueur_maximale: le nombre de caractères gardés, « … » non compris (int)
+    :return: le texte coupé suivi de « … », ou "" s'il ne reste aucun mot entier
+    """
+    if longueur_maximale <= 0:
+        return ""
+
+    debut_du_texte = texte[:longueur_maximale]
+
+    # Si la coupe tombe au milieu d'un mot, on recule jusqu'à l'espace précédente.
+    # / If the cut falls inside a word, step back to the previous space.
+    la_coupe_tombe_dans_un_mot = (
+        len(texte) > longueur_maximale and not texte[longueur_maximale].isspace()
+    )
+    if la_coupe_tombe_dans_un_mot:
+        position_du_dernier_blanc = max(
+            debut_du_texte.rfind(" "), debut_du_texte.rfind("\n")
+        )
+        if position_du_dernier_blanc <= 0:
+            return ""
+        debut_du_texte = debut_du_texte[:position_du_dernier_blanc]
+
+    # Pas de « , … » ni de « ; … » : on retire la ponctuation et les blancs de fin.
+    # / No ", …": trailing punctuation and spaces are removed.
+    debut_du_texte = debut_du_texte.rstrip(" \n,;:.-–—")
+    if not debut_du_texte:
+        return ""
+    return debut_du_texte + "…"
+
+
+def texte_depuis_un_modele(modele, event, limite, mentions):
+    """
+    Le texte d'un modèle, la description longue coupée pour que tout tienne.
+    / A template's text, the long description cut so that everything fits.
+
+    LOCALISATION : reseaux_sociaux/textes.py
+
+    La description longue est la seule partie qu'on raccourcit. Tout le reste du
+    modèle est gardé, en particulier la fin (« Infos et billets : lien dans la
+    bio. », le lien, le prix libre).
+    La longueur est comptée comme erreurs_de_longueur() la compte : texte nettoyé,
+    mentions remplacées. Les mentions sont celles connues à ce moment ; des
+    mentions ajoutées plus tard peuvent faire dépasser (le formulaire le refuse, et
+    « Régénérer » recoupe la description).
+    / Only the long description is shortened; everything else is kept. Length is
+    counted like erreurs_de_longueur(), with the mentions known now.
+
+    FLUX :
+    1. Le texte avec la description complète. S'il tient : fini.
+    2. Sinon, on retire de la description le nombre de caractères en trop, plus un
+       pour « … », et on la coupe au dernier mot entier.
+    3. Le texte avec la description coupée. S'il dépasse encore (description vide et
+       reste trop long), erreurs_de_longueur() le dira.
+
+    :param modele: le modèle de texte (str)
+    :param event: l'événement (Event)
+    :param limite: la limite de caractères du réseau (int)
+    :param mentions: les comptes à mentionner du réseau, tels que tapés (str)
+    :return: le texte nettoyé, {mentions} gardé (str)
+    """
+    modele = modele or ""
+    texte_complet = nettoyer_les_lignes_vides(remplacer_les_variables(modele, event))
+    longueur_du_texte_complet = len(remplacer_les_mentions(texte_complet, mentions))
+
+    le_texte_tient = longueur_du_texte_complet <= limite
+    if le_texte_tient or "{description_longue}" not in modele:
+        return texte_complet
+
+    description_complete = description_longue_en_texte(event)
+    nombre_de_caracteres_en_trop = longueur_du_texte_complet - limite
+    # « - 1 » : la place de « … ». / "- 1": room for "…".
+    longueur_gardee = len(description_complete) - nombre_de_caracteres_en_trop - 1
+    description_coupee = couper_au_dernier_mot_entier(
+        description_complete, longueur_gardee
+    )
+    return nettoyer_les_lignes_vides(
+        remplacer_les_variables(
+            modele, event, description_longue_imposee=description_coupee
+        )
+    )
+
+
+def textes_depuis_les_modeles(
+    event, configuration_reseaux, mentions_instagram="", mentions_mastodon=""
+):
+    """
+    Les trois textes d'un événement, fabriqués depuis les modèles du lieu. Chaque
+    texte tient dans la limite de son réseau : la description longue est coupée
+    s'il le faut (texte_depuis_un_modele).
+    / An event's three texts, built from the venue's templates; each fits its
+    network's limit, the long description being cut if needed.
 
     LOCALISATION : reseaux_sociaux/textes.py
 
@@ -95,17 +274,29 @@ def textes_depuis_les_modeles(event, configuration_reseaux):
 
     :param event: l'événement (Event)
     :param configuration_reseaux: la ConfigurationReseauxSociaux du lieu
+    :param mentions_instagram: les comptes Instagram à mentionner, s'ils sont connus
+    :param mentions_mastodon: les comptes Mastodon à mentionner, s'ils sont connus
     :return: {"texte_instagram": str, "texte_mastodon": str, "texte_relance_mastodon": str}
     """
+    limite_mastodon = configuration_reseaux.mastodon_limite_de_caracteres
     return {
-        "texte_instagram": remplacer_les_variables(
-            configuration_reseaux.modele_texte_instagram, event
+        "texte_instagram": texte_depuis_un_modele(
+            configuration_reseaux.modele_texte_instagram,
+            event,
+            LIMITE_INSTAGRAM,
+            mentions_instagram,
         ),
-        "texte_mastodon": remplacer_les_variables(
-            configuration_reseaux.modele_texte_mastodon, event
+        "texte_mastodon": texte_depuis_un_modele(
+            configuration_reseaux.modele_texte_mastodon,
+            event,
+            limite_mastodon,
+            mentions_mastodon,
         ),
-        "texte_relance_mastodon": remplacer_les_variables(
-            configuration_reseaux.modele_texte_relance_mastodon, event
+        "texte_relance_mastodon": texte_depuis_un_modele(
+            configuration_reseaux.modele_texte_relance_mastodon,
+            event,
+            limite_mastodon,
+            mentions_mastodon,
         ),
     }
 
@@ -194,7 +385,9 @@ def erreurs_de_longueur(textes, mentions_instagram, mentions_mastodon, limite_ma
             erreurs.append(
                 _(
                     "%(nom_du_texte)s fait %(longueur)s caractères avec les mentions. "
-                    "La limite est de %(limite)s caractères."
+                    "La limite est de %(limite)s caractères. Raccourcissez-le, ou "
+                    "cochez « Régénérer les textes depuis le modèle » : la description "
+                    "longue sera recoupée pour tenir."
                 )
                 % {
                     "nom_du_texte": nom_du_texte,

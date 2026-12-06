@@ -23,6 +23,7 @@ Security:
 import logging
 
 from celery import shared_task
+from django.conf import settings
 from django.template.loader import render_to_string
 from django.utils import translation
 from django.utils.translation import gettext as _
@@ -242,6 +243,9 @@ def onboard_ready_mailer(wc_uuid):
                 "nom_du_nouveau_lieu": organisation,
                 "admin_url": admin_url,
                 "instance_url": instance_url,
+                # Rendu sans requete : le context processor ne tourne pas ici.
+                # / Rendered without the request: no context processor here.
+                "DOCUMENTATION_URL": settings.DOCUMENTATION_URL,
             },
         )
         mail.send()

@@ -33,11 +33,8 @@ Schema d'une entree / Entry schema:
     }
 """
 
+from django.conf import settings
 from django.utils.translation import gettext_lazy as _
-
-# Racine de la documentation. Les liens profonds sont composes depuis cette base.
-# / Documentation root. Deep links are composed from this base.
-DOC_BASE = "https://tibillet.github.io/documentation_v3/"
 
 
 FEATURE_DETAILS = {
@@ -64,7 +61,7 @@ FEATURE_DETAILS = {
             "Gérez les adhésions de votre association et les abonnements récurrents : "
             "statut à jour, avantages membres, renouvellements et relances."
         ),
-        "doc_url": DOC_BASE + "guide-des-lieux/billetterie-agenda-lespass/creer-des-adhesions-et-leurs-tarifs/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Une adhésion reliée à tout le reste"),
@@ -127,7 +124,7 @@ FEATURE_DETAILS = {
             "Billetterie en ligne libre et coopérative : événements gratuits et "
             "payants, tarifs adhérents, sans frais cachés ni commission."
         ),
-        "doc_url": DOC_BASE + "guide-des-lieux/billetterie-agenda-lespass/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Des billets sans frais cachés"),
@@ -193,7 +190,7 @@ FEATURE_DETAILS = {
             "Un agenda culturel fédéré entre lieux : choisissez vos partenaires, "
             "partagez vos événements, gardez votre autonomie. Sans plateforme centrale."
         ),
-        "doc_url": DOC_BASE + "guide-des-lieux/billetterie-agenda-lespass/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Vous choisissez avec qui fédérer"),
@@ -255,7 +252,7 @@ FEATURE_DETAILS = {
             "Caisse enregistreuse pour bar et restauration : boutons rapides, "
             "impression en cuisine, gestion des stocks, clôture comptable."
         ),
-        "doc_url": DOC_BASE + "guide-des-lieux/caisse-cashless-laboutik/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Pensée pour le rush"),
@@ -317,7 +314,7 @@ FEATURE_DETAILS = {
             "Cashless NFC multi-lieux : une carte sans contact pour payer au bar, "
             "vérifier l'adhésion et porter plusieurs monnaies."
         ),
-        "doc_url": DOC_BASE + "les-bases-et-valeurs-tibillet/les-bases-du-cashless-tibillet/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Une carte, plusieurs lieux"),
@@ -383,7 +380,7 @@ FEATURE_DETAILS = {
             "Monnaie locale, monnaie temps et monnaie cadeau sur une seule carte : "
             "valorisez les bénévoles et faites circuler la valeur dans le réseau."
         ),
-        "doc_url": DOC_BASE + "guide-des-lieux/caisse-cashless-laboutik/guides-pratiques-cas-avances/federation-des-lieux-et-des-monnaies/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Valoriser les bénévoles"),
@@ -447,7 +444,7 @@ FEATURE_DETAILS = {
             "Données ouvertes par API au format schema.org / JSON-LD, sous licence "
             "libre : vos événements et votre programmation, libres de circuler."
         ),
-        "doc_url": DOC_BASE + "guide-des-lieux/guide-de-reference-technique/billetterie-agenda-lespass/connecter-et-synchroniser-vos-outils/integration/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Un vocabulaire standard"),
@@ -510,7 +507,7 @@ FEATURE_DETAILS = {
             "TiBillet est un logiciel libre sous licence AGPLv3 : code ouvert, "
             "auditable, impossible à verrouiller. Un commun numérique coopératif."
         ),
-        "doc_url": DOC_BASE + "les-bases-et-valeurs-tibillet/qui-sommes-nous/philosophie/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("AGPLv3 : la liberté garantie"),
@@ -575,7 +572,7 @@ FEATURE_DETAILS = {
             "Agenda participatif : recevez les propositions d'événements via un "
             "formulaire public et gardez le contrôle éditorial sur ce qui est publié."
         ),
-        "doc_url": DOC_BASE + "guide-des-lieux/billetterie-agenda-lespass/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Un formulaire ouvert à tous"),
@@ -640,7 +637,7 @@ FEATURE_DETAILS = {
             "Référencement intégré : événements en JSON-LD schema.org, sitemap "
             "auto-généré, métadonnées propres. Votre programmation trouvée par Google."
         ),
-        "doc_url": DOC_BASE + "guide-des-lieux/guide-de-reference-technique/billetterie-agenda-lespass/connecter-et-synchroniser-vos-outils/integration/",
+        "doc_url": settings.DOCUMENTATION_URL,
         "sections": [
             {
                 "heading": _("Structuré pour les moteurs"),

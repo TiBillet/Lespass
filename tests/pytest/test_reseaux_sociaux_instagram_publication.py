@@ -616,8 +616,9 @@ class TestPublierUneAnnonceInstagram(PublicationInstagramTestCase):
     ):
         """
         Le post a une image de remplacement (rouge), une affiche (verte) et 12 images
-        de carrousel (bleues) : 10 adresses partent, et la première est le JPEG de
-        l'image de remplacement, pas celui de l'affiche.
+        de carrousel (bleues, chacune d'une teinte différente : des images identiques
+        seraient écartées comme doublons) : 10 adresses partent, et la première est le
+        JPEG de l'image de remplacement, pas celui de l'affiche.
         / Replacement image (red), poster (green), 12 carousel images (blue): 10 URLs
         are sent, the first one built from the replacement image.
         """
@@ -639,7 +640,7 @@ class TestPublierUneAnnonceInstagram(PublicationInstagramTestCase):
 
         for ordre_de_la_diapositive in range(1, 13):
             nom_de_la_diapositive = f"diapo-{ordre_de_la_diapositive}.png"
-            Image.new("RGB", (800, 1000), (0, 0, 255)).save(
+            Image.new("RGB", (800, 1000), (0, 0, 255 - ordre_de_la_diapositive)).save(
                 os.path.join(dossier_des_images, nom_de_la_diapositive)
             )
             diapositive = Carrousel.objects.create(
@@ -665,6 +666,60 @@ class TestPublierUneAnnonceInstagram(PublicationInstagramTestCase):
         )
         rouge, vert, bleu = premier_jpeg.getpixel((540, 675))
         assert rouge > 200 and vert < 50 and bleu < 50
+
+    def test_une_image_du_carrousel_identique_a_l_affiche_n_est_pas_envoyee_deux_fois(
+        self,
+    ):
+        """
+        La galerie contient une copie de l'affiche (même contenu, autre nom de fichier)
+        et une autre image : seules l'affiche et l'autre image partent. La copie ne
+        prend pas de place dans le carrousel.
+        / The gallery holds a copy of the poster (same bytes, other name) and another
+        image: only the poster and the other image are sent.
+        """
+        publication = self.creer_une_publication_instagram(
+            Publication.FORMAT_POST, Publication.MOMENT_AVANT
+        )
+        dossier_des_images = os.path.join(self.dossier_media, "images")
+        os.makedirs(dossier_des_images, exist_ok=True)
+        # Une copie octet pour octet de l'affiche, sous un autre nom.
+        # / A byte-for-byte copy of the poster, under another name.
+        shutil.copyfile(
+            os.path.join(self.dossier_media, "affiche.png"),
+            os.path.join(dossier_des_images, "affiche_Ab12Cd.png"),
+        )
+        Image.new("RGB", (800, 1000), (0, 0, 255)).save(
+            os.path.join(dossier_des_images, "autre.png")
+        )
+        for ordre_de_la_diapositive, nom_du_fichier in [
+            (1, "affiche_Ab12Cd.png"),
+            (2, "autre.png"),
+        ]:
+            diapositive = Carrousel.objects.create(
+                img=f"images/{nom_du_fichier}", order=ordre_de_la_diapositive
+            )
+            publication.event.carrousel.add(diapositive)
+
+        with (
+            patch(
+                "reseaux_sociaux.publication.fabriquer_un_jpeg", wraps=fabriquer_un_jpeg
+            ) as faux_fabriquer_un_jpeg,
+            patch(
+                "reseaux_sociaux.publication.publier_sur_instagram",
+                return_value={
+                    "identifiant": IDENTIFIANT_DU_MEDIA_PUBLIE,
+                    "url": PERMALINK_DE_TEST,
+                },
+            ) as faux_publier_sur_instagram,
+        ):
+            publier_une_annonce(publication.uuid)
+
+        urls_envoyees = faux_publier_sur_instagram.call_args.kwargs["urls_des_images"]
+        assert len(urls_envoyees) == 2
+        noms_des_sources = []
+        for appel in faux_fabriquer_un_jpeg.call_args_list:
+            noms_des_sources.append(os.path.basename(appel.args[0]))
+        assert noms_des_sources == ["affiche.png", "autre.png"]
 
     def test_chaque_image_part_avec_la_mise_en_forme_choisie_pour_l_evenement(self):
         """

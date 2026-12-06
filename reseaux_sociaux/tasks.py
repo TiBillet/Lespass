@@ -21,6 +21,11 @@ TiBillet/celery.py cron_renouveler_les_jetons_mobilizon -> renouveler_les_jetons
 -> un passage par lieu (renouveler_les_jetons_mobilizon_du_lieu) ->
 reseaux_sociaux/copie_mobilizon.py jeton_mobilizon_valide(forcer=True).
 
+FLUX DE « PUBLIER MAINTENANT » : bouton d'une ligne de la liste des publications
+(Administration/admin/reseaux_sociaux.py, PublicationAdmin.publier_maintenant) ->
+publier_une_annonce_maintenant (tâche Celery de ce fichier) ->
+reseaux_sociaux/publication.py publier_une_annonce().
+
 FLUX DE LA COPIE MOBILIZON : signal post_save / pre_delete de l'Event
 (reseaux_sociaux/signals.py) -> transaction.on_commit -> synchroniser_la_copie_mobilizon
 ou annuler_l_evenement_mobilizon (tâches Celery de ce fichier).
@@ -300,6 +305,32 @@ def renouveler_les_jetons_mobilizon():
             logger.exception(
                 f"renouveler_les_jetons_mobilizon : lieu {lieu.schema_name} en erreur"
             )
+
+
+@app.task
+def publier_une_annonce_maintenant(uuid_de_la_publication):
+    """
+    Publie tout de suite une annonce « prévue », sans attendre sa date.
+    / Publishes a planned announcement right now, without waiting for its date.
+
+    LOCALISATION : reseaux_sociaux/tasks.py
+
+    FLUX : bouton « Publier maintenant » (PublicationAdmin.publier_maintenant, qui met
+    la ligne à « prévue ») -> CETTE TÂCHE -> publier_une_annonce().
+    Le schéma du lieu suit la tâche (tenant_schemas_celery).
+
+    Pas de doublon avec cron_publier_les_annonces : publier_une_annonce() ne prend
+    que l'état « prévue », sous verrou. Si le moteur l'a prise avant, cette tâche ne
+    trouve rien et s'arrête.
+    La publication tourne ici et non dans la requête : un carrousel Instagram peut
+    dépasser le délai de 30 s de gunicorn, qui tuerait le worker en plein envoi.
+    / No duplicate with the periodic task: only "planned" rows are taken, under lock.
+    Runs here, not in the request: an Instagram carousel can exceed gunicorn's 30 s.
+
+    :param uuid_de_la_publication: l'uuid de la Publication (str)
+    :return: None
+    """
+    publier_une_annonce(uuid_de_la_publication)
 
 
 @app.task(autoretry_for=(ErreurMobilizon,), max_retries=3, retry_backoff=True)

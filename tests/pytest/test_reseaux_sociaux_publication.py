@@ -34,11 +34,14 @@ import django  # noqa: E402
 django.setup()
 
 import os  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
 from datetime import timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from unittest.mock import MagicMock, patch  # noqa: E402
 
 from django.db import connection  # noqa: E402
+from django.test import override_settings  # noqa: E402
 from django.utils import timezone  # noqa: E402
 from django_tenants.test.cases import FastTenantTestCase  # noqa: E402
 
@@ -506,6 +509,84 @@ class TestPublierUneAnnonce(PublicationTestCase):
             "diapo-ordre-30.jpg",
         ]
 
+
+    def test_une_image_en_double_n_est_envoyee_qu_une_fois_sur_mastodon(self):
+        """
+        L'affiche est aussi dans la galerie (même contenu, autre nom), et une image de
+        la galerie y est deux fois : chaque image ne part qu'une fois, et les doublons
+        ne prennent pas de place parmi les 4.
+        / The poster is also in the gallery, and a gallery image is there twice: each
+        image is sent once, duplicates take no slot among the 4.
+        """
+        evenement = self.creer_un_evenement_programme()
+        self.creer_une_preparation_avec_une_mention(evenement)
+        publication = self.creer_une_publication_mastodon(
+            evenement,
+            Publication.MOMENT_AVANT,
+            timezone.now() - timedelta(minutes=1),
+        )
+
+        dossier_media = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, dossier_media, True)
+        reglage_du_media = override_settings(MEDIA_ROOT=dossier_media)
+        reglage_du_media.enable()
+        self.addCleanup(reglage_du_media.disable)
+        dossier_des_images = os.path.join(dossier_media, "images")
+        os.makedirs(dossier_des_images)
+
+        # Le contenu de chaque fichier : deux fichiers au même contenu sont un doublon.
+        # / Each file's content: two files with the same content are duplicates.
+        contenus_des_fichiers = {
+            "affiche.jpg": b"contenu-affiche",
+            "affiche_Xy12Zt.jpg": b"contenu-affiche",
+            "scene.jpg": b"contenu-scene",
+            "scene_copie.jpg": b"contenu-scene",
+            "public.jpg": b"contenu-public",
+            "bar.jpg": b"contenu-bar",
+            "loge.jpg": b"contenu-loge",
+        }
+        for nom_du_fichier, contenu in contenus_des_fichiers.items():
+            with open(os.path.join(dossier_des_images, nom_du_fichier), "wb") as fichier:
+                fichier.write(contenu)
+
+        ordre_de_la_galerie = [
+            "affiche_Xy12Zt.jpg",
+            "scene.jpg",
+            "scene_copie.jpg",
+            "public.jpg",
+            "bar.jpg",
+            "loge.jpg",
+        ]
+        rang = 0
+        for nom_du_fichier in ordre_de_la_galerie:
+            rang += 1
+            diapositive = Carrousel.objects.create(
+                img=f"images/{nom_du_fichier}", order=rang
+            )
+            evenement.carrousel.add(diapositive)
+
+        image_principale_simulee = SimpleNamespace(
+            path=os.path.join(dossier_des_images, "affiche.jpg")
+        )
+        with patch.object(Event, "get_img", return_value=image_principale_simulee):
+            with patch(
+                "reseaux_sociaux.publication.publier_sur_mastodon",
+                return_value=REPONSE_SIMULEE_DE_MASTODON,
+            ) as faux_publier_sur_mastodon:
+                publier_une_annonce(publication.uuid)
+
+        chemins_envoyes = faux_publier_sur_mastodon.call_args.kwargs[
+            "chemins_des_images"
+        ]
+        noms_des_fichiers_envoyes = []
+        for chemin in chemins_envoyes:
+            noms_des_fichiers_envoyes.append(os.path.basename(chemin))
+        assert noms_des_fichiers_envoyes == [
+            "affiche.jpg",
+            "scene.jpg",
+            "public.jpg",
+            "bar.jpg",
+        ]
 
     def test_une_annonce_prise_n_est_pas_reprise_pendant_l_appel_au_reseau(self):
         """

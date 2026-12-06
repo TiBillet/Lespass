@@ -98,7 +98,7 @@ def test_appel_action_rend_des_boutons_venus_seulement_de_contenu(gabarit):
             {"titre": "Creer son espace", "url": "https://tibillet.coop/onboard/"},
             {
                 "titre": "Documentation",
-                "url": "https://tibillet.github.io/documentation_v3/",
+                "url": "https://notes.liiib.re/docs/a65fc672-d634-4f49-bec3-212439df49eb/",
             },
         ],
     )
@@ -106,4 +106,4 @@ def test_appel_action_rend_des_boutons_venus_seulement_de_contenu(gabarit):
     html = render_to_string(gabarit, {"bloc": bloc})
 
     assert 'href="https://tibillet.coop/onboard/"' in html
-    assert 'href="https://tibillet.github.io/documentation_v3/"' in html
+    assert 'href="https://notes.liiib.re/docs/a65fc672-d634-4f49-bec3-212439df49eb/"' in html

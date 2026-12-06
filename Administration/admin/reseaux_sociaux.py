@@ -30,7 +30,9 @@ from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
-from django.http import HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect
+from django.shortcuts import get_object_or_404
+from django.template.loader import render_to_string
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -82,6 +84,7 @@ from reseaux_sociaux.models import (
     PreparationCommunication,
     Publication,
 )
+from reseaux_sociaux.tasks import publier_une_annonce_maintenant
 from reseaux_sociaux.textes import erreurs_de_longueur, textes_depuis_les_modeles
 
 
@@ -212,11 +215,13 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
 
     form = ConfigurationReseauxSociauxForm
 
-    # Le formulaire du bouton « Créer le groupe » Mobilizon, rendu APRÈS le formulaire de
-    # la page (voir bouton_de_connexion_mobilizon).
-    # / The "Créer le groupe" form, rendered AFTER the page form.
+    # Les formulaires des boutons « Tester la connexion » (Mastodon) et « Créer le
+    # groupe » (Mobilizon), rendus APRÈS le formulaire de la page (voir
+    # bouton_de_test_mastodon et bouton_de_connexion_mobilizon).
+    # / The forms of the "Tester la connexion" and "Créer le groupe" buttons, rendered
+    # AFTER the page form.
     change_form_outer_after_template = (
-        "admin/reseaux_sociaux/formulaire_creer_groupe_mobilizon.html"
+        "admin/reseaux_sociaux/formulaires_hors_de_la_page.html"
     )
 
     # Rouvre l'onglet où était la personne après un rechargement de la page (Unfold
@@ -232,6 +237,7 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
     readonly_fields = [
         "mastodon_nom_du_compte",
         "mastodon_limite_de_caracteres",
+        "bouton_de_test_mastodon",
         "adresse_de_retour_a_declarer_chez_meta",
         "cle_secrete_instagram_enregistree",
         "etat_de_la_connexion_instagram",
@@ -259,6 +265,7 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                     "nouveau_jeton_mastodon",
                     "mastodon_nom_du_compte",
                     "mastodon_limite_de_caracteres",
+                    "bouton_de_test_mastodon",
                 ),
             },
         ),
@@ -322,6 +329,57 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             },
         ),
     )
+
+    @admin.display(description=_("Test de la connexion"))
+    def bouton_de_test_mastodon(self, configuration):
+        """
+        Le bouton « Tester la connexion ». Il mène à tester_mastodon (plus bas), qui
+        vérifie le jeton enregistré et ses droits de publication, sans rien publier.
+        / The "Tester la connexion" button, leading to tester_mastodon: it checks the
+        saved token and its posting rights, without posting anything.
+
+        Sans jeton enregistré, le bouton est désactivé et une phrase dit pourquoi.
+        Styles en ligne : les classes Tailwind absentes du paquet d'Unfold ne s'affichent pas.
+        / Without a saved token, the button is disabled with an explanation.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+        """
+        texte_du_bouton = _("Tester la connexion")
+        style_du_bouton = (
+            "display: inline-block; padding: 6px 14px; border-radius: 6px; "
+            "background-color: var(--color-primary-600); color: white; font-weight: 600;"
+        )
+
+        if not configuration.mastodon_est_connecte():
+            return format_html(
+                '<button type="button" disabled aria-disabled="true" '
+                'data-testid="reseaux-sociaux-bouton-tester-mastodon" '
+                'style="{} opacity: 0.5; cursor: not-allowed;">{}</button>'
+                '<p style="margin-top: 6px;">{}</p>',
+                style_du_bouton,
+                texte_du_bouton,
+                _("Collez d'abord un jeton Mastodon, puis enregistrez."),
+            )
+
+        # INDISPENSABLE : ce champ est affiché DANS le formulaire de la page. Le bouton
+        # appartient à un AUTRE formulaire, rendu après celui de la page
+        # (change_form_outer_after_template), par son attribut `form`. Sans cela, il
+        # serait le bouton par défaut de la page : la touche Entrée dans n'importe quel
+        # champ lancerait le test au lieu d'enregistrer.
+        # / This field is INSIDE the page form: the button belongs to ANOTHER form,
+        # through its `form` attribute; otherwise Enter in any field would run the test.
+        return format_html(
+            '<button type="submit" form="formulaire-tester-mastodon" '
+            'data-testid="reseaux-sociaux-bouton-tester-mastodon" '
+            'style="{}">{}</button>'
+            '<p style="margin-top: 6px;">{}</p>',
+            style_du_bouton,
+            texte_du_bouton,
+            _(
+                "Vérifie que le jeton enregistré peut lire le compte, publier un "
+                "statut et envoyer une image. Rien n'est publié."
+            ),
+        )
 
     @admin.display(description=_("Adresse de retour à déclarer chez Meta"))
     def adresse_de_retour_a_declarer_chez_meta(self, configuration):
@@ -510,18 +568,28 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
 
     def get_urls(self):
         """
-        Ajoute les routes « connecter-instagram/ », « connecter-mobilizon/ » et
-        « creer-groupe-mobilizon/ » devant celles du singleton.
-        / Adds the "connecter-instagram/", "connecter-mobilizon/" and
+        Ajoute les routes « tester-mastodon/ », « connecter-instagram/ »,
+        « connecter-mobilizon/ » et « creer-groupe-mobilizon/ » devant celles du singleton.
+        / Adds the "tester-mastodon/", "connecter-instagram/", "connecter-mobilizon/" and
         "creer-groupe-mobilizon/" routes before the singleton's.
 
         admin_view() réserve la route aux admins du lieu (StaffAdminSite.has_permission).
         La création du groupe modifie l'instance : POST seulement, avec le jeton CSRF.
+        Le test Mastodon envoie des requêtes d'écriture (vides) avec le jeton du lieu :
+        POST seulement aussi, pour qu'un simple lien ne puisse pas le déclencher.
         / admin_view() restricts the route to the venue's admins. Creating the group
-        changes the instance: POST only, CSRF checked.
+        changes the instance, and the Mastodon test sends (empty) write requests with
+        the venue's token: POST only, CSRF checked.
         """
         routes_de_l_admin = super().get_urls()
         routes_de_la_connexion = [
+            path(
+                "tester-mastodon/",
+                self.admin_site.admin_view(
+                    csrf_protect(require_POST(self.tester_mastodon))
+                ),
+                name="reseaux_sociaux_configurationreseauxsociaux_tester_mastodon",
+            ),
             path(
                 "connecter-instagram/",
                 self.admin_site.admin_view(self.connecter_instagram),
@@ -541,6 +609,71 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
             ),
         ]
         return routes_de_la_connexion + routes_de_l_admin
+
+    def tester_mastodon(self, request):
+        """
+        Vérifie le jeton Mastodon enregistré et ses droits de publication, puis revient
+        à la page de configuration avec un message.
+        / Checks the saved Mastodon token and its posting rights, then goes back to the
+        configuration page with a message.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+        FLUX : bouton « Tester la connexion » (bouton_de_test_mastodon) -> CETTE VUE
+        -> reseaux_sociaux/mastodon.py verifier_le_jeton() -> retour sur la page de
+        configuration.
+
+        Un échec n'efface PAS le jeton : l'instance peut être en panne pour un moment
+        (HTTP 503). Le message dit quoi corriger.
+        Un succès relit le nom du compte et la limite de caractères : l'instance a pu
+        les changer. On écrit avec update_fields, jamais un save() complet (voir
+        save_model).
+        / A failure does NOT erase the token: the instance may be down for a while.
+        A success refreshes the account name and the limit, with update_fields only.
+        """
+        adresse_de_la_configuration = reverse(
+            "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+        )
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+
+        if not configuration_reseaux.mastodon_est_connecte():
+            messages.error(
+                request,
+                _("Aucun jeton Mastodon n'est enregistré : il n'y a rien à tester."),
+            )
+            return HttpResponseRedirect(adresse_de_la_configuration)
+
+        try:
+            compte_verifie = verifier_le_jeton(
+                configuration_reseaux.mastodon_url_instance,
+                configuration_reseaux.get_jeton_mastodon(),
+            )
+        except ErreurMastodon as erreur_mastodon:
+            # Le message de ErreurMastodon ne contient jamais le jeton.
+            # / ErreurMastodon's message never contains the token.
+            messages.error(
+                request,
+                _("Le test de la connexion Mastodon a échoué : %(erreur)s")
+                % {"erreur": erreur_mastodon},
+            )
+            return HttpResponseRedirect(adresse_de_la_configuration)
+
+        configuration_reseaux.mastodon_nom_du_compte = compte_verifie["nom_du_compte"]
+        configuration_reseaux.mastodon_limite_de_caracteres = compte_verifie[
+            "limite_de_caracteres"
+        ]
+        configuration_reseaux.save(
+            update_fields=["mastodon_nom_du_compte", "mastodon_limite_de_caracteres"]
+        )
+        messages.success(
+            request,
+            _(
+                "Connexion Mastodon vérifiée pour %(nom_du_compte)s : le jeton peut "
+                "lire le compte, publier un statut et envoyer une image."
+            )
+            % {"nom_du_compte": compte_verifie["nom_du_compte"]},
+        )
+        return HttpResponseRedirect(adresse_de_la_configuration)
 
     def connecter_instagram(self, request):
         """
@@ -867,7 +1000,10 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
                     champs_a_enregistrer.append("mastodon_limite_de_caracteres")
                     messages.success(
                         request,
-                        _("Compte Mastodon connecté : %(nom_du_compte)s.")
+                        _(
+                            "Compte Mastodon connecté : %(nom_du_compte)s. Le jeton "
+                            "peut lire le compte, publier un statut et envoyer une image."
+                        )
                         % {"nom_du_compte": compte_verifie["nom_du_compte"]},
                     )
 
@@ -970,7 +1106,15 @@ class PublicationAdmin(ModelAdmin):
     reseaux_sociaux est une app de tenant : la table est dans le schéma du lieu, la
     liste ne montre donc que les publications de ce lieu.
     / Read-only. Tenant app: the table lives in the venue's schema.
+
+    Seule action : le bouton « Publier maintenant » de chaque ligne (colonne
+    bouton_publier_maintenant, vues publier_maintenant et etat_du_bouton).
+    / Only action: the per-row "Publier maintenant" button.
     """
+
+    # Le style du petit spinner du bouton « Publier maintenant ».
+    # / The style of the "Publier maintenant" button's spinner.
+    list_before_template = "admin/reseaux_sociaux/style_du_bouton_publier_maintenant.html"
 
     list_display = [
         "date_prevue_a_l_heure_du_lieu",
@@ -981,6 +1125,7 @@ class PublicationAdmin(ModelAdmin):
         "etat_de_la_publication",
         "lien_de_la_publication",
         "message_d_erreur",
+        "bouton_publier_maintenant",
     ]
     list_filter = ["etat", "reseau", "format", "moment"]
     search_fields = ["event__name"]
@@ -1042,6 +1187,255 @@ class PublicationAdmin(ModelAdmin):
             publication.url,
             _("Voir"),
         )
+
+    # --- « Publier maintenant » / "Publish now" ---
+
+    def raison_de_ne_pas_publier_maintenant(self, publication):
+        """
+        Dit pourquoi cette publication ne peut pas partir tout de suite.
+        Renvoie None si elle le peut.
+        / Says why this publication cannot go right now; None if it can.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+        Une publication peut partir tout de suite si :
+        - c'est une annonce Instagram ou Mastodon (la copie Mobilizon a sa propre
+          synchronisation, voir reseaux_sociaux/copie_mobilizon.py) ;
+        - elle est « prévue » ou « en échec » ;
+        - l'événement n'a pas commencé (sinon : « Trop tard ») ;
+        - pour un échec : aucune autre annonce du même événement, au même moment, sur
+          le même réseau, n'est prévue, en cours ou publiée. Sinon le post partirait
+          deux fois (la programmation recrée une annonce prévue après un échec).
+
+        :param publication: la Publication
+        :return: un message traduit, ou None
+        """
+        c_est_une_annonce = publication.reseau in (
+            Publication.RESEAU_INSTAGRAM,
+            Publication.RESEAU_MASTODON,
+        )
+        if not c_est_une_annonce:
+            return _("La copie Mobilizon se met à jour toute seule.")
+
+        if publication.etat not in (Publication.ETAT_PREVUE, Publication.ETAT_ECHEC):
+            return _("Cette annonce est déjà partie ou en cours d'envoi.")
+
+        l_evenement_a_commence = publication.event.datetime <= timezone.now()
+        if l_evenement_a_commence:
+            return _("Trop tard : l'événement a commencé.")
+
+        if publication.etat == Publication.ETAT_ECHEC:
+            une_autre_annonce_existe = (
+                Publication.objects.filter(
+                    event=publication.event,
+                    reseau=publication.reseau,
+                    moment=publication.moment,
+                    etat__in=[
+                        Publication.ETAT_PREVUE,
+                        Publication.ETAT_EN_COURS,
+                        Publication.ETAT_PUBLIEE,
+                    ],
+                )
+                .exclude(uuid=publication.uuid)
+                .exists()
+            )
+            if une_autre_annonce_existe:
+                return _(
+                    "Une autre annonce de ce moment est déjà prévue ou publiée : "
+                    "utilisez sa ligne."
+                )
+
+        return None
+
+    def rendre_le_bouton(self, request, publication, message=None):
+        """
+        Le fragment HTML de la colonne « Publier maintenant », selon l'état de la ligne.
+        Sert à l'affichage de la liste (request = None) et aux réponses htmx.
+        / The "Publier maintenant" cell fragment, by row state; used by the list
+        (request = None) and by the htmx answers.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+        Les quatre affichages (gabarit bouton_publier_maintenant.html) :
+        - « bouton » : la ligne peut partir. Un échec montre son message au-dessus ;
+        - « suivi » : la ligne est prévue ou en cours après un clic. Le fragment se
+          redemande toutes les 2 s, jusqu'à « publiée » ou « échec » ;
+        - « publiee » : le lien « Voir » du post ;
+        - « rien » : un tiret, ou la raison du refus.
+
+        :param request: la requête, ou None pendant l'affichage de la liste
+        :param publication: la Publication, ou None si elle a été supprimée
+        :param message: un message à afficher (refus, erreur)
+        :return: du HTML (SafeString)
+        """
+        uuid_de_la_publication = None
+        if publication is not None:
+            uuid_de_la_publication = publication.uuid
+
+        contexte = {
+            "publication": publication,
+            "uuid_de_la_publication": uuid_de_la_publication,
+            "message": message,
+            "affichage": "rien",
+        }
+        if publication is not None:
+            if publication.etat == Publication.ETAT_PUBLIEE:
+                contexte["affichage"] = "publiee"
+            elif self.raison_de_ne_pas_publier_maintenant(publication) is None:
+                contexte["affichage"] = "bouton"
+                if publication.etat == Publication.ETAT_ECHEC and message is None:
+                    contexte["message"] = publication.message_d_erreur
+
+        return render_to_string(
+            "admin/reseaux_sociaux/bouton_publier_maintenant.html",
+            contexte,
+            request=request,
+        )
+
+    @display(description=_("Publier"))
+    def bouton_publier_maintenant(self, publication):
+        """
+        La colonne « Publier » : le bouton « Publier maintenant », ou un tiret.
+        / The "Publier" column: the "Publier maintenant" button, or a dash.
+        """
+        return self.rendre_le_bouton(None, publication)
+
+    def get_urls(self):
+        """
+        Ajoute les deux routes du bouton « Publier maintenant » devant celles de la liste.
+        / Adds the two "Publier maintenant" routes before the list's.
+
+        admin_view() réserve les routes aux admins du lieu (StaffAdminSite.has_permission).
+        Le lancement envoie l'annonce sur un réseau : POST seulement, avec le jeton CSRF.
+        / admin_view() restricts the routes to the venue's admins. Launching posts on a
+        network: POST only, CSRF checked.
+        """
+        routes_de_l_admin = super().get_urls()
+        routes_du_bouton = [
+            path(
+                "<uuid:uuid_de_la_publication>/publier-maintenant/",
+                self.admin_site.admin_view(
+                    csrf_protect(require_POST(self.publier_maintenant))
+                ),
+                name="reseaux_sociaux_publication_publier_maintenant",
+            ),
+            path(
+                "<uuid:uuid_de_la_publication>/etat-du-bouton/",
+                self.admin_site.admin_view(self.etat_du_bouton),
+                name="reseaux_sociaux_publication_etat_du_bouton",
+            ),
+        ]
+        return routes_du_bouton + routes_de_l_admin
+
+    def publier_maintenant(self, request, uuid_de_la_publication):
+        """
+        Lance la publication d'une annonce tout de suite, puis renvoie le fragment de
+        suivi (spinner) qui se redemande toutes les 2 s.
+        / Launches an announcement right now, then returns the polling fragment.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+        FLUX :
+        1. Clic sur « Publier maintenant » (hx-post, bouton désactivé pendant l'envoi).
+        2. raison_de_ne_pas_publier_maintenant() : un refus renvoie le fragment avec
+           sa raison.
+        3. La ligne passe (ou reste) « prévue », avec la date de maintenant. Un échec
+           perd son ancien message. Si le moteur ne la voit plus « prévue » ou
+           « échec » (prise entre-temps), on ne lance rien.
+        4. reseaux_sociaux/tasks.py publier_une_annonce_maintenant (Celery) publie.
+           Si Celery ne la prend pas, la date de maintenant la fait partir au
+           prochain passage du moteur (10 minutes au plus).
+        5. Le fragment de suivi interroge etat_du_bouton toutes les 2 s.
+
+        Pas de doublon : publier_une_annonce() ne prend que l'état « prévue », sous
+        verrou (voir reseaux_sociaux/publication.py).
+        / No duplicate: only "planned" rows are taken, under lock.
+        """
+        publication = get_object_or_404(
+            Publication.objects.select_related("event"), uuid=uuid_de_la_publication
+        )
+
+        raison_du_refus = self.raison_de_ne_pas_publier_maintenant(publication)
+        if raison_du_refus is not None:
+            return HttpResponse(
+                self.rendre_le_bouton(request, publication, message=raison_du_refus)
+            )
+
+        # La condition sur l'état rend l'écriture sûre : si le moteur a pris la ligne
+        # entre la lecture et ici, update() ne touche rien.
+        # / The state condition makes the write safe: if the engine took the row
+        # meanwhile, update() changes nothing.
+        nombre_de_lignes_relancees = Publication.objects.filter(
+            uuid=publication.uuid,
+            etat__in=[Publication.ETAT_PREVUE, Publication.ETAT_ECHEC],
+        ).update(
+            etat=Publication.ETAT_PREVUE,
+            date_prevue=timezone.now(),
+            message_d_erreur="",
+        )
+        if nombre_de_lignes_relancees == 1:
+            publier_une_annonce_maintenant.delay(str(publication.uuid))
+
+        return HttpResponse(
+            render_to_string(
+                "admin/reseaux_sociaux/bouton_publier_maintenant.html",
+                {
+                    "publication": publication,
+                    "uuid_de_la_publication": publication.uuid,
+                    "affichage": "suivi",
+                },
+                request=request,
+            )
+        )
+
+    def etat_du_bouton(self, request, uuid_de_la_publication):
+        """
+        Le fragment de la colonne « Publier », relu en base. Appelé toutes les 2 s par
+        le fragment de suivi, tant que la ligne est prévue ou en cours.
+        / The "Publier" cell, re-read from the database; polled every 2 s while the
+        row is planned or in progress.
+
+        LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+        - Prévue ou en cours : le fragment de suivi, qui continue d'interroger.
+        - Publiée : le lien « Voir ». Échec : le message et le bouton. Le suivi s'arrête.
+        - Supprimée (événement dépublié ou archivé pendant l'envoi) : un message.
+        / Planned or in progress: keep polling. Published, failed or deleted: stop.
+        """
+        publication = (
+            Publication.objects.select_related("event")
+            .filter(uuid=uuid_de_la_publication)
+            .first()
+        )
+        if publication is None:
+            return HttpResponse(
+                self.rendre_le_bouton(
+                    request,
+                    None,
+                    message=_(
+                        "L'annonce a été retirée : l'événement est dépublié ou archivé."
+                    ),
+                )
+            )
+
+        la_publication_est_en_attente = publication.etat in (
+            Publication.ETAT_PREVUE,
+            Publication.ETAT_EN_COURS,
+        )
+        if la_publication_est_en_attente:
+            return HttpResponse(
+                render_to_string(
+                    "admin/reseaux_sociaux/bouton_publier_maintenant.html",
+                    {
+                        "publication": publication,
+                        "uuid_de_la_publication": publication.uuid,
+                        "affichage": "suivi",
+                    },
+                    request=request,
+                )
+            )
+
+        return HttpResponse(self.rendre_le_bouton(request, publication))
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
@@ -1120,7 +1514,10 @@ class PreparationCommunicationForm(forms.ModelForm):
 
         if cleaned_data.get("regenerer_depuis_le_modele"):
             textes_a_verifier = textes_depuis_les_modeles(
-                self.instance.event, configuration_reseaux
+                self.instance.event,
+                configuration_reseaux,
+                mentions_instagram=cleaned_data.get("mentions_instagram") or "",
+                mentions_mastodon=cleaned_data.get("mentions_mastodon") or "",
             )
         else:
             textes_a_verifier = cleaned_data
@@ -1148,8 +1545,14 @@ class PreparationCommunicationForm(forms.ModelForm):
         / The admin saves the event BEFORE the inlines: texts use the new values.
         """
         if self.cleaned_data.get("regenerer_depuis_le_modele"):
+            # Les mentions saisies comptent dans la longueur : la description longue
+            # est coupée pour que le texte tienne AVEC elles.
+            # / The typed mentions count: the long description is cut to fit with them.
             textes_regeneres = textes_depuis_les_modeles(
-                self.instance.event, ConfigurationReseauxSociaux.get_solo()
+                self.instance.event,
+                ConfigurationReseauxSociaux.get_solo(),
+                mentions_instagram=self.cleaned_data.get("mentions_instagram") or "",
+                mentions_mastodon=self.cleaned_data.get("mentions_mastodon") or "",
             )
             self.instance.texte_instagram = textes_regeneres["texte_instagram"]
             self.instance.texte_mastodon = textes_regeneres["texte_mastodon"]

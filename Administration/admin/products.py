@@ -4,6 +4,7 @@ import re
 from decimal import Decimal, InvalidOperation
 
 from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
 from django.db import models
 from django.forms import ModelForm
@@ -1305,6 +1306,9 @@ class CheckStripeComponent(BaseComponent):
             "admin/product/checkstripe_component.html",
             {
                 "stripe_payouts_enabled": config.stripe_payouts_enabled,
+                # Rendu sans requete : le context processor ne tourne pas ici.
+                # / Rendered without the request: no context processor here.
+                "DOCUMENTATION_URL": settings.DOCUMENTATION_URL,
             },
         )
         return context

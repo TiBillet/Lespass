@@ -400,6 +400,21 @@ class OpeningEntry(models.Model):
         if not self.weekly_opening_id:
             return
 
+        # Django appelle clean() même quand un champ a déjà une erreur.
+        # Un champ obligatoire laissé vide arrive donc ici à None.
+        # Son erreur « obligatoire » est déjà affichée : on s'arrête là.
+        # Sans ce test, comparer None à un nombre fait planter la page.
+        # / Django calls clean() even when a field already failed. An empty
+        # / required field reaches here as None: its error is already shown.
+        some_required_field_is_empty = (
+            self.weekday is None
+            or self.start_time is None
+            or self.slot_duration_minutes is None
+            or self.slot_count is None
+        )
+        if some_required_field_is_empty:
+            return
+
         # Durée minimale d'un slot est 30 minutes pour l'instant
         if self.slot_duration_minutes < 30:
             raise ValidationError(
@@ -415,9 +430,6 @@ class OpeningEntry(models.Model):
                     'must not exceed one week (%(week)d minutes).'
                 ) % {'week': WEEK_MINUTES}
             )
-
-        if not self.start_time:
-            raise ValidationError(_("Il faut une date de début valide."))
 
         new_start = self._position_minutes()
         new_end = new_start + self.slot_duration_minutes * self.slot_count

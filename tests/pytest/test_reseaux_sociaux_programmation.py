@@ -101,6 +101,18 @@ class ProgrammationTestCase(FastTenantTestCase):
         configuration_reseaux.heure_story_veille = time(16, 0)
         configuration_reseaux.heure_story_jour_j = time(10, 0)
         configuration_reseaux.heure_relance_mastodon = time(10, 0)
+        # Les modèles de texte reprennent leur valeur par défaut : certains tests les
+        # changent, et le cache de django-solo garderait leur version.
+        # / The text templates go back to their default: some tests change them.
+        for nom_du_modele in (
+            "modele_texte_instagram",
+            "modele_texte_mastodon",
+            "modele_texte_relance_mastodon",
+        ):
+            valeur_par_defaut = ConfigurationReseauxSociaux._meta.get_field(
+                nom_du_modele
+            ).default
+            setattr(configuration_reseaux, nom_du_modele, valeur_par_defaut)
         configuration_reseaux.save()
         self.configuration_reseaux = configuration_reseaux
 
@@ -117,7 +129,10 @@ class ProgrammationTestCase(FastTenantTestCase):
     def creer_un_evenement(self, date_de_l_evenement, statut_communication=None):
         """
         Crée un événement publié, au statut de communication demandé.
-        / Creates a published event, with the requested communication status.
+        Il a une description courte : les modèles de texte par défaut l'utilisent, et
+        la programmation refuse un modèle qui l'utilise quand elle est vide.
+        / Creates a published event, with the requested communication status and a
+        short description (the default templates use it).
         """
         if statut_communication is None:
             statut_communication = Event.COMMUNICATION_PAS_BESOIN
@@ -125,6 +140,7 @@ class ProgrammationTestCase(FastTenantTestCase):
             name=f"TEST_programmation {date_de_l_evenement.isoformat()}",
             datetime=date_de_l_evenement,
             statut_communication=statut_communication,
+            short_description="Un concert de test.",
         )
         # On relit l'événement en base : sa date revient en UTC, comme dans l'admin.
         # L'objet créé garderait la date en heure de Paris, et cacherait une
@@ -391,10 +407,79 @@ class TestLaProgrammation(ProgrammationTestCase):
         erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
 
         assert len(erreurs) == 1
-        assert "Ouvrez la fiche de l'événement et validez les textes." in erreurs[0]
+        assert "n'ont jamais été préparés : ouvrez la fiche de l'événement" in erreurs[0]
         assert Publication.objects.filter(event=evenement).count() == 0
         assert PreparationCommunication.objects.filter(event=evenement).count() == 0
         assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+
+    def test_une_description_courte_vide_utilisee_par_un_modele_bloque_la_programmation(
+        self,
+    ):
+        """
+        Le modèle de texte Mastodon utilise {description_courte}, et l'événement n'en a
+        pas : une erreur qui nomme la description courte, aucune Publication.
+        / A template uses {description_courte} and the event has none: one error.
+        """
+        self.configuration_reseaux.modele_texte_mastodon = "{nom}\n{description_courte}"
+        self.configuration_reseaux.save()
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+        )
+        Event.objects.filter(pk=evenement.pk).update(short_description="")
+        evenement.refresh_from_db()
+        self.creer_une_preparation_complete(evenement)
+
+        erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert len(erreurs) == 1
+        assert "La description courte de l'événement est vide" in erreurs[0]
+        assert Publication.objects.filter(event=evenement).count() == 0
+
+    def test_une_description_vide_que_personne_n_utilise_ne_bloque_rien(self):
+        """
+        Aucun modèle n'utilise les descriptions : un événement sans description se
+        programme.
+        / No template uses the descriptions: an event without any is scheduled.
+        """
+        self.configuration_reseaux.modele_texte_instagram = "{nom} {mentions}"
+        self.configuration_reseaux.modele_texte_mastodon = "{nom}"
+        self.configuration_reseaux.modele_texte_relance_mastodon = "{nom} ce soir"
+        self.configuration_reseaux.save()
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+        )
+        Event.objects.filter(pk=evenement.pk).update(
+            short_description="", long_description=""
+        )
+        evenement.refresh_from_db()
+        self.creer_une_preparation_complete(evenement)
+
+        erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert erreurs == []
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_PROGRAMMEE
+
+    def test_une_description_longue_vide_ne_bloque_pas_la_programmation(self):
+        """
+        Le modèle utilise {description_longue}, l'événement n'en a pas (une balise
+        vide) : la programmation passe, la ligne disparaît simplement du texte.
+        / An empty long description does not block: its line just disappears.
+        """
+        self.configuration_reseaux.modele_texte_relance_mastodon = (
+            "{nom}\n\n{description_longue}\n\nCe soir"
+        )
+        self.configuration_reseaux.save()
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+        )
+        Event.objects.filter(pk=evenement.pk).update(long_description="<p> </p>")
+        evenement.refresh_from_db()
+        self.creer_une_preparation_complete(evenement)
+
+        erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert erreurs == []
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_PROGRAMMEE
 
     def test_programmer_un_evenement_non_publie_renvoie_une_erreur(self):
         """

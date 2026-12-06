@@ -42,7 +42,11 @@ from Administration.admin import (  # noqa: F401
 # L'onglet « Réseaux sociaux » de la fiche événement (EventAdmin.get_inlines).
 # / The event page's "Réseaux sociaux" tab (EventAdmin.get_inlines).
 from Administration.admin.reseaux_sociaux import PreparationCommunicationInline
-from reseaux_sociaux.models import ConfigurationReseauxSociaux, PreparationCommunication
+from reseaux_sociaux.models import (
+    ConfigurationReseauxSociaux,
+    PreparationCommunication,
+    Publication,
+)
 from reseaux_sociaux.programmation import synchroniser_les_publications
 from reseaux_sociaux.textes import textes_depuis_les_modeles
 
@@ -4898,9 +4902,76 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
         if module_reseaux_sociaux_actif:
             la_date_a_change = "datetime" in form.changed_data
+            statut_avant_la_synchronisation = obj.statut_communication
             erreurs_de_programmation = synchroniser_les_publications(obj, la_date_a_change)
-            for message_d_erreur in erreurs_de_programmation:
-                messages.error(request, message_d_erreur)
+
+            # Programmation réussie : l'événement vient de passer à « Programmée », ou il
+            # l'était et sa date a changé (reprogrammé). Le message mène à la liste des
+            # publications, filtrée sur le nom de l'événement (recherche de la liste :
+            # un filtre sur l'événement n'est pas dans list_filter, Django le refuserait).
+            # / Successful scheduling: just became "scheduled", or rescheduled after a
+            # date change. The message links to the publications list, searched by name.
+            l_evenement_vient_d_etre_programme = (
+                not erreurs_de_programmation
+                and obj.statut_communication == Event.COMMUNICATION_PROGRAMMEE
+                and (
+                    statut_avant_la_synchronisation != Event.COMMUNICATION_PROGRAMMEE
+                    or la_date_a_change
+                )
+            )
+            if l_evenement_vient_d_etre_programme:
+                nombre_d_annonces_prevues = Publication.objects.filter(
+                    event=obj,
+                    etat=Publication.ETAT_PREVUE,
+                    reseau__in=[
+                        Publication.RESEAU_INSTAGRAM,
+                        Publication.RESEAU_MASTODON,
+                    ],
+                ).count()
+                adresse_de_la_liste_des_publications = (
+                    reverse("staff_admin:reseaux_sociaux_publication_changelist")
+                    + "?"
+                    + urlencode({"q": obj.name})
+                )
+                messages.success(
+                    request,
+                    format_html(
+                        '{} <a href="{}" style="text-decoration: underline;">{}</a>',
+                        _(
+                            "Programmation de « %(nom)s » prévue : %(nombre)s annonce(s). "
+                            "Vous pouvez la vérifier dans"
+                        )
+                        % {"nom": obj.name, "nombre": nombre_d_annonces_prevues},
+                        adresse_de_la_liste_des_publications,
+                        _("la liste des publications"),
+                    ),
+                )
+            # Un seul message par événement, avec son nom en lien vers son onglet
+            # « Réseaux sociaux ». Depuis la colonne éditable de la liste, plusieurs
+            # événements peuvent échouer d'un coup : le nom dit lequel.
+            # / One message per event, its name linking to its tab: from the list's
+            # editable column, several events can fail at once.
+            if erreurs_de_programmation:
+                # format_html_join attend une liste de tuples : un tuple par ligne.
+                # / format_html_join expects one tuple per line.
+                lignes_de_la_liste = []
+                for message_d_erreur in erreurs_de_programmation:
+                    lignes_de_la_liste.append((message_d_erreur,))
+                adresse_de_l_onglet_reseaux_sociaux = (
+                    reverse("staff_admin:BaseBillet_event_change", args=[obj.pk])
+                    + "#preparation_communication"
+                )
+                messages.error(
+                    request,
+                    format_html(
+                        '{} <a href="{}" style="text-decoration: underline;">{}</a> :'
+                        '<ul style="margin: 4px 0 0 18px; list-style: disc;">{}</ul>',
+                        _("Annonces non programmées pour"),
+                        adresse_de_l_onglet_reseaux_sociaux,
+                        obj.name,
+                        format_html_join("", "<li>{}</li>", lignes_de_la_liste),
+                    ),
+                )
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
@@ -5261,7 +5332,10 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             return
 
         textes_du_doublon = textes_depuis_les_modeles(
-            evenement_doublon, ConfigurationReseauxSociaux.get_solo()
+            evenement_doublon,
+            ConfigurationReseauxSociaux.get_solo(),
+            mentions_instagram=preparation_originale.mentions_instagram,
+            mentions_mastodon=preparation_originale.mentions_mastodon,
         )
         PreparationCommunication.objects.create(
             event=evenement_doublon,

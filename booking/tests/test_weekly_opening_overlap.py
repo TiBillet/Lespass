@@ -552,3 +552,54 @@ def test_slot_entry_rejects_overlap_first_entry_ends_sunday_23h():
                 weekly_opening__name__startswith=TEST_PREFIX,
             ).delete()
             WeeklyOpening.objects.filter(name__startswith=TEST_PREFIX).delete()
+
+@pytest.mark.django_db
+def test_slot_entry_with_empty_fields_raises_field_errors_not_type_error():
+    """
+    Une ligne de période d'ouverture laissée vide renvoie des erreurs de champ.
+    Elle ne fait pas planter la page.
+    / An opening entry left empty returns field errors, not a crash.
+
+    LOCALISATION : booking/tests/test_weekly_opening_overlap.py
+
+    Dans l'admin, la fiche d'un horaire hebdomadaire contient des lignes
+    OpeningEntry. Une ligne peut être envoyée avec le jour, l'heure, la durée
+    et le nombre de créneaux vides.
+    Django appelle clean() même quand des champs ont déjà une erreur.
+    clean() ne doit donc pas comparer None à un nombre.
+    / Django calls clean() even when fields already have errors.
+    / clean() must not compare None to a number.
+
+    full_clean() doit lever ValidationError (champs obligatoires), pas TypeError.
+    / full_clean() must raise ValidationError (required fields), not TypeError.
+    """
+    from booking.models import WeeklyOpening, OpeningEntry
+
+    with schema_context(TENANT_SCHEMA):
+        opening = WeeklyOpening.objects.create(
+            name=f'{TEST_PREFIX} empty_fields',
+        )
+        try:
+            entry_with_empty_fields = OpeningEntry(
+                weekly_opening=opening,
+                weekday=None,
+                start_time=None,
+                slot_duration_minutes=None,
+                slot_count=None,
+            )
+            with pytest.raises(ValidationError) as validation_error:
+                entry_with_empty_fields.full_clean()
+
+            # Chaque champ vide a sa propre erreur « obligatoire ».
+            # / Each empty field gets its own "required" error.
+            fields_with_errors = validation_error.value.message_dict.keys()
+            assert 'weekday' in fields_with_errors
+            assert 'start_time' in fields_with_errors
+            assert 'slot_duration_minutes' in fields_with_errors
+            assert 'slot_count' in fields_with_errors
+
+        finally:
+            OpeningEntry.objects.filter(
+                weekly_opening__name__startswith=TEST_PREFIX,
+            ).delete()
+            WeeklyOpening.objects.filter(name__startswith=TEST_PREFIX).delete()

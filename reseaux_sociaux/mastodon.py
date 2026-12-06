@@ -21,7 +21,8 @@ en-têtes de la requête (c'est là que voyage le jeton).
 / RULE: the token NEVER appears in an error message or a log.
 
 APPELÉ PAR :
-- Administration/admin/reseaux_sociaux.py (verifier_le_jeton, à l'enregistrement du jeton)
+- Administration/admin/reseaux_sociaux.py (verifier_le_jeton, à l'enregistrement du jeton
+  et au clic sur « Tester la connexion »)
 """
 
 from urllib.parse import urlparse
@@ -71,25 +72,95 @@ def _message_de_refus(adresse_appelee, reponse):
     )
 
 
+def _droits_de_publication_manquants(url_nettoyee, entetes):
+    """
+    Vérifie que le jeton peut publier un statut et envoyer une image. NE PUBLIE RIEN.
+    / Checks that the token can post a status and upload an image. POSTS NOTHING.
+
+    LOCALISATION : reseaux_sociaux/mastodon.py
+
+    MÉTHODE : on envoie un POST VIDE à chaque adresse d'écriture.
+    Mastodon (comme Pleroma et Akkoma) contrôle la portée du jeton AVANT de lire le
+    contenu de la requête :
+    - portée absente (ou compte bloqué, non confirmé) : refus HTTP 401 ou 403 ;
+    - portée présente : le contenu vide est refusé, HTTP 422 (ou 400). Rien n'est créé.
+    Tout autre code (429 trop de requêtes, 5xx instance en panne) ne dit rien des droits :
+    c'est une erreur, pas un droit manquant.
+    / An EMPTY POST to each write endpoint. The scope is checked BEFORE the body:
+    401/403 = right missing, 422/400 = right present, nothing created. Any other code
+    says nothing about the rights: it is an error.
+
+    :param url_nettoyee: l'adresse de l'instance, sans slash final
+    :param entetes: les en-têtes avec le jeton
+    :return: la liste des droits manquants, chacun décrit en une phrase (vide si tout va bien)
+    :raises ErreurMastodon: instance injoignable, ou réponse qui ne dit rien des droits
+    """
+    CODES_HTTP_DROIT_PRESENT = (400, 422)
+    CODES_HTTP_DROIT_ABSENT = (401, 403)
+
+    # Chaque droit : l'adresse d'écriture et la phrase affichée s'il manque.
+    # / Each right: the write endpoint and the sentence shown when it is missing.
+    droits_a_verifier = [
+        (
+            f"{url_nettoyee}/api/v1/statuses",
+            "publier un statut (portée write:statuses)",
+        ),
+        (
+            f"{url_nettoyee}/api/v2/media",
+            "envoyer une image (portée write:media)",
+        ),
+    ]
+
+    droits_manquants = []
+    for adresse_d_ecriture, description_du_droit in droits_a_verifier:
+        try:
+            reponse = requests.post(
+                adresse_d_ecriture,
+                headers=entetes,
+                timeout=DELAI_MAX_DE_REPONSE_EN_SECONDES,
+            )
+        except requests.exceptions.RequestException as erreur_reseau:
+            raise ErreurMastodon(f"Instance Mastodon injoignable : {erreur_reseau}")
+
+        if reponse.status_code in CODES_HTTP_DROIT_PRESENT:
+            continue
+
+        if reponse.status_code in CODES_HTTP_DROIT_ABSENT:
+            # Le corps de la réponse dit pourquoi : portée absente, ou compte bloqué.
+            # / The response body says why: missing scope, or blocked account.
+            debut_du_corps = reponse.text[:LONGUEUR_MAX_DU_CORPS_DANS_UN_MESSAGE]
+            droits_manquants.append(
+                f"{description_du_droit} (HTTP {reponse.status_code} : {debut_du_corps})"
+            )
+            continue
+
+        raise ErreurMastodon(_message_de_refus(adresse_d_ecriture, reponse))
+
+    return droits_manquants
+
+
 def verifier_le_jeton(url_instance, jeton):
     """
-    Vérifie le jeton, puis lit le nom du compte et la limite de caractères.
-    NE MODIFIE RIEN sur l'instance.
-    / Checks the token, then reads the account name and the character limit.
-    CHANGES NOTHING on the instance.
+    Vérifie le jeton et ses droits de publication, puis lit le nom du compte et la
+    limite de caractères. NE PUBLIE RIEN sur l'instance.
+    / Checks the token and its posting rights, then reads the account name and the
+    character limit. POSTS NOTHING on the instance.
 
     LOCALISATION : reseaux_sociaux/mastodon.py
 
     FLUX :
     1. GET /api/v1/accounts/verify_credentials : le jeton est-il valide ? Pour quel compte ?
-    2. GET /api/v2/instance : quelle est la limite de caractères d'un statut ?
+    2. POST vides sur /api/v1/statuses et /api/v2/media : le jeton peut-il publier
+       un statut et envoyer une image ? (voir _droits_de_publication_manquants)
+    3. GET /api/v2/instance : quelle est la limite de caractères d'un statut ?
        Elle est dans `configuration.statuses.max_characters`. Si elle manque, ou si
        l'instance répond 404 à cette adresse : 500.
 
     :param url_instance: l'adresse de l'instance (ex : https://pouet.example)
     :param jeton: le jeton en clair
     :return: {"nom_du_compte": "@nom@hote", "limite_de_caracteres": int}
-    :raises ErreurMastodon: instance injoignable, jeton refusé ou réponse incomplète
+    :raises ErreurMastodon: instance injoignable, jeton refusé, droit de publication
+        manquant ou réponse incomplète
     """
     # URLField accepte un slash final : sans ce nettoyage, on produirait //api/...
     # / URLField allows a trailing slash: without this we would emit //api/...
@@ -124,7 +195,19 @@ def verifier_le_jeton(url_instance, jeton):
     hote_de_l_instance = urlparse(url_nettoyee).hostname
     nom_du_compte = f"@{nom_local_du_compte}@{hote_de_l_instance}"
 
-    # --- 2. La limite de caractères / The character limit ---
+    # --- 2. Les droits de publication / The posting rights ---
+    # Un jeton sans ces droits passe l'étape 1, mais chaque publication échouerait.
+    # / A token without these rights passes step 1, but every post would fail.
+    droits_manquants = _droits_de_publication_manquants(url_nettoyee, entetes)
+    if droits_manquants:
+        raise ErreurMastodon(
+            f"le jeton du compte {nom_du_compte} ne peut pas "
+            + " ; ni ".join(droits_manquants)
+            + ". Dans votre instance, cochez les portées write:statuses et "
+            "write:media, puis collez le nouveau jeton."
+        )
+
+    # --- 3. La limite de caractères / The character limit ---
     adresse_de_l_instance = f"{url_nettoyee}/api/v2/instance"
     try:
         reponse_de_l_instance = requests.get(

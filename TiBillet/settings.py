@@ -614,10 +614,24 @@ TEMPLATES = [
                 # TiBillet/maptiler.py et static/cartes/tb_fond_de_carte.js.
                 # / Expose `maptiler_key: str` to every template rendering a map.
                 'TiBillet.maptiler.maptiler_context',
+                # Expose `DOCUMENTATION_URL: str` a tous les gabarits.
+                # Voir DOCUMENTATION_URL juste en dessous.
+                # / Expose `DOCUMENTATION_URL: str` to every template.
+                'BaseBillet.context_processors.documentation_context',
             ],
         },
     }
 ]
+
+# Adresse de la documentation de TiBillet. C'est la SEULE ecriture de cette adresse.
+# En Python : settings.DOCUMENTATION_URL. Dans un gabarit : {{ DOCUMENTATION_URL }}.
+# ATTENTION : le context processor ne tourne que si le gabarit est rendu AVEC la requete.
+# Un rendu sans requete (mail Celery, render_to_string sans request) doit passer
+# la valeur lui-meme dans son contexte.
+# / TiBillet documentation address. The ONLY place it is written. Python:
+# settings.DOCUMENTATION_URL, template: {{ DOCUMENTATION_URL }}. A render without
+# the request (Celery email, render_to_string without request) must pass it itself.
+DOCUMENTATION_URL = "https://notes.liiib.re/docs/a65fc672-d634-4f49-bec3-212439df49eb/"
 
 WSGI_APPLICATION = 'TiBillet.wsgi.application'
 

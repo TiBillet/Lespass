@@ -34,6 +34,7 @@ django.setup()
 from datetime import datetime, timedelta  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
 
+from django.contrib.messages import get_messages  # noqa: E402
 from django.db import connection  # noqa: E402
 from django.test import RequestFactory  # noqa: E402
 from django.urls import reverse  # noqa: E402
@@ -46,16 +47,21 @@ from Administration.admin.reseaux_sociaux import (  # noqa: E402
 )
 from Administration.admin_tenant import EventAdmin, staff_admin_site  # noqa: E402
 from AuthBillet.models import TibilletUser  # noqa: E402
-from BaseBillet.models import Configuration, Event  # noqa: E402
+from BaseBillet.models import Configuration, Event, Price, Product  # noqa: E402
 from reseaux_sociaux.models import (  # noqa: E402
     ConfigurationReseauxSociaux,
     PreparationCommunication,
     Publication,
 )
 from reseaux_sociaux.textes import (  # noqa: E402
+    LIMITE_INSTAGRAM,
+    couper_au_dernier_mot_entier,
+    description_longue_en_texte,
     erreurs_de_longueur,
     remplacer_les_mentions,
     remplacer_les_variables,
+    texte_depuis_un_modele,
+    textes_depuis_les_modeles,
 )
 
 FUSEAU_UTC = ZoneInfo("UTC")
@@ -130,7 +136,10 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         Crée un événement publié. Event.save() remplit `full_url`.
         `img=""` et `sticker_img=""` : laissés à NULL, la suppression plante
         (tests/PIEGES.md, delete_orphans de django-stdimage).
-        / Creates a published event. Event.save() fills full_url.
+        Il a une description courte : les modèles de texte par défaut l'utilisent, et
+        la programmation refuse un modèle qui l'utilise quand elle est vide.
+        / Creates a published event, with a short description (used by the default
+        templates). Event.save() fills full_url.
         """
         if date_de_l_evenement is None:
             date_de_l_evenement = timezone.now() + timedelta(days=30)
@@ -140,6 +149,7 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             published=True,
             img="",
             sticker_img="",
+            short_description="Un concert de test.",
         )
         return Event.objects.get(pk=evenement_cree.pk)
 
@@ -190,6 +200,125 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         / With no account typed, {mentions} is replaced by nothing.
         """
         assert remplacer_les_mentions("Concert {mentions}", "") == "Concert "
+
+    # --- Description longue et prix libre / Long description and open price ---
+
+    def test_la_description_longue_garde_ses_paragraphes(self):
+        """
+        Les blocs HTML deviennent des paragraphes : « <div>A</div><div>B</div> » ne
+        donne pas « AB ». Les entités sont décodées (« &amp; » devient « & »).
+        / HTML blocks become paragraphs; entities are decoded.
+        """
+        evenement = self.creer_un_evenement("TEST_textes paragraphes")
+        evenement.long_description = (
+            "<div>Premier paragraphe.</div><div>Rock &amp; folk.<br>Ligne deux.</div>"
+        )
+
+        assert description_longue_en_texte(evenement) == (
+            "Premier paragraphe.\nRock & folk.\nLigne deux."
+        )
+
+    def test_prix_libre_apparait_seulement_avec_un_tarif_a_prix_libre(self):
+        """
+        {prix_libre} donne « Prix libre et conscient. » si un tarif proposé de
+        l'événement est à prix libre ; rien sinon, ni pour un tarif archivé.
+        / {prix_libre} only with an offered open-price rate; never an archived one.
+        """
+        evenement = self.creer_un_evenement("TEST_textes prix libre")
+        produit = Product.objects.create(
+            name="TEST_textes billet", categorie_article=Product.BILLET
+        )
+        evenement.products.add(produit)
+        tarif_a_prix_libre = Price.objects.create(
+            product=produit, name="Prix libre", prix=0, free_price=True
+        )
+
+        assert remplacer_les_variables("{prix_libre}", evenement) == (
+            "Prix libre et conscient."
+        )
+
+        tarif_a_prix_libre.archived = True
+        tarif_a_prix_libre.save()
+        assert remplacer_les_variables("{prix_libre}", evenement) == ""
+
+    def test_une_description_longue_vide_disparait_avec_sa_ligne(self):
+        """
+        Sans description longue, sa place disparaît : pas de ligne vide en trop.
+        / Without a long description, its place disappears: no extra blank line.
+        """
+        evenement = self.creer_un_evenement("TEST_textes sans description longue")
+        evenement.long_description = ""
+
+        texte = texte_depuis_un_modele(
+            "{nom}\n\n{description_longue}\n\n{prix_libre}\n\nInfos.",
+            evenement,
+            LIMITE_INSTAGRAM,
+            "",
+        )
+
+        assert texte == "TEST_textes sans description longue\n\nInfos."
+
+    def test_une_description_trop_longue_est_coupee_et_la_fin_du_modele_gardee(self):
+        """
+        Une description longue de 3 000 caractères dans un modèle Instagram : le
+        texte fait au plus 2 200 caractères, mentions comprises, la description
+        finit par « … » sur un mot entier, et l'invitation finale est toujours là.
+        / A 3,000-character description: the text fits 2,200 with the mentions, the
+        description ends on a whole word with "…", the final invitation is kept.
+        """
+        evenement = self.creer_un_evenement("TEST_textes description trop longue")
+        evenement.long_description = "<p>" + "musique " * 375 + "</p>"
+        modele = (
+            "{nom}\n\n{description_longue}\n\n{mentions}"
+            "\n\nInfos et billets : lien dans la bio."
+        )
+        mentions = "artiste_un artiste_deux"
+
+        texte = texte_depuis_un_modele(modele, evenement, LIMITE_INSTAGRAM, mentions)
+
+        texte_envoye = remplacer_les_mentions(texte, mentions)
+        assert len(texte_envoye) <= LIMITE_INSTAGRAM
+        assert texte_envoye.endswith(
+            "@artiste_un @artiste_deux\n\nInfos et billets : lien dans la bio."
+        )
+        assert "musique…" in texte_envoye
+        # La coupe laisse peu de place perdue : moins de 10 caractères.
+        # / The cut wastes little room: under 10 characters.
+        assert len(texte_envoye) > LIMITE_INSTAGRAM - 10
+
+    def test_la_coupe_ne_coupe_jamais_un_mot(self):
+        """
+        La coupe recule au dernier mot entier et retire la ponctuation de fin.
+        / The cut steps back to the last whole word and drops trailing punctuation.
+        """
+        assert couper_au_dernier_mot_entier("Un concert, magnifique", 14) == (
+            "Un concert…"
+        )
+        assert couper_au_dernier_mot_entier("Anticonstitutionnellement", 5) == ""
+        assert couper_au_dernier_mot_entier("Court", 50) == "Court…"
+
+    def test_les_textes_mastodon_tiennent_dans_la_limite_de_l_instance(self):
+        """
+        Les textes Mastodon tiennent dans la limite de l'instance (500), mentions
+        connues comprises, avec les modèles par défaut et une longue description.
+        / Mastodon texts fit the instance limit with the default templates.
+        """
+        evenement = self.creer_un_evenement("TEST_textes limite mastodon")
+        evenement.long_description = "<p>" + "concert " * 200 + "</p>"
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+
+        textes = textes_depuis_les_modeles(
+            evenement,
+            configuration_reseaux,
+            mentions_mastodon="@artiste@pouet.example",
+        )
+
+        texte_mastodon_envoye = remplacer_les_mentions(
+            textes["texte_mastodon"], "@artiste@pouet.example"
+        )
+        assert len(texte_mastodon_envoye) <= 500
+        assert texte_mastodon_envoye.endswith(evenement.full_url)
+        assert "concert…" in texte_mastodon_envoye
 
     def test_les_mentions_comptent_dans_la_limite_de_caracteres(self):
         """
@@ -358,31 +487,14 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
 
         assert PreparationCommunicationInline not in inlines_de_la_fiche
 
-    def test_enregistrer_en_attente_depuis_la_fiche_programme_les_annonces(self):
+    def donnees_postees_de_la_fiche(self, evenement, statut_communication, publie=True):
         """
-        Mastodon connecté, textes prêts : enregistrer la fiche en « En attente »
-        programme les annonces. Le statut passe à « Programmée ».
-        Le formulaire complet est posté, comme le fait le navigateur.
-        / Mastodon connected, texts ready: saving the page as "pending" schedules
-        the announcements; the status becomes "scheduled". The whole form is posted.
+        Le formulaire complet de la fiche, comme le poste le navigateur. La fiche doit
+        avoir été ouverte avant : c'est l'ouverture qui crée la préparation.
+        `publie=False` laisse la case « Publié » décochée.
+        / The page's whole form, as the browser posts it. Open the page first.
         """
-        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
-        configuration_reseaux.mastodon_url_instance = "https://pouet.example"
-        configuration_reseaux.set_jeton_mastodon("jeton-mastodon-de-test")
-        configuration_reseaux.save()
-
-        evenement = self.creer_un_evenement("TEST_textes enregistrer en attente")
-        client_de_l_admin = TenantClient(self.tenant)
-        client_de_l_admin.force_login(self.administrateur)
-        adresse_de_la_fiche = reverse(
-            "staff_admin:BaseBillet_event_change", args=[evenement.pk]
-        )
-
-        # L'ouverture de la fiche crée la préparation et ses textes.
-        # / Opening the page creates the preparation and its texts.
-        client_de_l_admin.get(adresse_de_la_fiche)
         preparation = PreparationCommunication.objects.get(event=evenement)
-
         debut_local = timezone.localtime(evenement.datetime)
         donnees_postees = {
             "name": evenement.name,
@@ -390,8 +502,8 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             "datetime_1": debut_local.strftime("%H:%M:%S"),
             "jauge_max": 50,
             "refund_deadline": 7,
-            "published": "on",
-            "statut_communication": Event.COMMUNICATION_A_FAIRE,
+            "short_description": evenement.short_description,
+            "statut_communication": statut_communication,
             # Le formulaire de l'onglet (un formset de Django).
             # / The tab's form (a Django formset).
             "preparation_communication-TOTAL_FORMS": "1",
@@ -408,6 +520,41 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             "preparation_communication-0-mode_image_post": preparation.mode_image_post,
             "preparation_communication-0-mode_image_story": preparation.mode_image_story,
         }
+        if publie:
+            donnees_postees["published"] = "on"
+        return donnees_postees
+
+    def connecter_mastodon(self):
+        """Mastodon connecté pour le lieu de test. / Mastodon connected for the venue."""
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        configuration_reseaux.mastodon_url_instance = "https://pouet.example"
+        configuration_reseaux.set_jeton_mastodon("jeton-mastodon-de-test")
+        configuration_reseaux.save()
+
+    def test_enregistrer_en_attente_depuis_la_fiche_programme_les_annonces(self):
+        """
+        Mastodon connecté, textes prêts : enregistrer la fiche en « En attente »
+        programme les annonces. Le statut passe à « Programmée ». Un message de succès
+        nomme l'événement et mène à la liste des publications, cherchée sur son nom.
+        Le formulaire complet est posté, comme le fait le navigateur.
+        / Mastodon connected, texts ready: saving the page as "pending" schedules
+        the announcements; the status becomes "scheduled"; a success message links to
+        the publications list. The whole form is posted.
+        """
+        self.connecter_mastodon()
+        evenement = self.creer_un_evenement("TEST_textes enregistrer en attente")
+        client_de_l_admin = TenantClient(self.tenant)
+        client_de_l_admin.force_login(self.administrateur)
+        adresse_de_la_fiche = reverse(
+            "staff_admin:BaseBillet_event_change", args=[evenement.pk]
+        )
+
+        # L'ouverture de la fiche crée la préparation et ses textes.
+        # / Opening the page creates the preparation and its texts.
+        client_de_l_admin.get(adresse_de_la_fiche)
+        donnees_postees = self.donnees_postees_de_la_fiche(
+            evenement, Event.COMMUNICATION_A_FAIRE
+        )
 
         reponse = client_de_l_admin.post(adresse_de_la_fiche, donnees_postees)
 
@@ -419,3 +566,52 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         assert Publication.objects.filter(
             event=evenement, reseau=Publication.RESEAU_MASTODON
         ).exists()
+        messages_affiches = list(get_messages(reponse.wsgi_request))
+        messages_de_succes = [
+            str(message) for message in messages_affiches if message.level_tag == "success"
+        ]
+        message_de_programmation = [
+            message for message in messages_de_succes if "Programmation de" in message
+        ]
+        assert len(message_de_programmation) == 1
+        adresse_de_la_liste = reverse("staff_admin:reseaux_sociaux_publication_changelist")
+        assert f'href="{adresse_de_la_liste}?q=TEST_textes+enregistrer+en+attente"' in (
+            message_de_programmation[0]
+        )
+
+    def test_un_refus_de_programmation_nomme_l_evenement_avec_un_lien(self):
+        """
+        Événement enregistré non publié en « En attente » : un seul message d'erreur,
+        qui nomme l'événement en lien vers son onglet « Réseaux sociaux » et liste ce
+        qui manque. Rien n'est programmé.
+        / Saved unpublished as "pending": one error message, naming the event with a
+        link to its tab and listing what is missing.
+        """
+        self.connecter_mastodon()
+        evenement = self.creer_un_evenement("TEST_textes refus de programmation")
+        client_de_l_admin = TenantClient(self.tenant)
+        client_de_l_admin.force_login(self.administrateur)
+        adresse_de_la_fiche = reverse(
+            "staff_admin:BaseBillet_event_change", args=[evenement.pk]
+        )
+        client_de_l_admin.get(adresse_de_la_fiche)
+        donnees_postees = self.donnees_postees_de_la_fiche(
+            evenement, Event.COMMUNICATION_A_FAIRE, publie=False
+        )
+
+        reponse = client_de_l_admin.post(adresse_de_la_fiche, donnees_postees)
+
+        assert reponse.status_code == 302, reponse.content.decode()[:3000]
+        assert not Publication.objects.filter(event=evenement).exists()
+        messages_d_erreur = [
+            str(message)
+            for message in get_messages(reponse.wsgi_request)
+            if message.level_tag == "error"
+        ]
+        assert len(messages_d_erreur) == 1
+        assert "Annonces non programmées pour" in messages_d_erreur[0]
+        assert f'href="{adresse_de_la_fiche}#preparation_communication"' in (
+            messages_d_erreur[0]
+        )
+        assert "TEST_textes refus de programmation" in messages_d_erreur[0]
+        assert "<li>" in messages_d_erreur[0]

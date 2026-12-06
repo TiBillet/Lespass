@@ -7198,7 +7198,12 @@ def _creer_event_depuis_brouillon(draft, postal_address, user, est_staff):
             mentions_mastodon=mentions_mastodon,
             mode_image_post=configuration_reseaux.mode_des_images,
             mode_image_story=configuration_reseaux.mode_des_images,
-            **textes_depuis_les_modeles(event, configuration_reseaux),
+            **textes_depuis_les_modeles(
+                event,
+                configuration_reseaux,
+                mentions_instagram=mentions_instagram,
+                mentions_mastodon=mentions_mastodon,
+            ),
         )
 
     return event

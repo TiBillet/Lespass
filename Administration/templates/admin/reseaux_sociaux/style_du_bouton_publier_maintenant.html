@@ -1,0 +1,40 @@
+<!--
+STYLE DU SPINNER DU BOUTON « PUBLIER MAINTENANT »
+/ Spinner style of the "Publier maintenant" button
+
+LOCALISATION : Administration/templates/admin/reseaux_sociaux/style_du_bouton_publier_maintenant.html
+
+Inclus par PublicationAdmin (list_before_template). Styles écrits ici : les classes
+Tailwind absentes du paquet d'Unfold ne s'affichent pas, et une animation ne peut pas
+s'écrire dans un attribut style.
+Le spinner du bouton porte .htmx-indicator : caché au repos, visible quand htmx ajoute
+.htmx-request au bouton pendant la requête (voir bouton_publier_maintenant.html).
+/ Written here: Unfold's bundle lacks custom Tailwind classes, and an animation cannot
+live in a style attribute. The button spinner shows only while htmx sends.
+-->
+<style>
+    .reseaux-sociaux-spinner {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border: 2px solid currentColor;
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: reseaux-sociaux-rotation 0.7s linear infinite;
+    }
+
+    .reseaux-sociaux-bouton-publier .htmx-indicator {
+        display: none;
+    }
+
+    .reseaux-sociaux-bouton-publier.htmx-request .htmx-indicator {
+        display: inline-block;
+        opacity: 1;
+    }
+
+    @keyframes reseaux-sociaux-rotation {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+</style>

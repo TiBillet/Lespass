@@ -8,6 +8,7 @@ Ce qui est testé :
 - le client HTTP `reseaux_sociaux/mastodon.py` (requêtes simulées avec unittest.mock) ;
 - l'admin du singleton : un jeton refusé n'est jamais enregistré, un jeton accepté l'est,
   chiffré, avec le nom du compte et la limite de caractères de l'instance ;
+- le bouton « Tester la connexion » (route tester-mastodon/) ;
 - le menu : la section « Réseaux sociaux » n'existe que module actif ;
 - la page de configuration s'ouvre et n'affiche jamais le jeton.
 / What is tested: the HTTP client (mocked requests), the singleton admin, the menu,
@@ -32,6 +33,7 @@ from types import SimpleNamespace  # noqa: E402
 from unittest.mock import MagicMock, patch  # noqa: E402
 
 import pytest  # noqa: E402
+from django.contrib.messages import get_messages  # noqa: E402
 from django.contrib.messages.storage.fallback import FallbackStorage  # noqa: E402
 from django.contrib.sessions.middleware import SessionMiddleware  # noqa: E402
 from django.db import connection  # noqa: E402
@@ -65,6 +67,18 @@ def fausse_reponse(code_http, contenu_json):
     return reponse
 
 
+def reponses_des_droits_presents():
+    """
+    Les réponses aux deux POST vides (statut, puis média) quand le jeton a les droits
+    d'écriture : Mastodon refuse le contenu vide avec un 422, rien n'est créé.
+    / The answers to the two empty POSTs when the token has the write rights: 422.
+    """
+    return [
+        fausse_reponse(422, {"error": "Validation failed: Text can't be blank"}),
+        fausse_reponse(422, {"error": "Validation failed: File can't be blank"}),
+    ]
+
+
 # --- Le client HTTP Mastodon / The Mastodon HTTP client ---
 
 
@@ -78,15 +92,33 @@ def test_verifier_le_jeton_renvoie_le_compte_et_la_limite():
         fausse_reponse(200, {"acct": "lieu"}),
         fausse_reponse(200, {"configuration": {"statuses": {"max_characters": 1000}}}),
     ]
-    with patch(
-        "reseaux_sociaux.mastodon.requests.get", side_effect=reponses_simulees
-    ) as faux_get:
+    with (
+        patch(
+            "reseaux_sociaux.mastodon.requests.get", side_effect=reponses_simulees
+        ) as faux_get,
+        patch(
+            "reseaux_sociaux.mastodon.requests.post",
+            side_effect=reponses_des_droits_presents(),
+        ) as faux_post,
+    ):
         resultat = verifier_le_jeton(URL_DE_L_INSTANCE, "jeton-valide")
 
     assert resultat == {
         "nom_du_compte": "@lieu@pouet.example",
         "limite_de_caracteres": 1000,
     }
+    # Les droits d'écriture sont contrôlés par deux POST vides : ni texte, ni fichier.
+    # / The write rights are checked with two empty POSTs: no text, no file.
+    adresses_des_post = [appel.args[0] for appel in faux_post.call_args_list]
+    assert adresses_des_post == [
+        "https://pouet.example/api/v1/statuses",
+        "https://pouet.example/api/v2/media",
+    ]
+    for appel in faux_post.call_args_list:
+        assert "data" not in appel.kwargs
+        assert "json" not in appel.kwargs
+        assert "files" not in appel.kwargs
+        assert appel.kwargs["timeout"] == 15
     assert faux_get.call_args_list[0].args[0] == (
         "https://pouet.example/api/v1/accounts/verify_credentials"
     )
@@ -107,7 +139,13 @@ def test_une_instance_sans_api_v2_garde_la_limite_par_defaut():
         fausse_reponse(200, {"acct": "lieu"}),
         fausse_reponse(404, {"error": "Not Found"}),
     ]
-    with patch("reseaux_sociaux.mastodon.requests.get", side_effect=reponses_simulees):
+    with (
+        patch("reseaux_sociaux.mastodon.requests.get", side_effect=reponses_simulees),
+        patch(
+            "reseaux_sociaux.mastodon.requests.post",
+            side_effect=reponses_des_droits_presents(),
+        ),
+    ):
         resultat = verifier_le_jeton(URL_DE_L_INSTANCE, "jeton-valide")
 
     assert resultat == {
@@ -128,6 +166,61 @@ def test_verifier_le_jeton_leve_une_erreur_si_l_instance_refuse():
 
     assert "401" in str(erreur.value)
     assert "jeton-secret-refuse" not in str(erreur.value)
+
+
+def test_un_jeton_sans_droit_d_envoyer_des_images_leve_une_erreur():
+    """
+    Un jeton valide, qui peut publier un statut mais pas envoyer d'image (portée
+    write:media absente : HTTP 403), lève ErreurMastodon. Le message nomme la portée
+    manquante, et seulement elle. Il ne contient jamais le jeton.
+    / A valid token without write:media raises ErreurMastodon naming that scope only.
+    """
+    reponses_des_droits = [
+        fausse_reponse(422, {"error": "Validation failed: Text can't be blank"}),
+        fausse_reponse(403, {"error": "This action is outside the authorized scopes"}),
+    ]
+    with (
+        patch(
+            "reseaux_sociaux.mastodon.requests.get",
+            return_value=fausse_reponse(200, {"acct": "lieu"}),
+        ),
+        patch(
+            "reseaux_sociaux.mastodon.requests.post", side_effect=reponses_des_droits
+        ),
+    ):
+        with pytest.raises(ErreurMastodon) as erreur:
+            verifier_le_jeton(URL_DE_L_INSTANCE, "jeton-secret-sans-media")
+
+    message_de_l_erreur = str(erreur.value)
+    assert "write:media" in message_de_l_erreur
+    assert "envoyer une image (portée write:media)" in message_de_l_erreur
+    assert "publier un statut (portée write:statuses)" not in message_de_l_erreur
+    assert "jeton-secret-sans-media" not in message_de_l_erreur
+
+
+def test_une_instance_en_panne_au_controle_des_droits_n_est_pas_un_droit_manquant():
+    """
+    Un 503 sur un POST vide ne dit rien des droits : c'est une erreur de l'instance,
+    citée telle quelle. Le message ne parle pas de portée manquante.
+    / A 503 on an empty POST says nothing about the rights: an instance error.
+    """
+    with (
+        patch(
+            "reseaux_sociaux.mastodon.requests.get",
+            return_value=fausse_reponse(200, {"acct": "lieu"}),
+        ),
+        patch(
+            "reseaux_sociaux.mastodon.requests.post",
+            return_value=fausse_reponse(503, "Service Unavailable"),
+        ),
+    ):
+        with pytest.raises(ErreurMastodon) as erreur:
+            verifier_le_jeton(URL_DE_L_INSTANCE, "jeton-valide")
+
+    message_de_l_erreur = str(erreur.value)
+    assert "HTTP 503" in message_de_l_erreur
+    assert "https://pouet.example/api/v1/statuses" in message_de_l_erreur
+    assert "ne peut pas" not in message_de_l_erreur
 
 
 def test_publier_sur_mastodon_envoie_les_images_puis_le_statut():
@@ -487,6 +580,129 @@ class TestAdminReseauxSociaux(FastTenantTestCase):
         assert 'name="mastodon_jeton"' not in page
         assert "jeton-tres-secret" not in page
         assert configuration.mastodon_jeton not in page
+
+    # --- Le bouton « Tester la connexion » / The "Tester la connexion" button ---
+
+    def _enregistrer_un_jeton_mastodon(self):
+        """
+        Module actif, instance et jeton chiffré enregistrés : Mastodon est connecté.
+        / Module on, instance and encrypted token saved: Mastodon is connected.
+        """
+        self._poser_l_etat_du_module(True)
+        configuration = ConfigurationReseauxSociaux.get_solo()
+        configuration.mastodon_url_instance = URL_DE_L_INSTANCE
+        configuration.set_jeton_mastodon("jeton-enregistre")
+        configuration.mastodon_nom_du_compte = "@ancien_nom@pouet.example"
+        configuration.mastodon_limite_de_caracteres = 500
+        configuration.save()
+        return configuration
+
+    def test_le_bouton_de_test_est_rattache_au_formulaire_hors_de_la_page(self):
+        """
+        Avec un jeton enregistré, le bouton « Tester la connexion » est actif et
+        appartient au formulaire séparé, rendu hors du formulaire de la page : il n'est
+        pas le bouton par défaut de la touche Entrée.
+        / With a saved token, the button is active and belongs to the separate form.
+        """
+        self._enregistrer_un_jeton_mastodon()
+        client = self._client_d_un_admin_du_lieu()
+
+        page = client.get(
+            reverse(
+                "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+            )
+        ).content.decode()
+
+        assert 'data-testid="reseaux-sociaux-bouton-tester-mastodon"' in page
+        assert 'form="formulaire-tester-mastodon"' in page
+        assert 'id="formulaire-tester-mastodon"' in page
+
+    def test_la_route_de_test_refuse_le_get(self):
+        """
+        Le test envoie des requêtes d'écriture avec le jeton du lieu : un simple lien
+        (GET) ne doit pas le déclencher.
+        / The test sends write requests with the venue's token: a GET must not run it.
+        """
+        self._enregistrer_un_jeton_mastodon()
+        client = self._client_d_un_admin_du_lieu()
+
+        with patch(
+            "Administration.admin.reseaux_sociaux.verifier_le_jeton"
+        ) as fausse_verification:
+            reponse = client.get(
+                reverse(
+                    "staff_admin:reseaux_sociaux_configurationreseauxsociaux_tester_mastodon"
+                )
+            )
+
+        assert reponse.status_code == 405
+        fausse_verification.assert_not_called()
+
+    def test_un_test_reussi_relit_le_compte_et_affiche_un_succes(self):
+        """
+        Un test réussi vérifie le jeton EN CLAIR, relit le nom du compte et la limite
+        de caractères, puis revient à la page avec un message de succès.
+        / A successful test checks the plain token, refreshes the account and the
+        limit, and goes back with a success message.
+        """
+        self._enregistrer_un_jeton_mastodon()
+        client = self._client_d_un_admin_du_lieu()
+
+        with patch(
+            "Administration.admin.reseaux_sociaux.verifier_le_jeton",
+            return_value={
+                "nom_du_compte": "@nouveau_nom@pouet.example",
+                "limite_de_caracteres": 1000,
+            },
+        ) as fausse_verification:
+            reponse = client.post(
+                reverse(
+                    "staff_admin:reseaux_sociaux_configurationreseauxsociaux_tester_mastodon"
+                )
+            )
+
+        assert reponse.status_code == 302
+        assert reponse["Location"] == reverse(
+            "staff_admin:reseaux_sociaux_configurationreseauxsociaux_changelist"
+        )
+        fausse_verification.assert_called_once_with(
+            URL_DE_L_INSTANCE, "jeton-enregistre"
+        )
+        configuration_relue = ConfigurationReseauxSociaux.objects.get()
+        assert configuration_relue.mastodon_nom_du_compte == "@nouveau_nom@pouet.example"
+        assert configuration_relue.mastodon_limite_de_caracteres == 1000
+        niveaux_des_messages = [
+            message.level_tag for message in get_messages(reponse.wsgi_request)
+        ]
+        assert niveaux_des_messages == ["success"]
+
+    def test_un_test_rate_garde_le_jeton_et_affiche_l_erreur(self):
+        """
+        Un test raté n'efface pas le jeton : l'instance peut être en panne un moment.
+        L'admin voit l'erreur de Mastodon.
+        / A failed test keeps the token: the instance may be down for a while.
+        """
+        configuration = self._enregistrer_un_jeton_mastodon()
+        jeton_chiffre_avant_le_test = configuration.mastodon_jeton
+        client = self._client_d_un_admin_du_lieu()
+
+        with patch(
+            "Administration.admin.reseaux_sociaux.verifier_le_jeton",
+            side_effect=ErreurMastodon("Mastodon a refusé la requête (HTTP 503)"),
+        ):
+            reponse = client.post(
+                reverse(
+                    "staff_admin:reseaux_sociaux_configurationreseauxsociaux_tester_mastodon"
+                )
+            )
+
+        assert reponse.status_code == 302
+        configuration_relue = ConfigurationReseauxSociaux.objects.get()
+        assert configuration_relue.mastodon_jeton == jeton_chiffre_avant_le_test
+        assert configuration_relue.mastodon_nom_du_compte == "@ancien_nom@pouet.example"
+        messages_affiches = list(get_messages(reponse.wsgi_request))
+        assert [message.level_tag for message in messages_affiches] == ["error"]
+        assert "HTTP 503" in str(messages_affiches[0])
 
     # --- App Instagram du lieu / The venue's Instagram app ---
 

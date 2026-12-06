@@ -212,11 +212,16 @@ class ConfigurationReseauxSociaux(SingletonModel):
 
     # --- Modèles de texte ---
     # Variables : {nom} {date} {heure} {lieu} {lien} {mentions} {description_courte}
-    # {description_longue}. Elles sont remplacées par reseaux_sociaux/textes.py.
-    # / Variables replaced by reseaux_sociaux/textes.py.
+    # {description_longue} {prix_libre}. Elles sont remplacées par
+    # reseaux_sociaux/textes.py. La description longue est coupée pour que le texte
+    # tienne dans la limite du réseau ; vide, elle disparaît avec sa ligne, comme
+    # {prix_libre} sans tarif à prix libre.
+    # / Variables replaced by reseaux_sociaux/textes.py. The long description is cut
+    # to fit; empty variables disappear with their line.
     modele_texte_instagram = models.TextField(
         default=_(
-            "{nom}\n{date} à {heure} — {lieu}\n\n{description_courte}\n\n{mentions}"
+            "{nom}\n{date} à {heure} — {lieu}\n\n{description_courte}\n\n"
+            "{description_longue}\n\n{prix_libre}\n\n{mentions}"
             "\n\nInfos et billets : lien dans la bio."
         ),
         blank=True,
@@ -224,13 +229,16 @@ class ConfigurationReseauxSociaux(SingletonModel):
     )
     modele_texte_mastodon = models.TextField(
         default=_(
-            "{nom}\n{date} à {heure} — {lieu}\n\n{description_courte}\n\n{mentions}\n{lien}"
+            "{nom}\n{date} à {heure} — {lieu}\n\n{description_courte}\n\n"
+            "{description_longue}\n\n{prix_libre}\n\n{mentions}\n{lien}"
         ),
         blank=True,
         verbose_name=_("Modèle de texte Mastodon"),
     )
     modele_texte_relance_mastodon = models.TextField(
-        default=_("C'est aujourd'hui ! {nom}, {heure} — {lieu}\n{mentions}\n{lien}"),
+        default=_(
+            "C'est aujourd'hui ! {nom}, {heure} — {lieu}\n{prix_libre}\n{mentions}\n{lien}"
+        ),
         blank=True,
         verbose_name=_("Modèle de texte de relance Mastodon"),
     )

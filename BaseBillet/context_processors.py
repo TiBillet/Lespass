@@ -4,11 +4,15 @@ Context processors BaseBillet.
 
 Expose le panier courant a tous les templates via {{ panier }}.
 / Exposes the current cart to all templates via {{ panier }}.
+
+Expose aussi l'adresse de la documentation via {{ DOCUMENTATION_URL }}.
+/ Also exposes the documentation address via {{ DOCUMENTATION_URL }}.
 """
 from datetime import datetime
 import logging
 from decimal import Decimal
 
+from django.conf import settings
 from django.utils.functional import SimpleLazyObject
 
 from booking.models import Resource
@@ -211,3 +215,20 @@ def _build_items_with_details(panier):
     return result
 
 
+
+
+def documentation_context(request):
+    """
+    Expose l'adresse de la documentation a tous les gabarits : {{ DOCUMENTATION_URL }}.
+    / Exposes the documentation address to every template: {{ DOCUMENTATION_URL }}.
+
+    LOCALISATION : BaseBillet/context_processors.py
+
+    L'adresse est ecrite une seule fois, dans TiBillet/settings.py (DOCUMENTATION_URL).
+    Ce context processor est declare dans TEMPLATES, juste au-dessus.
+    Un gabarit rendu SANS la requete ne passe pas par ici : sa vue doit fournir
+    DOCUMENTATION_URL elle-meme (ex : onboard/tasks.py, Administration/admin/products.py).
+    / The address is written once, in settings. A template rendered WITHOUT the request
+    skips this processor: its caller must provide DOCUMENTATION_URL itself.
+    """
+    return {"DOCUMENTATION_URL": settings.DOCUMENTATION_URL}

@@ -1,0 +1,31 @@
+<!--
+FORMULAIRES DES BOUTONS « TESTER LA CONNEXION » (MASTODON) ET « CRÉER LE GROUPE » (MOBILIZON)
+/ Forms of the "Tester la connexion" (Mastodon) and "Créer le groupe" (Mobilizon) buttons
+
+LOCALISATION : Administration/templates/admin/reseaux_sociaux/formulaires_hors_de_la_page.html
+
+Inclus par ConfigurationReseauxSociauxAdmin (change_form_outer_after_template), donc
+rendu APRÈS le </form> de la page de configuration. Les formulaires sont vides : chaque
+bouton reste à sa place dans son onglet et s'y rattache par son attribut `form`
+(form="formulaire-tester-mastodon", form="formulaire-creer-groupe-mobilizon").
+INDISPENSABLE : ces formulaires doivent rester HORS du formulaire de l'admin. Un bouton
+submit dans le formulaire de l'admin deviendrait son bouton par défaut : la touche Entrée
+dans n'importe quel champ lancerait le test Mastodon ou créerait un groupe sur Mobilizon.
+/ Rendered after the admin </form>; each button joins its form through its `form`
+attribute. They must stay OUTSIDE the admin form, or Enter in any field would trigger them.
+
+FLUX :
+- clic sur « Tester la connexion » -> POST vers tester_mastodon ;
+- clic sur « Créer le groupe » -> POST vers creer_groupe_mobilizon.
+Les deux vues sont dans Administration/admin/reseaux_sociaux.py. Le jeton CSRF est envoyé.
+-->
+<form id="formulaire-tester-mastodon" method="post"
+      action="{% url 'staff_admin:reseaux_sociaux_configurationreseauxsociaux_tester_mastodon' %}"
+      data-testid="reseaux-sociaux-formulaire-tester-mastodon">
+    {% csrf_token %}
+</form>
+<form id="formulaire-creer-groupe-mobilizon" method="post"
+      action="{% url 'staff_admin:reseaux_sociaux_configurationreseauxsociaux_creer_groupe_mobilizon' %}"
+      data-testid="reseaux-sociaux-formulaire-creer-groupe-mobilizon">
+    {% csrf_token %}
+</form>

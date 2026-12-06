@@ -4,8 +4,9 @@ Publication d'une annonce sur un réseau social.
 
 LOCALISATION : reseaux_sociaux/publication.py
 
-Deux fonctions :
+Fonctions :
 - texte_final() : le texte d'une Publication, mentions remplacées ;
+- empreinte_du_contenu() : l'empreinte d'un fichier image, pour écarter les doublons ;
 - publier_une_annonce() : publie une Publication « prévue » et enregistre le résultat.
   Une Publication Mobilizon (la copie de l'événement) passe par
   publier_la_copie_mobilizon() (reseaux_sociaux/copie_mobilizon.py).
@@ -17,7 +18,7 @@ Spécification : TECH_DOC/SESSIONS/RESEAUX_SOCIAUX/SPEC.md (§7.7 et §7.8),
 CHANTIER-06-mobilizon.md (§5.3) pour Mobilizon.
 """
 
-import re
+import hashlib
 
 from django.db import connection, transaction
 from django.utils import timezone
@@ -44,11 +45,42 @@ from reseaux_sociaux.mastodon import (
     publier_sur_mastodon,
 )
 from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication
-from reseaux_sociaux.textes import remplacer_les_mentions
+from reseaux_sociaux.textes import nettoyer_les_lignes_vides, remplacer_les_mentions
 
 # Un carrousel Instagram a 10 images au plus (SPEC §5).
 # / An Instagram carousel has at most 10 images.
 NOMBRE_MAXIMUM_D_IMAGES_INSTAGRAM = 10
+
+
+def empreinte_du_contenu(chemin_de_l_image):
+    """
+    L'empreinte SHA-256 du contenu d'un fichier image.
+    / The SHA-256 digest of an image file's content.
+
+    LOCALISATION : reseaux_sociaux/publication.py
+
+    Sert à ne pas envoyer deux fois la même image dans un post. Une même photo peut
+    être l'image principale de l'événement ET une image de sa galerie : Django les
+    enregistre sous deux noms différents, mais le contenu est identique (l'original
+    est gardé tel qu'envoyé). On compare donc le contenu, jamais le nom.
+    Limite : une photo recadrée ou réenregistrée a un autre contenu ; elle n'est pas
+    vue comme un doublon.
+    / Two uploads of the same photo get two names but the same bytes: compare the
+    content, never the name. A re-saved or cropped copy is not detected.
+
+    Une image absente du disque n'est pas lue ici : son envoi échouera plus loin
+    avec un message clair (« Image introuvable »). Elle a donc sa propre empreinte,
+    faite de son chemin.
+    / A missing file is not read here: sending it fails later with a clear message.
+
+    :param chemin_de_l_image: le chemin du fichier sur le disque
+    :return: l'empreinte (str)
+    """
+    try:
+        with open(chemin_de_l_image, "rb") as fichier_image:
+            return hashlib.sha256(fichier_image.read()).hexdigest()
+    except FileNotFoundError:
+        return f"fichier-absent:{chemin_de_l_image}"
 
 
 def texte_final(publication):
@@ -64,14 +96,10 @@ def texte_final(publication):
     - Mastodon, avant : texte_mastodon ;
     - Instagram, post : texte_instagram.
 
-    Après le remplacement des mentions, les lignes vides en trop sont retirées :
-    des mentions ou une description courte vides laissent des lignes vides. Trois
-    retours à la ligne ou plus deviennent deux (une seule ligne vide), et le texte
-    perd ses espaces et retours du début et de la fin. Le navigateur envoie les
-    retours à la ligne d'un texte saisi dans l'admin sous la forme « \\r\\n » : ils
-    deviennent d'abord « \\n », sinon ces lignes vides ne seraient pas reconnues.
-    / Extra blank lines are removed after replacing the mentions. Browser "\\r\\n"
-    line breaks become "\\n" first.
+    Après le remplacement des mentions, les lignes vides en trop sont retirées
+    (reseaux_sociaux/textes.py, nettoyer_les_lignes_vides) : des mentions vides, ou
+    un texte modifié à la main, laissent des lignes vides.
+    / Extra blank lines are removed after replacing the mentions.
 
     :param publication: la Publication (Publication)
     :return: le texte final (str)
@@ -92,11 +120,7 @@ def texte_final(publication):
         mentions_du_reseau = preparation.mentions_instagram
 
     texte_avec_les_mentions = remplacer_les_mentions(texte, mentions_du_reseau)
-    texte_avec_des_retours_unix = texte_avec_les_mentions.replace("\r\n", "\n")
-    texte_sans_lignes_vides_en_trop = re.sub(
-        r"\n{3,}", "\n\n", texte_avec_des_retours_unix
-    )
-    return texte_sans_lignes_vides_en_trop.strip()
+    return nettoyer_les_lignes_vides(texte_avec_les_mentions)
 
 
 def prevenir_les_admins_si_le_post_d_annonce_echoue(publication):
@@ -419,17 +443,31 @@ def publier_une_annonce(publication_uuid):
             # L'image du post, sinon l'image de l'événement, puis le carrousel,
             # 4 images au plus.
             # / The post image, else the event's image, then the carousel, 4 at most.
+            # Une image déjà dans la liste (même contenu) n'est pas ajoutée une
+            # seconde fois, et ne prend donc pas une place des 4.
+            # / An image already in the list (same content) is skipped and takes no slot.
             chemins_des_images = []
+            empreintes_deja_ajoutees = set()
             if preparation.image_post:
                 chemins_des_images.append(preparation.image_post.path)
+                empreintes_deja_ajoutees.add(
+                    empreinte_du_contenu(preparation.image_post.path)
+                )
             else:
                 image_principale = event.get_img()
                 if image_principale:
                     chemins_des_images.append(image_principale.path)
+                    empreintes_deja_ajoutees.add(
+                        empreinte_du_contenu(image_principale.path)
+                    )
             for diapositive in event.carrousel.order_by("order"):
                 if len(chemins_des_images) >= NOMBRE_MAXIMUM_D_IMAGES:
                     break
+                empreinte_de_la_diapositive = empreinte_du_contenu(diapositive.img.path)
+                if empreinte_de_la_diapositive in empreintes_deja_ajoutees:
+                    continue
                 chemins_des_images.append(diapositive.img.path)
+                empreintes_deja_ajoutees.add(empreinte_de_la_diapositive)
 
             resultat = publier_sur_mastodon(
                 url_instance=configuration_reseaux.mastodon_url_instance,
@@ -464,20 +502,34 @@ def publier_une_annonce(publication_uuid):
             # L'image de remplacement du format, sinon l'image de l'événement.
             # / The format's replacement image, else the event's image.
             chemins_des_images = []
+            empreintes_deja_ajoutees = set()
             if image_de_remplacement:
                 chemins_des_images.append(image_de_remplacement.path)
+                empreintes_deja_ajoutees.add(
+                    empreinte_du_contenu(image_de_remplacement.path)
+                )
             else:
                 image_principale = event.get_img()
                 if image_principale:
                     chemins_des_images.append(image_principale.path)
+                    empreintes_deja_ajoutees.add(
+                        empreinte_du_contenu(image_principale.path)
+                    )
 
-            # Un post ajoute le carrousel, 10 images au plus en tout.
-            # / A post adds the carousel, at most 10 images in all.
+            # Un post ajoute le carrousel, 10 images au plus en tout. Une image déjà
+            # dans la liste (même contenu) n'est pas ajoutée une seconde fois.
+            # / A post adds the carousel, at most 10 images; same-content images skipped.
             if not la_publication_est_une_story:
                 for diapositive in event.carrousel.order_by("order"):
                     if len(chemins_des_images) >= NOMBRE_MAXIMUM_D_IMAGES_INSTAGRAM:
                         break
+                    empreinte_de_la_diapositive = empreinte_du_contenu(
+                        diapositive.img.path
+                    )
+                    if empreinte_de_la_diapositive in empreintes_deja_ajoutees:
+                        continue
                     chemins_des_images.append(diapositive.img.path)
+                    empreintes_deja_ajoutees.add(empreinte_de_la_diapositive)
 
             if not chemins_des_images:
                 raise ErreurInstagram(
