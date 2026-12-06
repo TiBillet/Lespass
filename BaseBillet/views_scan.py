@@ -2,6 +2,7 @@ from uuid import UUID
 
 from django.core.signing import TimestampSigner
 from django.utils.http import urlsafe_base64_decode
+from django.utils import timezone
 from rest_framework import status, serializers
 from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import AllowAny
@@ -169,6 +170,8 @@ class check_ticket(APIView):
                     "product": ticket.pricesold.productsold.product.name if ticket.pricesold and hasattr(
                         ticket.pricesold, 'productsold') else None,
                     "scanned_by": str(ticket.scanned_by.uuid) if ticket.scanned_by else None,
+                    "scanned_by_name": ticket.nom_de_qui_a_scanne(),
+                    "scanned_at": ticket.scanned_at,
                     "scan_instruction": instruction_au_scan_du_billet(ticket),
                     "custom_form": ticket.reservation.custom_form
                 },
@@ -289,6 +292,8 @@ class ticket(APIView):
                         "product": ticket.pricesold.productsold.product.name if ticket.pricesold and hasattr(
                             ticket.pricesold, 'productsold') else None,
                         "scanned_by": str(ticket.scanned_by.uuid) if ticket.scanned_by else None,
+                        "scanned_by_name": ticket.nom_de_qui_a_scanne(),
+                        "scanned_at": ticket.scanned_at,
                         "scan_instruction": instruction_au_scan_du_billet(ticket),
                         "custom_form": ticket.reservation.custom_form # dans le futur serializer, rendre le custom form avec les clé non sluggé
                     },
@@ -298,10 +303,12 @@ class ticket(APIView):
                     }
                 }, status=status.HTTP_200_OK)
 
-            # Update the ticket's status to SCANNED and set the scanned_by field
+            # Le billet passe à « scanné ». On garde l'appareil et l'heure du scan.
+            # / The ticket becomes scanned. We keep the device and the scan time.
             scan_app = request.scan_app  # Set by HasScanApi permission
             ticket.status = Ticket.SCANNED
             ticket.scanned_by = scan_app
+            ticket.scanned_at = timezone.now()
             ticket.save()
 
             # Return a JSON response with the ticket details
@@ -318,6 +325,8 @@ class ticket(APIView):
                     "product": ticket.pricesold.productsold.product.name if ticket.pricesold and hasattr(
                         ticket.pricesold, 'productsold') else None,
                     "scanned_by": str(ticket.scanned_by.uuid) if ticket.scanned_by else None,
+                    "scanned_by_name": ticket.nom_de_qui_a_scanne(),
+                    "scanned_at": ticket.scanned_at,
                     "scan_instruction": instruction_au_scan_du_billet(ticket),
                     "custom_form": ticket.reservation.custom_form # dans le futur serializer, rendre le custom form avec les clé non sluggé
                 },
@@ -398,7 +407,8 @@ class list_tickets(APIView):
             # Base queryset restricted to the event
             qs = Ticket.objects.filter(reservation__event__uuid=event_uuid).select_related(
                 'reservation', 'reservation__event', 'reservation__user_commande',
-                'pricesold', 'pricesold__price', 'pricesold__productsold', 'pricesold__productsold__product'
+                'pricesold', 'pricesold__price', 'pricesold__productsold', 'pricesold__productsold__product',
+                'scanned_by', 'scanned_by_user',
             ).order_by(ordering)
 
             total = qs.count()
@@ -422,6 +432,8 @@ class list_tickets(APIView):
                     # la langue du lieu, l'application ne peut pas le comparer.
                     # / Boolean to read instead of the translated `status` label.
                     "is_scanned": t.status == Ticket.SCANNED,
+                    "scanned_by_name": t.nom_de_qui_a_scanne(),
+                    "scanned_at": t.scanned_at,
                     "reservation_uuid": str(t.reservation.uuid),
                     "status": t.get_status_display(),
                     "reservation_datetime": getattr(t.reservation, 'datetime', None),
@@ -490,7 +502,8 @@ class search_ticket(APIView):
 
             qs = qs.filter(filters).select_related(
                 'reservation', 'reservation__event', 'reservation__user_commande',
-                'pricesold', 'pricesold__price', 'pricesold__productsold', 'pricesold__productsold__product'
+                'pricesold', 'pricesold__price', 'pricesold__productsold', 'pricesold__productsold__product',
+                'scanned_by', 'scanned_by_user',
             ).order_by('last_name', 'first_name')[:50]
 
             results = []
@@ -506,6 +519,8 @@ class search_ticket(APIView):
                     "scan_instruction": instruction_au_scan_du_billet(t),
                     "number": t.numero_uuid().upper(),
                     "is_scanned": t.status == Ticket.SCANNED,
+                    "scanned_by_name": t.nom_de_qui_a_scanne(),
+                    "scanned_at": t.scanned_at,
                     "reservation_uuid": str(t.reservation.uuid),
                     "status": t.get_status_display(),
                     "reservation_datetime": getattr(t.reservation, 'datetime', None),

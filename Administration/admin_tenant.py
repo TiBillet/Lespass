@@ -6200,6 +6200,32 @@ class ReservationAdmin(ModelAdmin):
         return False
 
 
+def description_du_scan_du_billet(billet):
+    """
+    Texte « quand et par qui » d'un billet scanné, pour l'admin.
+    Ex. « 12/12/2026 21:04 — Entrée nord ». Une partie inconnue est omise : un billet
+    scanné avant ce suivi n'a ni heure ni auteur.
+    / "When and by whom" text of a scanned ticket, for the admin.
+
+    LOCALISATION : Administration/admin_tenant.py
+    Utilisée par TicketAdmin (colonne « Scan » et fiche du billet).
+    """
+    if billet.status != Ticket.SCANNED:
+        return _("Pas encore scanné")
+
+    morceaux_du_texte = []
+    if billet.scanned_at is not None:
+        heure_locale_du_scan = timezone.localtime(billet.scanned_at)
+        morceaux_du_texte.append(heure_locale_du_scan.strftime("%d/%m/%Y %H:%M"))
+    nom_de_qui_a_scanne = billet.nom_de_qui_a_scanne()
+    if nom_de_qui_a_scanne is not None:
+        morceaux_du_texte.append(nom_de_qui_a_scanne)
+
+    if not morceaux_du_texte:
+        return _("Scanné (heure et auteur inconnus)")
+    return " — ".join(morceaux_du_texte)
+
+
 class TicketChangeAdmin(ModelForm):
     class Meta:
         model = Ticket
@@ -6321,6 +6347,10 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
     # Formulaire de modification
     form = TicketChangeAdmin
 
+    # Quand et par qui le billet a été scanné, en lecture seule.
+    # / When and by whom the ticket was scanned, read-only.
+    readonly_fields = ["scan_du_billet"]
+
     @admin.action(description=_("Exporter les billets sélectionnés en PDF"))
     def export_pdf_selected(self, request, queryset):
         files = []
@@ -6351,7 +6381,12 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
         skipped = 0
         for ticket in queryset.select_related('reservation'):
             if ticket.status == Ticket.SCANNED:
+                # Un billet dé-scanné n'a plus de scan : on efface aussi qui et quand.
+                # / An unscanned ticket has no scan anymore: clear who and when too.
                 ticket.status = Ticket.NOT_SCANNED
+                ticket.scanned_by = None
+                ticket.scanned_by_user = None
+                ticket.scanned_at = None
                 ticket.save()
                 updated += 1
             else:
@@ -6496,7 +6531,7 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
         return (
             queryset
             .select_related('reservation', 'reservation__event', 'reservation__event__parent',
-                            'reservation__user_commande')
+                            'reservation__user_commande', 'scanned_by', 'scanned_by_user')
             .prefetch_related(
                 # 'reservation__options',
                 'reservation__tickets__pricesold__price__product__form_fields',
@@ -6524,7 +6559,10 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
         return None, obj.get_status_display()
 
     # noinspection PyTypeChecker
-    @display(description=_("Scan"), label={True: "success"})
+    # La clé du label doit exister dans le dictionnaire : sinon Unfold affiche la clé
+    # (« - » pour None) au lieu du texte.
+    # / The label key must exist in the dict, otherwise Unfold shows the key, not the text.
+    @display(description=_("Scan"), label={True: "success", "scanned": "warning"})
     def scan(self, obj: Ticket):
         if obj.status == Ticket.NOT_SCANNED:
             scan_one = _("SCAN 1")
@@ -6538,7 +6576,13 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
                 )
             return True, format_html(
                 f'<button><a href="{reverse("staff_admin:ticket-scann", args=[obj.pk])}" class="button">{scan_one}</a></button>&nbsp;')
+        if obj.status == Ticket.SCANNED:
+            return "scanned", description_du_scan_du_billet(obj)
         return None, ""
+
+    @admin.display(description=_("Scan"))
+    def scan_du_billet(self, obj: Ticket):
+        return description_du_scan_du_billet(obj)
 
     def get_urls(self):
         urls = super().get_urls()
@@ -6561,7 +6605,13 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
 
         for ticket in list_to_scan:
             if ticket.status == Ticket.NOT_SCANNED:
+                # Scan depuis l'admin : on garde le compte connecté et l'heure.
+                # Pas d'appareil Scan dans ce cas.
+                # / Admin scan: keep the logged-in account and the time. No Scan device.
                 ticket.status = Ticket.SCANNED
+                ticket.scanned_by = None
+                ticket.scanned_by_user = request.user
+                ticket.scanned_at = timezone.now()
                 ticket.save()
 
         return redirect(request.META["HTTP_REFERER"])

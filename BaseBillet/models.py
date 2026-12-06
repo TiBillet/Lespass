@@ -4675,7 +4675,26 @@ class Ticket(models.Model):
     payment_method = models.CharField(max_length=2, choices=PaymentMethod.choices, blank=True, null=True,
                                       verbose_name=_("Payment method"))
 
+    # L'appareil (application Scan) qui a scanné le billet.
+    # / The device (Scan app) that scanned the ticket.
     scanned_by = models.ForeignKey(ScanApp, on_delete=models.PROTECT, blank=True, null=True, )
+
+    # Le compte qui a scanné le billet depuis l'admin. Vide pour un scan par l'application :
+    # l'application Scan n'a pas de compte, seulement une clé d'appareil.
+    # / The account that scanned the ticket from the admin. Empty for an app scan.
+    scanned_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="+",
+        verbose_name=_("Scanné par (compte)"),
+    )
+
+    # Date et heure du scan. Vide pour un billet pas encore scanné.
+    # / Date and time of the scan. Empty for an unscanned ticket.
+    scanned_at = models.DateTimeField(blank=True, null=True, verbose_name=_("Scanné le"))
+
     metadata = models.JSONField(null=True, blank=True, verbose_name=_('Metadata'), help_text=_('Custom metadata'))
 
     # Identifiant commun aux billets d'un même pass vendu, vide pour un billet normal.
@@ -4810,6 +4829,23 @@ class Ticket(models.Model):
 
     def numero_uuid(self):
         return f"{self.uuid}".split('-')[0]
+
+    def nom_de_qui_a_scanne(self):
+        """
+        Nom de qui a scanné le billet : le nom de l'application Scan, ou l'e-mail du
+        compte admin. None si personne n'est connu (billet pas scanné, ou scanné
+        avant que ce suivi existe).
+        / Who scanned the ticket: Scan app name or admin e-mail, None if unknown.
+
+        LOCALISATION : BaseBillet/models.py
+        Utilisé par l'API Scan (BaseBillet/views_scan.py) et la liste des billets
+        de l'admin (Administration/admin_tenant.py, TicketAdmin).
+        """
+        if self.scanned_by is not None:
+            return self.scanned_by.name
+        if self.scanned_by_user is not None:
+            return self.scanned_by_user.email
+        return None
 
     def options(self):
         return " - ".join([option.name for option in self.reservation.options.all()])
