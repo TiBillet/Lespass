@@ -5003,11 +5003,24 @@ class Ticket(models.Model):
     def options(self):
         return " - ".join([option.name for option in self.reservation.options.all()])
 
-    def qrcode(self):
+    def qrcode(self, cle_privee_de_l_evenement=None):
+        """
+        Rend le contenu signé du QR code du billet.
+        / Returns the signed QR code content of the ticket.
+
+        Charger la clé privée de l'événement coûte environ 50 ms : elle est chiffrée.
+        Une vue qui signe plusieurs billets du même événement (liste et recherche de
+        l'application Scan, BaseBillet/views_scan.py) charge la clé une seule fois,
+        puis la passe ici. Sans clé donnée, on la charge depuis l'événement.
+        / Callers signing many tickets of one event pass the preloaded private key.
+        """
+        if cle_privee_de_l_evenement is None:
+            cle_privee_de_l_evenement = self.reservation.event.get_private_key()
+
         qrcode_data = data_to_b64({'uuid': str(self.uuid), })
         signature = sign_message(
             qrcode_data,
-            self.reservation.event.get_private_key(),
+            cle_privee_de_l_evenement,
         ).decode('utf-8')
 
         # Ici, on s'autovérifie :

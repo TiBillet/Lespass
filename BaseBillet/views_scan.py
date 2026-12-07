@@ -9,7 +9,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from BaseBillet.models import ScannerAPIKey, ScanApp, Ticket, Configuration
+from BaseBillet.models import ScannerAPIKey, ScanApp, Ticket, Configuration, Event
 from BaseBillet.permissions import HasScanApi
 from django.db.models import Q, CharField
 from django.db.models.functions import Cast
@@ -406,7 +406,7 @@ class list_tickets(APIView):
 
             # Base queryset restricted to the event
             qs = Ticket.objects.filter(reservation__event__uuid=event_uuid).select_related(
-                'reservation', 'reservation__event', 'reservation__user_commande',
+                'reservation', 'reservation__event', 'reservation__event__rsa_key', 'reservation__user_commande',
                 'pricesold', 'pricesold__price', 'pricesold__productsold', 'pricesold__productsold__product',
                 'scanned_by', 'scanned_by_user',
             ).order_by(ordering)
@@ -417,6 +417,16 @@ class list_tickets(APIView):
             items = qs[start:end]
 
             results = []
+            # Tous les billets sont du même événement : sa clé privée est chargée une
+            # seule fois. La charger à chaque billet coûte environ 50 ms par billet
+            # (elle est chiffrée) : plusieurs secondes pour une page.
+            # On la charge AVANT de lire les billets : si l'événement n'a pas encore de
+            # clé, get_private_key() la crée, et chaque billet lu ensuite porte cette clé.
+            # / Load the event's private key once, before reading the tickets.
+            evenement_du_scan = Event.objects.filter(uuid=event_uuid).first()
+            cle_privee_de_l_evenement = None
+            if evenement_du_scan is not None:
+                cle_privee_de_l_evenement = evenement_du_scan.get_private_key()
             for t in items:
                 #TODO: Faire un serializer
                 results.append({
@@ -437,7 +447,7 @@ class list_tickets(APIView):
                     "reservation_uuid": str(t.reservation.uuid),
                     "status": t.get_status_display(),
                     "reservation_datetime": getattr(t.reservation, 'datetime', None),
-                    "qrcode_data": t.qrcode(),
+                    "qrcode_data": t.qrcode(cle_privee_de_l_evenement=cle_privee_de_l_evenement),
                     "custom_form": t.reservation.custom_form, # dans le futur serializer, rendre le custom form avec les clé non sluggé
                 })
 
@@ -501,12 +511,22 @@ class search_ticket(APIView):
             )
 
             qs = qs.filter(filters).select_related(
-                'reservation', 'reservation__event', 'reservation__user_commande',
+                'reservation', 'reservation__event', 'reservation__event__rsa_key', 'reservation__user_commande',
                 'pricesold', 'pricesold__price', 'pricesold__productsold', 'pricesold__productsold__product',
                 'scanned_by', 'scanned_by_user',
             ).order_by('last_name', 'first_name')[:50]
 
             results = []
+            # Tous les billets sont du même événement : sa clé privée est chargée une
+            # seule fois. La charger à chaque billet coûte environ 50 ms par billet
+            # (elle est chiffrée) : plusieurs secondes pour une page.
+            # On la charge AVANT de lire les billets : si l'événement n'a pas encore de
+            # clé, get_private_key() la crée, et chaque billet lu ensuite porte cette clé.
+            # / Load the event's private key once, before reading the tickets.
+            evenement_du_scan = Event.objects.filter(uuid=event_uuid).first()
+            cle_privee_de_l_evenement = None
+            if evenement_du_scan is not None:
+                cle_privee_de_l_evenement = evenement_du_scan.get_private_key()
             for t in qs:
                 # TODO: Faire un serializer
                 results.append({
@@ -524,7 +544,7 @@ class search_ticket(APIView):
                     "reservation_uuid": str(t.reservation.uuid),
                     "status": t.get_status_display(),
                     "reservation_datetime": getattr(t.reservation, 'datetime', None),
-                    "qrcode_data": t.qrcode(),
+                    "qrcode_data": t.qrcode(cle_privee_de_l_evenement=cle_privee_de_l_evenement),
                     "custom_form": t.reservation.custom_form, # dans le futur serializer, rendre le custom form avec les clé non sluggé
                 })
 
