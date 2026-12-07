@@ -97,7 +97,6 @@ from BaseBillet.services_vente import (
     ajouter_article,
     ajouter_reglement,
     calculer_montants_article,
-    encaisser_vente,
     ouvrir_vente,
     tarif_vendu_d_un_produit_systeme,
 )
@@ -219,6 +218,13 @@ from inventaire.models import Stock, TypeMouvement
 from inventaire.serializers import MouvementRapideSerializer
 from inventaire.services import StockService
 from wsocket.broadcast import broadcast_stock_update, donnees_badge_stock
+from laboutik.validation_des_lignes import (
+    encaisser_et_valider,
+    etat_du_stock_a_la_caisse,
+    prevenir_les_caisses_du_stock_reserve,
+    quantite_disponible_a_la_caisse,
+    quantites_reservees_par_produit,
+)
 from laboutik.integrity import (
     calculer_hmac,
     obtenir_previous_hmac,
@@ -758,6 +764,13 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
         .order_by("poids", "name")
     )
 
+    # Stock reserve par les ventes en attente (additions, pauses) : une seule requete.
+    # Les tuiles montrent le stock DISPONIBLE (laboutik/validation_des_lignes.py).
+    # / Stock reserved by pending sales, one query. Tiles show AVAILABLE stock.
+    quantites_reservees = quantites_reservees_par_produit(
+        [produit.uuid for produit in produits]
+    )
+
     articles = []
     for product in produits:
         # Recharge temps desactivee : ne jamais afficher un produit TM.
@@ -897,7 +910,9 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
         if a_poids_mesure:
             try:
                 stock_du_produit_pm = product.stock_inventaire
-                stock_disponible_pm = stock_du_produit_pm.quantite
+                stock_disponible_pm = quantite_disponible_a_la_caisse(
+                    stock_du_produit_pm, quantites_reservees
+                )
                 autoriser_hors_stock_pm = stock_du_produit_pm.autoriser_vente_hors_stock
                 if stock_du_produit_pm.unite == "GR":
                     unite_saisie_label = "g"
@@ -990,19 +1005,21 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
         # Otherwise, stock_quantite=None means "no stock management".
         try:
             stock_du_produit = product.stock_inventaire
-            est_en_rupture = stock_du_produit.est_en_rupture()
-            article_dict["stock_quantite"] = stock_du_produit.quantite
-            article_dict["stock_unite"] = stock_du_produit.unite
-            article_dict["stock_en_alerte"] = stock_du_produit.est_en_alerte()
-            article_dict["stock_en_rupture"] = est_en_rupture
-            article_dict["stock_bloquant"] = (
-                est_en_rupture and not stock_du_produit.autoriser_vente_hors_stock
+            # Le stock disponible : le stock reel moins le stock reserve.
+            # / Available stock: real stock minus reserved stock.
+            etat_a_la_caisse = etat_du_stock_a_la_caisse(
+                stock_du_produit, quantites_reservees
             )
+            article_dict["stock_quantite"] = etat_a_la_caisse["quantite"]
+            article_dict["stock_unite"] = stock_du_produit.unite
+            article_dict["stock_en_alerte"] = etat_a_la_caisse["en_alerte"]
+            article_dict["stock_en_rupture"] = etat_a_la_caisse["en_rupture"]
+            article_dict["stock_bloquant"] = etat_a_la_caisse["bloquant"]
             article_dict["stock_autoriser_hors_stock"] = (
                 stock_du_produit.autoriser_vente_hors_stock
             )
             article_dict["stock_quantite_lisible"] = _formater_stock_lisible(
-                stock_du_produit.quantite, stock_du_produit.unite
+                etat_a_la_caisse["quantite"], stock_du_produit.unite
             )
         except Stock.DoesNotExist:
             article_dict["stock_quantite"] = None
@@ -3952,7 +3969,7 @@ class CaisseViewSet(viewsets.ViewSet):
         3. Commandes OPEN restantes → CANCEL, tables OCCUPEE/SERVIE → LIBRE.
            On ne touche JAMAIS a une commande dont la vente est EN_ATTENTE : une table
            a pu commander apres les controles de la cloture. L'annuler laisserait sa
-           vente EN_ATTENTE sans aucune commande (lignes ecrites, stock sorti), que
+           vente EN_ATTENTE sans aucune commande (lignes ecrites, stock reserve), que
            plus aucun ecran ne retrouverait.
         / 3. Remaining OPEN orders → CANCEL, tables → FREE. Never an order whose sale
         is still pending: it may have arrived after the closure's checks.
@@ -7496,10 +7513,17 @@ def _valider_stock_panier(articles_panier):
 
     # --- 2. Comparer chaque total au stock ---
     # / Compare each total to the stock
+    # Le disponible : le stock reel moins ce que les ventes en attente reservent
+    # (additions de table, ventes en pause). Leurs articles ne sont pas encore sortis
+    # du stock, mais ils sont promis.
+    # / Available: real stock minus what pending sales reserve.
+    quantites_reservees = quantites_reservees_par_produit(
+        list(total_demande_par_produit.keys())
+    )
     erreurs = []
     for uuid_du_produit, total_du_produit in total_demande_par_produit.items():
         stock = total_du_produit["stock"]
-        disponible = stock.quantite
+        disponible = quantite_disponible_a_la_caisse(stock, quantites_reservees)
 
         if total_du_produit["demande"] > disponible:
             erreurs.append(
@@ -7689,7 +7713,7 @@ def _creer_lignes_articles(
     for article in articles_panier:
         # Article deja sur l'addition d'une table : sa ligne est dans la vente depuis
         # « Ajouter et envoyer » (_ecrire_les_lignes_de_la_commande), son stock est deja
-        # sorti. La reecrire doublerait la vente.
+        # reserve. La reecrire doublerait la vente.
         # / Article already on a table bill: its line was written when it was ordered.
         if article.get("deja_commande", False) and vente is not None:
             continue
@@ -7774,9 +7798,13 @@ def _creer_lignes_articles(
             # La ligne d'une vente ne porte ni moyen, ni monnaie, ni carte, ni
             # portefeuille (Q-H2) : les règlements de la vente les portent.
             # / A sale's line carries no method, currency, card or wallet (Q-H2).
+            # La ligne nait « creee » (O) : elle devient « validee » (V), et sort son
+            # stock, a l'encaissement de la vente (laboutik/validation_des_lignes.py).
+            # / The line is born CREATED; it becomes VALID, and takes its stock out,
+            #   when the sale is settled.
             champs_de_la_ligne_de_la_vente = {
                 "sale_origin": sale_origin_pour_ligne,
-                "status": LigneArticle.VALID,
+                "status": LigneArticle.CREATED,
                 "uuid_transaction": uuid_transaction,
                 "point_de_vente": point_de_vente,
                 "weight_quantity": weight_amount,
@@ -7793,6 +7821,11 @@ def _creer_lignes_articles(
                 **champs_de_la_ligne_de_la_vente,
             )
         # --- Décrémentation stock inventaire ---
+        # Seulement pour une ligne sans vente (appels directs de tests existants).
+        # La ligne d'une vente sort son stock à l'encaissement
+        # (laboutik/validation_des_lignes.py:valider_les_lignes_de_la_vente).
+        # / Only for a line without a sale; a sale's line takes its stock out when
+        #   the sale is settled.
         # Si le produit a un Stock lié, on décrémente automatiquement.
         # Après décrémentation, on relit le stock depuis la DB
         # (F() ne met pas à jour l'instance en mémoire).
@@ -7810,6 +7843,9 @@ def _creer_lignes_articles(
         # rapporte un.
         # / A deposit return takes nothing out of stock: the cup COMES BACK.
         if produit.methode_caisse == Product.RETOUR_CONSIGNE:
+            stock_du_produit = None
+
+        if vente is not None:
             stock_du_produit = None
 
         if stock_du_produit is not None:
@@ -8031,14 +8067,6 @@ def _creer_lignes_articles_cascade(
 
     toutes_les_lignes_creees = []
 
-    # Accumulateur pour les mises à jour stock (broadcast WebSocket).
-    # / Accumulator for stock updates (WebSocket broadcast).
-    produits_stock_mis_a_jour = []
-
-    # Accumulateur des produits passes en stock negatif (alerte ecran de validation).
-    # / Accumulator of products with negative stock (validation screen alert).
-    produits_stock_negatif = []
-
     # ------------------------------------------------------------------ #
     # Étape 2 : pour chaque article, ProductSold + PriceSold + UNE LigneArticle
     # / Step 2: for each item, ProductSold + PriceSold + ONE LigneArticle
@@ -8048,7 +8076,6 @@ def _creer_lignes_articles_cascade(
 
         produit = article_dict["product"]
         prix_obj = article_dict["price"]
-        quantite = article_dict["quantite"]
         weight_amount = article_dict.get("weight_amount")
 
         # ProductSold : snapshot du produit au moment de la vente
@@ -8118,63 +8145,19 @@ def _creer_lignes_articles_cascade(
             prix_achat=prix_achat_en_centimes,
             part_en_jetons=debits_de_l_article["argent_debite_en_jetons"],
             sale_origin=sale_origin_pour_ligne,
-            status=LigneArticle.VALID,
+            # La ligne nait « creee » (O) : elle devient « validee » (V), et sort son
+            # stock, a l'encaissement (laboutik/validation_des_lignes.py).
+            # / Born CREATED; VALID, with its stock out, when the sale is settled.
+            status=LigneArticle.CREATED,
             uuid_transaction=uuid_transaction,
             point_de_vente=point_de_vente,
             weight_quantity=weight_amount,
         )
         toutes_les_lignes_creees.append(ligne)
 
-        # ---------------------------------------------------------- #
-        # Décrémentation stock : une fois par article, sur sa quantité de panier
-        # (le poids saisi pour une pesée). La ligne sert de référence au mouvement.
-        # / Stock decrement: once per item; the line is the movement's reference.
-        # ---------------------------------------------------------- #
-        try:
-            stock_du_produit = produit.stock_inventaire
-        except Stock.DoesNotExist:
-            # Pas de gestion de stock pour ce produit — comportement normal
-            # / No stock management for this product — normal behavior
-            stock_du_produit = None
-
-        if stock_du_produit is not None:
-            if weight_amount:
-                # Poids/mesure : la quantité saisie remplace contenance x qty.
-                # / Weight/volume: entered quantity replaces contenance x qty.
-                stock_devenu_negatif = StockService.decrementer_pour_vente(
-                    stock=stock_du_produit,
-                    contenance=weight_amount,
-                    qty=1,
-                    ligne_article=ligne,
-                )
-            else:
-                # Tarif classique : contenance fixe x quantité totale
-                # / Standard price: fixed contenance x total quantity
-                stock_devenu_negatif = StockService.decrementer_pour_vente(
-                    stock=stock_du_produit,
-                    contenance=prix_obj.contenance,
-                    qty=quantite,
-                    ligne_article=ligne,
-                )
-
-            # Relire le stock depuis la DB pour avoir la quantité à jour
-            # / Re-read stock from DB to get updated quantity
-            stock_du_produit.refresh_from_db()
-
-            # Si le stock vient de passer en negatif, prevenir le caissier
-            # / If stock just went negative, warn the cashier
-            if stock_devenu_negatif:
-                produits_stock_negatif.append(
-                    {
-                        "name": produit.name,
-                        "quantite": stock_du_produit.quantite,
-                        "unite": stock_du_produit.unite,
-                    }
-                )
-
-            # Données du badge : même fonction pour tous les chemins (wsocket/broadcast.py)
-            # / Badge data: same function for every path
-            produits_stock_mis_a_jour.append(donnees_badge_stock(stock_du_produit))
+        # Le stock ne sort pas ici : il sort à l'encaissement de la vente
+        # (laboutik/validation_des_lignes.py:valider_les_lignes_de_la_vente).
+        # / Stock is not taken out here, but when the sale is settled.
 
     # ------------------------------------------------------------------ #
     # Étape 3 : Chaînage HMAC (conformité LNE exigence 8)
@@ -8210,23 +8193,7 @@ def _creer_lignes_articles_cascade(
 
         previous_hmac_value = ligne_a_chainer.hmac_hash
 
-    # ------------------------------------------------------------------ #
-    # Étape 4 : Broadcast WebSocket des badges stock mis à jour
-    # / Step 4: WebSocket broadcast of updated stock badges
-    # ------------------------------------------------------------------ #
-    if produits_stock_mis_a_jour:
-        from django.db import transaction
-
-        # Dédupliquer par product_uuid (même logique que _creer_lignes_articles)
-        # / Deduplicate by product_uuid (same logic as _creer_lignes_articles)
-        donnees_par_produit = {}
-        for donnee in produits_stock_mis_a_jour:
-            donnees_par_produit[donnee["product_uuid"]] = donnee
-        donnees_a_broadcaster = list(donnees_par_produit.values())
-
-        transaction.on_commit(lambda: broadcast_stock_update(donnees_a_broadcaster))
-
-    return toutes_les_lignes_creees, produits_stock_negatif
+    return toutes_les_lignes_creees
 
 
 def _creer_ou_renouveler_adhesion(
@@ -9217,11 +9184,16 @@ def _ecrire_les_lignes_de_la_commande(commande, articles_du_panier, point_de_ven
 
     A appeler DANS la transaction qui cree la commande
     (services_table.ajouter_le_panier_a_la_table). Une ligne par article, au prix
-    fige de la commande. Le stock sort ici, pas au paiement.
+    fige de la commande, au statut O (creee).
     `uuid_transaction` = l'uuid de la commande : on retrouve les lignes d'un envoi.
     Le paiement ne les reecrit pas (articles `deja_commande`, sautes par
     _creer_lignes_articles).
-    / Called inside the order's transaction. Stock leaves here, not at payment.
+
+    LE STOCK NE SORT PAS ICI : il est seulement reserve, et sort a l'encaissement
+    (laboutik/validation_des_lignes.py). Les pastilles des caisses sont mises a jour
+    apres le commit, pour montrer le stock reserve.
+    / Stock is only reserved here; it goes out at settlement. Tile badges are refreshed
+    after commit to show the reserved stock.
 
     Appelee par / Called by : CommandeViewSet._ajouter_le_panier_et_envoyer,
     PartageViewSet._payer_une_part (1re part d'une addition du comptoir)
@@ -9229,16 +9201,17 @@ def _ecrire_les_lignes_de_la_commande(commande, articles_du_panier, point_de_ven
     :param commande: la `CommandeSauvegarde` creee, rattachee a sa vente EN_ATTENTE
     :param articles_du_panier: liste de dicts au format du panier
     :param point_de_vente: `PointDeVente` de la caisse
-    :return: liste des produits dont le stock est devenu negatif
     """
-    _lignes_de_la_commande, produits_stock_negatif = _creer_lignes_articles(
+    _creer_lignes_articles(
         articles_du_panier,
         CODE_DES_LIGNES_D_UNE_COMMANDE_DE_TABLE,
         uuid_transaction=commande.uuid,
         point_de_vente=point_de_vente,
         vente=commande.vente,
     )
-    return produits_stock_negatif
+    prevenir_les_caisses_du_stock_reserve(
+        [article["product"] for article in articles_du_panier]
+    )
 
 
 def _moyens_d_une_addition_de_table(moyens_paiement, donnees_post):
@@ -9775,7 +9748,7 @@ def _regler_et_encaisser_la_vente_de_caisse(
     :param vente: la `Vente` EN_ATTENTE ouverte par `_ouvrir_la_vente_de_caisse`
     :param articles_panier: liste de dicts de _extraire_articles_du_panier()
     :param moyen_paiement_code: code d'interface ("espece", "carte_bancaire", "CH", "gift")
-    :return: la `Vente` encaissée
+    :return: tuple (la `Vente` encaissée, produits dont le stock est devenu négatif)
     """
     moyen_en_base = MAPPING_CODES_PAIEMENT[moyen_paiement_code]
     paiement_offert_par_le_lieu = moyen_en_base == PaymentMethod.FREE
@@ -9791,7 +9764,9 @@ def _regler_et_encaisser_la_vente_de_caisse(
                 montant=montant_encaisse_en_centimes,
             )
 
-    return encaisser_vente(vente)
+    # Encaissement, puis les lignes passent en V et sortent leur stock.
+    # / Settle, then the lines become VALID and take their stock out.
+    return encaisser_et_valider(vente)
 
 
 # -------------------------------------------------------------------------- #
@@ -9924,7 +9899,10 @@ class PaiementViewSet(viewsets.ViewSet):
 
         quantite_au_panier = serializer.validated_data["quantite_au_panier"]
         quantite_a_ajouter = serializer.validated_data["quantite_a_ajouter"]
-        encore_possible = max(stock.quantite - quantite_au_panier, 0)
+        # Le disponible : le stock reel moins le stock reserve par les ventes en attente.
+        # / Available: real stock minus stock reserved by pending sales.
+        quantite_disponible = quantite_disponible_a_la_caisse(stock)
+        encore_possible = max(quantite_disponible - quantite_au_panier, 0)
 
         if encore_possible >= quantite_a_ajouter:
             return render(
@@ -9945,7 +9923,7 @@ class PaiementViewSet(viewsets.ViewSet):
             _("Déjà dans le panier : %(quantite)s")
             % {"quantite": _formater_stock_lisible(quantite_au_panier, stock.unite)},
             _("En stock : %(quantite)s")
-            % {"quantite": _formater_stock_lisible(stock.quantite, stock.unite)},
+            % {"quantite": _formater_stock_lisible(quantite_disponible, stock.unite)},
         ]
         if encore_possible > 0:
             lignes_du_message.append(
@@ -10838,7 +10816,10 @@ class PaiementViewSet(viewsets.ViewSet):
             # Normal articles (sales, memberships) → LigneArticle
             lignes_normales = []
             if articles_normaux:
-                lignes_normales, produits_stock_negatif = _creer_lignes_articles(
+                # Le stock sort à l'encaissement : la liste des stocks négatifs vient
+                # de `_regler_et_encaisser_la_vente_de_caisse`, plus bas.
+                # / Stock goes out at settlement: the negative-stock list comes later.
+                lignes_normales, _stock_negatif_a_l_ecriture = _creer_lignes_articles(
                     articles_normaux,
                     moyen_paiement_code,
                     uuid_transaction=uuid_transaction,
@@ -10887,10 +10868,12 @@ class PaiementViewSet(viewsets.ViewSet):
             # vente peut être réglée puis encaissée (elle ne se modifie plus ensuite).
             # / LAST: memberships and tickets are linked, the sale is paid and settled.
             if vente is not None:
-                _regler_et_encaisser_la_vente_de_caisse(
-                    vente,
-                    articles_panier,
-                    moyen_paiement_code,
+                _vente_encaissee, produits_stock_negatif = (
+                    _regler_et_encaisser_la_vente_de_caisse(
+                        vente,
+                        articles_panier,
+                        moyen_paiement_code,
+                    )
                 )
 
         # Apres le bloc atomic : envoyer les billets par email via Celery.
@@ -11122,12 +11105,17 @@ class PaiementViewSet(viewsets.ViewSet):
                 # Normal articles (sales, memberships) → LigneArticle
                 lignes_normales = []
                 if articles_normaux:
-                    lignes_normales, produits_stock_negatif = _creer_lignes_articles(
-                        articles_normaux,
-                        moyen_paiement_code,
-                        uuid_transaction=uuid_transaction,
-                        point_de_vente=point_de_vente,
-                        vente=vente,
+                    # Le stock sort à l'encaissement : la liste des stocks négatifs
+                    # vient de `_regler_et_encaisser_la_vente_de_caisse`, plus bas.
+                    # / Stock goes out at settlement: the list comes later.
+                    lignes_normales, _stock_negatif_a_l_ecriture = (
+                        _creer_lignes_articles(
+                            articles_normaux,
+                            moyen_paiement_code,
+                            uuid_transaction=uuid_transaction,
+                            point_de_vente=point_de_vente,
+                            vente=vente,
+                        )
                     )
 
                 # Recharges AVANT les adhesions, et l'ordre compte.
@@ -11170,8 +11158,10 @@ class PaiementViewSet(viewsets.ViewSet):
                 # En DERNIER : la vente est réglée puis encaissée.
                 # / LAST: the sale is paid and settled.
                 if vente is not None:
-                    _regler_et_encaisser_la_vente_de_caisse(
-                        vente, articles_panier, moyen_paiement_code
+                    _vente_encaissee, produits_stock_negatif = (
+                        _regler_et_encaisser_la_vente_de_caisse(
+                            vente, articles_panier, moyen_paiement_code
+                        )
                     )
 
             # Apres le bloc atomic : envoyer les billets par email via Celery
@@ -11385,7 +11375,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 wallet=wallet_client,
                 fedow_transaction_uuid=transaction_de_recredit.uuid,
             )
-            encaisser_vente(vente)
+            encaisser_et_valider(vente)
 
         context = {
             "currency_data": CURRENCY_DATA,
@@ -12150,7 +12140,8 @@ class PaiementViewSet(viewsets.ViewSet):
                 toutes_les_lignes_pre_calculees = (
                     lignes_non_fidu + lignes_nfc + lignes_legacy
                 )
-                lignes_creees, produits_stock_negatif = _creer_lignes_articles_cascade(
+                produits_stock_negatif = []
+                lignes_creees = _creer_lignes_articles_cascade(
                     lignes_pre_calculees=toutes_les_lignes_pre_calculees,
                     uuid_transaction=uuid_transaction,
                     point_de_vente=point_de_vente,
@@ -12233,10 +12224,14 @@ class PaiementViewSet(viewsets.ViewSet):
                 # ----- 7f) Encaisser la vente, EN DERNIER -----
                 # `encaisser_vente` vérifie les deux égalités et pose le numéro. Si elles
                 # ne tiennent pas, il lève `EgaliteDeVenteRompue` : tout le bloc est
-                # annulé (lignes, débits locaux, recharges, adhésions).
+                # annulé (lignes, débits locaux, recharges, adhésions). Les lignes passent
+                # ensuite en V et sortent leur stock (encaisser_et_valider).
                 # / Settle the sale, LAST: a broken equality rolls back the whole block.
+                #   Then the lines become VALID and take their stock out.
                 if vente is not None:
-                    encaisser_vente(vente)
+                    _vente_encaissee, produits_stock_negatif = encaisser_et_valider(
+                        vente
+                    )
 
         except SoldeInsuffisant:
             # Race condition : solde a changé entre le check et le débit
@@ -12658,7 +12653,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     point_de_vente=point_de_vente,
                     vente=vente_de_la_recharge_cadeau,
                 )
-                encaisser_vente(vente_de_la_recharge_cadeau)
+                encaisser_et_valider(vente_de_la_recharge_cadeau)
 
             # Calculer le solde apres credit pour l'ecran de succes
             # / Compute balance after credit for the success screen
@@ -13566,13 +13561,11 @@ class PaiementViewSet(viewsets.ViewSet):
                     toutes_les_lignes = lignes_non_fidu + lignes_finales + lignes_legacy
                     # Une ligne par article : ses débits sont additionnés.
                     # / One line per item: its debits are summed.
-                    lignes_creees, produits_stock_negatif = (
-                        _creer_lignes_articles_cascade(
-                            lignes_pre_calculees=toutes_les_lignes,
-                            uuid_transaction=uuid_transaction,
-                            point_de_vente=point_de_vente,
-                            vente=vente,
-                        )
+                    lignes_creees = _creer_lignes_articles_cascade(
+                        lignes_pre_calculees=toutes_les_lignes,
+                        uuid_transaction=uuid_transaction,
+                        point_de_vente=point_de_vente,
+                        vente=vente,
                     )
 
                     # 6e) Adhésions
@@ -13607,7 +13600,11 @@ class PaiementViewSet(viewsets.ViewSet):
                     # elles ne tiennent pas, il lève `EgaliteDeVenteRompue` : tout le bloc
                     # est annulé (lignes, débits locaux, adhésions).
                     # / 6f) Settle the sale, LAST: a broken equality rolls back the block.
-                    encaisser_vente(vente)
+                    # Les lignes passent ensuite en V et sortent leur stock.
+                    # / Then the lines become VALID and take their stock out.
+                    _vente_encaissee, produits_stock_negatif = encaisser_et_valider(
+                        vente
+                    )
 
             except SoldeInsuffisant:
                 # INCIDENT rarissime : si le legacy a déjà été débité (hors atomic) et que l'atomic
@@ -14409,13 +14406,11 @@ class PaiementViewSet(viewsets.ViewSet):
                     # Une ligne par article : ses débits (carte 1, carte 2, reste)
                     # sont additionnés. Seuls les règlements disent quelle carte a payé.
                     # / One line per item; only the payments say which card paid.
-                    lignes_creees, produits_stock_negatif = (
-                        _creer_lignes_articles_cascade(
-                            lignes_pre_calculees=toutes_les_lignes,
-                            uuid_transaction=uuid_transaction,
-                            point_de_vente=point_de_vente,
-                            vente=vente,
-                        )
+                    lignes_creees = _creer_lignes_articles_cascade(
+                        lignes_pre_calculees=toutes_les_lignes,
+                        uuid_transaction=uuid_transaction,
+                        point_de_vente=point_de_vente,
+                        vente=vente,
                     )
 
                     # Adhésions
@@ -14450,7 +14445,11 @@ class PaiementViewSet(viewsets.ViewSet):
                     # elles ne tiennent pas, il lève `EgaliteDeVenteRompue` : tout le bloc
                     # est annulé (lignes, débits locaux des deux cartes, adhésions).
                     # / Settle the sale, LAST: a broken equality rolls back the block.
-                    encaisser_vente(vente)
+                    # Les lignes passent ensuite en V et sortent leur stock.
+                    # / Then the lines become VALID and take their stock out.
+                    _vente_encaissee, produits_stock_negatif = encaisser_et_valider(
+                        vente
+                    )
 
             except SoldeInsuffisant:
                 # INCIDENT rarissime : le legacy d'une carte (ou des deux) a été débité
@@ -15132,7 +15131,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     transactions_de_l_ancien_fedow,
                 )
                 if vente_du_vidage is not None:
-                    encaisser_vente(vente_du_vidage)
+                    encaisser_et_valider(vente_du_vidage)
         except NoEligibleTokens:
             # Rien à reprendre, ni en local ni sur l'ancien Fedow.
             # / Nothing to take back, locally or on the old Fedow.
@@ -15780,7 +15779,7 @@ class PaiementViewSet(viewsets.ViewSet):
             )
             # En dernier : les egalites, le numero et l'empreinte chainee.
             # / Last: equalities, number and chained fingerprint.
-            encaisser_vente(vente_de_correction)
+            encaisser_et_valider(vente_de_correction)
 
         logger.info(
             f"Correction paiement : vente {vente_d_origine.uuid}, "
@@ -16235,7 +16234,7 @@ class PartageViewSet(viewsets.ViewSet):
         3. Service direct, 1re part : verification du stock du panier.
         4. Transaction :
            a. service direct, 1re part : le panier devient l'addition, et ses
-              lignes sont ecrites dans la vente (stock sorti) ;
+              lignes sont ecrites dans la vente (stock reserve) ;
            b. verrous de la table et de la vente, vente toujours EN_ATTENTE ;
            c. reste relu : il doit valoir le reste annonce par l'ecran ;
            d. montant de la part, entre 1 centime et le reste ;
@@ -16304,7 +16303,7 @@ class PartageViewSet(viewsets.ViewSet):
                     commande_du_panier = ouvrir_l_addition_du_panier(
                         point_de_vente, addition["articles_du_panier"], operateur
                     )
-                    produits_stock_negatif = _ecrire_les_lignes_de_la_commande(
+                    _ecrire_les_lignes_de_la_commande(
                         commande_du_panier,
                         addition["articles_du_panier"],
                         point_de_vente,
@@ -16381,7 +16380,9 @@ class PartageViewSet(viewsets.ViewSet):
                 # g. Derniere part : la vente est encaissee, l'addition terminee.
                 # / Last part: the sale is settled, the bill closed.
                 if est_la_derniere_part:
-                    encaisser_vente(vente)
+                    # Les lignes passent en V et sortent leur stock a l'encaissement.
+                    # / Lines become VALID and take their stock out at settlement.
+                    vente, produits_stock_negatif = encaisser_et_valider(vente)
                     if addition["table"] is not None:
                         cloturer_l_addition(addition["table"], vente)
                     else:
@@ -17349,8 +17350,8 @@ class CommandeViewSet(viewsets.ViewSet):
         1. _lire_la_table_et_le_panier : PV, carte primaire, table, panier, refus.
         2. Panier non vide : services_table.ajouter_le_panier_a_la_table (Vente
            EN_ATTENTE ouverte au 1er envoi, une commande, table OCCUPEE), puis les
-           lignes de la commande dans la vente (_ecrire_les_lignes_de_la_commande) :
-           le stock sort maintenant.
+           lignes de la commande dans la vente (_ecrire_les_lignes_de_la_commande),
+           au statut O : leur stock est reserve, il sortira a l'encaissement.
         3. services_table.envoyer_l_addition_en_preparation : EN_ATTENTE → EN_COURS,
            pour les articles qui demandent une preparation.
            Rien a envoyer et panier vide → message, rien ne change.
@@ -17402,7 +17403,7 @@ class CommandeViewSet(viewsets.ViewSet):
             # robust=True : si le broker ne repond pas, Django journalise l'erreur et
             # la reponse reste un succes. Sans lui, l'erreur remonterait APRES le
             # commit : 500 alors que la commande est enregistree, panier non vide,
-            # et un 2e appui ecrirait la commande (et sortirait le stock) en double.
+            # et un 2e appui ecrirait la commande (et reserverait le stock) en double.
             # Le bouton « Réimprimer » sert de rattrapage.
             # / Printing starts after commit. robust=True: a broker failure is logged
             # and the response stays a success, never a 500 after the commit.
@@ -18077,7 +18078,7 @@ class CommandeViewSet(viewsets.ViewSet):
             )
 
         # Annuler ici laisserait les lignes de la commande dans la vente de
-        # l'addition, et son stock sorti.
+        # l'addition, et son stock reserve.
         # / Cancelling here would leave the order's lines in the bill's sale.
         refus_addition = self._refus_si_commande_d_une_addition(request, commande)
         if refus_addition is not None:

@@ -415,7 +415,7 @@ class TestAdditionPartagee(FastTenantTestCase):
         vente = self._vente_de_la_table()
 
         with mock.patch(
-            "laboutik.views.encaisser_vente",
+            "laboutik.validation_des_lignes.encaisser_vente",
             side_effect=EgaliteDeVenteRompue("egalite rompue"),
         ):
             reponse = self._payer_une_part("reste", "espece", 3400)

@@ -19,7 +19,7 @@ from django.core.cache import cache
 from ApiBillet.permissions import TenantAdminApiPermission
 from ApiBillet.views import get_permission_Api_ALL_Admin
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import Event, PostalAddress, LigneArticle, Product, Reservation, Membership, logger
+from BaseBillet.models import Event, PostalAddress, LigneArticle, Product, Reservation, Membership, SaleOrigin, logger
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_vente import ajouter_article, ouvrir_vente
 from crowds.models import Initiative, BudgetItem, Participation, Vote
@@ -1167,6 +1167,17 @@ class SaleViewSet(viewsets.ViewSet):
         # Applique le filtre de statut, sauf si ALL
         if normalized != 'ALL':
             queryset = queryset.filter(status=normalized)
+
+        # Une ligne de la caisse n'est une vente qu'une fois sa vente encaissee. Les
+        # lignes d'une addition de table ou d'une vente en pause (vente EN_ATTENTE) et
+        # celles d'une addition abandonnee (vente ANNULEE) ne sortent jamais ici.
+        # / A register line is a sale only once its sale is settled: lines of pending
+        #   or cancelled register sales never show here.
+        queryset = queryset.exclude(
+            Q(sale_origin=SaleOrigin.LABOUTIK)
+            & Q(vente__isnull=False)
+            & ~Q(vente__statut=Vente.Statut.REGLEE)
+        )
 
         # Sérialisation sémantique obligatoire (schema.org Product)
         items = [

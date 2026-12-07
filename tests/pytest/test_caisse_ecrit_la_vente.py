@@ -2087,7 +2087,7 @@ def test_egalite_rompue_apres_debit_legacy_journalisee(lieu, caplog):
     with caplog.at_level(logging.ERROR, logger="laboutik.views"):
         with patch("laboutik.views.lire_depensable_fed_frais", return_value=(850, True)):
             with patch("laboutik.views.FedowAPI", return_value=faux_fedow):
-                with patch("laboutik.views.encaisser_vente", side_effect=egalite_rompue):
+                with patch("laboutik.validation_des_lignes.encaisser_vente", side_effect=egalite_rompue):
                     reponse = payer_par_la_carte_du_client(
                         client_du_caissier,
                         point_de_vente,
@@ -2167,7 +2167,7 @@ def test_exception_imprevue_apres_debit_legacy_journalisee(lieu, caplog):
     with caplog.at_level(logging.ERROR, logger="laboutik.views"):
         with patch("laboutik.views.lire_depensable_fed_frais", return_value=(850, True)):
             with patch("laboutik.views.FedowAPI", return_value=faux_fedow):
-                with patch("laboutik.views.encaisser_vente", side_effect=erreur_imprevue):
+                with patch("laboutik.validation_des_lignes.encaisser_vente", side_effect=erreur_imprevue):
                     with pytest.raises(RuntimeError):
                         payer_par_la_carte_du_client(
                             client_du_caissier,
@@ -2975,7 +2975,7 @@ def test_egalite_rompue_apres_debit_legacy_journalisee_complement(lieu, caplog):
     with caplog.at_level(logging.ERROR, logger="laboutik.views"):
         with patch("laboutik.views.lire_depensable_fed_frais", return_value=(500, True)):
             with patch("laboutik.views.FedowAPI", return_value=faux_fedow):
-                with patch("laboutik.views.encaisser_vente", side_effect=egalite_rompue):
+                with patch("laboutik.validation_des_lignes.encaisser_vente", side_effect=egalite_rompue):
                     reponse = payer_le_reste_en_especes_ou_en_cb(
                         client_du_caissier,
                         point_de_vente,
@@ -3591,7 +3591,7 @@ def test_egalite_rompue_apres_debit_legacy_journalisee_deuxieme_carte(lieu, capl
             side_effect=lire_le_solde_du_reseau,
         ):
             with patch("laboutik.views.FedowAPI", return_value=faux_fedow):
-                with patch("laboutik.views.encaisser_vente", side_effect=egalite_rompue):
+                with patch("laboutik.validation_des_lignes.encaisser_vente", side_effect=egalite_rompue):
                     reponse = payer_le_reste_avec_une_deuxieme_carte(
                         client_du_caissier,
                         point_de_vente,
@@ -3798,7 +3798,7 @@ def test_deuxieme_carte_exception_imprevue_journalise_les_deux_cartes(lieu, capl
             side_effect=lire_le_solde_du_reseau,
         ):
             with patch("laboutik.views.FedowAPI", return_value=faux_fedow):
-                with patch("laboutik.views.encaisser_vente", side_effect=erreur_imprevue):
+                with patch("laboutik.validation_des_lignes.encaisser_vente", side_effect=erreur_imprevue):
                     with pytest.raises(RuntimeError):
                         payer_le_reste_avec_une_deuxieme_carte(
                             client_du_caissier,
@@ -5022,7 +5022,7 @@ def test_correction_vente_de_correction_en_echec_rien_n_est_ecrit(lieu):
     # Le client de test relance l'exception de la vue : on l'attend ici.
     # / The test client re-raises the view's exception: it is expected here.
     with patch(
-        "laboutik.views.encaisser_vente",
+        "laboutik.validation_des_lignes.encaisser_vente",
         side_effect=EgaliteDeVenteRompue("échec simulé"),
     ):
         with pytest.raises(EgaliteDeVenteRompue):

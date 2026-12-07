@@ -6,7 +6,12 @@ LOCALISATION : tests/pytest/test_lignes_des_la_commande.py
 
 CE QUI EST COUVERT / WHAT IS COVERED :
 - « Ajouter et envoyer » ecrit les LigneArticle de la commande dans la vente EN_ATTENTE
-  de l'addition (uuid_transaction = uuid de la commande) et sort le stock.
+  de l'addition (uuid_transaction = uuid de la commande), au statut O : le stock est
+  reserve, pas sorti.
+- L'encaissement passe les lignes en V et sort le stock, une seule fois
+  (laboutik/validation_des_lignes.py). Une addition abandonnee ne sort rien.
+- Le stock reserve compte dans le controle de stock : deux tables ne commandent pas
+  la meme derniere unite.
 - Le paiement de la table n'ecrit pas ces lignes une 2e fois : seulement celles du
   panier en cours.
 - Une table se paie en especes, CB ou cheque : cashless et OFFRIR sont refuses.
@@ -42,13 +47,19 @@ from BaseBillet.models import (
 )
 from BaseBillet.models_vente import Reglement, Vente
 from comptabilite.models import ClotureCaisse
-from inventaire.models import Stock
+from inventaire.models import MouvementStock, Stock
 from laboutik.models import CommandeSauvegarde, PointDeVente, Table
 from BaseBillet.models import PaymentMethod
 from BaseBillet.services_vente import ajouter_reglement
+from laboutik.integrity import calculer_hmac
+from laboutik.models import LaboutikConfiguration
 from laboutik.services_table import (
     abandonner_les_additions_ouvertes,
     vente_de_l_addition_de_la_table,
+)
+from laboutik.validation_des_lignes import (
+    encaisser_et_valider,
+    quantite_disponible_a_la_caisse,
 )
 
 
@@ -212,13 +223,164 @@ class TestLignesDesLaCommande(FastTenantTestCase):
             total_des_lignes += ligne.total_catalogue
         self.assertEqual(total_des_lignes, 3000)
 
-    def test_ajouter_a_la_table_sort_le_stock(self):
-        """2 burgers envoyes : le stock passe de 10 a 8 tout de suite.
-        / 2 burgers sent: stock goes from 10 to 8 right away."""
+    def test_ajouter_a_la_table_reserve_le_stock_sans_le_sortir(self):
+        """2 burgers envoyes : lignes au statut O, aucun mouvement de stock, le stock
+        reel reste a 10 et le stock disponible tombe a 8.
+        / 2 burgers sent: CREATED lines, no stock movement, real stock 10, available 8."""
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
 
+        vente = vente_de_l_addition_de_la_table(self.table)
+        for ligne in LigneArticle.objects.filter(vente=vente):
+            self.assertEqual(ligne.status, LigneArticle.CREATED)
+        self.assertFalse(MouvementStock.objects.filter(stock=self.stock_du_burger).exists())
+        self.stock_du_burger.refresh_from_db()
+        self.assertEqual(self.stock_du_burger.quantite, 10)
+        self.assertEqual(quantite_disponible_a_la_caisse(self.stock_du_burger), 8)
+
+    def test_une_2e_table_ne_commande_pas_le_stock_reserve(self):
+        """Stock 3, vente hors stock interdite : la Table 9 envoie 2 burgers, une autre
+        table en demande 2 → refus. Elle peut encore en commander 1.
+        / Stock 3: table 9 sends 2, another table asking for 2 is refused; 1 is fine."""
+        Stock.objects.filter(pk=self.stock_du_burger.pk).update(quantite=3)
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
+        autre_table = Table.objects.create(name="Table 10 test lignes")
+
+        donnees = self._formulaire([(self.burger, self.prix_du_burger, 2)])
+        donnees["id_table"] = str(autre_table.uuid)
+        reponse_refusee = self.client_http.post(
+            "/laboutik/commande/ajouter_a_la_table/", data=donnees
+        )
+        self.assertEqual(reponse_refusee.status_code, 400)
+        self.assertIn("Stock insuffisant", reponse_refusee.content.decode())
+
+        donnees = self._formulaire([(self.burger, self.prix_du_burger, 1)])
+        donnees["id_table"] = str(autre_table.uuid)
+        reponse_acceptee = self.client_http.post(
+            "/laboutik/commande/ajouter_a_la_table/", data=donnees
+        )
+        self.assertEqual(reponse_acceptee.status_code, 200)
+
+    def test_l_encaissement_valide_les_lignes_et_sort_le_stock_une_fois(self):
+        """Paiement de la table : lignes en V, un seul mouvement de vente, stock 8.
+        Rejouer l'encaissement ne sort rien de plus.
+        / Paying the table: VALID lines, one sale movement, stock 8; replay is a no-op."""
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+
+        reponse = self._payer_la_table("espece", [], 2800)
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.REGLEE)
+        for ligne in LigneArticle.objects.filter(vente=vente):
+            self.assertEqual(ligne.status, LigneArticle.VALID)
+        self.assertEqual(
+            MouvementStock.objects.filter(stock=self.stock_du_burger).count(), 1
+        )
         self.stock_du_burger.refresh_from_db()
         self.assertEqual(self.stock_du_burger.quantite, 8)
+
+        _vente_encaissee, produits_stock_negatif = encaisser_et_valider(vente)
+        self.assertEqual(produits_stock_negatif, [])
+        self.stock_du_burger.refresh_from_db()
+        self.assertEqual(self.stock_du_burger.quantite, 8)
+        self.assertEqual(
+            MouvementStock.objects.filter(stock=self.stock_du_burger).count(), 1
+        )
+
+    def test_la_validation_recalcule_l_empreinte_de_la_ligne(self):
+        """L'empreinte d'une ligne contient son statut : apres O → V, elle est
+        recalculee avec le meme maillon precedent.
+        / A line's fingerprint includes its status: recomputed after CREATED → VALID."""
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+
+        self._payer_la_table("espece", [], 1400)
+
+        cle_hmac = LaboutikConfiguration.get_solo().get_or_create_hmac_key()
+        ligne = LigneArticle.objects.get(vente=vente)
+        self.assertEqual(ligne.status, LigneArticle.VALID)
+        self.assertEqual(
+            ligne.hmac_hash, calculer_hmac(ligne, cle_hmac, ligne.previous_hmac or "")
+        )
+
+    def test_une_addition_abandonnee_ne_sort_pas_de_stock(self):
+        """Une addition abandonnee a la cloture : aucun mouvement, stock reel 10 et
+        stock disponible revenu a 10.
+        / An abandoned bill: no movement, real and available stock back to 10."""
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
+
+        abandonner_les_additions_ouvertes()
+
+        self.assertFalse(MouvementStock.objects.filter(stock=self.stock_du_burger).exists())
+        self.stock_du_burger.refresh_from_db()
+        self.assertEqual(self.stock_du_burger.quantite, 10)
+        self.assertEqual(quantite_disponible_a_la_caisse(self.stock_du_burger), 10)
+
+    def test_l_api_des_ventes_ne_montre_pas_une_addition_en_cours(self):
+        """/api/v2/sales/?status=ALL ne renvoie aucune ligne d'une addition en
+        attente ; apres l'encaissement, ses lignes y sont.
+        / The sales API never shows a pending bill's lines; after settlement it does."""
+        from rest_framework_api_key.models import APIKey
+
+        from BaseBillet.models import ExternalApiKey
+
+        self.caissier.is_superuser = True
+        self.caissier.save(update_fields=["is_superuser"])
+        api_key_obj, cle_claire = APIKey.objects.create_key(name="ventes-lignes-test")
+        ExternalApiKey.objects.create(
+            name="ventes-lignes-test", user=self.caissier, key=api_key_obj, sale=True
+        )
+        entetes = {"HTTP_AUTHORIZATION": f"Api-Key {cle_claire}"}
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        maintenant = timezone.now()
+        periode = {
+            "start": (maintenant - timedelta(hours=1)).isoformat(),
+            "end": (maintenant + timedelta(hours=1)).isoformat(),
+        }
+
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+        uuid_de_la_ligne = str(LigneArticle.objects.get(vente=vente).uuid)
+
+        reponse_avant = self.client_http.get(
+            "/api/v2/sales/", {**periode, "status": "ALL"}, **entetes
+        )
+        self.assertEqual(reponse_avant.status_code, 200, reponse_avant.content[:300])
+        self.assertNotIn(uuid_de_la_ligne, reponse_avant.content.decode())
+
+        self._payer_la_table("espece", [], 1400)
+        # Le cache de la liste dure 60 s : on le vide pour relire.
+        # / The list is cached for 60 s: clear it to read again.
+        from django.core.cache import cache
+
+        cache.clear()
+        reponse_apres = self.client_http.get("/api/v2/sales/", periode, **entetes)
+        self.assertEqual(reponse_apres.status_code, 200)
+        self.assertIn(uuid_de_la_ligne, reponse_apres.content.decode())
+
+    def test_aucune_vente_de_caisse_reglee_ne_garde_une_ligne_creee(self):
+        """Comptoir, table : apres l'encaissement, aucune vente LABOUTIK reglee n'a
+        de ligne au statut O.
+        / Counter and table: no settled register sale keeps a CREATED line."""
+        self._vendre_au_comptoir()
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        self._payer_la_table(
+            "carte_bancaire", [(self.cafe, self.prix_du_cafe, 1)], 1600
+        )
+
+        self.assertTrue(
+            Vente.objects.filter(statut=Vente.Statut.REGLEE).count() >= 2
+        )
+        self.assertFalse(
+            LigneArticle.objects.filter(
+                vente__statut=Vente.Statut.REGLEE,
+                status=LigneArticle.CREATED,
+            ).exists()
+        )
 
     # ------------------------------------------------------------------ #
     #  Paiement / Payment

@@ -10,7 +10,8 @@ rattachee a cette vente (`commande.vente`), avec ses `ArticleCommandeSauvegarde`
 
 Les `LigneArticle` de chaque envoi sont ecrites dans la vente de l'addition des
 « Ajouter et envoyer » (laboutik/views.py:_ecrire_les_lignes_de_la_commande), avec
-`uuid_transaction` = l'uuid de la commande. Le stock sort a ce moment-la.
+`uuid_transaction` = l'uuid de la commande. Les lignes naissent au statut O : leur
+stock est reserve, et sort a l'encaissement (laboutik/validation_des_lignes.py).
 Les `Reglement` s'ecrivent au paiement, qui reprend la vente de l'addition
 (`reprendre_la_vente_de_l_addition`). Il n'ecrit des lignes que pour le panier en
 cours : les articles de l'addition (`deja_commande`) sont sautes par
@@ -50,6 +51,7 @@ from django.utils.translation import gettext as _
 from BaseBillet.models import Product, SaleOrigin
 from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.services_vente import annuler_vente, ouvrir_vente
+from laboutik.validation_des_lignes import prevenir_les_caisses_du_stock_libere
 from laboutik.models import (
     ArticleCommandeSauvegarde,
     CommandeSauvegarde,
@@ -945,6 +947,7 @@ def supprimer_la_table(table):
 
         if vente_de_l_addition is not None:
             annuler_vente(vente_de_l_addition)
+            prevenir_les_caisses_du_stock_libere(vente_de_l_addition)
 
         table.statut = Table.LIBRE
         table.archive = True
@@ -958,7 +961,7 @@ def additions_de_tables_non_encaissees():
 
     LOCALISATION : laboutik/services_table.py
 
-    Leurs lignes sont deja ecrites et leur stock est sorti. La cloture de caisse les
+    Leurs lignes sont deja ecrites et leur stock est reserve. La cloture de caisse les
     montre au caissier avant de clore (views.py:CaisseViewSet.cloturer).
 
     :return: liste de dicts (table, vente, reste_centimes), triee par nom de table
@@ -999,10 +1002,11 @@ def abandonner_les_additions_ouvertes():
 
     Pour chaque addition : la vente est annulee (ses lignes restent dans une vente
     ANNULEE, que les rapports ne lisent pas), ses commandes passent CANCEL, la table
-    redevient LIBRE si elle ne doit plus rien. Le stock n'est pas remis : les articles
-    ont ete servis.
+    redevient LIBRE si elle ne doit plus rien. Rien a remettre en stock : les lignes
+    d'une vente non encaissee sont au statut O, leur stock n'est jamais sorti
+    (laboutik/validation_des_lignes.py). Leur reservation disparait avec la vente.
     / Each bill: sale cancelled, orders CANCEL, table FREE if nothing else is due.
-    Stock is not restored.
+    Nothing to restore: an unsettled sale's lines never took their stock out.
 
     La vente est relue SOUS VERROU (table, puis vente : meme ordre que les paiements).
     La cloture a fait ses controles avant de creer la J, sans verrou : entre-temps, un
@@ -1039,6 +1043,7 @@ def abandonner_les_additions_ouvertes():
                 commande.statut = CommandeSauvegarde.CANCEL
                 commande.save(update_fields=["statut"])
             annuler_vente(vente)
+            prevenir_les_caisses_du_stock_libere(vente)
 
             la_table_doit_encore_quelque_chose = commandes_a_payer_de_la_table(
                 table
