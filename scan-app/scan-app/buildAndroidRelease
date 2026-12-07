@@ -1,0 +1,22 @@
+#!/bin/bash
+# Compile l'APK signe avec la cle release, pour une release GitHub.
+# A lancer dans le conteneur de build, avec le dossier de signature monte
+# en lecture seule sur /signature (voir README, « Publier une release »).
+# Le fichier produit : platforms/android/app/build/outputs/apk/release/app-release.apk
+set -e
+
+if [ ! -f /signature/build.json ]; then
+  echo "Dossier de signature absent : monter le dossier de la cle sur /signature (voir README)."
+  exit 1
+fi
+
+npm install
+
+# On repart d'une plateforme Android propre, comme ./buildAndroid
+cordova platform remove android || true
+cordova plugin add https://github.com/fluxguide/cordova-plugin-qr-barcode-scanner/tree/58fed73a7c6e306a0a9fef3fe4586706e9b73a33
+cordova plugin add cordova-plugin-advanced-http
+cordova platform add android@14.0.0
+
+# --release + build.json : APK signe avec la cle release (packageType apk dans build.json)
+cordova build android --release --buildConfig=/signature/build.json
