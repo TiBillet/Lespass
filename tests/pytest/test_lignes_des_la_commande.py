@@ -383,6 +383,41 @@ class TestLignesDesLaCommande(FastTenantTestCase):
             ).exists()
         )
 
+    def test_la_vente_de_l_addition_connait_sa_table(self):
+        """Le 1er envoi ouvre une vente rattachee a la table (Vente.table), et les
+        envois suivants gardent cette vente.
+        / The first send opens a sale linked to the table; later sends keep it."""
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        self._ajouter_a_la_table([(self.cafe, self.prix_du_cafe, 1)])
+
+        ventes_de_la_table = Vente.objects.filter(table=self.table)
+        self.assertEqual(ventes_de_la_table.count(), 1)
+        self.assertEqual(
+            ventes_de_la_table.get(), vente_de_l_addition_de_la_table(self.table)
+        )
+
+    def test_une_table_payee_sans_addition_garde_sa_table(self):
+        """Une table sans addition, payee directement avec un panier : la vente
+        encaissee porte la table.
+        / A table without a bill paid straight from the cart: the sale has the table."""
+        reponse = self._payer_la_table(
+            "espece", [(self.cafe, self.prix_du_cafe, 1)], ""
+        )
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        vente = Vente.objects.get(table=self.table)
+        self.assertEqual(vente.statut, Vente.Statut.REGLEE)
+
+    def test_une_table_avec_une_addition_ne_se_supprime_pas(self):
+        """Vente.table est en PROTECT : supprimer la table leve ProtectedError.
+        / Vente.table is PROTECT: deleting the table raises ProtectedError."""
+        from django.db.models import ProtectedError
+
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+
+        with self.assertRaises(ProtectedError):
+            self.table.delete()
+
     # ------------------------------------------------------------------ #
     #  Paiement / Payment
     # ------------------------------------------------------------------ #

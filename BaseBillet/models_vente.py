@@ -159,6 +159,22 @@ class Vente(models.Model):
         related_name="ventes_derivees",
         verbose_name=_("Vente liée"),
     )
+    # La table du mode restaurant dont c'est l'addition, ou None (vente au comptoir,
+    # addition partagee du comptoir, vente en ligne...). Hors empreinte : la table est
+    # un lieu de service, pas une donnee de la vente encaissee.
+    # PROTECT : une table qui a eu une addition ne se supprime pas, elle s'archive
+    # (laboutik/services_table.py:supprimer_la_table). Sinon son addition en cours
+    # perdrait sa table et ressemblerait a une vente du comptoir.
+    # / The restaurant table this sale is the bill of, or None. Outside the
+    #   fingerprint. PROTECT: a table with a bill is archived, never deleted.
+    table = models.ForeignKey(
+        "laboutik.Table",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="ventes",
+        verbose_name=_("Table"),
+    )
 
     # Sommes des articles, en centimes, stockées à l'encaissement.
     # / Sums of the items, in cents, stored at settlement.

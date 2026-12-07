@@ -9859,6 +9859,7 @@ def _ouvrir_la_vente_de_caisse(
         client=client_de_la_vente,
         carte=carte_client,
         idempotency_key=str(uuid_transaction),
+        table=table_de_l_addition,
     )
 
 
@@ -12158,6 +12159,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         client=client_de_la_vente,
                         carte=carte_client,
                         idempotency_key=str(uuid_transaction),
+                        table=table_de_l_addition,
                     )
 
                 # ----- 7a) Crédits recharges gratuites AVANT les débits -----
@@ -13546,6 +13548,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             client=carte1.user,
                             carte=carte1,
                             idempotency_key=str(uuid_transaction),
+                            table=table_de_l_addition,
                         )
 
                     # 6a) Recharges gratuites
@@ -14333,6 +14336,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             client=carte1.user,
                             carte=carte1,
                             idempotency_key=str(uuid_transaction),
+                            table=table_de_l_addition,
                         )
 
                     # Recharges gratuites

@@ -481,6 +481,7 @@ def ajouter_le_panier_a_la_table(
                 nature=Vente.Nature.VENTE,
                 point_de_vente=point_de_vente,
                 operateur=operateur,
+                table=table,
             )
 
         commande = CommandeSauvegarde.objects.create(

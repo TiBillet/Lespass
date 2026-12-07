@@ -333,6 +333,7 @@ def ouvrir_vente(
     carte=None,
     vente_liee=None,
     idempotency_key=None,
+    table=None,
 ):
     """
     Ouvre une vente EN_ATTENTE, sans numéro. Première étape de toute vente.
@@ -357,6 +358,7 @@ def ouvrir_vente(
     :param carte: la `CarteCashless` de la vente, ou None
     :param vente_liee: la vente d'origine d'un avoir ou d'une correction, ou None
     :param idempotency_key: clé anti double clic, ou None
+    :param table: la `laboutik.Table` dont la vente est l'addition, ou None
     :return: la `Vente` ouverte (ou déjà ouverte avec cette clé)
     """
     # La base ne vérifie pas les choix d'un champ texte : sans ce refus, une valeur
@@ -382,6 +384,7 @@ def ouvrir_vente(
         "client": client,
         "carte": carte,
         "vente_liee": vente_liee,
+        "table": table,
     }
 
     if idempotency_key is None:
