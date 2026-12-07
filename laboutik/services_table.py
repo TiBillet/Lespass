@@ -122,6 +122,13 @@ class TableAvecUnSoldeDu(ValueError):
     """
 
 
+class TableDefinitive(ValueError):
+    """
+    La table est definitive (creee dans l'admin) : la caisse ne peut pas la supprimer.
+    / The table is permanent (created in the admin): the POS cannot delete it.
+    """
+
+
 def _libelle_du_statut(statut_de_la_table):
     """
     Le statut ecrit en clair, avec les memes mots que la grille des tables
@@ -575,7 +582,7 @@ def resume_de_l_addition(table):
     Il ne compte que les articles qui demandent une preparation.
 
     :param table: `Table`
-    :return: dict (uuid, nom, statut_css, statut_libelle, lignes, nombre_d_articles,
+    :return: dict (uuid, nom, statut_css, statut_libelle, ephemere, lignes, nombre_d_articles,
              nombre_a_envoyer, articles_en_preparation, total_centimes,
              deja_paye_centimes, reste_centimes)
              total_centimes = articles encore dus ; reste_centimes = ce qu'il reste a
@@ -645,6 +652,7 @@ def resume_de_l_addition(table):
         "nom": table.name,
         "statut_css": CLASSES_CSS_DES_STATUTS.get(table.statut, "libre"),
         "statut_libelle": _libelle_du_statut(table.statut),
+        "ephemere": table.ephemere,
         "lignes": lignes_de_l_addition,
         "nombre_d_articles": nombre_d_articles,
         "nombre_a_envoyer": nombre_a_envoyer,
@@ -867,6 +875,9 @@ def supprimer_la_table(table):
     La table est archivee, pas effacee : ses commandes gardent leur historique, et
     `ajouter_table` la fait revenir si son nom est repris.
 
+    Seule une table temporaire (ephemere=True, creee en caisse) peut etre retiree.
+    Une table definitive se gere dans l'admin : elle est refusee (TableDefinitive).
+
     Une table qui doit de l'argent est refusee (TableAvecUnSoldeDu). Ses commandes
     restantes ne contiennent que des articles a 0 € : elles sont annulees, et la
     vente en attente de l'addition avec elles (ANNULEE, sans numero).
@@ -874,10 +885,17 @@ def supprimer_la_table(table):
     Appele par / Called by : views.py:CommandeViewSet.supprimer_table
 
     :param table: `Table`
+    :raises TableDefinitive: si la table n'est pas temporaire
     :raises TableAvecUnSoldeDu: si le total de l'addition n'est pas nul
     """
     with transaction.atomic():
-        Table.objects.select_for_update().get(pk=table.pk)
+        table_verrouillee = Table.objects.select_for_update().get(pk=table.pk)
+
+        # Controle serveur indispensable : le bouton est deja cache pour une table
+        # definitive, mais un POST force ne doit pas pouvoir l'archiver.
+        # / Server-side check: a forged POST must not archive a permanent table.
+        if not table_verrouillee.ephemere:
+            raise TableDefinitive(f"La table {table.pk} est definitive.")
 
         if resume_de_l_addition(table)["total_centimes"] > 0:
             raise TableAvecUnSoldeDu(f"La table {table.pk} doit encore de l'argent.")

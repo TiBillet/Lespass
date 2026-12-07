@@ -13,6 +13,8 @@ CE QUI EST COUVERT / WHAT IS COVERED :
   et la choisit (redirection avec id_table).
 - La page restaurant porte les liens « Tables » (en-tete, menu, zone du bas)
   vers le point de vente sans id_table, et le message « aucun article ».
+- La grille des tables range les tables par categorie, un onglet par categorie,
+  puis « Autres » pour les tables sans categorie. Une seule categorie : pas d'onglets.
 
 Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_resto_touches_et_tables.py -v
@@ -34,7 +36,7 @@ from django_tenants.test.client import TenantClient
 
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import CategorieProduct, Configuration, Price, Product
-from laboutik.models import PointDeVente, Table
+from laboutik.models import CategorieTable, PointDeVente, Table
 
 
 class TestRestoTouchesEtTables(FastTenantTestCase):
@@ -283,3 +285,75 @@ class TestRestoTouchesEtTables(FastTenantTestCase):
 
         self.assertIn('action="/laboutik/caisse/ajouter_table/"', html)
         self.assertIn('name="nouvelle_table"', html)
+
+    # ------------------------------------------------------------------ #
+    #  Grille des tables par categorie / Table grid by category
+    # ------------------------------------------------------------------ #
+
+    def _html_de_la_grille_des_tables(self):
+        """GET du point de vente sans table choisie. / GET of the POS, no table chosen."""
+        reponse = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.point_de_vente.uuid)},
+        )
+        return reponse.content.decode()
+
+    def _contenu_du_panneau(self, html, id_du_panneau):
+        """
+        Le HTML d'un panneau d'onglet, de sa balise ouvrante a son </ul>.
+        / The HTML of one tab panel, from its opening tag to its </ul>.
+        """
+        debut_du_panneau = html.index(f'id="tables-panneau-{id_du_panneau}"')
+        fin_du_panneau = html.index("</ul>", debut_du_panneau)
+        return html[debut_du_panneau:fin_du_panneau]
+
+    def test_la_grille_a_un_onglet_par_categorie_puis_autres(self):
+        """
+        Deux categories et une table sans categorie : trois onglets.
+        Chaque table est dans le panneau de sa categorie. Seul le premier
+        panneau est visible au chargement.
+        / Two categories and one table without category: three tabs.
+        """
+        categorie_salle = CategorieTable.objects.create(name="Salle test onglets")
+        categorie_terrasse = CategorieTable.objects.create(name="Terrasse test onglets")
+        table_de_la_salle = Table.objects.create(name="S1", categorie=categorie_salle)
+        table_de_la_terrasse = Table.objects.create(name="T1", categorie=categorie_terrasse)
+        table_sans_categorie = Table.objects.create(name="Libre-service", ephemere=True)
+
+        html = self._html_de_la_grille_des_tables()
+
+        self.assertIn('role="tablist"', html)
+        self.assertIn(f'data-testid="resto-tables-onglet-{categorie_salle.pk}"', html)
+        self.assertIn(f'data-testid="resto-tables-onglet-{categorie_terrasse.pk}"', html)
+        self.assertIn('data-testid="resto-tables-onglet-sans-categorie"', html)
+
+        panneau_de_la_salle = self._contenu_du_panneau(html, categorie_salle.pk)
+        panneau_de_la_terrasse = self._contenu_du_panneau(html, categorie_terrasse.pk)
+        panneau_autres = self._contenu_du_panneau(html, "sans-categorie")
+
+        self.assertIn(f"resto-table-tile-{table_de_la_salle.uuid}", panneau_de_la_salle)
+        self.assertNotIn(f"resto-table-tile-{table_de_la_terrasse.uuid}", panneau_de_la_salle)
+        self.assertIn(f"resto-table-tile-{table_de_la_terrasse.uuid}", panneau_de_la_terrasse)
+        self.assertIn(f"resto-table-tile-{table_sans_categorie.uuid}", panneau_autres)
+
+        # Les onglets suivent l'ordre alphabetique : Salle d'abord, Autres en dernier.
+        # / Alphabetical order: Salle first, Others last.
+        balise_ouvrante_salle = panneau_de_la_salle.split(">", 1)[0]
+        balise_ouvrante_terrasse = panneau_de_la_terrasse.split(">", 1)[0]
+        balise_ouvrante_autres = panneau_autres.split(">", 1)[0]
+        self.assertNotIn("hidden", balise_ouvrante_salle)
+        self.assertIn("hidden", balise_ouvrante_terrasse)
+        self.assertIn("hidden", balise_ouvrante_autres)
+
+    def test_une_seule_categorie_n_affiche_pas_d_onglets(self):
+        """
+        Toutes les tables dans la meme categorie : la grille seule, sans onglets.
+        / All tables in one category: the grid alone, no tabs.
+        """
+        categorie_unique = CategorieTable.objects.create(name="Salle unique test onglets")
+        table_unique = Table.objects.create(name="U1", categorie=categorie_unique)
+
+        html = self._html_de_la_grille_des_tables()
+
+        self.assertNotIn('role="tablist"', html)
+        self.assertIn(f'data-testid="resto-table-tile-{table_unique.uuid}"', html)

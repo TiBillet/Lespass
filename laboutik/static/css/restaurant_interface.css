@@ -131,6 +131,103 @@
   min-width: 0;
 }
 
+/* Panneau d'un onglet non choisi : cache. INDISPENSABLE : sans cette regle,
+   le display: grid de .tables-grid l'emporte sur l'attribut hidden.
+   / Hidden tab panel. Required: display: grid would override [hidden]. */
+.tables-grid[hidden] {
+  display: none;
+}
+
+/* --- Onglets par categorie de table (cotton/tables_definition.html).
+   Le prolongement de l'en-tete : meme fond, meme filet dessous, du texte seul.
+   L'onglet choisi passe a l'encre pleine et porte le trait vert de 3 px des
+   categories d'articles (categories.css, .category-item-active), pose sur le filet.
+   Le nombre de tables est un simple chiffre discret, pas une pastille.
+   Colle en haut de la zone qui defile ; trop d'onglets : defilement horizontal.
+   / Category tabs: the header carried on. Text only; the chosen tab takes full
+   ink and the 3px green mark of the article categories, sitting on the hairline. --- */
+.tables-onglets {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  /* Le texte du 1er onglet s'aligne sur le bord des tuiles (32 px)
+     / The first tab's text lines up with the tiles' edge (32px) */
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.tables-onglet {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  /* La hauteur de l'en-tete, et une cible tactile large
+     / The header's height, and a wide touch target */
+  min-height: 56px;
+  padding: 0 16px;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 1rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tables-onglet .material-symbols-outlined {
+  font-size: 20px;
+}
+
+/* Le trait de l'onglet choisi, pose juste au-dessus du filet. bottom: 0 et pas
+   -1px : la barre defile (overflow-x), elle couperait ce qui depasse.
+   / The chosen tab's mark, right above the hairline. Not -1px: the scrolling
+   bar would clip it. */
+.tables-onglet[aria-selected="true"] {
+  color: var(--text);
+}
+
+.tables-onglet[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background-color: var(--valid);
+}
+
+@media (hover: hover) {
+  .tables-onglet:hover {
+    color: var(--text);
+  }
+}
+
+.tables-onglet:active {
+  background-color: var(--surface-2);
+}
+
+/* Le meme anneau que les autres controles de cet ecran, rentre vers
+   l'interieur : la barre defile, un anneau exterieur serait coupe.
+   / Same ring as the screen's other controls, inset: the bar clips outside. */
+.tables-onglet:focus-visible {
+  outline: 2px solid var(--nfc);
+  outline-offset: -4px;
+}
+
+.tables-onglet-nombre {
+  color: var(--text-faint);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- LA TUILE TABLE : la recette de la tuile article (articles.css,
    .article-container) — fond plein, degrade 135°, tranche de 4 px dans sa
    propre teinte, qui descend de 4 px a l'appui. Chaque statut prend toute la

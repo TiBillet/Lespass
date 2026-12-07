@@ -1052,13 +1052,39 @@ class CategorieTableAdmin(ModelAdmin):
 
 @admin.register(Table, site=staff_admin_site)
 class TableAdmin(ModelAdmin):
-    """Admin minimal pour les tables de restaurant (Phase 4 = restaurant).
-    Minimal admin for restaurant tables (Phase 4 = restaurant).
-    LOCALISATION : Administration/admin/laboutik.py"""
-    list_display = ('name', 'categorie', 'statut', 'ephemere', 'archive')
-    list_filter = ['statut', 'categorie', 'archive']
+    """
+    Admin des tables DEFINITIVES du restaurant (le plan de salle fixe).
+    / Admin for the restaurant's PERMANENT tables (the fixed floor plan).
+
+    LOCALISATION : Administration/admin/laboutik.py
+
+    Une table definitive est creee ici par le gestionnaire. Elle ne peut pas etre
+    supprimee depuis la caisse (services_table.supprimer_la_table la refuse).
+    Les tables temporaires (ephemere=True) sont creees a la volee en caisse
+    (CaisseViewSet.ajouter_table) : elles ne sont pas listees ici.
+
+    Le statut (libre, occupee, servie) est pilote par la caisse : il est affiche
+    dans la liste, mais il n'est pas modifiable dans le formulaire.
+    """
+    list_display = ('name', 'categorie', 'poids', 'statut', 'archive')
+    list_filter = ['categorie', 'archive']
     search_fields = ['name']
     ordering = ('poids', 'name')
+    fields = ('name', 'categorie', 'poids', 'archive')
+    autocomplete_fields = ['categorie']
+
+    def get_queryset(self, request):
+        # Seulement les tables definitives : les temporaires vivent en caisse.
+        # / Permanent tables only: temporary ones live in the POS.
+        queryset_de_toutes_les_tables = super().get_queryset(request)
+        return queryset_de_toutes_les_tables.filter(ephemere=False)
+
+    def save_model(self, request, obj, form, change):
+        # Une table creee ou modifiee dans l'admin est toujours definitive.
+        # Sans cette ligne, elle disparaitrait de cette liste (filtre du queryset).
+        # / A table saved from the admin is always permanent.
+        obj.ephemere = False
+        super().save_model(request, obj, form, change)
 
     def has_add_permission(self, request):
         return TenantAdminPermissionWithRequest(request)

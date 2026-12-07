@@ -525,6 +525,20 @@ def _construire_sections_modules(request):
                         ),
                         "permission": admin_permission,
                     },
+                    {
+                        "title": _("Tables"),
+                        "icon": "table_restaurant",
+                        "link": _safe_rev("staff_admin:laboutik_table_changelist"),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Catégories de table"),
+                        "icon": "category",
+                        "link": _safe_rev(
+                            "staff_admin:laboutik_categorietable_changelist"
+                        ),
+                        "permission": admin_permission,
+                    },
                     # Les imprimantes ne sont PAS ici : ce sont du materiel, elles vivent
                     # dans « Terminaux materiels » avec les appareils sur lesquels on les
                     # branche. Les codes PIN non plus — ils s'affichent sur leur terminal.
@@ -1423,6 +1437,8 @@ DESCRIPTION_DES_PAGES = {
     # --- Caisse & Restaurant ---
     "laboutik.pointdevente": _("Vos comptoirs et leurs écrans."),
     "laboutik.carteprimaire": _("Les cartes du personnel."),
+    "laboutik.table": _("Les tables fixes de votre salle."),
+    "laboutik.categorietable": _("Le rangement des tables : salle, terrasse…"),
     "BaseBillet.posproduct": _("Ce que vous vendez au comptoir."),
     "BaseBillet.categorieproduct": _("Le rangement des produits à l'écran."),
     "laboutik.laboutikconfiguration": _("Les réglages du point de vente."),
@@ -1493,10 +1509,12 @@ CATEGORIE_DES_PAGES = {
     "BaseBillet.federatedplace": "gerer",
     "BaseBillet.federationconfiguration": "configurer",
     # --- Caisse & Restaurant ---
-    "laboutik.pointdevente": "gerer",
-    "laboutik.carteprimaire": "gerer",
-    "BaseBillet.posproduct": "configurer",
-    "BaseBillet.categorieproduct": "configurer",
+    "BaseBillet.posproduct": "gerer",
+    "BaseBillet.categorieproduct": "gerer",
+    "laboutik.pointdevente": "configurer",
+    "laboutik.carteprimaire": "configurer",
+    "laboutik.table": "configurer",
+    "laboutik.categorietable": "configurer",
     "laboutik.laboutikconfiguration": "configurer",
     "laboutik.historiquefonddecaisse": "analyser",
     # --- Terminaux materiels ---

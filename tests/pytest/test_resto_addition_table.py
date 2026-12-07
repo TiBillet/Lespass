@@ -22,7 +22,7 @@ CE QUI EST COUVERT / WHAT IS COVERED :
 - Encaissement bloque si des articles a preparer ne sont pas envoyes. Les articles
   d'une categorie sans imprimante ne bloquent pas.
 - Prix fige a la commande, total annonce compare au total recalcule.
-- Table a 0 €, suppression d'une table, reimpression, concurrence, alerte d'impression.
+- Table a 0 €, suppression d'une table (temporaire seulement), reimpression, concurrence, alerte d'impression.
 - Imprimante par categorie ET par point de vente (ImprimanteDeCategorie) : chaque
   commande imprime selon le point de vente qui l'a saisie.
 
@@ -1029,11 +1029,21 @@ class TestRestoAdditionTable(FastTenantTestCase):
             data=self._formulaire_d_addition([]),
         )
 
+    def _rendre_la_table_temporaire(self):
+        """
+        Seule une table temporaire (creee en caisse) peut etre supprimee en caisse.
+        La table du setUp est definitive (defaut du modele).
+        / Only a temporary table can be deleted from the POS.
+        """
+        self.table.ephemere = True
+        self.table.save(update_fields=["ephemere"])
+
     def test_supprimer_une_table_vide_l_archive(self):
         """
         Table vide : archivee, retour a la grille, absente de la grille.
         / Empty table: archived, back to the grid, not in the grid.
         """
+        self._rendre_la_table_temporaire()
         reponse = self._supprimer_la_table()
 
         self.assertEqual(reponse.status_code, 204)
@@ -1051,6 +1061,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
         Articles a 0 € : commandes annulees, vente ANNULEE sans numero.
         / Zero-priced articles: orders cancelled, sale cancelled without a number.
         """
+        self._rendre_la_table_temporaire()
         self._ajouter_un_article_gratuit()
         vente = Vente.objects.get()
 
@@ -1067,6 +1078,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
     def test_supprimer_une_table_qui_doit_de_l_argent_est_refuse(self):
         """Il faut l'encaisser d'abord. / It must be paid first."""
+        self._rendre_la_table_temporaire()
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
 
         reponse = self._supprimer_la_table()
@@ -1075,6 +1087,37 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.table.refresh_from_db()
         self.assertFalse(self.table.archive)
         self.assertEqual(Vente.objects.get().statut, Vente.Statut.EN_ATTENTE)
+
+    def test_supprimer_une_table_definitive_est_refuse(self):
+        """
+        Table definitive (creee dans l'admin) : la caisse ne peut pas la supprimer.
+        / Permanent table: the POS cannot delete it.
+        """
+        reponse = self._supprimer_la_table()
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertIn("définitive", reponse.content.decode())
+        self.table.refresh_from_db()
+        self.assertFalse(self.table.archive)
+
+    def test_le_bouton_supprimer_est_absent_pour_une_table_definitive(self):
+        """
+        Le bandeau d'une table definitive n'a pas de bouton « Supprimer la table ».
+        Celui d'une table temporaire l'a.
+        / A permanent table's banner has no delete button; a temporary one has it.
+        """
+        ecran_de_la_table_definitive = self._ecran_de_la_table().content.decode()
+        self.assertNotIn(
+            'data-testid="resto-addition-table-supprimer"',
+            ecran_de_la_table_definitive,
+        )
+
+        self._rendre_la_table_temporaire()
+        ecran_de_la_table_temporaire = self._ecran_de_la_table().content.decode()
+        self.assertIn(
+            'data-testid="resto-addition-table-supprimer"',
+            ecran_de_la_table_temporaire,
+        )
 
     # ------------------------------------------------------------------ #
     #  Concurrence / Concurrency

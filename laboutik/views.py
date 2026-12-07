@@ -142,6 +142,7 @@ from laboutik.services_table import (
     AdditionDejaReglee,
     AdditionModifiee,
     TableAvecUnSoldeDu,
+    TableDefinitive,
     ajouter_le_panier_a_la_table,
     articles_panier_de_l_addition,
     cloturer_l_addition,
@@ -3658,15 +3659,72 @@ class CaisseViewSet(viewsets.ViewSet):
         # --- Tables (restaurant mode) ---
         tables_list = []
         if pv.accepte_commandes:
-            tables_qs = Table.objects.filter(archive=False).order_by("poids", "name")
+            tables_qs = (
+                Table.objects.filter(archive=False)
+                .select_related("categorie")
+                .order_by("poids", "name")
+            )
             for table in tables_qs:
+                # Categorie de la table, en texte : "" si la table n'en a pas.
+                # / Table category as plain strings: "" when it has none.
+                categorie_id = ""
+                categorie_nom = ""
+                categorie_icone = ""
+                if table.categorie is not None:
+                    categorie_id = str(table.categorie.pk)
+                    categorie_nom = table.categorie.name
+                    categorie_icone = table.categorie.icon or ""
+
                 tables_list.append(
                     {
                         "id": str(table.uuid),
                         "name": table.name,
                         "statut": table.statut,
+                        "categorie_id": categorie_id,
+                        "categorie_nom": categorie_nom,
+                        "categorie_icone": categorie_icone,
                     }
                 )
+
+        # Onglets de la grille des tables : un onglet par categorie de table.
+        # Seules les categories qui ont au moins une table ont un onglet.
+        # Les tables sans categorie (dont celles creees en caisse) vont dans un
+        # dernier onglet « Autres ». Les tables gardent l'ordre poids puis nom.
+        # Lu par cotton/tables_definition.html.
+        # / Table grid tabs: one tab per table category, "Others" last.
+        onglets_des_tables = []
+        onglet_par_id_de_categorie = {}
+        tables_sans_categorie = []
+        for table in tables_list:
+            id_de_la_categorie = table["categorie_id"]
+            if not id_de_la_categorie:
+                tables_sans_categorie.append(table)
+                continue
+            if id_de_la_categorie not in onglet_par_id_de_categorie:
+                onglet_par_id_de_categorie[id_de_la_categorie] = {
+                    "id": id_de_la_categorie,
+                    "nom": table["categorie_nom"],
+                    "icone": table["categorie_icone"],
+                    "tables": [],
+                }
+            onglet_par_id_de_categorie[id_de_la_categorie]["tables"].append(table)
+
+        # Les onglets suivent l'ordre alphabetique des categories (ordre du modele).
+        # / Tabs follow the categories' alphabetical order (model ordering).
+        for onglet in sorted(
+            onglet_par_id_de_categorie.values(), key=lambda onglet: onglet["nom"]
+        ):
+            onglets_des_tables.append(onglet)
+
+        if tables_sans_categorie:
+            onglets_des_tables.append(
+                {
+                    "id": "sans-categorie",
+                    "nom": _("Autres"),
+                    "icone": "",
+                    "tables": tables_sans_categorie,
+                }
+            )
 
         # Compte des tables par statut, ecrit dans l'en-tete de la grille
         # (cotton/tables_definition.html) : il remplace la legende.
@@ -3704,6 +3762,7 @@ class CaisseViewSet(viewsets.ViewSet):
             "categoriy_angry": CATEGORIE_PAR_DEFAUT,
             "tables": tables_list,
             "compte_des_tables": compte_des_tables,
+            "onglets_des_tables": onglets_des_tables,
             "table_status_colors": couleurs_statut_tables,
             "title": titre_page,
             "currency_data": CURRENCY_DATA,
@@ -17197,7 +17256,8 @@ class CommandeViewSet(viewsets.ViewSet):
 
         FLUX :
         1. Lit la table et verifie la carte primaire.
-        2. services_table.supprimer_la_table : refus si la table doit de l'argent.
+        2. services_table.supprimer_la_table : refus si la table est definitive
+           (creee dans l'admin) ou si elle doit de l'argent.
         3. Reponse HX-Redirect vers la grille des tables : rechargement complet.
         """
         table, reponse_d_erreur = self._lire_la_table_postee(request)
@@ -17206,6 +17266,21 @@ class CommandeViewSet(viewsets.ViewSet):
 
         try:
             supprimer_la_table(table)
+        except TableDefinitive:
+            context_erreur = {
+                "msg_type": "warning",
+                "msg_content": _(
+                    "Cette table est définitive : elle se gère depuis "
+                    "l'administration."
+                ),
+                "selector_bt_retour": "#messages",
+            }
+            return render(
+                request,
+                "laboutik/partial/hx_messages.html",
+                context_erreur,
+                status=400,
+            )
         except TableAvecUnSoldeDu:
             context_erreur = {
                 "msg_type": "warning",

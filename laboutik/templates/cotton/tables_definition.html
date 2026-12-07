@@ -12,8 +12,11 @@ Elle n'est affichee que si aucune table n'est choisie
 (voir views/restaurant_interface.html).
 
 CONTEXTE LU (fourni par CaisseViewSet.point_de_vente, laboutik/views.py) :
-- tables : liste de dicts {id, name, statut}.
+- tables : liste de dicts {id, name, statut, categorie_id, ...}.
   statut : "L" libre, "O" occupee, "S" servie.
+- onglets_des_tables : liste de dicts {id, nom, icone, tables}.
+  Un onglet par categorie de table, puis « Autres » pour les tables sans categorie.
+  La barre d'onglets n'est affichee que s'il y a au moins deux onglets.
 - compte_des_tables : {libres, occupees, servies}, ecrit dans l'en-tete.
 - pv.id, pv.name, card.tag_id : construisent les liens.
 
@@ -24,7 +27,10 @@ FLUX :
    -> Valider -> POST du formulaire #form-nouvelle-table vers
    CaisseViewSet.ajouter_table (laboutik/views.py) : la Table est creee en base,
    puis redirection avec id_table -> la nouvelle table est choisie.
-3. « Continuer sans table » -> retire cette couche, l'ecran de vente reste.
+3. Clic sur un onglet de categorie -> afficherOngletDeTables() (script en bas de ce
+   fichier) : affiche le panneau de cet onglet, cache les autres. Pas de requete :
+   toutes les tables sont deja dans la page.
+4. « Continuer sans table » -> retire cette couche, l'ecran de vente reste.
    C'est la seule facon de vendre sans table : le panier se paie avec VALIDER.
    Le bouton « Tables » du header fait revenir la grille.
 
@@ -63,24 +69,67 @@ ACCROCHES JS A NE PAS RENOMMER :
   </header>
 
   <div class="tables-screen-main">
-    <!-- Une table = une touche, la meme que les tuiles articles (articles.css).
-    La couleur du statut est portee par toute la tuile, le libelle par la pastille.
-    / One table = one key, like the article tiles. -->
-    <ul class="tables-grid" aria-label="{% translate 'Tables' %}">
-      {% for table in tables %}
-        <li>
-          <a class="table-tile{% if table.statut == 'L' %} table-statut--libre{% elif table.statut == 'O' %} table-statut--occupee{% elif table.statut == 'S' %} table-statut--servie{% endif %}"
-             href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&id_table={{ table.id }}"
-             data-nav-spinner
-             data-testid="resto-table-tile-{{ table.id }}">
-            <span class="table-tile-name">{{ table.name }}</span>
-            <span class="table-tile-statut">
-              {% if table.statut == 'L' %}{% translate "Libre" %}{% elif table.statut == 'O' %}{% translate "Occupée" %}{% elif table.statut == 'S' %}{% translate "Servie" %}{% endif %}
-            </span>
-          </a>
-        </li>
-      {% endfor %}
-    </ul>
+    <!-- ONGLETS PAR CATEGORIE DE TABLE (pattern ARIA « tabs »).
+    Affiches seulement s'il y a au moins deux onglets : avec une seule categorie,
+    la grille seule suffit. Le premier onglet est actif au chargement.
+    Bascule : afficherOngletDeTables() (script en bas de ce fichier).
+    / Tabs per table category (ARIA tabs pattern), shown only with 2+ tabs. -->
+    {% if onglets_des_tables|length > 1 %}
+      <div class="tables-onglets"
+           role="tablist"
+           aria-label="{% translate 'Catégories de table' %}"
+           data-testid="resto-tables-onglets">
+        {% for onglet in onglets_des_tables %}
+          <button type="button"
+                  class="tables-onglet"
+                  role="tab"
+                  id="tables-onglet-{{ onglet.id }}"
+                  aria-controls="tables-panneau-{{ onglet.id }}"
+                  aria-selected="{% if forloop.first %}true{% else %}false{% endif %}"
+                  tabindex="{% if forloop.first %}0{% else %}-1{% endif %}"
+                  onclick="afficherOngletDeTables(this)"
+                  onkeydown="naviguerEntreOngletsDeTables(event)"
+                  data-testid="resto-tables-onglet-{{ onglet.id }}">
+            {% if onglet.icone %}
+              <span class="material-symbols-outlined" aria-hidden="true">{{ onglet.icone }}</span>
+            {% endif %}
+            <span class="tables-onglet-nom">{{ onglet.nom }}</span>
+            <span class="tables-onglet-nombre">{{ onglet.tables|length }}</span>
+          </button>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <!-- Un panneau par onglet. Une table = une touche, la meme que les tuiles
+    articles (articles.css). La couleur du statut est portee par toute la tuile,
+    le libelle par la pastille.
+    / One panel per tab. One table = one key, like the article tiles. -->
+    {% for onglet in onglets_des_tables %}
+      <ul class="tables-grid"
+          id="tables-panneau-{{ onglet.id }}"
+          {% if onglets_des_tables|length > 1 %}
+            role="tabpanel"
+            aria-labelledby="tables-onglet-{{ onglet.id }}"
+            {% if not forloop.first %}hidden{% endif %}
+          {% else %}
+            aria-label="{% translate 'Tables' %}"
+          {% endif %}
+          data-testid="resto-tables-panneau-{{ onglet.id }}">
+        {% for table in onglet.tables %}
+          <li>
+            <a class="table-tile{% if table.statut == 'L' %} table-statut--libre{% elif table.statut == 'O' %} table-statut--occupee{% elif table.statut == 'S' %} table-statut--servie{% endif %}"
+               href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&id_table={{ table.id }}"
+               data-nav-spinner
+               data-testid="resto-table-tile-{{ table.id }}">
+              <span class="table-tile-name">{{ table.name }}</span>
+              <span class="table-tile-statut">
+                {% if table.statut == 'L' %}{% translate "Libre" %}{% elif table.statut == 'O' %}{% translate "Occupée" %}{% elif table.statut == 'S' %}{% translate "Servie" %}{% endif %}
+              </span>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endfor %}
 
     {% if not tables %}
       <p class="tables-empty" data-testid="resto-tables-empty">
@@ -152,3 +201,63 @@ ACCROCHES JS A NE PAS RENOMMER :
     </c-slot>
   </c-modal>
 </section>
+<script>
+/**
+ * Affiche le panneau d'un onglet de categorie de table, cache les autres
+ * / Shows one table-category tab panel, hides the others
+ *
+ * LOCALISATION : laboutik/templates/cotton/tables_definition.html
+ *
+ * Appele par le onclick des boutons .tables-onglet.
+ * Bascule d'affichage seulement : aucune requete, aucune logique metier.
+ * Toutes les tables sont deja rendues par le serveur, chacune dans son panneau.
+ *
+ * @param {HTMLElement} ongletChoisi - le bouton role="tab" touche
+ */
+function afficherOngletDeTables(ongletChoisi) {
+	const tousLesOnglets = document.querySelectorAll('#main-tables-definition .tables-onglet')
+	for (const onglet of tousLesOnglets) {
+		const ongletEstLeChoisi = (onglet === ongletChoisi)
+		onglet.setAttribute('aria-selected', ongletEstLeChoisi ? 'true' : 'false')
+		onglet.setAttribute('tabindex', ongletEstLeChoisi ? '0' : '-1')
+
+		// Le panneau est relie a son onglet par aria-controls
+		// / The panel is linked to its tab through aria-controls
+		const panneau = document.getElementById(onglet.getAttribute('aria-controls'))
+		if (panneau) {
+			panneau.hidden = !ongletEstLeChoisi
+		}
+	}
+}
+
+/**
+ * Fleches gauche / droite : passe a l'onglet voisin (clavier, lecteur d'ecran)
+ * / Left / right arrows: move to the next tab (keyboard, screen reader)
+ *
+ * LOCALISATION : laboutik/templates/cotton/tables_definition.html
+ *
+ * @param {KeyboardEvent} event - keydown sur un bouton .tables-onglet
+ */
+function naviguerEntreOngletsDeTables(event) {
+	if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
+		return
+	}
+	const tousLesOnglets = Array.from(
+		document.querySelectorAll('#main-tables-definition .tables-onglet')
+	)
+	const positionActuelle = tousLesOnglets.indexOf(event.currentTarget)
+	let positionSuivante = positionActuelle + 1
+	if (event.key === 'ArrowLeft') {
+		positionSuivante = positionActuelle - 1
+	}
+	// On boucle : apres le dernier onglet, on revient au premier
+	// / Wrap around: after the last tab, back to the first
+	const nombreDOnglets = tousLesOnglets.length
+	positionSuivante = (positionSuivante + nombreDOnglets) % nombreDOnglets
+
+	const ongletSuivant = tousLesOnglets[positionSuivante]
+	afficherOngletDeTables(ongletSuivant)
+	ongletSuivant.focus()
+	event.preventDefault()
+}
+</script>

@@ -127,11 +127,12 @@ pas de degrade, pas de point de statut.
   {# Actions secondaires de la table, en liens discrets sous la commande.          #}
   {# Reimprimer : le ticket n'est pas sorti, ou il s'est perdu.                    #}
   {# CommandeViewSet.reimprimer (views.py). Le panier n'est pas touche.            #}
-  {# Supprimer : seulement si la table ne doit rien. Le serveur le verifie aussi.  #}
+  {# Supprimer : seulement une table temporaire (creee en caisse) qui ne doit rien. #}
+  {# Une table definitive se gere dans l'admin. Le serveur le verifie aussi.       #}
   {# Confirmation en deux temps (addition.js:additionArmerSuppressionTable), puis  #}
   {# l'evenement « confirme » declenche le POST. Reponse : HX-Redirect vers la      #}
   {# grille. / Secondary table actions, as quiet links under the order.            #}
-  {% if addition_de_table.articles_en_preparation or addition_de_table.total_centimes == 0 %}
+  {% if addition_de_table.articles_en_preparation or addition_de_table.total_centimes == 0 and addition_de_table.ephemere %}
     <div class="addition-table-liens">
       {% if addition_de_table.articles_en_preparation %}
         <button type="button"
@@ -146,7 +147,7 @@ pas de degrade, pas de point de statut.
           {% translate "Réimprimer" %}
         </button>
       {% endif %}
-      {% if addition_de_table.total_centimes == 0 %}
+      {% if addition_de_table.total_centimes == 0 and addition_de_table.ephemere %}
         <button type="button"
                 id="addition-table-supprimer"
                 class="addition-table-lien addition-table-supprimer"
