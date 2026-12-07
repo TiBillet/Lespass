@@ -47,14 +47,16 @@ Une release GitHub contient l'APK signé avec la **clé release** de la coopéra
 
 ### Étapes
 
+Toutes les commandes se lancent depuis le dossier `scan-app/` du dépôt Lespass.
+
 1. **Monter la version** dans `scan-app/config.xml` (`version="X.Y.Z"`). Android compare le
    numéro de version : une version plus petite ou égale ne s'installe pas par-dessus.
-2. **Commiter et pousser** sur `main`.
+2. **Commiter et pousser** sur la branche de Lespass qui porte la release.
 3. **Construire l'image de build** (une fois par machine, plusieurs Go à télécharger) :
    ```bash
    docker build -t scan-cordova-build docker/CordovaDockerFile
    ```
-4. **Compiler l'APK signé**, depuis la racine du dépôt. Remplacer `<dossier de la clé>` par le
+4. **Compiler l'APK signé**. Remplacer `<dossier de la clé>` par le
    chemin du dossier `Secrets/Scan-apk` sur ta machine :
    ```bash
    docker run --rm \
@@ -72,8 +74,9 @@ Une release GitHub contient l'APK signé avec la **clé release** de la coopéra
      platforms/android/app/build/outputs/apk/release/app-release.apk
    ```
    L'empreinte SHA-256 affichée doit être celle de la clé release, plus haut.
-6. **Créer la release** sur GitHub, avec l'APK renommé :
+6. **Créer la release** sur GitHub (dépôt Lespass), avec l'APK renommé. Le tag commence par
+   `scan-` pour ne pas se mélanger aux versions de Lespass :
    ```bash
    cp scan-app/platforms/android/app/build/outputs/apk/release/app-release.apk tibillet-scan-X.Y.Z.apk
-   gh release create vX.Y.Z tibillet-scan-X.Y.Z.apk --target main --title "vX.Y.Z" --notes "..."
+   gh release create scan-vX.Y.Z tibillet-scan-X.Y.Z.apk --target <branche> --title "Scan vX.Y.Z" --notes "..."
    ```

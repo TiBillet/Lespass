@@ -61,3 +61,8 @@ db-prod/
 # planning de Celery beat (un planning ancien relancerait tout de suite les tâches périodiques).
 .venv/
 celerybeat-schedule*
+
+# L'application mobile Scan (Cordova) : elle se compile dans sa propre image
+# (scan-app/docker/), le serveur Django n'en a pas besoin.
+# / The Scan mobile app is built in its own image; the Django server never uses it.
+scan-app/
