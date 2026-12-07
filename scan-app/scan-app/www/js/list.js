@@ -25,19 +25,14 @@ document.addEventListener("deviceready", function () {
   }
 
   function computeIsScanned(res) {
-    // 1) Si le back expose un booléen, on s'y fie
-    if (
-      truthyBool(res.scanned) ||
-      truthyBool(res.is_scanned) ||
-      truthyBool(res.checked_in) ||
-      truthyBool(res.is_checked_in) ||
-      truthyBool(res.already_scanned) ||
-      truthyBool(res.was_scanned)
-    ) {
-      return true;
+    // 1) Lespass renvoie le booléen `is_scanned` (repris dans `res.scanned` par
+    //    normalizeTicket). S'il est présent, on s'y fie dans les deux sens.
+    // / Lespass sends `is_scanned`: when present, trust it, true or false.
+    if (res.scanned !== null && res.scanned !== undefined) {
+      return truthyBool(res.scanned);
     }
 
-    // 2) Sinon, on interprète le libellé texte, mais prudemment
+    // 2) Si Lespass n'est pas à jour et ne renvoie pas le booléen
     const s = (res.status || res.ticket_status || res.state || "")
       .toString()
       .trim()
@@ -45,13 +40,12 @@ document.addEventListener("deviceready", function () {
 
     if (!s) return false;
 
-    // expressions “non scanné”
-    const neg = /\b(non\s+scann[ée]|not\s+scann(ed|é)|jamais\s+scann[ée])\b/;
+    // « non scanné » est testé en premier : il contient aussi « scann ».
+    // / "not scanned" is tested first: it also contains "scann".
+    const neg = /(non|not|jamais)\s+scann/;
     if (neg.test(s)) return false;
 
-    // expressions positives
-    const pos =
-      /\b(scann[ée]|scanned|checked[-\s]?in|valid[ée]|validated|check[ -]?in\s+ok)\b/;
+    const pos = /scann|checked[-\s]?in|validated/;
     return pos.test(s);
   }
 
@@ -73,6 +67,7 @@ document.addEventListener("deviceready", function () {
           ? `${t.first_name || ""} ${t.last_name || ""}`.trim()
           : t.email || "(Nom inconnu)",
       email: t.email || "—",
+      number: t.number || "",
       // si le back l’expose, on s’en servira pour valider via /scan/ticket/
       qrcode_data:
         t.qrcode_data ||
@@ -109,6 +104,7 @@ document.addEventListener("deviceready", function () {
       //  contenu principal
       let html = `
       <strong>${res.name}</strong>
+      ${res.number ? `<div class="numero-billet">N° ${res.number}</div>` : ""}
       <div class="email">${res.email}</div>
       <div class="status ${isScanned ? "scanned" : "not-scanned"}">
         ${isScanned ? " Déjà scanné" : " Non scanné"}
@@ -403,7 +399,16 @@ document.addEventListener("deviceready", function () {
       btn.textContent = oldLabel;
 
       if (result.ok) {
-        alert("✅ Billet validé !");
+        // L'instruction du tarif (ex. « Billet -12 ans ») est ajoutée au message : l'alerte
+        // reste affichée jusqu'au toucher, comme l'écran orange du scan.
+        // / The price instruction is added to the alert, which stays until tap.
+        const instructionAuScan =
+          (result.data && result.data.ticket && result.data.ticket.scan_instruction) || "";
+        if (instructionAuScan !== "") {
+          alert("✅ Billet validé !\n\n⚠️ " + instructionAuScan);
+        } else {
+          alert("✅ Billet validé !");
+        }
         // refresh
         if (search && (search.value || "").trim() !== "") {
           fetchReservations(search.value.trim());

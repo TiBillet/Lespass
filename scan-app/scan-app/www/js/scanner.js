@@ -238,6 +238,16 @@ async function envoyerBilletServeur(qrcodeData, event_uuid = null) {
     console.log("Réponse complète du serveur :", result);
 
     if (result.success) {
+      // Le tarif du billet peut porter une instruction (ex. « Billet -12 ans »), saisie
+      // dans l'admin Lespass. L'écran orange reste affiché jusqu'au toucher : le scan
+      // ne reprend qu'après, pour que l'instruction ne passe pas inaperçue.
+      // / A price instruction shows an orange screen; scanning resumes on tap only.
+      const instructionAuScan =
+        (result.ticket && result.ticket.scan_instruction) || "";
+      if (instructionAuScan !== "") {
+        afficherInstructionAuScan(instructionAuScan);
+        return;
+      }
       afficherFeedbackScan("success");
     } else if (result.error === "Event error") {
       afficherFeedbackScan(
@@ -299,6 +309,11 @@ async function envoyerBilletsStockes() {
   }
 }
 
+// Minuterie qui masque le retour de scan après 2 s. Gardée pour pouvoir l'annuler :
+// sinon, la minuterie d'un scan précédent masquerait l'écran orange avant le toucher.
+// / Hide timer of the scan feedback, kept so the orange screen can cancel it.
+let minuterieDeMasquageDuFeedback = null;
+
 function afficherFeedbackScan(type, message) {
   const box = document.getElementById("scan-feedback");
   const icon = document.getElementById("scan-icon");
@@ -308,7 +323,7 @@ function afficherFeedbackScan(type, message) {
 
   if (!box || !icon || !msg) return;
 
-  box.classList.remove("hidden", "success", "error");
+  box.classList.remove("hidden", "success", "error", "warning");
   box.classList.add(type);
 
   if (type === "success") {
@@ -325,9 +340,50 @@ function afficherFeedbackScan(type, message) {
     box.classList.add("hidden");
     box.removeEventListener("click", hide);
   };
-  setTimeout(() => {
+  clearTimeout(minuterieDeMasquageDuFeedback);
+  minuterieDeMasquageDuFeedback = setTimeout(() => {
     box.classList.add("hidden");
   }, 2000);
+}
+
+/**
+ * Affiche l'écran orange d'un billet accepté dont le tarif porte une instruction.
+ * L'écran reste affiché. Un toucher le masque et relance le scan.
+ * / Shows the orange screen of an accepted ticket with an instruction; tap resumes scanning.
+ *
+ * LOCALISATION : scan-app/www/js/scanner.js
+ *
+ * Appelée par envoyerBilletServeur quand la réponse de POST /scan/ticket/ contient
+ * `ticket.scan_instruction` (Lespass, BaseBillet/views_scan.py).
+ *
+ * @param {string} instructionAuScan - le texte saisi sur le tarif dans l'admin Lespass
+ */
+function afficherInstructionAuScan(instructionAuScan) {
+  const box = document.getElementById("scan-feedback");
+  const icon = document.getElementById("scan-icon");
+  const msg = document.getElementById("scan-message");
+  const consigne = document.getElementById("scan-consigne");
+  const soundSuccess = document.getElementById("sound-success");
+
+  if (!box || !icon || !msg) return;
+
+  clearTimeout(minuterieDeMasquageDuFeedback);
+
+  box.classList.remove("hidden", "success", "error");
+  box.classList.add("warning");
+  icon.textContent = "⚠️";
+  msg.textContent = instructionAuScan;
+  if (consigne) consigne.classList.remove("hidden");
+  soundSuccess.play();
+
+  const masquerEtReprendreLeScan = () => {
+    box.removeEventListener("click", masquerEtReprendreLeScan);
+    box.classList.add("hidden");
+    box.classList.remove("warning");
+    if (consigne) consigne.classList.add("hidden");
+    scanQRCode();
+  };
+  box.addEventListener("click", masquerEtReprendreLeScan);
 }
 
 function showScannerFrame() {

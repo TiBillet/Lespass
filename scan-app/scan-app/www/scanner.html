@@ -56,9 +56,13 @@
     <script src="js/scanner.js"></script>
     <script src="js/noscroll.js"></script>
 
-    <div id="scan-feedback" class="hidden">
-      <div id="scan-icon"></div>
+    <!-- Retour de scan : vert (accepté), rouge (refusé), orange (accepté avec une
+         instruction du tarif, masqué au toucher, voir js/scanner.js).
+         / Scan feedback: green, red, or orange (instruction, hidden on tap). -->
+    <div id="scan-feedback" class="hidden" role="alert" aria-live="assertive">
+      <div id="scan-icon" aria-hidden="true"></div>
       <p id="scan-message"></p>
+      <p id="scan-consigne" class="hidden">Toucher pour continuer</p>
     </div>
 
     <audio id="sound-success" src="sounds/success.mp3" preload="auto"></audio>
