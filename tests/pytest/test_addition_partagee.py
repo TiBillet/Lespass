@@ -297,6 +297,9 @@ class TestAdditionPartagee(FastTenantTestCase):
             LigneArticle.objects.filter(vente=vente).count(), nombre_de_lignes_avant
         )
         self.assertEqual(resume_de_l_addition(self.table)["reste_centimes"], 2000)
+        # Le bandeau lit les lignes, moins les unites payees par la part : il ne
+        # montre plus le burger paye. / The banner hides the paid burger.
+        self.assertEqual(resume_de_l_addition(self.table)["total_centimes"], 2000)
 
     def test_part_par_articles_deplace_les_unites_dans_une_commande_payee(self):
         """Le burger paye part dans une commande PAID de la meme vente.

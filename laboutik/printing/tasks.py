@@ -17,7 +17,7 @@ FLUX :
 DEPENDENCIES :
 - laboutik.printing.imprimer (dispatch vers le backend)
 - laboutik.printing.formatters (formatter_ticket_commande)
-- laboutik.models (Printer, CommandeSauvegarde)
+- laboutik.models (Printer, ImprimanteDeCategorie), BaseBillet.models (LigneArticle)
 """
 import logging
 
@@ -206,24 +206,24 @@ def _alerter_les_caisses(schema_name, nom_de_la_table, noms_des_imprimantes):
 
 
 @shared_task(bind=True, max_retries=NOMBRE_D_ESSAIS_D_UN_TICKET_DE_COMMANDE)
-def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None):
+def imprimer_commande(self, uuid_de_l_envoi, schema_name, uuids_des_imprimantes=None):
     """
-    Imprime une commande restaurant en la splitant par imprimante de categorie.
+    Imprime un envoi a la table en le decoupant par imprimante de categorie.
     Chaque categorie de produit peut avoir une imprimante differente
     (ex: cuisine, bar, patisserie), et cette imprimante depend du point de vente
-    qui a saisi la commande (laboutik.ImprimanteDeCategorie).
-    Abandon immediat si la commande n'existe plus en DB.
+    qui a saisi l'envoi (laboutik.ImprimanteDeCategorie).
+    Un envoi = les `LigneArticle` qui partagent un `uuid_transaction`
+    (views.py:_ecrire_les_lignes_de_la_commande).
+    Abandon immediat si l'envoi n'a plus aucune ligne en base.
     Si une imprimante echoue : nouvel essai sur cette imprimante seulement, pour ne
     pas doubler le ticket des autres. Apres le dernier essai, alerte aux caisses.
-    / Prints a restaurant order by splitting it per category printer.
-    Each product category can have a different printer
-    (e.g. kitchen, bar, pastry).
-    Immediate abort if order no longer exists in DB.
+    / Prints one table send, split per category printer. A send = the lines sharing
+    a `uuid_transaction`. Immediate abort if it has no line left.
     A failing printer is retried alone. After the last try, the terminals are alerted.
 
     LOCALISATION : laboutik/printing/tasks.py
 
-    :param commande_pk: UUID (str) de la CommandeSauvegarde
+    :param uuid_de_l_envoi: UUID (str) de l'envoi (`uuid_transaction` des lignes)
     :param schema_name: nom du schema tenant (pour schema_context)
     :param uuids_des_imprimantes: uuids (str) a imprimer, None = toutes (1er essai)
     """
@@ -231,43 +231,54 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
     noms_des_imprimantes_en_echec = []
     try:
         with schema_context(schema_name):
-            from laboutik.models import CommandeSauvegarde, ImprimanteDeCategorie
+            from BaseBillet.models import LigneArticle, SaleOrigin
+            from laboutik.models import ImprimanteDeCategorie
             from laboutik.printing import imprimer
             from laboutik.printing.formatters import formatter_ticket_commande
 
-            # Erreur permanente : la commande n'existe plus → pas de retry
-            # / Permanent error: order no longer exists → no retry
-            try:
-                commande = CommandeSauvegarde.objects.get(pk=commande_pk)
-            except (ObjectDoesNotExist, ValueError):
+            lignes_de_l_envoi = list(
+                LigneArticle.objects.filter(
+                    uuid_transaction=uuid_de_l_envoi,
+                    sale_origin=SaleOrigin.LABOUTIK,
+                )
+                .select_related(
+                    "pricesold__productsold__product__categorie_pos",
+                    "vente__table",
+                )
+                .order_by("datetime", "uuid")
+            )
+
+            # Erreur permanente : l'envoi n'existe plus → pas de retry
+            # / Permanent error: the send no longer exists → no retry
+            if not lignes_de_l_envoi:
                 logger.error(
-                    f"[PRINT COMMANDE] Commande {commande_pk} introuvable — "
+                    f"[PRINT COMMANDE] Envoi {uuid_de_l_envoi} introuvable — "
                     f"abandon (pas de retry)"
                 )
                 return
 
-            if commande.table is not None:
-                nom_de_la_table = commande.table.name
+            premiere_ligne = lignes_de_l_envoi[0]
+            vente_de_l_envoi = premiere_ligne.vente
+            if vente_de_l_envoi is not None and vente_de_l_envoi.table is not None:
+                nom_de_la_table = vente_de_l_envoi.table.name
 
-            articles = commande.articles.select_related(
-                'product__categorie_pos',
-            ).all()
-
-            # Les imprimantes du point de vente de la commande, par categorie.
-            # Une commande sans point de vente n'a aucune imprimante : aucun ticket.
-            # / The order's point of sale printers, per category.
+            # Les imprimantes du point de vente de l'envoi, par categorie.
+            # Un envoi sans point de vente n'a aucune imprimante : aucun ticket.
+            # / The send's point of sale printers, per category.
             imprimante_par_uuid_de_categorie = {}
-            if commande.point_de_vente_id is None:
+            if premiere_ligne.point_de_vente_id is None:
                 logger.warning(
-                    f"[PRINT COMMANDE] Commande {commande.uuid} sans point de vente — "
+                    f"[PRINT COMMANDE] Envoi {uuid_de_l_envoi} sans point de vente — "
                     f"aucune imprimante de preparation"
                 )
             else:
                 imprimantes_du_point_de_vente = ImprimanteDeCategorie.objects.filter(
-                    point_de_vente_id=commande.point_de_vente_id,
+                    point_de_vente_id=premiere_ligne.point_de_vente_id,
                 ).select_related("printer")
-                for ligne in imprimantes_du_point_de_vente:
-                    imprimante_par_uuid_de_categorie[ligne.categorie_id] = ligne.printer
+                for imprimante_de_categorie in imprimantes_du_point_de_vente:
+                    imprimante_par_uuid_de_categorie[
+                        imprimante_de_categorie.categorie_id
+                    ] = imprimante_de_categorie.printer
 
             # Grouper les articles par imprimante de categorie.
             # Si la categorie n'a pas d'imprimante pour ce point de vente, l'article
@@ -279,8 +290,8 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
             # This is intentional: articles without a printer
             # don't generate a ticket.
             articles_par_imprimante = {}
-            for article in articles:
-                categorie = article.product.categorie_pos if article.product else None
+            for ligne in lignes_de_l_envoi:
+                categorie = ligne.pricesold.productsold.product.categorie_pos
                 if not categorie:
                     continue
 
@@ -301,7 +312,7 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
                         "printer": printer,
                         "articles": [],
                     }
-                articles_par_imprimante[printer_pk_str]["articles"].append(article)
+                articles_par_imprimante[printer_pk_str]["articles"].append(ligne)
 
             # Imprimer un ticket par imprimante.
             # Si une imprimante echoue, on continue avec les autres
@@ -314,7 +325,7 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
                 articles_groupe = groupe["articles"]
 
                 ticket_data = formatter_ticket_commande(
-                    commande, articles_groupe, printer
+                    nom_de_la_table, uuid_de_l_envoi, articles_groupe, printer
                 )
                 result = imprimer(printer, ticket_data)
 
@@ -332,19 +343,19 @@ def imprimer_commande(self, commande_pk, schema_name, uuids_des_imprimantes=None
                 # Essais epuises : MaxRetriesExceededError, traitee plus bas.
                 # / self.retry() raises. Exhausted tries: MaxRetriesExceededError below.
                 raise self.retry(
-                    args=[commande_pk, schema_name, uuids_en_echec],
+                    args=[uuid_de_l_envoi, schema_name, uuids_en_echec],
                     countdown=SECONDES_ENTRE_DEUX_ESSAIS_D_UN_TICKET_DE_COMMANDE,
                 )
 
             logger.info(
-                f"[PRINT COMMANDE] OK — commande={commande.uuid} "
+                f"[PRINT COMMANDE] OK — envoi={uuid_de_l_envoi} "
                 f"imprimantes={len(articles_par_imprimante)}"
             )
 
     except self.MaxRetriesExceededError:
         logger.error(
             f"[PRINT COMMANDE] Abandon apres {self.max_retries} retries — "
-            f"commande_pk={commande_pk}"
+            f"envoi={uuid_de_l_envoi}"
         )
         _alerter_les_caisses(
             schema_name, nom_de_la_table, noms_des_imprimantes_en_echec

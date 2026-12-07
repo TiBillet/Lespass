@@ -4,14 +4,18 @@ Addition d'une table du mode restaurant
 
 LOCALISATION : laboutik/services_table.py
 
-Une table qui commande a UNE addition : une `Vente` EN_ATTENTE, sans article ni
-reglement. Chaque envoi (« Ajouter a la table ») cree une `CommandeSauvegarde`
-rattachee a cette vente (`commande.vente`), avec ses `ArticleCommandeSauvegarde`.
+Une table qui commande a UNE addition : une `Vente` EN_ATTENTE qui porte la table
+(`Vente.table`). Ses articles sont ses `LigneArticle`, ecrites a chaque envoi
+(« Ajouter a la table », laboutik/views.py:_ecrire_les_lignes_de_la_commande), au
+statut O, avec `uuid_transaction` = l'identifiant de l'envoi. Leur stock est reserve,
+et sort a l'encaissement (laboutik/validation_des_lignes.py).
 
-Les `LigneArticle` de chaque envoi sont ecrites dans la vente de l'addition des
-« Ajouter et envoyer » (laboutik/views.py:_ecrire_les_lignes_de_la_commande), avec
-`uuid_transaction` = l'uuid de la commande. Les lignes naissent au statut O : leur
-stock est reserve, et sort a l'encaissement (laboutik/validation_des_lignes.py).
+C'EST LA VENTE ET SES LIGNES QUI DISENT CE QUE LA TABLE DOIT. Une ligne existe parce
+qu'elle a ete envoyee : il n'y a pas d'article « a envoyer ». Une `CommandeSauvegarde`
+est encore ecrite a chaque envoi, pour le partage par articles et les routes
+historiques (CommandeViewSet), jusqu'a la suppression de ce modele.
+/ The sale and its lines say what the table owes. A line exists because it was sent.
+
 Les `Reglement` s'ecrivent au paiement, qui reprend la vente de l'addition
 (`reprendre_la_vente_de_l_addition`). Il n'ecrit des lignes que pour le panier en
 cours : les articles de l'addition (`deja_commande`) sont sautes par
@@ -26,19 +30,19 @@ c'est la vente qu'on chaine, pas les lignes (D18). Seule exception : une additio
 contient un article en points ne se paie pas en cashless
 (views.py:_refus_si_moyen_interdit_pour_une_table).
 
-Le prix d'une addition est FIGE a la commande : `reste_a_payer` le garde. Un tarif
-modifie ensuite ne change pas ce que la table doit.
+Le prix d'une addition est FIGE a l'envoi : c'est le prix unitaire de la ligne
+(`LigneArticle.amount`). Un tarif modifie ensuite ne change pas ce que la table doit.
 
-Un article demande une preparation si sa categorie a une imprimante POUR LE POINT DE
-VENTE de sa commande (`ImprimanteDeCategorie`, `_imprimante_de_preparation_prevue`).
-Sans imprimante (boisson servie au bar...), il n'y a rien a envoyer, et il n'attend
-aucun « Envoi prepa ».
+Une ligne part en preparation si la categorie de son produit a une imprimante POUR LE
+POINT DE VENTE de la ligne (`ImprimanteDeCategorie`). Sans imprimante (boisson servie
+au bar...), aucun ticket ne sort : c'est normal.
 
 CYCLE DE VIE :
-1. 1er envoi : ouverture de la Vente EN_ATTENTE, commande OPEN, ses lignes, table OCCUPEE.
-2. Envois suivants : nouvelle commande OPEN et ses lignes, meme vente.
-3. Paiement : reglements (et lignes du panier en cours) ecrits, vente REGLEE.
-4. `cloturer_l_addition` : commandes PAID, articles SERVI, table LIBRE.
+1. 1er envoi : ouverture de la Vente EN_ATTENTE (avec sa table), ses lignes O, table
+   OCCUPEE. Le ticket de preparation part apres le commit.
+2. Envois suivants : nouvelles lignes O dans la meme vente.
+3. Paiement : reglements (et lignes du panier en cours) ecrits, vente REGLEE, lignes V.
+4. `cloturer_l_addition` : table LIBRE si elle n'a plus de vente en attente.
 
 Appele par / Called by : laboutik/views.py (point_de_vente, ajouter_a_la_table,
 moyens_paiement, _executer_paiement, _ouvrir_la_vente_de_caisse...).
@@ -48,7 +52,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils.translation import gettext as _
 
-from BaseBillet.models import Product, SaleOrigin
+from BaseBillet.models import LigneArticle, Product, SaleOrigin
 from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.services_vente import annuler_vente, ouvrir_vente
 from laboutik.validation_des_lignes import prevenir_les_caisses_du_stock_libere
@@ -73,13 +77,6 @@ STATUTS_DES_ARTICLES_A_PAYER = (
     ArticleCommandeSauvegarde.EN_COURS,
     ArticleCommandeSauvegarde.PRET,
     ArticleCommandeSauvegarde.SERVI,
-)
-
-# Un article dans ces statuts est parti en preparation et n'est pas encore servi.
-# / An article in these statuses went to preparation and is not served yet.
-STATUTS_DES_ARTICLES_EN_PREPARATION = (
-    ArticleCommandeSauvegarde.EN_COURS,
-    ArticleCommandeSauvegarde.PRET,
 )
 
 # Methodes de caisse des recharges : elles demandent la carte du client.
@@ -202,14 +199,14 @@ def raison_du_refus_d_un_article_de_table(article_du_panier):
 
 def _imprimante_de_preparation_prevue():
     """
-    Sous-requete : l'article de commande a-t-il une imprimante de preparation ?
-    / Subquery: does the order article have a preparation printer?
+    Sous-requete : la ligne a-t-elle une imprimante de preparation ?
+    / Subquery: does the line have a preparation printer?
 
     LOCALISATION : laboutik/services_table.py
 
     Oui s'il existe une `ImprimanteDeCategorie` pour la categorie du produit ET le
-    point de vente de la commande. A utiliser sur un queryset
-    d'`ArticleCommandeSauvegarde`, en filtre ou en annotation.
+    point de vente de la ligne. A utiliser sur un queryset de `LigneArticle`, en
+    filtre ou en annotation.
 
     Meme regle que l'impression (printing/tasks.py:imprimer_commande).
     Une imprimante desactivee compte : la preparation est attendue, mais son
@@ -219,10 +216,11 @@ def _imprimante_de_preparation_prevue():
     """
     return Exists(
         ImprimanteDeCategorie.objects.filter(
-            categorie=OuterRef("product__categorie_pos"),
-            point_de_vente=OuterRef("commande__point_de_vente"),
+            categorie=OuterRef("pricesold__productsold__product__categorie_pos"),
+            point_de_vente=OuterRef("point_de_vente"),
         )
     )
+
 
 
 def imprimante_de_la_categorie(categorie, point_de_vente):
@@ -262,16 +260,24 @@ def produit_demande_une_preparation(produit, point_de_vente):
 
 def _prix_unitaire_fige_en_centimes(article_de_commande):
     """
-    Le prix unitaire de la commande, garde par `reste_a_payer`.
-    / The unit price at order time, kept by `reste_a_payer`.
+    Le prix unitaire d'un article de commande, garde par `reste_a_payer`.
+    Ne sert plus qu'a reconnaitre les unites payees par une part « articles »
+    (`_articles_dus_de_l_addition`).
+    / The unit price of an order article, kept by `reste_a_payer`.
     """
     return article_de_commande.reste_a_payer // article_de_commande.qty
+
 
 
 def commandes_a_payer_de_la_table(table):
     """
     Les commandes de la table qui ne sont pas encore payees.
     / The table's orders not paid yet.
+
+    Les commandes sont encore ecrites a chaque envoi (partage par articles, routes
+    historiques). Cette fonction ne sert qu'a les tenir a jour (PAID, CANCEL) : ce que
+    la table doit se lit dans sa vente (`vente_de_l_addition_de_la_table`).
+    / Orders are still written; this only keeps them up to date.
 
     :param table: `Table`
     :return: QuerySet de `CommandeSauvegarde`
@@ -280,6 +286,7 @@ def commandes_a_payer_de_la_table(table):
         table=table,
         statut__in=STATUTS_DES_COMMANDES_A_PAYER,
     )
+
 
 
 def commandes_a_payer_de_la_vente(vente):
@@ -383,21 +390,19 @@ def vente_de_l_addition_de_la_table(table):
 
     LOCALISATION : laboutik/services_table.py
 
-    On la retrouve par les commandes non payees de la table : elles portent
-    toutes la meme vente (`ajouter_le_panier_a_la_table`).
+    La vente porte sa table (`Vente.table`), posee a son ouverture
+    (`ajouter_le_panier_a_la_table`). Une table n'a qu'une vente en attente : le
+    verrou de la table, pris a chaque envoi, l'assure.
 
     :param table: `Table`
     :return: `Vente` ou None
     """
-    commande_rattachee = (
-        commandes_a_payer_de_la_table(table)
-        .filter(vente__statut=Vente.Statut.EN_ATTENTE)
-        .select_related("vente")
+    return (
+        Vente.objects.filter(table=table, statut=Vente.Statut.EN_ATTENTE)
+        .order_by("datetime_creation")
         .first()
     )
-    if commande_rattachee is None:
-        return None
-    return commande_rattachee.vente
+
 
 
 def ventes_reglees_de_l_addition_de_la_table(table):
@@ -512,35 +517,102 @@ def ajouter_le_panier_a_la_table(
     return commande
 
 
-def _articles_a_payer_de_la_table(table):
+def lignes_de_l_addition(vente):
     """
-    Les articles encore dus de la table, avec leur produit et leur tarif.
-    / The table's articles still owed, with product and price.
+    Les lignes d'une addition en attente, avec leur produit et leur tarif.
+    / The lines of a pending bill, with product and price.
 
-    Chaque article porte `demande_une_preparation` (bool) : sa categorie a une
-    imprimante pour le point de vente de sa commande. Une seule requete pour tous.
-    / Each article carries `demande_une_preparation` (bool), in a single query.
+    LOCALISATION : laboutik/services_table.py
 
-    Seules les commandes rattachees a une vente EN_ATTENTE font partie de l'addition.
-    - Une commande sans vente (anciennes routes de CommandeViewSet) n'a aucune ligne
-      dans la vente de l'addition : la compter ferait payer des articles sans ligne,
-      et `encaisser_vente` refuserait le paiement (EgaliteDeVenteRompue).
-    - Une commande d'une vente deja REGLEE (cloture interrompue) est payee : la
-      compter la ferait payer une 2e fois. Le prochain paiement de la table la cloture
-      (views.py:_cloturer_l_addition_payee).
-    / Only orders of a PENDING sale belong to the bill: sale-less orders have no
-    lines, and orders of a settled sale are already paid.
+    Seules les lignes O (creees) : ce sont celles d'une vente pas encore encaissee.
+    Chaque ligne porte `demande_une_preparation` (bool) : la categorie de son produit
+    a une imprimante pour le point de vente de la ligne. Une seule requete pour tout.
+    Dans l'ordre des envois.
+    / Only CREATED lines. Each carries `demande_une_preparation`. Ordered by send.
+
+    :param vente: `Vente` EN_ATTENTE de l'addition
+    :return: QuerySet de `LigneArticle`
     """
     return (
-        ArticleCommandeSauvegarde.objects.filter(
-            commande__table=table,
-            commande__vente__statut=Vente.Statut.EN_ATTENTE,
-            commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
-            statut__in=STATUTS_DES_ARTICLES_A_PAYER,
+        LigneArticle.objects.filter(vente=vente, status=LigneArticle.CREATED)
+        .select_related(
+            "pricesold__productsold__product__categorie_pos",
+            "pricesold__price",
         )
-        .select_related("product__categorie_pos", "price")
         .annotate(demande_une_preparation=_imprimante_de_preparation_prevue())
+        .order_by("datetime", "uuid")
     )
+
+
+def _articles_dus_de_l_addition(vente):
+    """
+    Ce que l'addition doit encore, article par article.
+    / What the bill still owes, item by item.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Les lignes de la vente, regroupees par tarif, prix unitaire et preparation, MOINS
+    les unites deja payees par une part « articles ». Ces parts vivent encore dans les
+    commandes PAID de la vente (`articles_payes_par_des_parts`) : les lignes, elles,
+    ne sont jamais coupees.
+    / The sale's lines grouped by price, unit price and preparation, minus the units
+    already paid by an "articles" part.
+
+    :param vente: `Vente` EN_ATTENTE, ou None
+    :return: liste de dicts (produit, tarif, prix_unitaire_centimes, quantite,
+             demande_une_preparation), dans l'ordre des envois
+    """
+    if vente is None:
+        return []
+
+    articles_par_cle = {}
+    for ligne in lignes_de_l_addition(vente):
+        tarif = ligne.pricesold.price
+        demande_une_preparation = bool(ligne.demande_une_preparation)
+        cle_de_l_article = (tarif.pk, ligne.amount, demande_une_preparation)
+        article = articles_par_cle.get(cle_de_l_article)
+        if article is None:
+            article = {
+                "produit": ligne.pricesold.productsold.product,
+                "tarif": tarif,
+                "prix_unitaire_centimes": ligne.amount,
+                "quantite": 0,
+                "demande_une_preparation": demande_une_preparation,
+            }
+            articles_par_cle[cle_de_l_article] = article
+        # Une addition refuse les tarifs au poids : la quantite est entiere.
+        # / A bill refuses weighed prices: the quantity is a whole number.
+        article["quantite"] += int(ligne.qty)
+
+    unites_payees_par_tarif_et_prix = {}
+    for article_paye in articles_payes_par_des_parts(vente):
+        cle_du_tarif_et_du_prix = (
+            article_paye.price_id,
+            _prix_unitaire_fige_en_centimes(article_paye),
+        )
+        unites_deja_comptees = unites_payees_par_tarif_et_prix.get(
+            cle_du_tarif_et_du_prix, 0
+        )
+        unites_payees_par_tarif_et_prix[cle_du_tarif_et_du_prix] = (
+            unites_deja_comptees + article_paye.qty
+        )
+
+    articles_dus = []
+    for article in articles_par_cle.values():
+        cle_du_tarif_et_du_prix = (
+            article["tarif"].pk,
+            article["prix_unitaire_centimes"],
+        )
+        unites_payees = unites_payees_par_tarif_et_prix.get(cle_du_tarif_et_du_prix, 0)
+        unites_a_retirer = min(unites_payees, article["quantite"])
+        article["quantite"] -= unites_a_retirer
+        unites_payees_par_tarif_et_prix[cle_du_tarif_et_du_prix] = (
+            unites_payees - unites_a_retirer
+        )
+        if article["quantite"] > 0:
+            articles_dus.append(article)
+    return articles_dus
+
 
 
 def articles_panier_de_l_addition(table):
@@ -551,30 +623,31 @@ def articles_panier_de_l_addition(table):
     LOCALISATION : laboutik/services_table.py
 
     Meme format que `_extraire_articles_du_panier` (laboutik/views.py) : les flux
-    de paiement les traitent comme un panier ordinaire. Un meme produit au meme
-    tarif et au meme prix, envoye en plusieurs fois, donne une seule ligne (quantites
-    additionnees).
+    de paiement les traitent comme un panier ordinaire. Un meme tarif au meme prix,
+    envoye en plusieurs fois, donne un seul article (quantites additionnees).
 
-    Le prix unitaire est celui de la COMMANDE, pas le prix actuel du tarif.
-    `deja_commande` dit a la garde de stock de ne pas bloquer ces articles.
+    Le prix unitaire est celui des lignes, fige a l'envoi, pas le prix actuel du tarif.
+    `deja_commande` dit au paiement que les lignes existent deja
+    (views.py:_lignes_deja_ecrites_de_l_article), et a la garde de stock de ne pas
+    les bloquer.
 
     :param table: `Table`
     :return: liste de dicts (product, price, quantite, prix_centimes, ...)
     """
+    vente_de_l_addition = vente_de_l_addition_de_la_table(table)
     articles_par_tarif = {}
-    for article_de_commande in _articles_a_payer_de_la_table(table):
-        prix_unitaire_en_centimes = _prix_unitaire_fige_en_centimes(article_de_commande)
-        cle_du_tarif = (article_de_commande.price_id, prix_unitaire_en_centimes)
+    for article_du in _articles_dus_de_l_addition(vente_de_l_addition):
+        cle_du_tarif = (article_du["tarif"].pk, article_du["prix_unitaire_centimes"])
         article_deja_vu = articles_par_tarif.get(cle_du_tarif)
         if article_deja_vu is not None:
-            article_deja_vu["quantite"] += article_de_commande.qty
+            article_deja_vu["quantite"] += article_du["quantite"]
             continue
 
         articles_par_tarif[cle_du_tarif] = {
-            "product": article_de_commande.product,
-            "price": article_de_commande.price,
-            "quantite": article_de_commande.qty,
-            "prix_centimes": prix_unitaire_en_centimes,
+            "product": article_du["produit"],
+            "price": article_du["tarif"],
+            "quantite": article_du["quantite"],
+            "prix_centimes": article_du["prix_unitaire_centimes"],
             "custom_amount_centimes": None,
             "weight_amount": None,
             "est_billet": False,
@@ -588,6 +661,7 @@ def articles_panier_de_l_addition(table):
     return articles_panier
 
 
+
 def resume_de_l_addition(table):
     """
     Ce que le bandeau de table affiche dans le ticket.
@@ -597,74 +671,45 @@ def resume_de_l_addition(table):
 
     Utilise par partial/_addition_de_table.html.
 
-    Une ligne par tarif, par prix ET par etat d'envoi : les articles deja partis en
-    preparation, ceux qui attendent l'envoi (« Envoi prepa ») et ceux qui n'ont pas
-    de preparation ne sont jamais melanges, le serveur voit ce qui reste a envoyer.
-
-    `nombre_a_envoyer` pilote le badge « X a envoyer » et le blocage de l'encaissement.
-    Il ne compte que les articles qui demandent une preparation.
+    Une ligne par tarif, par prix ET par preparation : les articles partis en
+    preparation (coche) et ceux qui n'en ont pas (boisson servie au bar) ne sont
+    jamais melanges.
 
     :param table: `Table`
     :return: dict (uuid, nom, statut_css, statut_libelle, ephemere, lignes, nombre_d_articles,
-             nombre_a_envoyer, articles_en_preparation, total_centimes,
-             deja_paye_centimes, reste_centimes)
+             articles_en_preparation, total_centimes, deja_paye_centimes, reste_centimes)
              total_centimes = articles encore dus ; reste_centimes = ce qu'il reste a
              encaisser une fois les parts deja payees retirees (addition partagee).
     """
-    lignes_par_tarif_et_envoi = {}
+    vente_de_l_addition = vente_de_l_addition_de_la_table(table)
+
+    lignes_de_l_addition_affichees = []
     nombre_d_articles = 0
-    nombre_a_envoyer = 0
     articles_en_preparation = False
     total_en_centimes = 0
-    for article_de_commande in _articles_a_payer_de_la_table(table):
-        envoye_en_preparation = (
-            article_de_commande.statut != ArticleCommandeSauvegarde.EN_ATTENTE
-        )
-        sans_preparation = (
-            not envoye_en_preparation
-            and not article_de_commande.demande_une_preparation
-        )
-        quantite = article_de_commande.qty
-        prix_unitaire_en_centimes = _prix_unitaire_fige_en_centimes(article_de_commande)
-
-        cle_de_la_ligne = (
-            article_de_commande.price_id,
-            prix_unitaire_en_centimes,
-            envoye_en_preparation,
-            sans_preparation,
-        )
-        ligne = lignes_par_tarif_et_envoi.get(cle_de_la_ligne)
-        if ligne is None:
-            ligne = {
-                "nom": article_de_commande.product.name,
-                "nom_du_tarif": article_de_commande.price.name,
-                "quantite": 0,
+    for article_du in _articles_dus_de_l_addition(vente_de_l_addition):
+        quantite = article_du["quantite"]
+        prix_unitaire_en_centimes = article_du["prix_unitaire_centimes"]
+        lignes_de_l_addition_affichees.append(
+            {
+                "nom": article_du["produit"].name,
+                "nom_du_tarif": article_du["tarif"].name,
+                "quantite": quantite,
                 "prix_unitaire_centimes": prix_unitaire_en_centimes,
-                "total_centimes": 0,
-                "envoye_en_preparation": envoye_en_preparation,
-                "sans_preparation": sans_preparation,
+                "total_centimes": prix_unitaire_en_centimes * quantite,
+                "envoye_en_preparation": article_du["demande_une_preparation"],
             }
-            lignes_par_tarif_et_envoi[cle_de_la_ligne] = ligne
-        ligne["quantite"] += quantite
-        ligne["total_centimes"] += prix_unitaire_en_centimes * quantite
-
+        )
         nombre_d_articles += quantite
         total_en_centimes += prix_unitaire_en_centimes * quantite
-        if not envoye_en_preparation and not sans_preparation:
-            nombre_a_envoyer += quantite
-        if article_de_commande.statut in STATUTS_DES_ARTICLES_EN_PREPARATION:
+        if article_du["demande_une_preparation"]:
             articles_en_preparation = True
-
-    lignes_de_l_addition = []
-    for ligne in lignes_par_tarif_et_envoi.values():
-        lignes_de_l_addition.append(ligne)
 
     # Addition en cours de partage : des parts sont deja payees.
     # Le reste a encaisser n'est plus le total des articles encore dus.
     # / Bill being shared: some parts are paid, the remainder differs from the total.
     deja_paye_en_centimes = 0
     reste_en_centimes = total_en_centimes
-    vente_de_l_addition = vente_de_l_addition_de_la_table(table)
     if vente_de_l_addition is not None:
         montants_du_partage = montants_du_partage_de_la_vente(vente_de_l_addition)
         deja_paye_en_centimes = montants_du_partage["deja_paye_centimes"]
@@ -676,9 +721,8 @@ def resume_de_l_addition(table):
         "statut_css": CLASSES_CSS_DES_STATUTS.get(table.statut, "libre"),
         "statut_libelle": _libelle_du_statut(table.statut),
         "ephemere": table.ephemere,
-        "lignes": lignes_de_l_addition,
+        "lignes": lignes_de_l_addition_affichees,
         "nombre_d_articles": nombre_d_articles,
-        "nombre_a_envoyer": nombre_a_envoyer,
         "articles_en_preparation": articles_en_preparation,
         "total_centimes": total_en_centimes,
         "deja_paye_centimes": deja_paye_en_centimes,
@@ -686,94 +730,75 @@ def resume_de_l_addition(table):
     }
 
 
-def envoyer_l_addition_en_preparation(table):
+
+def l_envoi_demande_une_preparation(uuid_de_l_envoi):
     """
-    Envoie en preparation les articles de l'addition qui ne sont pas encore partis.
-    / Sends to preparation the bill's articles not sent yet.
+    Une ligne de cet envoi part-elle en preparation ?
+    / Does a line of this send go to preparation?
 
-    LOCALISATION : laboutik/services_table.py
-
-    Les articles EN_ATTENTE des commandes non payees, s'ils demandent une preparation,
-    passent EN_COURS. L'appelant imprime ensuite le ticket de chaque commande renvoyee
-    (laboutik/printing/tasks.py:imprimer_commande, une imprimante par categorie et
-    par point de vente).
-    Un 2e appui n'envoie rien de plus : les articles sont deja EN_COURS.
-
-    Appele par / Called by : views.py:CommandeViewSet.envoyer_en_preparation
-
-    :param table: `Table`
-    :return: liste des `CommandeSauvegarde` dont des articles viennent de partir
+    :param uuid_de_l_envoi: `uuid_transaction` des lignes de l'envoi
+    :return: bool
     """
-    with transaction.atomic():
-        articles_a_envoyer = (
-            # of=("self",) : on verrouille les articles seuls, pas les produits joints.
-            # / Lock the articles only, not the joined products.
-            ArticleCommandeSauvegarde.objects.select_for_update(of=("self",))
-            .filter(
-                commande__table=table,
-                commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
-                statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-            )
-            .filter(_imprimante_de_preparation_prevue())
-        )
-        uuids_des_commandes_envoyees = set()
-        cles_des_articles_envoyes = []
-        for article_a_envoyer in articles_a_envoyer:
-            uuids_des_commandes_envoyees.add(article_a_envoyer.commande_id)
-            cles_des_articles_envoyes.append(article_a_envoyer.pk)
-
-        ArticleCommandeSauvegarde.objects.filter(
-            pk__in=cles_des_articles_envoyes,
-        ).update(statut=ArticleCommandeSauvegarde.EN_COURS)
-
-    commandes_envoyees = list(
-        CommandeSauvegarde.objects.filter(uuid__in=uuids_des_commandes_envoyees)
+    return (
+        LigneArticle.objects.filter(uuid_transaction=uuid_de_l_envoi)
+        .filter(_imprimante_de_preparation_prevue())
+        .exists()
     )
-    return commandes_envoyees
 
 
-def commandes_a_reimprimer_de_la_table(table):
+
+def envois_a_reimprimer_de_la_table(table):
     """
-    Les commandes non payees de la table qui ont des articles en preparation.
-    / The table's unpaid orders with articles in preparation.
+    Les envois de l'addition qui ont au moins une ligne a preparer.
+    / The bill's sends with at least one line to prepare.
+
+    Un envoi = les lignes qui partagent un `uuid_transaction`. Chacun redonne ses
+    tickets (printing/tasks.py:imprimer_commande).
 
     Appele par / Called by : views.py:CommandeViewSet.reimprimer
 
     :param table: `Table`
-    :return: liste de `CommandeSauvegarde`
+    :return: liste d'uuid (`uuid_transaction`), dans l'ordre des envois
     """
-    return list(
-        commandes_a_payer_de_la_table(table)
-        .filter(articles__statut__in=STATUTS_DES_ARTICLES_EN_PREPARATION)
-        .distinct()
-    )
+    vente_de_l_addition = vente_de_l_addition_de_la_table(table)
+    if vente_de_l_addition is None:
+        return []
+    envois = []
+    for ligne in lignes_de_l_addition(vente_de_l_addition):
+        if not ligne.demande_une_preparation:
+            continue
+        if ligne.uuid_transaction not in envois:
+            envois.append(ligne.uuid_transaction)
+    return envois
 
 
-def noms_des_imprimantes_desactivees(commandes):
+
+def noms_des_imprimantes_desactivees(uuids_des_envois):
     """
-    Les imprimantes desactivees qui devraient imprimer ces commandes.
-    / Disabled printers that should print these orders.
+    Les imprimantes desactivees qui devraient imprimer ces envois.
+    / Disabled printers that should print these sends.
 
     Le ticket de ces imprimantes ne sort pas : le serveur doit le savoir tout de
     suite. Une categorie SANS imprimante n'est pas concernee : c'est normal.
 
-    :param commandes: liste de `CommandeSauvegarde`
+    :param uuids_des_envois: liste des `uuid_transaction` des envois
     :return: liste triee de noms (str)
     """
-    # Une imprimante desactivee est concernee si un article de ces commandes a sa
-    # categorie, ET si la commande vient de son point de vente.
-    # / A disabled printer matters if an article has its category and its point of sale.
-    article_qui_passe_par_cette_imprimante = ArticleCommandeSauvegarde.objects.filter(
-        commande__in=commandes,
-        commande__point_de_vente=OuterRef("point_de_vente"),
-        product__categorie_pos=OuterRef("categorie"),
+    # Une imprimante desactivee est concernee si une ligne de ces envois a sa
+    # categorie, ET si la ligne vient de son point de vente.
+    # / A disabled printer matters if a line has its category and its point of sale.
+    ligne_qui_passe_par_cette_imprimante = LigneArticle.objects.filter(
+        uuid_transaction__in=uuids_des_envois,
+        point_de_vente=OuterRef("point_de_vente"),
+        pricesold__productsold__product__categorie_pos=OuterRef("categorie"),
     )
     noms_trouves = (
         ImprimanteDeCategorie.objects.filter(printer__active=False)
-        .filter(Exists(article_qui_passe_par_cette_imprimante))
+        .filter(Exists(ligne_qui_passe_par_cette_imprimante))
         .values_list("printer__name", flat=True)
     )
     return sorted(set(noms_trouves))
+
 
 
 def reprendre_la_vente_de_l_addition(
@@ -869,10 +894,11 @@ def cloturer_l_addition(table, vente):
 
     LOCALISATION : laboutik/services_table.py
 
-    - commandes de cette vente → PAID (une commande sans vente n'est pas dans
-      l'addition : elle se paie par CommandeViewSet.payer_commande) ;
-    - articles encore dus → SERVI, reste a payer 0 (les annules restent annules) ;
-    - table → LIBRE, sauf si une commande arrivee pendant le paiement reste a payer.
+    - table → LIBRE, sauf si elle a encore une vente en attente : un envoi arrive
+      pendant le paiement a attendu le verrou de la table, vu la vente reglee, et
+      ouvert une nouvelle addition ;
+    - commandes de cette vente → PAID, articles encore dus → SERVI (les commandes
+      sont encore ecrites, pour le partage et les routes historiques).
 
     Le filtre sur la vente est indispensable : une commande envoyee par un autre
     terminal pendant le paiement porte une autre vente, et elle n'a pas ete payee.
@@ -896,8 +922,10 @@ def cloturer_l_addition(table, vente):
             commande.statut = CommandeSauvegarde.PAID
             commande.save(update_fields=["statut"])
 
-        reste_une_commande_a_payer = commandes_a_payer_de_la_table(table).exists()
-        if not reste_une_commande_a_payer:
+        la_table_a_encore_une_addition = (
+            vente_de_l_addition_de_la_table(table) is not None
+        )
+        if not la_table_a_encore_une_addition:
             table.statut = Table.LIBRE
             table.save(update_fields=["statut"])
 
@@ -962,36 +990,29 @@ def additions_de_tables_non_encaissees():
 
     LOCALISATION : laboutik/services_table.py
 
-    Leurs lignes sont deja ecrites et leur stock est reserve. La cloture de caisse les
-    montre au caissier avant de clore (views.py:CaisseViewSet.cloturer).
+    Les ventes EN_ATTENTE qui portent une table. Leurs lignes sont deja ecrites et
+    leur stock est reserve. La cloture de caisse les montre au caissier avant de clore
+    (views.py:CaisseViewSet.cloturer).
 
     :return: liste de dicts (table, vente, reste_centimes), triee par nom de table
     """
     additions = []
-    additions_deja_vues = set()
-    commandes_en_attente = (
-        CommandeSauvegarde.objects.filter(
-            table__isnull=False,
-            statut__in=STATUTS_DES_COMMANDES_A_PAYER,
-            vente__statut=Vente.Statut.EN_ATTENTE,
-        )
-        .select_related("table", "vente")
-        .order_by("table__name")
+    ventes_en_attente = (
+        Vente.objects.filter(table__isnull=False, statut=Vente.Statut.EN_ATTENTE)
+        .select_related("table")
+        .order_by("table__name", "datetime_creation")
     )
-    for commande in commandes_en_attente:
-        cle_de_l_addition = (commande.table_id, commande.vente_id)
-        if cle_de_l_addition in additions_deja_vues:
-            continue
-        additions_deja_vues.add(cle_de_l_addition)
-        montants = montants_du_partage_de_la_vente(commande.vente)
+    for vente in ventes_en_attente:
+        montants = montants_du_partage_de_la_vente(vente)
         additions.append(
             {
-                "table": commande.table,
-                "vente": commande.vente,
+                "table": vente.table,
+                "vente": vente,
                 "reste_centimes": montants["reste_centimes"],
             }
         )
     return additions
+
 
 
 def abandonner_les_additions_ouvertes():
@@ -1046,10 +1067,10 @@ def abandonner_les_additions_ouvertes():
             annuler_vente(vente)
             prevenir_les_caisses_du_stock_libere(vente)
 
-            la_table_doit_encore_quelque_chose = commandes_a_payer_de_la_table(
-                table
-            ).exists()
-            if not la_table_doit_encore_quelque_chose:
+            la_table_a_encore_une_addition = (
+                vente_de_l_addition_de_la_table(table) is not None
+            )
+            if not la_table_a_encore_une_addition:
                 table.statut = Table.LIBRE
                 table.save(update_fields=["statut"])
             nombre_d_additions_abandonnees += 1

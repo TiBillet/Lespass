@@ -177,13 +177,6 @@
 
 /* « N a envoyer » : sous-titre en couleur d'attente, pas de pastille
    / "N to send": a subtitle in the waiting colour, no chip */
-.addition-table-a-envoyer {
-  margin-top: 2px;
-  font-size: var(--fs-min);
-  font-weight: 700;
-  color: var(--warn);
-}
-
 /* Total : aligne sur la colonne des prix (.addition-col-price)
    / Total: aligned on the price column */
 .addition-table-somme {
@@ -227,17 +220,8 @@
   color: var(--text-faint);
 }
 
-.addition-table-ligne--a-envoyer {
-  color: var(--text);
-}
-
-.addition-table-ligne--a-envoyer .addition-table-ligne-icone,
-.addition-table-ligne--a-envoyer .addition-col-unit {
-  color: var(--warn);
-}
-
-/* Pourquoi « Encaisser » est grise : une ligne de texte, pas un encart
-   / Why "Pay" is disabled: one line of text, not a box */
+/* Une ligne d'aide sous l'addition (deja paye, reste) : du texte, pas un encart
+   / A help line under the bill (already paid, remainder): text, not a box */
 .addition-table-aide {
   margin: 2px 12px 4px 52px;
   font-size: var(--fs-min);

@@ -26,7 +26,10 @@ import pytest
 from django_tenants.utils import tenant_context
 
 from Administration.admin.dashboard import CATEGORIE_DES_PAGES
-from laboutik.models import CommandeSauvegarde, Table
+from BaseBillet.models import SaleOrigin
+from BaseBillet.models_vente import Vente
+from BaseBillet.services_vente import annuler_vente, ouvrir_vente
+from laboutik.models import Table
 
 URL_DE_LA_LISTE_DES_TABLES = "/admin/laboutik/table/"
 URL_D_AJOUT_D_UNE_TABLE = "/admin/laboutik/table/add/"
@@ -99,18 +102,53 @@ def test_les_pages_de_la_caisse_sont_rangees_dans_gerer_et_configurer():
 
 
 def _creer_une_table_avec_une_commande_a_payer(tenant, nom_de_la_table):
-    """Une table definitive et une commande OPEN dessus (elle doit quelque chose).
-    / A permanent table with an OPEN order on it (it owes something)."""
+    """Une table definitive et une addition en attente dessus : une Vente EN_ATTENTE
+    qui porte la table (elle doit quelque chose).
+    / A permanent table with a pending bill on it (it owes something)."""
     with tenant_context(tenant):
         table = Table.objects.create(name=nom_de_la_table, statut=Table.OCCUPEE)
-        CommandeSauvegarde.objects.create(table=table, statut=CommandeSauvegarde.OPEN)
+        ouvrir_vente(
+            origine=SaleOrigin.LABOUTIK, nature=Vente.Nature.VENTE, table=table
+        )
     return table
 
 
 def _supprimer_la_table_et_ses_commandes(tenant, table):
     with tenant_context(tenant):
-        CommandeSauvegarde.objects.filter(table=table).delete()
+        Vente.objects.filter(table=table).delete()
         Table.objects.filter(pk=table.pk).delete()
+
+
+@pytest.mark.django_db
+def test_une_table_qui_a_eu_une_vente_s_archive_mais_ne_se_supprime_pas(
+    admin_client, tenant
+):
+    """
+    Une table dont l'addition est terminee (vente annulee ici) ne doit plus rien :
+    elle s'archive. Mais elle ne se supprime pas (403) : Vente.table est en PROTECT.
+    / A table whose bill is over can be archived, never deleted.
+    """
+    table = _creer_une_table_avec_une_commande_a_payer(
+        tenant, "Test admin table deja vendue"
+    )
+    with tenant_context(tenant):
+        annuler_vente(Vente.objects.get(table=table))
+    try:
+        reponse_de_la_suppression = admin_client.post(
+            f"{URL_DE_LA_LISTE_DES_TABLES}{table.pk}/delete/", data={"post": "yes"}
+        )
+        reponse_de_l_archivage = admin_client.post(
+            f"{URL_DE_LA_LISTE_DES_TABLES}{table.pk}/change/",
+            data={"name": table.name, "categorie": "", "poids": "0", "archive": "on"},
+        )
+
+        assert reponse_de_la_suppression.status_code == 403
+        assert reponse_de_l_archivage.status_code == 302
+        with tenant_context(tenant):
+            table.refresh_from_db()
+            assert table.archive is True
+    finally:
+        _supprimer_la_table_et_ses_commandes(tenant, table)
 
 
 @pytest.mark.django_db
@@ -137,9 +175,11 @@ def test_la_suppression_groupee_est_refusee_avec_une_table_qui_doit_quelque_chos
     admin_client, tenant
 ):
     """
-    « Supprimer la selection » avec une table due : Django refuse tout (403), les
-    deux tables restent.
-    / Bulk delete with a table that owes: refused (403), both tables remain.
+    « Supprimer la selection » avec une table due : Django refuse tout, les deux
+    tables restent. Sa vente la protege (Vente.table en PROTECT) : Django rend la
+    page qui liste les objets proteges (200), au lieu de supprimer.
+    / Bulk delete with a table that owes: refused, both tables remain. Django renders
+    the protected objects page.
     """
     table_due = _creer_une_table_avec_une_commande_a_payer(
         tenant, "Test admin table due groupee"
@@ -156,7 +196,7 @@ def test_la_suppression_groupee_est_refusee_avec_une_table_qui_doit_quelque_chos
             },
         )
 
-        assert reponse.status_code == 403
+        assert reponse.status_code == 200
         with tenant_context(tenant):
             assert Table.objects.filter(pk=table_due.pk).exists()
             assert Table.objects.filter(pk=table_libre.pk).exists()

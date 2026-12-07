@@ -53,7 +53,7 @@ from laboutik.models import (
     MappingMonnaie,
     MappingMoyenDePaiement,
 )
-from laboutik.services_table import commandes_a_payer_de_la_table
+from laboutik.services_table import vente_de_l_addition_de_la_table
 from laboutik.plan_comptable import (
     CompteComptableManquant,
     ce_qui_manque_pour_exporter,
@@ -1053,22 +1053,32 @@ class CategorieTableAdmin(ModelAdmin):
 
 def _la_table_doit_encore_quelque_chose(table):
     """
-    Vrai si la table a des commandes non payees (une addition ouverte).
-    / True if the table has unpaid orders (an open bill).
+    Vrai si la table a une addition non encaissee (une vente EN_ATTENTE).
+    / True if the table has an unsettled bill (a pending sale).
 
     LOCALISATION : Administration/admin/laboutik.py
 
-    Une table qui doit quelque chose ne se supprime pas et ne s'archive pas depuis
-    l'admin. Supprimer la table viderait le champ `table` de ses commandes
-    (on_delete=SET_NULL) : la vente de l'addition, avec ses lignes et son stock sorti,
-    ne serait plus retrouvee par aucun ecran. Archiver la table la cacherait de la
-    caisse : son addition ne pourrait plus etre encaissee ni partagee.
-    / A table that owes something cannot be deleted or archived from the admin.
+    Une table qui doit quelque chose ne s'archive pas depuis l'admin : archiver la
+    table la cacherait de la caisse, et son addition ne pourrait plus etre encaissee
+    ni partagee.
+    / A table that owes something cannot be archived from the admin.
 
     Fonction au niveau du module : Unfold enveloppe les methodes d'un ModelAdmin.
     / Module-level function: Unfold wraps ModelAdmin methods.
     """
-    return commandes_a_payer_de_la_table(table).exists()
+    return vente_de_l_addition_de_la_table(table) is not None
+
+
+def _la_table_a_deja_eu_une_vente(table):
+    """
+    Vrai si une vente porte cette table (`Vente.table`, en PROTECT).
+    / True if a sale carries this table.
+
+    Une telle table ne se supprime pas : la base le refuse, pour que sa vente garde sa
+    table. Elle s'archive (si elle ne doit plus rien).
+    / Such a table cannot be deleted, only archived.
+    """
+    return table.ventes.exists()
 
 
 class TableAdminForm(forms.ModelForm):
@@ -1164,15 +1174,15 @@ class TableAdmin(ModelAdmin):
         return TenantAdminPermissionWithRequest(request)
 
     def has_delete_permission(self, request, obj=None):
-        # Une table qui doit quelque chose ne se supprime pas (voir
-        # _la_table_doit_encore_quelque_chose). La suppression groupee passe aussi
-        # par ici : Django verifie chaque table selectionnee, et refuse tout (403)
-        # si l'une d'elles doit quelque chose.
-        # / A table that owes cannot be deleted. Bulk delete checks each selected
-        # table too, and refuses everything (403) if one owes something.
+        # Une table qui a deja eu une vente ne se supprime pas : elle s'archive (voir
+        # _la_table_a_deja_eu_une_vente). Une addition en cours compte aussi : c'est
+        # une vente. La suppression groupee passe aussi par ici : Django verifie
+        # chaque table selectionnee, et refuse tout (403) si l'une d'elles a une vente.
+        # / A table that ever had a sale cannot be deleted, only archived. Bulk delete
+        # checks each selected table too.
         if not TenantAdminPermissionWithRequest(request):
             return False
-        if obj is not None and _la_table_doit_encore_quelque_chose(obj):
+        if obj is not None and _la_table_a_deja_eu_une_vente(obj):
             return False
         return True
 

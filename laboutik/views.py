@@ -146,9 +146,8 @@ from laboutik.services_table import (
     ajouter_le_panier_a_la_table,
     articles_panier_de_l_addition,
     cloturer_l_addition,
-    commandes_a_payer_de_la_table,
-    commandes_a_reimprimer_de_la_table,
-    envoyer_l_addition_en_preparation,
+    envois_a_reimprimer_de_la_table,
+    l_envoi_demande_une_preparation,
     noms_des_imprimantes_desactivees,
     produit_demande_une_preparation,
     raison_du_refus_d_un_article_de_table,
@@ -3967,13 +3966,12 @@ class CaisseViewSet(viewsets.ViewSet):
            Une addition reglee ou partiellement payee entre-temps sur un autre
            terminal est epargnee (services_table.abandonner_les_additions_ouvertes).
         2. Ventes en pause effacees (rien n'avait ete vendu).
-        3. Commandes OPEN restantes → CANCEL, tables OCCUPEE/SERVIE → LIBRE.
-           On ne touche JAMAIS a une commande dont la vente est EN_ATTENTE : une table
-           a pu commander apres les controles de la cloture. L'annuler laisserait sa
-           vente EN_ATTENTE sans aucune commande (lignes ecrites, stock reserve), que
-           plus aucun ecran ne retrouverait.
-        / 3. Remaining OPEN orders → CANCEL, tables → FREE. Never an order whose sale
-        is still pending: it may have arrived after the closure's checks.
+        3. Tables OCCUPEE/SERVIE → LIBRE, sauf celles qui ont une vente EN_ATTENTE
+           (`Vente.table`) : une table a pu commander apres les controles de la
+           cloture, son addition reste a encaisser.
+           Commandes OPEN restantes → CANCEL, sauf celles d'une vente EN_ATTENTE.
+        / 3. Tables → FREE, except those with a pending sale (it may have arrived after
+        the closure's checks). Remaining OPEN orders → CANCEL, same exception.
 
         Appelee par / Called by : cloturer()
 
@@ -3991,12 +3989,9 @@ class CaisseViewSet(viewsets.ViewSet):
         if ventes_en_pause_a_la_cloture:
             supprimer_toutes_les_ventes_en_pause()
 
-        commandes_d_une_addition_en_attente = CommandeSauvegarde.objects.filter(
-            statut__in=[CommandeSauvegarde.OPEN, CommandeSauvegarde.SERVED],
-            vente__statut=Vente.Statut.EN_ATTENTE,
-        )
-        tables_qui_ont_une_addition_en_attente = commandes_d_une_addition_en_attente.filter(
+        tables_qui_ont_une_addition_en_attente = Vente.objects.filter(
             table__isnull=False,
+            statut=Vente.Statut.EN_ATTENTE,
         ).values("table_id")
 
         Table.objects.filter(
@@ -9550,9 +9545,6 @@ def _refus_si_des_articles_restent_a_envoyer(request, articles_panier, point_de_
         return None
 
     message_du_refus = None
-    if resume_de_l_addition(table)["nombre_a_envoyer"] > 0:
-        message_du_refus = _("Envoyez les articles en préparation avant d'encaisser.")
-
     for article_du_panier in articles_panier:
         article_du_panier_en_cours = not article_du_panier.get("deja_commande", False)
         if article_du_panier_en_cours and produit_demande_une_preparation(
@@ -16111,10 +16103,6 @@ class PartageViewSet(viewsets.ViewSet):
             # / We share the bill, not a half-ordered cart.
             if _panier_du_formulaire_a_des_articles(request.POST):
                 return _("Ajoutez d'abord le panier à la table, puis partagez l'addition.")
-            # Un article paye sans etre envoye ne partirait jamais en cuisine.
-            # / An article paid before being sent would never reach the kitchen.
-            if resume_de_l_addition(addition["table"])["nombre_a_envoyer"] > 0:
-                return _("Envoyez les articles en préparation avant d'encaisser.")
 
         articles_au_format_panier = self._articles_de_l_addition_au_format_panier(
             addition
@@ -16967,9 +16955,7 @@ class CommandeViewSet(viewsets.ViewSet):
         # / A table with a bill gets no sale-less order: see the RULE above.
         if table_obj is not None:
             la_table_a_une_addition = (
-                commandes_a_payer_de_la_table(table_obj)
-                .filter(vente__isnull=False)
-                .exists()
+                vente_de_l_addition_de_la_table(table_obj) is not None
             )
             if la_table_a_une_addition:
                 context_erreur = {
@@ -17490,15 +17476,14 @@ class CommandeViewSet(viewsets.ViewSet):
 
         FLUX :
         1. _lire_la_table_et_le_panier : PV, carte primaire, table, panier, refus.
-        2. Panier non vide : services_table.ajouter_le_panier_a_la_table (Vente
-           EN_ATTENTE ouverte au 1er envoi, une commande, table OCCUPEE), puis les
-           lignes de la commande dans la vente (_ecrire_les_lignes_de_la_commande),
-           au statut O : leur stock est reserve, il sortira a l'encaissement.
-        3. services_table.envoyer_l_addition_en_preparation : EN_ATTENTE → EN_COURS,
-           pour les articles qui demandent une preparation.
-           Rien a envoyer et panier vide → message, rien ne change.
-        4. Apres le commit : un ticket par commande envoyee, decoupe par imprimante
-           de categorie du point de vente (printing/tasks.py:imprimer_commande).
+        2. Panier vide → message, rien ne change : tout ce qui est sur l'addition a
+           deja ete envoye (une ligne n'existe que si elle a ete envoyee).
+        3. services_table.ajouter_le_panier_a_la_table (Vente EN_ATTENTE ouverte au
+           1er envoi, avec sa table ; une commande ; table OCCUPEE), puis les lignes
+           de l'envoi dans la vente (_ecrire_les_lignes_de_la_commande), au statut O :
+           leur stock est reserve, il sortira a l'encaissement.
+        4. Apres le commit : les tickets de l'envoi, decoupes par imprimante de
+           categorie du point de vente (printing/tasks.py:imprimer_commande).
            Une categorie sans imprimante pour ce point de vente ne produit pas de
            ticket : c'est normal (boissons au bar).
         5. Message de succes + bandeau de table a jour (hors bande). Le panier est
@@ -17515,56 +17500,57 @@ class CommandeViewSet(viewsets.ViewSet):
         if reponse_d_erreur is not None:
             return reponse_d_erreur
 
+        if not articles_du_panier:
+            context_erreur = {
+                "msg_type": "info",
+                "msg_content": _("Rien à envoyer : tout est déjà en préparation."),
+                "selector_bt_retour": "#messages",
+            }
+            return render(
+                request,
+                "laboutik/partial/hx_messages.html",
+                context_erreur,
+                status=400,
+            )
+
         with db_transaction.atomic():
-            if articles_du_panier:
-                commande_ajoutee = ajouter_le_panier_a_la_table(
-                    table,
-                    point_de_vente,
-                    articles_du_panier,
-                    _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
-                )
-                _ecrire_les_lignes_de_la_commande(
-                    commande_ajoutee, articles_du_panier, point_de_vente
-                )
-            commandes_envoyees = envoyer_l_addition_en_preparation(table)
+            commande_ajoutee = ajouter_le_panier_a_la_table(
+                table,
+                point_de_vente,
+                articles_du_panier,
+                _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+            )
+            _ecrire_les_lignes_de_la_commande(
+                commande_ajoutee, articles_du_panier, point_de_vente
+            )
+            # Les lignes de l'envoi portent l'uuid de la commande (uuid_transaction).
+            # / The send's lines carry the order's uuid.
+            uuid_de_l_envoi = str(commande_ajoutee.uuid)
+            l_envoi_part_en_preparation = l_envoi_demande_une_preparation(
+                uuid_de_l_envoi
+            )
 
-            if not commandes_envoyees and not articles_du_panier:
-                context_erreur = {
-                    "msg_type": "info",
-                    "msg_content": _("Rien à envoyer : tout est déjà en préparation."),
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request,
-                    "laboutik/partial/hx_messages.html",
-                    context_erreur,
-                    status=400,
-                )
-
-            # L'impression part apres le commit : la tache relit les commandes.
+            # L'impression part apres le commit : la tache relit les lignes.
             # robust=True : si le broker ne repond pas, Django journalise l'erreur et
             # la reponse reste un succes. Sans lui, l'erreur remonterait APRES le
-            # commit : 500 alors que la commande est enregistree, panier non vide,
-            # et un 2e appui ecrirait la commande (et reserverait le stock) en double.
+            # commit : 500 alors que l'envoi est enregistre, panier non vide, et un
+            # 2e appui ecrirait les lignes (et reserverait le stock) en double.
             # Le bouton « Réimprimer » sert de rattrapage.
             # / Printing starts after commit. robust=True: a broker failure is logged
             # and the response stays a success, never a 500 after the commit.
-            nom_du_schema = connection.schema_name
-            for commande_envoyee in commandes_envoyees:
-                uuid_de_la_commande = str(commande_envoyee.uuid)
+            if l_envoi_part_en_preparation:
+                nom_du_schema = connection.schema_name
                 db_transaction.on_commit(
-                    lambda uuid_de_la_commande=uuid_de_la_commande: imprimer_commande.delay(
-                        uuid_de_la_commande, nom_du_schema
-                    ),
+                    lambda: imprimer_commande.delay(uuid_de_l_envoi, nom_du_schema),
                     robust=True,
                 )
 
-        if not commandes_envoyees:
+        if not l_envoi_part_en_preparation:
             return self._reponse_de_succes_de_table(
                 request, table, _("Ajouté à la table %(nom)s") % {"nom": table.name}
             )
 
-        noms_desactivees = noms_des_imprimantes_desactivees(commandes_envoyees)
+        noms_desactivees = noms_des_imprimantes_desactivees([uuid_de_l_envoi])
         if noms_desactivees:
             return self._reponse_de_succes_de_table(
                 request,
@@ -17605,8 +17591,8 @@ class CommandeViewSet(viewsets.ViewSet):
         if reponse_d_erreur is not None:
             return reponse_d_erreur
 
-        commandes_a_reimprimer = commandes_a_reimprimer_de_la_table(table)
-        if not commandes_a_reimprimer:
+        envois_a_reimprimer = envois_a_reimprimer_de_la_table(table)
+        if not envois_a_reimprimer:
             context_erreur = {
                 "msg_type": "info",
                 "msg_content": _("Rien à réimprimer."),
@@ -17623,8 +17609,8 @@ class CommandeViewSet(viewsets.ViewSet):
         # / Unreachable broker: nothing is written, the waiter is told.
         nom_du_schema = connection.schema_name
         try:
-            for commande_a_reimprimer in commandes_a_reimprimer:
-                imprimer_commande.delay(str(commande_a_reimprimer.uuid), nom_du_schema)
+            for uuid_de_l_envoi in envois_a_reimprimer:
+                imprimer_commande.delay(str(uuid_de_l_envoi), nom_du_schema)
         except Exception:
             logger.exception(
                 f"[{nom_du_schema}] Échec de la demande de réimpression "

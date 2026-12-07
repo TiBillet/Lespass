@@ -33,7 +33,6 @@ def _configuration_a_paris():
 
 def test_le_ticket_cuisine_affiche_l_heure_du_lieu():
     """Worker en UTC : le ticket cuisine montre 13:00. / Kitchen ticket shows 13:00."""
-    commande = SimpleNamespace(table=None, uuid="abcdef12-0000")
     imprimante = SimpleNamespace(name="CUISINE")
 
     with (
@@ -41,7 +40,7 @@ def test_le_ticket_cuisine_affiche_l_heure_du_lieu():
         patch("laboutik.printing.formatters.timezone.now", return_value=MIDI_UTC),
         timezone.override("UTC"),
     ):
-        ticket = formatter_ticket_commande(commande, [], imprimante)
+        ticket = formatter_ticket_commande("", "abcdef12-0000", [], imprimante)
 
     assert ticket["header"]["date"] == "13:00"
 

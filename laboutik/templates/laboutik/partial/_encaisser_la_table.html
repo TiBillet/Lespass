@@ -12,8 +12,7 @@ a la table ou un paiement).
 Le bas du ticket n'a qu'UN bouton principal, a la meme place :
 - panier en cours : « Ajouter et envoyer » (#addition-bt-valider) ;
 - panier vide et la table doit quelque chose : « Encaisser » (ce bouton).
-addition.js:additionMajEntete() montre l'un ou l'autre (attribut hidden), et grise
-« Encaisser » tant que des articles attendent l'envoi en preparation.
+addition.js:additionMajEntete() montre l'un ou l'autre (attribut hidden).
 
 Meme chemin que VALIDER du service direct : footer.js:displayPaymentTypes()
 -> addition.js:additionDisplayPaymentTypes() -> moyens_paiement, qui compte
@@ -34,7 +33,7 @@ CONTEXTE : addition_de_table (services_table.resume_de_l_addition), hors_bande.
   {% if addition_de_table.deja_paye_centimes %}
     {# Addition en cours de partage : on la termine sur l'ecran de partage, qui    #}
     {# deduit les parts deja payees (PartageViewSet). Meme id : addition.js le    #}
-    {# montre panier vide et le grise tant que des articles attendent l'envoi.    #}
+    {# montre quand le panier est vide.                                          #}
     {# / Bill being shared: finished on the sharing screen. Same id for addition.js. #}
     <button type="button"
             id="addition-table-encaisser"
@@ -43,7 +42,6 @@ CONTEXTE : addition_de_table (services_table.resume_de_l_addition), hors_bande.
             hx-include="#addition-form"
             hx-target="#messages"
             hx-swap="outerHTML"
-            {% if addition_de_table.nombre_a_envoyer %}disabled aria-describedby="addition-table-encaisser-aide"{% endif %}
             data-loading-disable
             data-testid="resto-addition-table-continuer-partage">
       <span class="material-symbols-outlined" aria-hidden="true">call_split</span>
@@ -54,7 +52,6 @@ CONTEXTE : addition_de_table (services_table.resume_de_l_addition), hors_bande.
             id="addition-table-encaisser"
             class="addition-act addition-act-valid"
             onclick="displayPaymentTypes()"
-            {% if addition_de_table.nombre_a_envoyer %}disabled aria-describedby="addition-table-encaisser-aide"{% endif %}
             data-testid="resto-addition-table-encaisser">
       <span class="material-symbols-outlined" aria-hidden="true">point_of_sale</span>
       <span class="addition-table-encaisser-libelle">{% translate "Encaisser" %} {{ addition_de_table.total_centimes|euros }}</span>

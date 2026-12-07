@@ -442,15 +442,16 @@ def formatter_ticket_billet(ticket, reservation, event):
     }
 
 
-def formatter_ticket_commande(commande, articles_groupe, printer):
+def formatter_ticket_commande(nom_de_la_table, uuid_de_l_envoi, lignes, printer):
     """
     Formate un ticket de commande cuisine/bar (pour l'imprimante de la categorie).
     / Formats a kitchen/bar order ticket (for the category's printer).
 
     LOCALISATION : laboutik/printing/formatters.py
 
-    :param commande: laboutik.CommandeSauvegarde
-    :param articles_groupe: list de ArticleCommandeSauvegarde (meme categorie)
+    :param nom_de_la_table: nom de la table (str), ou "" sans table
+    :param uuid_de_l_envoi: uuid de l'envoi (`uuid_transaction` des lignes)
+    :param lignes: list de LigneArticle (meme imprimante)
     :param printer: laboutik.Printer
     :return: dict ticket_data
     """
@@ -462,20 +463,15 @@ def formatter_ticket_commande(commande, articles_groupe, printer):
     fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
     now = timezone.localtime(timezone.now(), fuseau_du_lieu)
 
-    # Nom de la table si disponible
-    # / Table name if available
-    table_name = ""
-    if commande.table:
-        table_name = commande.table.name
-
-    # Construire la liste des articles (pas de prix pour la cuisine)
-    # / Build articles list (no price for kitchen)
+    # Construire la liste des articles (pas de prix pour la cuisine).
+    # Une addition refuse les tarifs au poids : la quantite est entiere.
+    # / Build articles list (no price for kitchen). Whole quantities only.
     articles = []
-    for article in articles_groupe:
+    for ligne in lignes:
         articles.append(
             {
-                "name": article.product.name if article.product else _("Article"),
-                "qty": article.qty,
+                "name": ligne.pricesold.productsold.product.name,
+                "qty": int(ligne.qty),
                 "price": 0,
                 "total": 0,
             }
@@ -488,13 +484,13 @@ def formatter_ticket_commande(commande, articles_groupe, printer):
     return {
         "header": {
             "title": title,
-            "subtitle": f"Table: {table_name}" if table_name else "",
+            "subtitle": f"Table: {nom_de_la_table}" if nom_de_la_table else "",
             "date": now.strftime("%H:%M"),
         },
         "articles": articles,
         "total": {},
         "qrcode": None,
-        "footer": [f"#{str(commande.uuid)[:8]}"],
+        "footer": [f"#{str(uuid_de_l_envoi)[:8]}"],
     }
 
 

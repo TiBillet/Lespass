@@ -123,20 +123,17 @@ function additionMajEntete() {
 	// Mode restaurant : le bas du ticket n'a qu'UN bouton principal.
 	// Panier en cours -> « Ajouter et envoyer » (#addition-bt-valider).
 	// Panier vide et la table doit quelque chose -> « Encaisser » (#addition-table-encaisser),
-	// au meme endroit. Il reste grise tant que des articles attendent l'envoi en
-	// preparation (data-a-envoyer du bandeau de table).
+	// au meme endroit. Tout ce qui est sur l'addition a deja ete envoye : il n'y a
+	// rien a attendre avant d'encaisser.
 	// Les deux boutons sont rendus par cotton/addition_footer.html ; « Encaisser »
 	// vient de partial/_encaisser_la_table.html, remplace hors bande apres chaque ajout.
 	// / Restaurant mode: one primary button. Cart in progress -> add and send;
-	// empty cart and a bill -> pay, at the same place, disabled while items wait.
+	// empty cart and a bill -> pay, at the same place.
 	const eleEncaisserLaTable = document.querySelector('#addition-table-encaisser')
 	if (eleEncaisserLaTable && eleValider) {
 		const panierVide = nombreArticles === 0
-		const bandeauDeTable = document.querySelector('#addition-table')
-		const articlesAEnvoyer = bandeauDeTable ? Number(bandeauDeTable.dataset.aEnvoyer) || 0 : 0
 		eleValider.hidden = panierVide
 		eleEncaisserLaTable.hidden = !panierVide
-		eleEncaisserLaTable.disabled = articlesAEnvoyer > 0
 	} else if (eleValider) {
 		eleValider.hidden = false
 	}
