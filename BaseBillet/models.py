@@ -3849,6 +3849,28 @@ class Reservation(models.Model):
                 articles_paid.append(ligne)
         return articles_paid
 
+    def noms_des_codes_promo(self):
+        """
+        Les noms des codes promo utilisés dans cette réservation, séparés par une virgule,
+        ou "" s'il n'y en a pas.
+        / The names of the promo codes used in this reservation, comma separated, or "".
+
+        LOCALISATION : BaseBillet/models.py
+
+        Les codes sont lus sur les lignes de vente de la réservation
+        (`LigneArticle.promotional_code`). Une réservation peut en avoir plusieurs :
+        un code promo est lié à un seul produit.
+        Une seule requête. Appelé par l'admin des réservations.
+        """
+        codes_promo_de_la_reservation = PromotionalCode.objects.filter(
+            lignearticles__reservation=self,
+        ).distinct().order_by("name")
+
+        noms_des_codes = []
+        for code_promo in codes_promo_de_la_reservation:
+            noms_des_codes.append(code_promo.name)
+        return ", ".join(noms_des_codes)
+
     def valid_tickets(self):
         return self.tickets.filter(status__in=[Ticket.NOT_SCANNED, Ticket.SCANNED])
 
@@ -4847,6 +4869,60 @@ class Ticket(models.Model):
         if self.pricesold:
             return self.pricesold.prix
         return 0
+
+    def ligne_de_vente(self):
+        """
+        La ligne de vente (`LigneArticle`) qui a vendu ce billet, ou None.
+        / The sale line that sold this ticket, or None.
+
+        LOCALISATION : BaseBillet/models.py
+
+        On cherche, dans les lignes de la réservation, celle qui a le même tarif vendu
+        (`pricesold`) que le billet. Les lignes d'avoir sont écartées.
+        Le tarif vendu porte le prix après remise : un billet vendu avec un code promo
+        et un billet plein tarif n'ont donc pas la même ligne.
+
+        Ne trouve rien pour un billet de caisse : la caisse écrit sa ligne et ses billets
+        sur deux tarifs vendus différents. Un billet de caisse porte lui-même son moyen
+        de paiement (`payment_method`), et la caisse ne prend pas de code promo.
+
+        On parcourt `reservation.lignearticles.all()` : l'admin des billets le précharge
+        (TicketAdmin.get_queryset), la liste et l'export ne font donc pas une requête
+        par billet.
+
+        Appelé par : code_promo(), moyen_de_paiement(), l'export et l'admin des billets.
+        """
+        for ligne in self.reservation.lignearticles.all():
+            meme_tarif_vendu = ligne.pricesold_id == self.pricesold_id
+            est_un_avoir = ligne.credit_note_for_id is not None
+            if meme_tarif_vendu and not est_un_avoir:
+                return ligne
+        return None
+
+    def code_promo(self):
+        """
+        Le code promo utilisé pour acheter ce billet, ou None.
+        / The promo code used to buy this ticket, or None.
+        """
+        ligne = self.ligne_de_vente()
+        if ligne is None:
+            return None
+        return ligne.promotional_code
+
+    def moyen_de_paiement(self):
+        """
+        Le moyen de paiement du billet, en texte lisible, ou "".
+        / The ticket's payment method, as readable text, or "".
+
+        Le billet porte son moyen quand il vient de la caisse ou de l'admin.
+        Un billet vendu en ligne ne le porte pas : on le lit sur sa ligne de vente.
+        """
+        if self.payment_method:
+            return self.get_payment_method_display()
+        ligne = self.ligne_de_vente()
+        if ligne is not None and ligne.payment_method:
+            return ligne.get_payment_method_display()
+        return ""
 
     def pdf_filename(self):
         first_name = f"{self.first_name.upper()}" if self.first_name else ""

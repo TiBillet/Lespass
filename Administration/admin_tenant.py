@@ -15,7 +15,7 @@ from Administration.admin.benevolat import (  # noqa: F401
     TacheBenevoleAdmin, PlanningBenevoleAdmin, InscriptionBenevoleAdmin
 )
 from Administration.admin.help_messages_dictionnary import HELP_MESSAGES_DICT
-from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, HelpDisplayMixin
+from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, HelpDisplayMixin
 from Administration.utils import clean_html, normaliser_html_editeur, texte_brut_vers_html
 
 from Administration.admin.site import staff_admin_site, sanitize_textfields
@@ -3193,6 +3193,9 @@ def _articles_des_ventes_pour_l_export(ventes):
     return (
         LigneArticle.objects.filter(vente__in=cles_des_ventes)
         .select_related(
+            # L'avoir pointe vers la ligne d'origine : la colonne « Réf. avoir » la lit.
+            # / A credit note points to its original line: read by the export column.
+            "credit_note_for",
             "pricesold__productsold",
             "pricesold__productsold__product",
             "pricesold__productsold__event",
@@ -3213,7 +3216,7 @@ def _articles_des_ventes_pour_l_export(ventes):
 
 
 @admin.register(Vente, site=staff_admin_site)
-class VenteAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdmin):
+class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, ModelAdmin, ExportActionModelAdmin):
     """
     La liste et la fiche des ventes du lieu, en lecture seule.
     / The venue's sales list and detail page, read-only.
@@ -6022,6 +6025,7 @@ class ReservationAdmin(ModelAdmin):
                 "to_mail",
                 "mail_send",
                 "mail_error",
+                "codes_promo_de_la_reservation",
             )
         return ()
 
@@ -6033,6 +6037,7 @@ class ReservationAdmin(ModelAdmin):
         'tickets_count',
         # 'options_str',
         'total_paid',
+        'codes_promo_de_la_reservation',
     )
     # readonly_fields = list_display
 
@@ -6135,6 +6140,12 @@ class ReservationAdmin(ModelAdmin):
     @display(description=_("Ticket count"))
     def tickets_count(self, instance: Reservation):
         return instance.tickets.filter(status__in=[Ticket.SCANNED, Ticket.NOT_SCANNED]).count()
+
+    @display(description=_("Codes promo"))
+    def codes_promo_de_la_reservation(self, instance: Reservation):
+        # Les codes promo lus sur les lignes de vente (Reservation.noms_des_codes_promo).
+        # / Promo codes read on the sale lines.
+        return instance.noms_des_codes_promo()
 
     # @display(description=_("Options"))
     # def options_str(self, instance: Reservation):
@@ -6349,7 +6360,7 @@ class TicketFilterPrice(DropdownFilter):
 
 
 @admin.register(Ticket, site=staff_admin_site)
-class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdmin):
+class TicketAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, ModelAdmin, ExportActionModelAdmin):
     ordering = ('-reservation__datetime',)
     list_filter = [
         EventFutureFilter,
@@ -6376,6 +6387,7 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
         # 'options',
         'product_name',
         'price_name',
+        'code_promo_du_billet',
         'state',
         'scan',
         'reservation__datetime',
@@ -6397,7 +6409,7 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
 
     # Quand et par qui le billet a été scanné, en lecture seule.
     # / When and by whom the ticket was scanned, read-only.
-    readonly_fields = ["scan_du_billet"]
+    readonly_fields = ["scan_du_billet", "code_promo_du_billet"]
 
     @admin.action(description=_("Exporter les billets sélectionnés en PDF"))
     def export_pdf_selected(self, request, queryset):
@@ -6583,8 +6595,27 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
             .prefetch_related(
                 # 'reservation__options',
                 'reservation__tickets__pricesold__price__product__form_fields',
+                # Les lignes de vente des réservations, avec leur code promo : lues par
+                # Ticket.ligne_de_vente() pour la colonne « Code promo » et l'export
+                # (code promo, moyen de paiement). Sans ce préchargement, une requête
+                # par billet. L'export passe aussi par ce get_queryset.
+                # / Sale lines with their promo code, read by Ticket.ligne_de_vente()
+                # for the column and the export. Without it: one query per ticket.
+                Prefetch(
+                    'reservation__lignearticles',
+                    queryset=LigneArticle.objects.select_related('promotional_code'),
+                ),
             )
         )
+
+    @admin.display(description=_("Code promo"))
+    def code_promo_du_billet(self, obj: Ticket):
+        # Le code promo utilisé pour acheter le billet (Ticket.code_promo).
+        # / The promo code used to buy the ticket.
+        code_promo = obj.code_promo()
+        if code_promo is None:
+            return ""
+        return code_promo.name
 
     @admin.display(ordering='reservation__datetime', description=_('Booked at'))
     def reservation__datetime(self, obj):

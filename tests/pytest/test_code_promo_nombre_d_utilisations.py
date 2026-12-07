@@ -132,10 +132,12 @@ def test_une_ligne_sans_code_ne_compte_pas(lieu):
     assert vente.code_promo.nombre_d_utilisations() == 0
 
 
-def test_un_billet_rembourse_est_retire_du_compte(lieu):
-    """3 billets vendus avec le code, 1 remboursé : 2 utilisations.
-    La ligne d'avoir ne porte pas le code : il est lu sur la ligne d'origine.
-    / 3 tickets sold with the code, 1 refunded: 2 uses."""
+@pytest.mark.parametrize("statut_de_l_avoir", ["REFUNDED", "CREDIT_NOTE"])
+def test_un_billet_rembourse_est_retire_du_compte(lieu, statut_de_l_avoir):
+    """3 billets vendus avec le code, 1 rendu (remboursement Stripe ou avoir) :
+    2 utilisations. La ligne d'avoir ne porte pas le code : il est lu sur la ligne
+    d'origine.
+    / 3 tickets sold with the code, 1 refunded or credited: 2 uses."""
     from BaseBillet.models import LigneArticle
 
     vente = creer_billetterie_et_code_promo()
@@ -143,7 +145,10 @@ def test_un_billet_rembourse_est_retire_du_compte(lieu):
         vente.tarif_vendu, "3", LigneArticle.VALID, vente.code_promo
     )
     creer_ligne_de_vente(
-        vente.tarif_vendu, "-1", LigneArticle.REFUNDED, avoir_de=ligne_vendue
+        vente.tarif_vendu,
+        "-1",
+        getattr(LigneArticle, statut_de_l_avoir),
+        avoir_de=ligne_vendue,
     )
 
     assert vente.code_promo.nombre_d_utilisations() == 2

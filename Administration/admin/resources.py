@@ -34,7 +34,7 @@ from unfold.widgets import (
 from import_export.admin import ExportActionModelAdmin
 from unfold.contrib.import_export.forms import ExportForm
 from unfold.contrib.forms.widgets import WysiwygWidget
-from Administration.admin.mixins import ExportCsvLisibleParExcelMixin
+from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin
 from Administration.importers.resources_bookings_exporters import BookingExportResource
 from Administration.admin.site import staff_admin_site, sanitize_textfields
 # L'onglet « Badges » des fiches (app openbadge).
@@ -347,7 +347,7 @@ class BookingAddForm(ModelForm):
 
 
 @admin.register(Booking, site=staff_admin_site)
-class BookingAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdmin):
+class BookingAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, ModelAdmin, ExportActionModelAdmin):
 
     ordering = ("-booked_at",)
 

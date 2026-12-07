@@ -44,7 +44,16 @@ class TicketExportResource(resources.ModelResource):
     product_name = Field(attribute='pricesold__productsold__product__name', column_name='product_name')
     options = Field(attribute='options', column_name='options')
     reservation_datetime = Field(column_name='reservation_datetime')
-    payment_method_display = Field(attribute='get_payment_method_display', column_name='payment_method')
+    # Le moyen de paiement est lu sur le billet, sinon sur sa ligne de vente
+    # (billet vendu en ligne) : voir dehydrate_payment_method_display.
+    # / Read on the ticket, else on its sale line (online ticket).
+    payment_method_display = Field(column_name='payment_method')
+
+    # Prix payé (après remise) et code promo du billet : ils permettent de compter
+    # les billets payés et les billets offerts par un code.
+    # / Price paid (after discount) and promo code: count paid vs offered tickets.
+    price_paid = Field(column_name='price_paid')
+    promotional_code = Field(column_name='promotional_code')
 
     # Ticket fields
     numero_uuid = Field(attribute='numero_uuid', column_name='numero_uuid')
@@ -141,6 +150,8 @@ class TicketExportResource(resources.ModelResource):
             'options',
             'reservation_datetime',
             'payment_method_display',
+            'price_paid',
+            'promotional_code',
         )
         export_order = ('event_name', 'event_datetime', 'first_name', 'last_name', 'email', 'user_id', 'reservation_uuid', 'numero_uuid')
 
@@ -153,6 +164,20 @@ class TicketExportResource(resources.ModelResource):
             localized_datetime = ticket.reservation.event.datetime.astimezone(tzlocal)
             return localized_datetime.strftime('%d/%m/%Y %H:%M')
         return ""
+
+    def dehydrate_payment_method_display(self, ticket):
+        return ticket.moyen_de_paiement()
+
+    def dehydrate_price_paid(self, ticket):
+        # Le prix du tarif vendu est déjà le prix après remise (code promo, prix libre).
+        # / The sold price is already the price after discount (promo code, free price).
+        return ticket.paid()
+
+    def dehydrate_promotional_code(self, ticket):
+        code_promo = ticket.code_promo()
+        if code_promo is None:
+            return ""
+        return code_promo.name
 
     def dehydrate_reservation_datetime(self, ticket):
         """
