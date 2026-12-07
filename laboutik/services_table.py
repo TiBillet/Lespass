@@ -18,13 +18,13 @@ cours : les articles de l'addition (`deja_commande`) sont sautes par
 views.py:_creer_lignes_articles. Les rapports ne lisent que les ventes reglees : ils
 ne voient rien avant le paiement.
 
-UNE ADDITION DE TABLE SE PAIE EN ESPECES, CB OU CHEQUE (ou par le partage). La carte
-cashless et OFFRIR fixent des montants SUR la ligne au paiement (part en jetons
-cadeau, part offerte). Les lignes de l'addition sont deja ecrites et chainees (HMAC
-ligne, LNE exigence 8) : elles ne peuvent plus changer.
-TODO : OFFRIR sur une table. Pistes : marquer un article offert a « Ajouter et
-envoyer » (ligne ecrite offerte des le depart), ou une ligne de remise « offert par
-le lieu » a l'encaissement (a valider avec la compta).
+UNE ADDITION DE TABLE SE PAIE PAR TOUS LES MOYENS DE LA CAISSE. La carte cashless et
+OFFRIR posent des montants SUR les lignes deja ecrites, au paiement : la part en jetons
+cadeau, ou la part offerte (BaseBillet/services_vente.py:appliquer_le_paiement_a_un_article).
+C'est permis tant que la vente est en attente : elle n'a ni numero ni empreinte, et
+c'est la vente qu'on chaine, pas les lignes (D18). Seule exception : une addition qui
+contient un article en points ne se paie pas en cashless
+(views.py:_refus_si_moyen_interdit_pour_une_table).
 
 Le prix d'une addition est FIGE a la commande : `reste_a_payer` le garde. Un tarif
 modifie ensuite ne change pas ce que la table doit.

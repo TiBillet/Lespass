@@ -14,7 +14,8 @@ CE QUI EST COUVERT / WHAT IS COVERED :
   la meme derniere unite.
 - Le paiement de la table n'ecrit pas ces lignes une 2e fois : seulement celles du
   panier en cours.
-- Une table se paie en especes, CB ou cheque : cashless et OFFRIR sont refuses.
+- Une table se paie aussi en cashless, et s'offre en mode gerant
+  (tests/pytest/test_addition_payee_en_nfc_et_offerte.py).
 - La cloture avec une table non encaissee : alerte, puis cloture forcee.
 
 Lancement / Run:
@@ -413,20 +414,10 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         self.stock_du_burger.refresh_from_db()
         self.assertEqual(self.stock_du_burger.quantite, 8)
 
-    def test_une_table_ne_se_paie_pas_en_cashless(self):
-        """Un POST force en cashless est refuse, sans rien ecrire.
-        / A forced cashless POST is refused, nothing written."""
-        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
-
-        reponse = self._payer_la_table("nfc", [], 1400)
-
-        self.assertEqual(reponse.status_code, 400)
-        self.assertIn("espèces, CB ou chèque", reponse.content.decode())
-        self.assertFalse(Reglement.objects.exists())
-
-    def test_une_table_ne_s_offre_pas(self):
-        """OFFRIR (gift) est refuse sur une addition non gratuite.
-        / GIFT is refused on a non-free bill."""
+    def test_une_table_ne_s_offre_pas_sans_mode_gerant(self):
+        """OFFRIR (gift) sans carte primaire en mode gerant : refuse, la vente reste en
+        attente. Avec le mode gerant, voir test_addition_payee_en_nfc_et_offerte.py.
+        / GIFT without a manager-mode primary card is refused."""
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
 
         reponse = self._payer_la_table("gift", [], 1400)
@@ -435,9 +426,10 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         vente = vente_de_l_addition_de_la_table(self.table)
         self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
 
-    def test_l_ecran_des_moyens_d_une_table_n_a_pas_de_cashless(self):
-        """La tuile cashless n'est pas proposee pour une table.
-        / The cashless tile is not offered for a table."""
+    def test_l_ecran_des_moyens_d_une_table_propose_le_cashless(self):
+        """La tuile cashless est proposee pour une table ; OFFRIR seulement en mode
+        gerant (absent ici, sans carte primaire).
+        / The cashless tile is offered for a table; GIFT only in manager mode."""
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
 
         reponse = self.client_http.post(
@@ -445,7 +437,7 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         )
 
         html = reponse.content.decode()
-        self.assertNotIn('data-testid="paiement-btn-cashless"', html)
+        self.assertIn('data-testid="paiement-btn-cashless"', html)
         self.assertNotIn('data-testid="paiement-btn-offrir"', html)
         self.assertIn('data-testid="paiement-btn-cb"', html)
 

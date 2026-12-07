@@ -96,6 +96,7 @@ from BaseBillet.services_vente import (
     EgaliteDeVenteRompue,
     ajouter_article,
     ajouter_reglement,
+    appliquer_le_paiement_a_un_article,
     calculer_montants_article,
     ouvrir_vente,
     tarif_vendu_d_un_produit_systeme,
@@ -7329,7 +7330,8 @@ def _rendre_popup_paiement_client_identifie(
         "moyens_paiement_csv": ",".join(moyens_paiement),
         # Tuile OFFRIR pour le gerant (adhesion, billet offerts).
         # / GIFT tile for the manager (gifted membership, ticket).
-        # Pas d'OFFRIR pour une addition de table / No GIFT for a table bill
+        # Une addition de table s'offre aussi (MOYENS_D_UNE_ADDITION_DE_TABLE).
+        # / A table bill can be gifted too.
         "mode_gerant": _panier_peut_etre_offert(
             articles_panier, request.POST.get("tag_id_cm", "")
         )
@@ -7714,8 +7716,24 @@ def _creer_lignes_articles(
         # Article deja sur l'addition d'une table : sa ligne est dans la vente depuis
         # « Ajouter et envoyer » (_ecrire_les_lignes_de_la_commande), son stock est deja
         # reserve. La reecrire doublerait la vente.
-        # / Article already on a table bill: its line was written when it was ordered.
+        # Especes, CB, cheque : rien a changer sur la ligne, le reglement suffit.
+        # OFFRIR : la ligne deja ecrite devient entierement offerte (TVA 0, reglement
+        # FREE), comme un article offert ecrit ici (services_vente).
+        # / Article already on a table bill: never rewritten. GIFT makes its existing
+        #   lines fully offered.
         if article.get("deja_commande", False) and vente is not None:
+            if methode_db == PaymentMethod.FREE:
+                taux_tva_offert = _taux_tva_de_la_ligne_de_caisse(
+                    article["product"], methode_db
+                )
+                for ligne_deja_ecrite in _lignes_deja_ecrites_de_l_article(
+                    vente, article
+                ):
+                    appliquer_le_paiement_a_un_article(
+                        ligne_deja_ecrite,
+                        taux_tva=taux_tva_offert,
+                        offert_en_totalite=True,
+                    )
             continue
 
         produit = article["product"]
@@ -7981,6 +7999,101 @@ def _creer_lignes_articles(
     return lignes_creees, produits_stock_negatif
 
 
+def _lignes_deja_ecrites_de_l_article(vente, article):
+    """
+    Les lignes O d'une vente qui portent un article de l'addition (`deja_commande`).
+    / The CREATED lines of a sale that carry a bill article.
+
+    LOCALISATION : laboutik/views.py
+
+    `services_table.articles_panier_de_l_addition` regroupe les articles de la table
+    par (tarif, prix fige) : un meme article envoye en plusieurs fois est UN article
+    du panier, mais plusieurs lignes dans la vente (une par envoi). On les retrouve
+    par le tarif et le prix fige (le prix unitaire de la ligne, ou son total pour une
+    pesee, dont la quantite de panier vaut 1).
+    / Bill articles are grouped by (price, frozen price): one cart article can be
+    several lines (one per send).
+
+    :param vente: la Vente EN_ATTENTE de l'addition
+    :param article: dict du panier, avec `deja_commande`
+    :return: liste de LigneArticle, dans l'ordre d'ecriture
+    """
+    lignes_du_tarif = LigneArticle.objects.filter(
+        vente=vente,
+        status=LigneArticle.CREATED,
+        pricesold__price=article["price"],
+    ).order_by("datetime", "uuid")
+
+    prix_fige_en_centimes = int(article["prix_centimes"])
+    lignes_de_l_article = []
+    for ligne in lignes_du_tarif:
+        ligne_au_prix_fige = ligne.amount == prix_fige_en_centimes
+        pesee_au_prix_fige = (
+            bool(ligne.weight_quantity)
+            and ligne.total_catalogue == prix_fige_en_centimes
+        )
+        if ligne_au_prix_fige or pesee_au_prix_fige:
+            lignes_de_l_article.append(ligne)
+    return lignes_de_l_article
+
+
+def _appliquer_les_debits_a_l_article_deja_commande(vente, debits_de_l_article):
+    """
+    Pose les debits de la cascade NFC sur les lignes deja ecrites d'un article de
+    l'addition : aucune ligne n'est creee.
+    / Applies the NFC cascade debits to a bill article's already written lines.
+
+    LOCALISATION : laboutik/views.py
+
+    Les debits en monnaie locale, en monnaie du reseau, en especes ou en CB ne
+    changent rien a la ligne : ce sont les reglements (ecrits par l'appelant) qui les
+    portent. Seule la part en jetons cadeau (debits LG) est posee sur les lignes : elle
+    est vendue hors TVA (D8 bis). Elle est repartie sur les lignes de l'article, dans
+    l'ordre d'ecriture, sans depasser le total de chaque ligne.
+    / Only the gift-token part changes the lines; it is spread over them, in order.
+
+    GARDE : la somme des debits vaut le total des lignes de l'article, comme pour une
+    ligne creee par la cascade. Sinon `EgaliteDeVenteRompue` : rien n'est ecrit.
+    Une addition ne se paie pas en points : ses lignes sont en euros
+    (`_refus_si_moyen_interdit_pour_une_table` le refuse avant tout debit).
+
+    :param vente: la Vente EN_ATTENTE de l'addition
+    :param debits_de_l_article: dict de `_creer_lignes_articles_cascade` (etape 1)
+    """
+    article = debits_de_l_article["article_dict"]
+    if debits_de_l_article["paye_en_points"]:
+        raise ValueError(
+            f"Article « {article['product'].name} » de l'addition paye en points : "
+            f"une addition de table est en euros."
+        )
+
+    lignes_de_l_article = _lignes_deja_ecrites_de_l_article(vente, article)
+    total_des_lignes = 0
+    for ligne in lignes_de_l_article:
+        total_des_lignes += ligne.total_catalogue
+    argent_debite_pour_l_article = debits_de_l_article["argent_debite"]
+    if argent_debite_pour_l_article != total_des_lignes:
+        raise EgaliteDeVenteRompue(
+            f"Article « {article['product'].name} » de l'addition : "
+            f"{argent_debite_pour_l_article} centimes debites pour "
+            f"{total_des_lignes} centimes de lignes."
+        )
+
+    jetons_a_repartir = debits_de_l_article["argent_debite_en_jetons"]
+    for ligne in lignes_de_l_article:
+        part_en_jetons_de_la_ligne = min(jetons_a_repartir, ligne.total_catalogue)
+        ligne_a_changer = (
+            part_en_jetons_de_la_ligne != 0 or ligne.part_en_jetons != 0
+        )
+        if ligne_a_changer:
+            appliquer_le_paiement_a_un_article(
+                ligne,
+                taux_tva=ligne.vat,
+                part_en_jetons=part_en_jetons_de_la_ligne,
+            )
+        jetons_a_repartir -= part_en_jetons_de_la_ligne
+
+
 def _creer_lignes_articles_cascade(
     lignes_pre_calculees,
     vente,
@@ -8073,6 +8186,14 @@ def _creer_lignes_articles_cascade(
     # ------------------------------------------------------------------ #
     for debits_de_l_article in debits_par_article:
         article_dict = debits_de_l_article["article_dict"]
+
+        # Article deja sur l'addition : ses lignes existent (ecrites a la commande).
+        # On n'en cree pas : on y pose seulement la part payee en jetons cadeau.
+        # Elles ne sont pas chainees une 2e fois (etape 3) : elles le sont deja.
+        # / Bill article: its lines exist; only the gift-token part is applied.
+        if article_dict.get("deja_commande", False):
+            _appliquer_les_debits_a_l_article_deja_commande(vente, debits_de_l_article)
+            continue
 
         produit = article_dict["product"]
         prix_obj = article_dict["price"]
@@ -9157,22 +9278,20 @@ def _addition_de_table_postee(donnees_post):
 
 # Code du moyen passe a _creer_lignes_articles pour les lignes d'une commande de table.
 # Une ligne d'une vente ne porte pas de moyen (ce sont les reglements qui le disent) :
-# le code ne sert qu'a la regle de TVA, qui ne distingue que l'offert (FREE). Une
-# addition de table n'est jamais offerte (_moyens_d_une_addition_de_table).
+# le code ne sert qu'a la regle de TVA, qui ne distingue que l'offert (FREE). Les
+# lignes sont ecrites au prix catalogue, comme vendues : un OFFRIR au paiement les
+# rend offertes ensuite (services_vente.appliquer_le_paiement_a_un_article).
 # / Method code for table order lines: only drives the VAT rule (FREE or not).
 CODE_DES_LIGNES_D_UNE_COMMANDE_DE_TABLE = "espece"
 
-# Les moyens qui paient une addition de table. La carte cashless et OFFRIR fixent des
-# montants SUR la ligne au paiement (part en jetons cadeau, part offerte) : les lignes
-# d'une addition sont deja ecrites et chainees, elles ne peuvent plus changer.
-# / Methods that pay a table bill. Cashless and GIFT would change already-written lines.
-# TODO : NFC desactive temporairement pour les additions de table. Les branches qui
-# reprennent la vente de l'addition dans `_payer_par_nfc` et
-# `_executer_paiement_complementaire` restent en place pour sa reactivation : ce
-# n'est pas du code mort. Pour reactiver, ajouter "nfc" a ce tuple.
-# / NFC temporarily disabled for table bills. The bill-sale branches in the NFC and
-# complement flows stay in place for re-enabling: not dead code.
-MOYENS_D_UNE_ADDITION_DE_TABLE = ("espece", "carte_bancaire", "CH")
+# Les moyens qui paient une addition de table. La carte cashless et OFFRIR posent des
+# montants SUR les lignes deja ecrites (part en jetons cadeau, part offerte), au
+# paiement : c'est permis tant que la vente est en attente, sans numero ni empreinte
+# (D18 : on chaine la vente, pas les lignes). Voir `appliquer_le_paiement_a_un_article`.
+# Le partage d'une addition a ses propres moyens (services_addition_partagee).
+# / Methods that pay a table bill. Cashless and GIFT set amounts on the existing lines
+# at payment: allowed while the sale is pending.
+MOYENS_D_UNE_ADDITION_DE_TABLE = ("espece", "carte_bancaire", "CH", "nfc", "gift")
 
 
 def _ecrire_les_lignes_de_la_commande(commande, articles_du_panier, point_de_vente):
@@ -9241,7 +9360,7 @@ def _moyens_d_une_addition_de_table(moyens_paiement, donnees_post):
 
 def _refus_si_moyen_interdit_pour_une_table(request, code_du_moyen, panier_gratuit=False):
     """
-    Refuse un moyen qui ne paie pas une addition de table (cashless, OFFRIR).
+    Refuse un moyen qui ne paie pas une addition de table.
     / Refuses a method that cannot pay a table bill.
 
     LOCALISATION : laboutik/views.py
@@ -9254,6 +9373,11 @@ def _refus_si_moyen_interdit_pour_une_table(request, code_du_moyen, panier_gratu
     change. Sans elle, la table ne se libererait jamais.
     / Exception: a 0 € bill is validated with the free-cart button ("gift").
 
+    Le cashless est refuse pour une addition qui contient un article en points ou en
+    temps : ses lignes sont ecrites dans une vente en euros a la commande, et une
+    vente en points n'est jamais melee a de l'argent (D4 du chantier 04).
+    / Cashless is refused for a bill holding a points / time item.
+
     Appelee par / Called by : _executer_paiement(), _executer_paiement_complementaire()
 
     :param request: POST de #addition-form
@@ -9261,17 +9385,31 @@ def _refus_si_moyen_interdit_pour_une_table(request, code_du_moyen, panier_gratu
     :param panier_gratuit: True si le total recalcule par le serveur vaut 0
     :return: reponse d'erreur, ou None
     """
-    _table, vente_de_l_addition = _addition_de_table_postee(request.POST)
+    table, vente_de_l_addition = _addition_de_table_postee(request.POST)
     if vente_de_l_addition is None:
         return None
-    if code_du_moyen in MOYENS_D_UNE_ADDITION_DE_TABLE:
-        return None
-    if code_du_moyen == "gift" and panier_gratuit:
+
+    message_de_refus = None
+    if code_du_moyen == "nfc":
+        for article_de_l_addition in articles_panier_de_l_addition(table):
+            if _tarif_est_en_points(article_de_l_addition["price"]):
+                message_de_refus = _(
+                    "Cette table a un article en points : elle ne se paie pas en "
+                    "cashless."
+                )
+                break
+    elif code_du_moyen not in MOYENS_D_UNE_ADDITION_DE_TABLE:
+        if not (code_du_moyen == "gift" and panier_gratuit):
+            message_de_refus = _(
+                "Une table se paie en espèces, CB, chèque, cashless, ou s'offre."
+            )
+
+    if message_de_refus is None:
         return None
     context_erreur = {
         "action": "initUrlAddition();",
         "msg_type": "warning",
-        "msg_content": _("Une table se paie en espèces, CB ou chèque."),
+        "msg_content": message_de_refus,
         "selector_bt_retour": "#messages",
     }
     return render(
@@ -10102,8 +10240,8 @@ class PaiementViewSet(viewsets.ViewSet):
 
         # Tuile OFFRIR : carte primaire en mode gerant et panier offrable.
         # / GIFT tile: manager-mode primary card and giftable cart.
-        # Pas d'OFFRIR pour une addition de table (MOYENS_D_UNE_ADDITION_DE_TABLE).
-        # / No GIFT for a table bill.
+        # Une addition de table s'offre aussi (MOYENS_D_UNE_ADDITION_DE_TABLE).
+        # / A table bill can be gifted too.
         est_mode_gerant = _panier_peut_etre_offert(
             articles_panier, tag_id_carte_manager
         ) and "gift" in _moyens_d_une_addition_de_table(["gift"], request.POST)
@@ -13000,9 +13138,9 @@ class PaiementViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=404
             )
 
-        # Un complement suit toujours un paiement par carte cashless (carte 1) : une
-        # addition de table ne se paie pas ainsi (MOYENS_D_UNE_ADDITION_DE_TABLE).
-        # / A complement always follows a cashless payment: refused for a table bill.
+        # Un complement suit toujours un paiement par carte cashless (carte 1) : memes
+        # regles que le cashless pour une addition de table (pas d'article en points).
+        # / A complement follows a cashless payment: same rules as cashless for a bill.
         refus_du_moyen = _refus_si_moyen_interdit_pour_une_table(request, "nfc")
         if refus_du_moyen is not None:
             return refus_du_moyen
