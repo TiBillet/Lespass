@@ -262,6 +262,13 @@ document.addEventListener("deviceready", function () {
   }
 
   // ------- SEARCH (affine quand on tape) -------
+
+  // Chaque recherche recoit un numero. Seule la reponse de la derniere recherche
+  // est affichee. Les reponses ne reviennent pas forcement dans l'ordre d'envoi :
+  // sans ce numero, la reponse de « du » pourrait remplacer celle de « dupont ».
+  // / Each search gets a number; only the latest search's response is displayed.
+  let numeroDeLaDerniereRecherche = 0;
+
   function fetchReservations(term = "") {
     const cfg = getApiConfig();
     if (!cfg) {
@@ -271,6 +278,11 @@ document.addEventListener("deviceready", function () {
     const { apiBaseUrl, eventUuid, headers } = cfg;
 
     const searchString = (term || "").trim();
+
+    // Nouvelle recherche : les reponses des recherches precedentes seront ignorees.
+    // / New search: responses of previous searches will be ignored.
+    numeroDeLaDerniereRecherche = numeroDeLaDerniereRecherche + 1;
+    const numeroDeCetteRecherche = numeroDeLaDerniereRecherche;
 
     if (searchString === "") {
       page = 1;
@@ -293,6 +305,10 @@ document.addEventListener("deviceready", function () {
       body,
       headers,
       function (response) {
+        const uneRecherchePlusRecenteExiste =
+          numeroDeCetteRecherche !== numeroDeLaDerniereRecherche;
+        if (uneRecherchePlusRecenteExiste) return;
+
         try {
           const data = JSON.parse(response.data || "{}");
           const items = Array.isArray(data.results) ? data.results : [];
@@ -309,6 +325,10 @@ document.addEventListener("deviceready", function () {
         }
       },
       function (error) {
+        const uneRecherchePlusRecenteExiste =
+          numeroDeCetteRecherche !== numeroDeLaDerniereRecherche;
+        if (uneRecherchePlusRecenteExiste) return;
+
         console.error("❌ Erreur API search_ticket :", error);
         renderList([]);
         canLoadMore = false;
@@ -369,9 +389,27 @@ document.addEventListener("deviceready", function () {
     });
   }
 
+  // La recherche part 300 ms apres la derniere touche, pas a chaque touche.
+  // Taper « dupont » envoie donc une seule requete, pas six.
+  // Avec un seul caractere, on ne cherche pas : il trouve presque tous les billets.
+  // Champ vide : on revient a la liste complete.
+  // / Search 300 ms after the last key, with at least 2 characters.
+  const delaiApresLaDerniereTouche = 300;
+  const nombreMinimumDeCaracteres = 2;
+  let minuterieDeLaRecherche = null;
+
   if (search) {
     search.addEventListener("input", () => {
-      fetchReservations(search.value || "");
+      clearTimeout(minuterieDeLaRecherche);
+
+      const texteTape = (search.value || "").trim();
+      const texteTropCourt =
+        texteTape !== "" && texteTape.length < nombreMinimumDeCaracteres;
+      if (texteTropCourt) return;
+
+      minuterieDeLaRecherche = setTimeout(() => {
+        fetchReservations(texteTape);
+      }, delaiApresLaDerniereTouche);
     });
   }
 
