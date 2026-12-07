@@ -240,9 +240,11 @@ def _configuration_complete(**champs_modifies):
     return SimpleNamespace(**champs)
 
 
-def _testids_des_taches(configuration):
+def _testids_des_taches(configuration, le_recap_a_des_destinataires=True):
     """Les testid des taches proposees. / Testids of the proposed tasks."""
-    contexte = dashboard._build_taches_referencement_context(configuration)
+    contexte = dashboard._build_taches_referencement_context(
+        configuration, le_recap_a_des_destinataires
+    )
     testids = []
     for tache in contexte["taches"]:
         testids.append(tache["testid"])
@@ -258,6 +260,52 @@ def test_sans_stripe_l_encart_invite_a_connecter_stripe():
 def test_avec_stripe_connecte_l_invitation_stripe_disparait():
     """Une configuration complete, Stripe compris, ne propose aucune tache."""
     assert _testids_des_taches(_configuration_complete()) == []
+
+
+def test_sans_destinataire_l_encart_invite_a_configurer_le_recap():
+    """
+    Tant que personne ne reçoit le récap du matin, l'encart invite à ajouter un
+    destinataire, avec un lien vers « Envoi des rapports ».
+    / With no recap recipient, the notice asks to add one, linking to the settings.
+    """
+    contexte = dashboard._build_taches_referencement_context(
+        _configuration_complete(), le_recap_a_des_destinataires=False
+    )
+    assert [tache["testid"] for tache in contexte["taches"]] == [
+        "tache-destinataires-du-recap"
+    ]
+    assert contexte["taches"][0]["lien"] == reverse(
+        "staff_admin:comptabilite_configurationdesrapports_changelist"
+    )
+    # Rien à régler dans la page Configuration : pas de bouton vers elle.
+    # / Nothing to set in the Configuration page: no button to it.
+    assert contexte["au_moins_une_tache_dans_la_configuration"] is False
+
+
+@pytest.mark.django_db
+def test_la_page_montre_l_invitation_au_recap_tant_qu_il_n_y_a_pas_de_destinataire(
+    lieu_et_superadmin, navigateur
+):
+    """
+    Le tableau de bord lit la vraie liste des destinataires : vide, l'invitation
+    s'affiche ; avec un e-mail, elle disparaît. La liste est vidée dans la
+    transaction du test, annulée à la fin.
+    / The dashboard reads the real recipient list. Rolled back at the end.
+    """
+    from comptabilite.models import ConfigurationDesRapports
+
+    tenant, _domaine, utilisateur = lieu_et_superadmin
+    with tenant_context(tenant):
+        reglages_des_envois = ConfigurationDesRapports.get_solo()
+        reglages_des_envois.destinataires.clear()
+        contenu_sans_destinataire = navigateur.get("/admin/").content.decode()
+
+        reglages_des_envois.destinataires.add(utilisateur.pk)
+        contenu_avec_destinataire = navigateur.get("/admin/").content.decode()
+
+    assert 'data-testid="dashboard-tache-destinataires-du-recap"' in contenu_sans_destinataire
+    assert 'data-testid="dashboard-tache-destinataires-du-recap-lien"' in contenu_sans_destinataire
+    assert 'data-testid="dashboard-tache-destinataires-du-recap"' not in contenu_avec_destinataire
 
 
 def test_l_encart_ne_propose_plus_les_mentions_legales():

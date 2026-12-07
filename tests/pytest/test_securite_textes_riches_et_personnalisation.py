@@ -116,6 +116,10 @@ def test_l_admin_ressource_nettoie_la_description_a_l_enregistrement(tenant, adm
                 "capacity": "1",
                 "cancellation_deadline_hours": "24",
                 "booking_horizon_days": "28",
+                # L'onglet « Badges » (app openbadge), présent quand le module est actif.
+                # Ignoré quand il est éteint. / The "Badges" tab, when the module is on.
+                "Resource_badges_a_donner-TOTAL_FORMS": "0",
+                "Resource_badges_a_donner-INITIAL_FORMS": "0",
             }
 
             reponse = admin_client.post(adresse_du_formulaire, donnees_du_formulaire)

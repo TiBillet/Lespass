@@ -670,6 +670,10 @@ def test_creer_un_pass_depuis_la_page_pass(lieu, admin_client):
             "evenements_du_pass-1-prix": "0",
             "form_fields-TOTAL_FORMS": "0",
             "form_fields-INITIAL_FORMS": "0",
+            # L'onglet « Badges » (app openbadge), présent quand le module est actif.
+            # Ignoré quand il est éteint. / The "Badges" tab, when the module is on.
+            "Product_badges_a_donner-TOTAL_FORMS": "0",
+            "Product_badges_a_donner-INITIAL_FORMS": "0",
             "_save": "Enregistrer",
         },
     )

@@ -55,6 +55,16 @@ class Resource(models.Model):
                     "et en haut de sa page de réservation."),
     )
 
+    # Badges donnés à la personne quand sa réservation est confirmée (app openbadge).
+    # / Badges given when the booking is confirmed (openbadge app).
+    badges_a_donner = models.ManyToManyField(
+        "openbadge.Badge",
+        blank=True,
+        related_name="ressources",
+        verbose_name=_("Badges à donner"),
+        help_text=_("Ces badges sont donnés à la personne quand sa réservation de cette ressource est confirmée."),
+    )
+
     # Image de la ressource : carte de /booking/ et en-tête de sa page.
     # Mêmes variations que Product.img : commun/partials/picture.html les attend.
     # / Resource image: /booking/ card and page header. Same variations as Product.img.
@@ -970,6 +980,16 @@ class TacheBenevole(models.Model):
         ),
     )
 
+    # Badges donnés à la personne qui s'inscrit à cette tâche (app openbadge).
+    # / Badges given to whoever signs up for this task (openbadge app).
+    badges_a_donner = models.ManyToManyField(
+        "openbadge.Badge",
+        blank=True,
+        related_name="taches_benevoles",
+        verbose_name=_("Badges à donner"),
+        help_text=_("Ces badges sont donnés à la personne quand elle s'inscrit à cette tâche, sur n'importe quel planning."),
+    )
+
     class Meta:
         verbose_name = _("Tâche bénévole")
         verbose_name_plural = _("Tâches bénévoles")
@@ -1043,6 +1063,16 @@ class PlanningBenevole(models.Model):
             "Actif : le planning est visible sur le site et, s'il est « Chaque semaine », "
             "il crée ses créneaux tout seul. Inactif : il est invisible et ne crée plus rien."
         ),
+    )
+
+    # Badges donnés à la personne qui s'inscrit à un créneau de ce planning (app openbadge).
+    # / Badges given to whoever signs up on this planning (openbadge app).
+    badges_a_donner = models.ManyToManyField(
+        "openbadge.Badge",
+        blank=True,
+        related_name="plannings_benevoles",
+        verbose_name=_("Badges à donner"),
+        help_text=_("Ces badges sont donnés à la personne quand elle s'inscrit à un créneau de ce planning."),
     )
 
     # Vide = ouvert à tout compte connecté.

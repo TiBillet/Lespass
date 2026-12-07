@@ -37,6 +37,8 @@ from weasyprint import HTML, CSS
 from weasyprint.text.fonts import FontConfiguration
 
 from Administration.utils import clean_html
+from alertes.models import CodeAlerte
+from alertes.services import signaler_aux_admins
 from ApiBillet.serializers import LigneArticleSerializer, MembershipSerializer
 from AuthBillet.models import TibilletUser
 from AuthBillet.otp_service import envoyer_email_otp
@@ -1930,7 +1932,10 @@ def send_to_brevo(membership_pk):
             api_instance.get_contact_info(membership.user.email)
             logger.info(f"Contact of user {uuid_court(membership.user.pk)} already exists in Brevo")
             brevo_config.last_log = f"Contact already exists: {membership.user.email}"
-            brevo_config.save()
+            # update_fields : un save() complet réécrirait brevo_folder_id (app openbadge)
+            # avec la valeur lue avant que la tâche des badges ne crée le dossier.
+            # / update_fields: a full save would overwrite brevo_folder_id.
+            brevo_config.save(update_fields=["last_log"])
             return  # Exit as there's nothing more to do
 
         except ApiException as e:
@@ -1940,8 +1945,22 @@ def send_to_brevo(membership_pk):
                 create_contact = sib_api_v3_sdk.CreateContact(email=membership.user.email)
                 api_response = api_instance.create_contact(create_contact)
                 brevo_config.last_log = f"Contact created: {api_response}"
-                brevo_config.save()
+                # Même raison que plus haut : update_fields protège brevo_folder_id.
+                # / Same reason as above: update_fields protects brevo_folder_id.
+                brevo_config.save(update_fields=["last_log"])
             else:
+                # Un 401 : Brevo refuse la clé API du lieu. Seul l'admin du lieu peut
+                # régler ça : le récap du matin le lui dira (app alertes).
+                # Le raise reste : Sentry doit voir l'erreur.
+                # Jamais l'e-mail de l'adhérent dans le détail : seulement la réponse de Brevo.
+                # / A 401: Brevo refuses the key. The morning recap tells the admin.
+                # The raise stays for Sentry. Never the member's e-mail in the detail.
+                if e.status == 401:
+                    signaler_aux_admins(
+                        code=CodeAlerte.BREVO_CLE_REFUSEE,
+                        detail=f"{e.status} {e.reason} — {e.body}",
+                        lien="/admin/BaseBillet/brevoconfig/",
+                    )
                 # Any other API exception should be handled as an error
                 logger.error(f"send_to_brevo ERROR : {e}")
                 raise e

@@ -40,7 +40,7 @@ est géré côté serveur (get_or_create, retrait déjà fait = rien à faire).
 
     <ul class="bv-places" aria-label="{{ case.description_des_places }}">
         {% for personne in case.personnes %}
-            <li class="bv-place{% if personne.c_est_moi %} bv-place--moi{% endif %}">{{ personne.prenom }}</li>
+            <li class="bv-place{% if personne.c_est_moi %} bv-place--moi{% endif %}">{{ personne.prenom }}{% for badge in personne.badges %}<span class="bv-pastille-badge" style="background-color:{{ badge.couleur }};" title="{{ badge.nom }}" aria-hidden="true" data-testid="benevolat-pastille-badge"></span><span class="visually-hidden">, {{ badge.nom }}</span>{% endfor %}</li>
         {% endfor %}
         {% for place_libre in case.places_libres_a_afficher %}
             <li class="bv-place bv-place--libre">{% translate "libre" %}</li>

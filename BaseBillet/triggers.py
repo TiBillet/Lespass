@@ -255,6 +255,40 @@ def demander_les_taches_d_une_adhesion_payee(adhesion: Membership, ligne_article
         lambda: refill_from_lespass_to_user_wallet_from_price_solded.delay(pk_de_la_ligne)
     )
 
+    # Les badges du produit d'adhésion (app openbadge), après la validation en base.
+    # Enregistrée en DERNIER : l'ordre des tâches ci-dessus reste celui des tests de
+    # caractérisation. attribuer_les_badges_de ne fait rien si le module est éteint
+    # ou si l'adhésion n'a pas de compte (caisse).
+    # / The membership product's badges (openbadge app), after the commit. Registered LAST.
+    transaction.on_commit(
+        lambda: donner_les_badges_d_une_adhesion_payee(pk_de_l_adhesion)
+    )
+
+
+def donner_les_badges_d_une_adhesion_payee(pk_de_l_adhesion):
+    """
+    Donne à l'adhérent les badges de son produit d'adhésion.
+    / Gives the member the badges of their membership product.
+
+    LOCALISATION : BaseBillet/triggers.py
+
+    Appelée en on_commit par demander_les_taches_d_une_adhesion_payee. Ce point couvre
+    l'admin (même une adhésion offerte), la caisse V2, l'API v2, le 0 €, Stripe et les
+    renouvellements (spec TECH_DOC/SESSIONS/OPENBADGE/SPEC.md, §5.3).
+    / Called on commit. Covers admin, POS V2, API v2, free, Stripe and renewals.
+    """
+    from openbadge.models import AttributionDeBadge
+    from openbadge.services import attribuer_les_badges_de
+
+    adhesion = Membership.objects.select_related("price__product", "user").get(pk=pk_de_l_adhesion)
+    produit_d_adhesion = adhesion.price.product
+    attribuer_les_badges_de(
+        produit_d_adhesion,
+        adhesion.user,
+        AttributionDeBadge.ADHESION,
+        f"Adhésion : {produit_d_adhesion.name}",
+    )
+
 
 ### END MEMBERSHIP TRIGGER ####
 

@@ -42,6 +42,13 @@ from unfold.decorators import action
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
 from Administration.admin.base import ModelAdmin
 from Administration.admin.site import staff_admin_site
+# L'onglet « Badges » des fiches (app openbadge).
+# / The "Badges" tab of the change pages (openbadge app).
+from Administration.admin.openbadge import (
+    BadgesDeLaTacheInline,
+    BadgesDuPlanningInline,
+    inlines_avec_l_onglet_badges,
+)
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from BaseBillet.models import Configuration
 from booking.models import (
@@ -91,6 +98,16 @@ def prenom_ou_debut_de_l_email(user):
 class TacheBenevoleAdmin(ModelAdmin):
     list_display = ["name", "description"]
     search_fields = ["name"]
+    # « Badges à donner » n'est pas dans le formulaire : il a son onglet (app openbadge).
+    # / "Badges à donner" is not in the form: it has its own tab.
+    fields = ["name", "description"]
+
+    # Onglet « Badges » (app openbadge), seulement si le module est actif.
+    # / "Badges" tab (openbadge app), only when the module is on.
+    def get_inlines(self, request, obj):
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), BadgesDeLaTacheInline
+        )
 
     def has_delete_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
@@ -445,10 +462,17 @@ class PlanningBenevoleAdmin(ModelAdmin):
         y copie le type envoyé. Les inlines restent donc ceux qui ont été affichés.
         / On POST, Django builds the formsets BEFORE validating the form: obj still
         holds the saved type.
+
+        Plus l'onglet « Badges » (app openbadge), seulement si le module est actif.
+        / Plus the "Badges" tab, only when the module is on.
         """
         if obj is not None and obj.type_de_planning == PlanningBenevole.HEBDOMADAIRE:
-            return [LigneDeSemaineTypeInline]
-        return [BesoinBenevoleInline]
+            inlines_du_type_de_planning = [LigneDeSemaineTypeInline]
+        else:
+            inlines_du_type_de_planning = [BesoinBenevoleInline]
+        return inlines_avec_l_onglet_badges(
+            inlines_du_type_de_planning, BadgesDuPlanningInline
+        )
 
     def save_related(self, request, form, formsets, change):
         """

@@ -2653,7 +2653,8 @@ class Command(BaseCommand):
 
                     # Démo/dev : on active par défaut les modules du dashboard qui
                     # valent pour tous les lieux (billetterie, adhésion, financement
-                    # participatif, fédération, inventaire, réservation de ressources),
+                    # participatif, fédération, inventaire, réservation de ressources,
+                    # bénévolat, badges),
                     # pour que l'admin ET les tests disposent de tout. Les modules de la
                     # caisse V2 dépendent du lieu : ils sont traités juste en dessous.
                     # / Demo/dev: enable by default the dashboard modules that apply to
@@ -2666,6 +2667,7 @@ class Command(BaseCommand):
                     config.module_inventaire = True
                     config.module_booking = True
                     config.module_benevolat = True
+                    config.module_openbadge = True
 
                     # Un lieu marque "caisse_v1_legacy" dans les fixtures accueille une
                     # caisse LaBoutik V1 (conteneur separe). Sa monnaie locale ne vit PAS
@@ -3487,6 +3489,11 @@ class Command(BaseCommand):
                 with tenant_context(tenant):
                     self.stdout.write(f"Création des données booking pour {tenant.name}…")
                     _call_command('create_booking_fixtures')
+                    # Les badges après le booking : ils se relient aux plannings, tâches
+                    # et ressources que create_booking_fixtures vient de créer.
+                    # / Badges after booking: they link to its plannings and resources.
+                    self.stdout.write(f"Création des badges de démo pour {tenant.name}…")
+                    _call_command('create_openbadge_fixtures')
 
         # 5) Images de demo (logos tenants, backgrounds, events)
         # Les images sont pre-telechargees dans Administration/fixtures/

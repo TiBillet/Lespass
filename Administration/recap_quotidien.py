@@ -10,6 +10,8 @@ valider, ruptures de stock, adhésions, réservations, ressources, bénévolat,
 événements, communication sur les réseaux sociaux, financement participatif,
 annulations et remboursements.
 Tout objet d'une rubrique est né (ou a changé d'état) pendant la veille.
+Une exception : la rubrique des alertes (app alertes) montre toutes les alertes pas
+encore envoyées, quel que soit leur âge.
 Il calcule aussi les compteurs sans détail des rapports de clôture H et M
 (`compteurs_de_la_periode`, appelée par comptabilite/tasks.py).
 / This file computes the "yesterday" window, the sections, and the detail-free
@@ -38,6 +40,7 @@ from django.utils import timezone, translation
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
+from alertes.models import Alerte
 from BaseBillet.models import (
     Configuration,
     Event,
@@ -61,6 +64,7 @@ from crowds.models import (
     Vote,
 )
 from inventaire.models import MouvementStock, TypeMouvement
+from openbadge.models import DemandeDeBadge
 from reseaux_sociaux.models import ConfigurationReseauxSociaux, Publication
 
 logger = logging.getLogger(__name__)
@@ -1184,6 +1188,89 @@ def _rubrique_annulations_et_remboursements(debut, fin, domaine):
     )
 
 
+def _rubrique_demandes_de_badge(debut, fin, domaine):
+    """
+    Demandes de badge (« Je veux ce badge ») faites hier (app openbadge).
+    Seulement si le module est actif. Le titre et chaque ligne ouvrent la liste des
+    demandes à traiter dans l'admin.
+    / Badge requests made yesterday (openbadge app), only when the module is on.
+
+    Spec : TECH_DOC/SESSIONS/OPENBADGE/SPEC.md (§5.7)
+    """
+    if not Configuration.get_solo().module_openbadge:
+        return None
+
+    adresse_des_demandes = f"https://{domaine}/admin/openbadge/demandedebadge/"
+
+    def ligne_d_une_demande(demande):
+        personne = _nom_de_la_personne(demande.user)
+        return {"texte": f"{personne} — {demande.badge.nom}", "lien": adresse_des_demandes}
+
+    demandes_de_la_periode = DemandeDeBadge.objects.filter(
+        created_at__gte=debut, created_at__lt=fin
+    ).select_related("user", "badge")
+    return _construire_la_rubrique(
+        "demandes_de_badge",
+        _("Demandes de badge"),
+        adresse_des_demandes,
+        demandes_de_la_periode,
+        "created_at",
+        ligne_d_une_demande,
+    )
+
+
+def _rubrique_alertes(debut, fin, domaine):
+    """
+    LOCALISATION : Administration/recap_quotidien.py
+
+    Les alertes que l'admin du lieu doit régler (app alertes), pas encore envoyées.
+    Exemple : « Brevo refuse la connexion… (4 fois, la dernière le 12/10/2026 20:30) ».
+    La ligne mène à la page à ouvrir (les réglages Brevo), le titre à la liste des
+    alertes. Après l'envoi du mail, envoyer_le_recap les marque comme envoyées.
+    / Unsent alerts the venue admin has to fix. Marked as sent after the mail.
+
+    IGNORE `debut` et `fin` : une alerte reste à envoyer tant qu'aucun récap n'est
+    parti (récap décoché, aucun destinataire, mail en échec). Elle ne doit pas
+    disparaître parce qu'elle a plus d'un jour.
+    / Ignores the window: an alert stays to send until a recap goes out.
+
+    Spec : TECH_DOC/SESSIONS/ALERTES_ADMIN/SPEC.md (§7)
+    """
+    adresse_de_la_liste_des_alertes = f"https://{domaine}/admin/alertes/alerte/"
+    fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+
+    def ligne_d_une_alerte(alerte):
+        date_locale_du_dernier_signalement = timezone.localtime(
+            alerte.derniere_le, fuseau_du_lieu
+        ).strftime("%d/%m/%Y %H:%M")
+        texte = ngettext(
+            "%(libelle)s (%(nombre)s fois, la dernière le %(date)s)",
+            "%(libelle)s (%(nombre)s fois, la dernière le %(date)s)",
+            alerte.nombre,
+        ) % {
+            "libelle": alerte.libelle(),
+            "nombre": alerte.nombre,
+            "date": date_locale_du_dernier_signalement,
+        }
+        # Toujours un lien : le gabarit du mail afficherait sinon le dict brut.
+        # / Always a link: otherwise the mail template shows the raw dict.
+        if alerte.lien:
+            lien = f"https://{domaine}{alerte.lien}"
+        else:
+            lien = adresse_de_la_liste_des_alertes
+        return {"texte": texte, "lien": lien}
+
+    alertes_pas_encore_envoyees = Alerte.objects.filter(envoyee_dans_le_recap=False)
+    return _construire_la_rubrique(
+        "alertes",
+        _("Alertes à régler"),
+        adresse_de_la_liste_des_alertes,
+        alertes_pas_encore_envoyees,
+        "derniere_le",
+        ligne_d_une_alerte,
+    )
+
+
 def rubriques_de_la_veille(debut, fin, domaine):
     """
     LOCALISATION : Administration/recap_quotidien.py
@@ -1193,9 +1280,12 @@ def rubriques_de_la_veille(debut, fin, domaine):
     / The NON-EMPTY sections: what needs action first, then inventory, then news.
     """
     fonctions_des_rubriques = [
+        # À régler : les alertes, avant tout le reste / To fix: alerts first
+        _rubrique_alertes,
         # À valider / To validate
         _rubrique_adhesions_en_attente,
         _rubrique_demandes_de_reservation_en_attente,
+        _rubrique_demandes_de_badge,
         # Inventaire / Inventory
         _rubrique_ruptures_de_stock,
         # Nouveautés / News
@@ -1433,8 +1523,8 @@ def le_recap_a_du_contenu(rubriques, clotures):
     """
     LOCALISATION : Administration/recap_quotidien.py
 
-    Vrai s'il y a au moins une rubrique ou un Z. Toute rubrique ne porte que des
-    objets de la veille : une rubrique non vide suffit.
+    Vrai s'il y a au moins une rubrique ou un Z. Une rubrique non vide suffit :
+    les rubriques portent les objets de la veille, ou les alertes pas encore envoyées.
     / True if there is at least one section or one Z.
     """
     if len(clotures) > 0:
@@ -1471,8 +1561,9 @@ def preparer_le_recap_du_lieu(maintenant, borne_basse_des_z, borne_haute_des_z):
     LOCALISATION : Administration/recap_quotidien.py
 
     Calcule le récap du lieu courant, sans rien écrire ni envoyer.
-    Rend None s'il n'y a pas de contenu, sinon un dict : configuration,
-    date_de_la_veille, rubriques, clotures, destinataires.
+    Rend None s'il n'y a pas de contenu, sinon un dict : configuration, domaine,
+    date_de_la_veille, rubriques, clotures, destinataires, uuids_des_alertes
+    (les alertes montrées, à marquer comme envoyées si le mail part).
     Les titres des rubriques sont écrits dans la langue du lieu.
     / Computes the current venue's recap, writes and sends nothing. Returns None
     when there is no content.
@@ -1484,6 +1575,15 @@ def preparer_le_recap_du_lieu(maintenant, borne_basse_des_z, borne_haute_des_z):
 
     debut, fin = fenetre_de_la_veille(maintenant, fuseau_du_lieu)
     date_de_la_veille = timezone.localtime(debut, fuseau_du_lieu).date()
+
+    # Lus AVANT les rubriques : envoyer_le_recap marque ces alertes, et seulement
+    # elles, une fois le mail parti.
+    # / Read BEFORE the sections: envoyer_le_recap marks these alerts once sent.
+    uuids_des_alertes = list(
+        Alerte.objects.filter(envoyee_dans_le_recap=False).values_list(
+            "uuid", flat=True
+        )
+    )
 
     with translation.override(configuration.language):
         rubriques = rubriques_de_la_veille(debut, fin, domaine)
@@ -1500,6 +1600,7 @@ def preparer_le_recap_du_lieu(maintenant, borne_basse_des_z, borne_haute_des_z):
         "rubriques": rubriques,
         "clotures": clotures,
         "destinataires": destinataires_du_recap(),
+        "uuids_des_alertes": uuids_des_alertes,
     }
 
 
@@ -1565,6 +1666,14 @@ def envoyer_le_recap(recap):
             attached_files=fichiers_joints,
         )
         mail_envoye = mailer.send()
+
+    # Les alertes du récap sont marquées seulement si le mail est parti : sinon,
+    # elles repartent dans le récap suivant.
+    # / Alerts are marked only when the mail went out.
+    if mail_envoye:
+        Alerte.objects.filter(uuid__in=recap["uuids_des_alertes"]).update(
+            envoyee_dans_le_recap=True
+        )
     return bool(mail_envoye)
 
 

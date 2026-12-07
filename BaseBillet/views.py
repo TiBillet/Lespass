@@ -2054,6 +2054,91 @@ class MyAccount(viewsets.ViewSet):
         template_path = gabarit_skin("vues/compte/benevolat.html", context["skin_preview"])
         return render(request, template_path, context=context)
 
+    @action(detail=False, methods=['GET'])
+    def openbadges(self, request):
+        """
+        GET /my_account/openbadges/ : « Mes badges » (app openbadge).
+        / "My badges" (openbadge app).
+
+        Deux blocs : les badges reçus, puis les badges que la personne peut demander
+        (case « Peut être réclamé par tous les utilisateurs », pas encore détenus).
+        N'existe que si le module est actif.
+        Spec : TECH_DOC/SESSIONS/OPENBADGE/SPEC.md (§5.5)
+        """
+        from openbadge.models import AttributionDeBadge, Badge, DemandeDeBadge
+        from openbadge.services import le_module_openbadge_est_actif
+        from pages.services import gabarit_skin
+
+        if not le_module_openbadge_est_actif():
+            raise Http404
+
+        badges_recus = AttributionDeBadge.objects.filter(user=request.user).select_related("badge")
+
+        uuids_des_badges_recus = []
+        for attribution in badges_recus:
+            uuids_des_badges_recus.append(attribution.badge.uuid)
+        uuids_des_badges_deja_demandes = list(
+            DemandeDeBadge.objects.filter(
+                user=request.user, statut=DemandeDeBadge.EN_ATTENTE
+            ).values_list("badge__uuid", flat=True)
+        )
+
+        badges_a_demander = []
+        badges_reclamables_pas_encore_recus = Badge.objects.filter(peut_etre_reclame=True).exclude(
+            uuid__in=uuids_des_badges_recus
+        )
+        for badge in badges_reclamables_pas_encore_recus:
+            badges_a_demander.append({
+                "badge": badge,
+                "demande_envoyee": badge.uuid in uuids_des_badges_deja_demandes,
+            })
+
+        context = get_context(request)
+        context['account_tab'] = 'openbadges'
+        context['badges_recus'] = badges_recus
+        context['badges_a_demander'] = badges_a_demander
+        template_path = gabarit_skin("vues/compte/openbadges.html", context["skin_preview"])
+        return render(request, template_path, context=context)
+
+    @action(detail=True, methods=['POST'])
+    def demander_openbadge(self, request, pk):
+        """
+        POST /my_account/<uuid_du_badge>/demander_openbadge/ : « Je veux ce badge ».
+        / "I want this badge".
+
+        FLUX :
+        1. Clic sur le bouton (openbadge/templates/openbadge/partials/bouton_de_demande.html)
+        2. Validation (openbadge/serializers.py, DemandeDeBadgeSerializer)
+        3. Création de la DemandeDeBadge
+        4. Mail immédiat aux admins, après le commit (openbadge/tasks.py)
+        5. Réponse : le bouton devient « Demande envoyée » (swap outerHTML)
+        En cas de refus : le même bouton avec le message d'erreur, en 422.
+        Spec : TECH_DOC/SESSIONS/OPENBADGE/SPEC.md (§5.5, §5.7)
+        """
+        from openbadge.models import Badge, DemandeDeBadge
+        from openbadge.serializers import DemandeDeBadgeSerializer
+        from openbadge.services import le_module_openbadge_est_actif
+        from openbadge.tasks import envoyer_le_mail_de_demande_aux_admins
+
+        if not le_module_openbadge_est_actif():
+            raise Http404
+
+        badge = get_object_or_404(Badge, pk=pk)
+        serializer_de_la_demande = DemandeDeBadgeSerializer(
+            data={}, context={"badge": badge, "user": request.user}
+        )
+        if not serializer_de_la_demande.is_valid():
+            message_d_erreur = serializer_de_la_demande.errors["non_field_errors"][0]
+            context = {"badge": badge, "demande_envoyee": False, "erreur": message_d_erreur}
+            return render(request, "openbadge/partials/bouton_de_demande.html", context, status=422)
+
+        demande = DemandeDeBadge.objects.create(badge=badge, user=request.user)
+        uuid_de_la_demande = str(demande.uuid)
+        db_transaction.on_commit(lambda: envoyer_le_mail_de_demande_aux_admins.delay(uuid_de_la_demande))
+
+        context = {"badge": badge, "demande_envoyee": True}
+        return render(request, "openbadge/partials/bouton_de_demande.html", context)
+
     @action(detail=True, methods=['POST'])
     def cancel_reservation(self, request, pk):
         resa = get_object_or_404(Reservation, pk=pk, user_commande=request.user)

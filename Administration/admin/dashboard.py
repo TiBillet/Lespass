@@ -25,6 +25,7 @@ from django.utils.translation import gettext_lazy as _
 from solo.models import SingletonModel
 
 from BaseBillet.models import Configuration, Membership
+from comptabilite.models import ConfigurationDesRapports
 from Customers.bascule_vers_v2 import raisons_qui_retiennent_le_lieu_courant
 from Customers.models import (
     INTRODUCTION_DES_RAISONS_DU_MOTEUR_LEGACY,
@@ -274,6 +275,20 @@ def _construire_sections_modules(request):
                     "title": _("User accounts"),
                     "icon": "person_add",
                     "link": _safe_rev("staff_admin:AuthBillet_humanuser_changelist"),
+                    "permission": admin_permission,
+                },
+                # Les réglages des envois (récap du matin, rapports) : visibles par tous
+                # les lieux, avec ou sans caisse. Le récap concerne tout le monde.
+                # / Mail settings (morning recap, reports): every venue.
+                {
+                    # La page porte deux onglets : « Envoi des rapports » et
+                    # « Alertes » (voir _onglets_hors_modules).
+                    # / The page has two tabs: mail settings and alerts.
+                    "title": _("Rapports et alertes"),
+                    "icon": "forward_to_inbox",
+                    "link": _safe_rev(
+                        "staff_admin:comptabilite_configurationdesrapports_changelist"
+                    ),
                     "permission": admin_permission,
                 },
             ],
@@ -970,6 +985,35 @@ def _construire_sections_modules(request):
             }
         )
 
+    # --- module_openbadge : Badges et valorisation ---
+    # / --- module_openbadge: Badges ---
+    if configuration.module_openbadge:
+        navigation.append(
+            {
+                "title": MODULE_FIELDS["module_openbadge"]["name"],
+                "_order": 3.6,  # rang dans le domaine, juste après le bénévolat / rank inside domain
+                "_domaine": MODULE_FIELDS["module_openbadge"]["domaine"],
+                "_icone": MODULE_FIELDS["module_openbadge"]["icone"],
+                "_slug": MODULE_FIELDS["module_openbadge"]["slug"],  # identifiant de la page de module
+                "separator": True,
+                "collapsible": True,
+                "items": [
+                    {
+                        "title": _("Badges"),
+                        "icon": "workspace_premium",
+                        "link": _safe_rev("staff_admin:openbadge_badge_changelist"),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Demandes de badge"),
+                        "icon": "front_hand",
+                        "link": _safe_rev("staff_admin:openbadge_demandedebadge_changelist"),
+                        "permission": admin_permission,
+                    },
+                ],
+            }
+        )
+
     # --- Toujours visible : Ventes & comptabilite ---
     # / --- Always visible: Sales & accounting ---
     # « Ventes » en premier : la liste de toutes les ventes du lieu, toutes origines,
@@ -1004,17 +1048,6 @@ def _construire_sections_modules(request):
             "icon": "lock",
             "link": _safe_rev(
                 "staff_admin:comptabilite_cloturecaisse_changelist"
-            ),
-            "permission": admin_permission,
-        },
-        # Les réglages des envois : visibles par tous les lieux, avec ou sans caisse
-        # (le récap du matin concerne tout le monde).
-        # / Mail settings: every venue, with or without a register.
-        {
-            "title": _("Envoi des rapports"),
-            "icon": "forward_to_inbox",
-            "link": _safe_rev(
-                "staff_admin:comptabilite_configurationdesrapports_changelist"
             ),
             "permission": admin_permission,
         },
@@ -1924,13 +1957,15 @@ def _carte_des_liens_vers_modeles():
 # / Tabs that do not come from a module; kept as they were.
 def _onglets_hors_modules():
     """
-    Les deux barres d'onglets historiques du projet.
-    / The project's two pre-existing tab bars.
+    Les barres d'onglets qui ne dependent d'aucun module.
+    / The tab bars that belong to no module.
 
     LOCALISATION : Administration/admin/dashboard.py
 
     - Formbricks : formulaires et reglages.
     - Parametres : la Configuration du lieu, les cles API et les webhooks.
+    - Rapports et alertes : les reglages des envois (comptabilite) et le journal
+      des alertes (app alertes).
       Ces trois modeles n'ont aucun lien de base de donnees entre eux : ce ne
       sont donc PAS des inlines, mais bien des onglets de navigation.
     / No DB relation between these models: they are navigation tabs.
@@ -2003,6 +2038,31 @@ def _onglets_hors_modules():
                 {
                     "title": _("Webhooks"),
                     "link": _safe_rev("staff_admin:BaseBillet_webhook_changelist"),
+                },
+            ],
+        },
+        {
+            # « Rapports et alertes » (Configuration générale) : les réglages des
+            # envois et le journal des alertes (app alertes). Aucun lien de base de
+            # données entre les deux : des onglets de navigation, pas des inlines.
+            # ConfigurationDesRapports est un singleton : l'entrée dict « detail »
+            # fait apparaître la barre sur son formulaire (voir la docstring).
+            # / Mail settings and the alert log: navigation tabs, not inlines.
+            "models": [
+                {"name": "comptabilite.configurationdesrapports", "detail": True},
+                "comptabilite.configurationdesrapports",
+                "alertes.alerte",
+            ],
+            "items": [
+                {
+                    "title": _("Envoi des rapports"),
+                    "link": _safe_rev(
+                        "staff_admin:comptabilite_configurationdesrapports_changelist"
+                    ),
+                },
+                {
+                    "title": _("Alertes"),
+                    "link": _safe_rev("staff_admin:alertes_alerte_changelist"),
                 },
             ],
         },
@@ -2490,6 +2550,16 @@ MODULE_FIELDS = {
         "domaine": "lespass",  # groupe du tableau de bord / dashboard group
         "icone": "diversity_3",
         "slug": "benevolat",  # module correspondant dans la sidebar
+    },
+    "module_openbadge": {
+        "name": _("Badges et valorisation"),
+        "description": _(
+            "Donner des badges aux personnes (cuisinier, stagiaire, adhérent) et leur écrire par groupe."
+        ),
+        "testid": "dashboard-card-openbadge",
+        "domaine": "lespass",  # groupe du tableau de bord / dashboard group
+        "icone": "workspace_premium",
+        "slug": "openbadge",  # module correspondant dans la sidebar
     },
     "module_caisse": {
         "name": _("Caisse & Restaurant"),
@@ -3028,14 +3098,25 @@ def _build_pos_card_context(configuration):
     }
 
 
-def _build_taches_referencement_context(configuration):
+def _build_taches_referencement_context(configuration, le_recap_a_des_destinataires=True):
     """Liste des informations manquantes dans la configuration du lieu.
     / List of missing settings in the venue configuration.
 
-    Deux familles de taches : le compte Stripe (paiement en ligne) et les
-    informations qui penalisent le referencement du site.
-    / Two task families: the Stripe account (online payment) and the settings
-    that hurt the website's search-engine visibility.
+    Trois familles de taches : le compte Stripe (paiement en ligne), les
+    informations qui penalisent le referencement du site, et les destinataires
+    du recap du matin.
+    / Three task families: the Stripe account (online payment), the settings
+    that hurt the website's search-engine visibility, and the morning recap
+    recipients.
+
+    Une tache peut porter son propre lien (`lien`, `texte_du_lien`) quand elle ne se
+    regle pas dans la page Configuration.
+    / A task may carry its own link when it is not set in the Configuration page.
+
+    :param le_recap_a_des_destinataires: calcule par dashboard_callback (une requete
+        sur ConfigurationDesRapports). Passe en parametre : cette fonction ne lit
+        jamais la base, ses tests tournent sans base.
+        / computed by dashboard_callback; this function never reads the database.
 
     Chaque entree decrit UNE information a completer dans la page Configuration.
     La liste est vide quand tout est rempli : l'encart disparait alors du dashboard.
@@ -3149,15 +3230,46 @@ def _build_taches_referencement_context(configuration):
             ),
         })
 
+    # Recap du matin : sans destinataire, il ne part chez personne (aucun admin
+    # n'est destinataire d'office). La tache disparait des le premier e-mail ajoute.
+    # / Morning recap: with no recipient, it goes to nobody.
+    if not le_recap_a_des_destinataires:
+        taches.append({
+            "testid": "tache-destinataires-du-recap",
+            "icone": "forward_to_inbox",
+            "titre": _("Choisir qui reçoit le récap du matin"),
+            "explication": _(
+                "Chaque matin, TiBillet peut envoyer par mail ce qui s'est passé la "
+                "veille : ventes, réservations, inscriptions, demandes à traiter. "
+                "Ajoutez au moins une personne pour le recevoir."
+            ),
+            "lien": _safe_rev_inner(
+                "staff_admin:comptabilite_configurationdesrapports_changelist"
+            ),
+            "texte_du_lien": _("Ajouter un destinataire"),
+        })
+
+    # Le bouton « Compléter ma configuration » ne s'affiche que si une tache au moins
+    # se regle dans la page Configuration (les autres ont leur propre lien).
+    # / The Configuration button shows only if a task is set in the Configuration page.
+    au_moins_une_tache_dans_la_configuration = False
+    for tache in taches:
+        if not tache.get("lien"):
+            au_moins_une_tache_dans_la_configuration = True
+
     return {
         "lien_configuration": lien_configuration,
         "taches": taches,
+        "au_moins_une_tache_dans_la_configuration": au_moins_une_tache_dans_la_configuration,
     }
 
 
 def dashboard_callback(request, context):
 
     configuration = Configuration.get_solo()
+    le_recap_a_des_destinataires = (
+        ConfigurationDesRapports.get_solo().destinataires.exists()
+    )
 
     groupes_de_domaines = _grouper_les_cartes_par_domaine(
         _build_modules_context(configuration)
@@ -3169,7 +3281,9 @@ def dashboard_callback(request, context):
             # Encart « Ce qu'il reste a faire » : informations manquantes qui
             # penalisent le referencement. Affiche tout en haut du dashboard.
             # / "What's left to do" notice: missing settings hurting SEO.
-            "taches_referencement": _build_taches_referencement_context(configuration),
+            "taches_referencement": _build_taches_referencement_context(
+                configuration, le_recap_a_des_destinataires
+            ),
             # Les cartes de module, rangees par domaine — c'est la structure de
             # la maquette : un bloc par domaine, avec son compteur.
             # La section « Outils externes » a disparu : la newsletter et les

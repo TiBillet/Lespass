@@ -2,7 +2,12 @@
 
 {% block field_sets %}
 
-    {% include 'admin/help/help_display_before_template.html' %}
+    {# L'encart d'aide ne s'affiche que dans l'onglet « General », comme les champs du formulaire. #}
+    {# `activeTab` vient d'Unfold (unfold/layouts/skeleton.html) : il vaut « general » sans onglets. #}
+    {# / The help box is shown in the "General" tab only, like the form fields. #}
+    <div x-show="activeTab == 'general'">
+        {% include 'admin/help/help_display_before_template.html' %}
+    </div>
 
     {{ block.super }}
 

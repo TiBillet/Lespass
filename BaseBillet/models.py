@@ -798,6 +798,14 @@ class Configuration(SingletonModel):
         verbose_name=_("Module bénévolat"),
         help_text=_("Active les plannings de bénévoles : besoins, inscriptions, rappels."),
     )
+    # Module « Badges et valorisation » (app openbadge) : les badges du lieu, donnés à la
+    # main, après une action ou sur demande. Éteint par défaut.
+    # / "Badges" module (openbadge app). Off by default.
+    module_openbadge = models.BooleanField(
+        default=False,
+        verbose_name=_("Module badges et valorisation"),
+        help_text=_("Active les badges : création, attribution, demandes, listes Brevo et étiquettes Ghost."),
+    )
     # Module kiosk / borne libre-service — bornes de paiement en autonomie (Stripe Terminal)
     # / Kiosk / self-service module — unattended payment terminals (Stripe Terminal)
     module_kiosk = models.BooleanField(
@@ -1296,6 +1304,16 @@ class Product(models.Model):
 
 
     tag = models.ManyToManyField(Tag, blank=True, related_name="produit_tags")
+
+    # Badges donnés à l'acheteur d'un billet ou à la personne qui adhère (app openbadge).
+    # / Badges given to the ticket buyer or the new member (openbadge app).
+    badges_a_donner = models.ManyToManyField(
+        "openbadge.Badge",
+        blank=True,
+        related_name="produits",
+        verbose_name=_("Badges à donner"),
+        help_text=_("Ces badges sont donnés à la personne quand elle achète ce billet ou prend cette adhésion."),
+    )
 
     option_generale_radio = models.ManyToManyField(
         OptionGenerale,
@@ -2591,6 +2609,16 @@ class Event(models.Model):
     )
 
     tag = models.ManyToManyField(Tag, blank=True, related_name="events", verbose_name=_("Tags"))
+
+    # Badges donnés à l'acheteur d'un billet de cet événement (app openbadge).
+    # / Badges given to the buyer of a ticket for this event (openbadge app).
+    badges_a_donner = models.ManyToManyField(
+        "openbadge.Badge",
+        blank=True,
+        related_name="evenements",
+        verbose_name=_("Badges à donner"),
+        help_text=_("Ces badges sont donnés à la personne quand elle réserve pour cet événement."),
+    )
 
     thematique = models.ForeignKey(
         Tag,
@@ -6628,6 +6656,12 @@ class FormbricksConfig(SingletonModel):
 class BrevoConfig(SingletonModel):
     api_key = models.CharField(max_length=400, blank=True, null=True)
     last_log = models.TextField(blank=True, null=True, verbose_name=_("Dernier journal"))
+
+    # Le dossier Brevo « TiBillet » qui range les listes des badges (openbadge/tasks.py).
+    # Chez Brevo, une liste doit être dans un dossier. Vide = pas encore créé.
+    # / The "TiBillet" Brevo folder holding the badge lists. Empty = not created yet.
+    brevo_folder_id = models.PositiveIntegerField(
+        null=True, blank=True, editable=False, verbose_name=_("Dossier Brevo des badges"))
 
     def get_api_key(self):
         return fernet_decrypt(self.api_key) if self.api_key else None

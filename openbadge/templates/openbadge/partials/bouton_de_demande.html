@@ -1,0 +1,31 @@
+{% load i18n %}
+<!--
+BOUTON « JE VEUX CE BADGE »
+/ "I want this badge" button
+
+LOCALISATION : openbadge/templates/openbadge/partials/bouton_de_demande.html
+
+Inclus par openbadge/partials/mes_badges.html, et renvoyé seul par
+MyAccount.demander_openbadge (BaseBillet/views.py), qui remplace ce bloc (outerHTML).
+
+Contexte : badge, demande_envoyee (bool), erreur (texte, en cas de refus 422).
+-->
+<div id="demande-de-badge-{{ badge.uuid }}" aria-live="polite" data-testid="openbadge-demande-{{ badge.uuid }}">
+    {% if demande_envoyee %}
+        <span class="badge text-bg-secondary" data-testid="openbadge-demande-envoyee-{{ badge.uuid }}">
+            <i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>{% translate "Demande envoyée" %}
+        </span>
+    {% else %}
+        <button type="button" class="btn btn-outline-primary btn-sm"
+                hx-post="/my_account/{{ badge.uuid }}/demander_openbadge/"
+                hx-target="#demande-de-badge-{{ badge.uuid }}"
+                hx-swap="outerHTML"
+                data-loading-disable
+                data-testid="openbadge-bouton-demander-{{ badge.uuid }}">
+            {% translate "Je veux ce badge" %}
+        </button>
+        {% if erreur %}
+            <div class="text-danger small mt-1" role="alert" data-testid="openbadge-demande-erreur-{{ badge.uuid }}">{{ erreur }}</div>
+        {% endif %}
+    {% endif %}
+</div>

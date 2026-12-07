@@ -38,6 +38,15 @@ from Administration.admin import (  # noqa: F401
     laboutik,
     inventaire,
     reseaux_sociaux,
+    openbadge,
+    alertes,
+)
+# L'onglet « Badges » des fiches utilisateur et événement (get_inlines).
+# / The "Badges" tab of the user and event pages (get_inlines).
+from Administration.admin.openbadge import (
+    AttributionDeBadgeInline,
+    BadgesDeLEvenementInline,
+    inlines_avec_l_onglet_badges,
 )
 # L'onglet « Réseaux sociaux » de la fiche événement (EventAdmin.get_inlines).
 # / The event page's "Réseaux sociaux" tab (EventAdmin.get_inlines).
@@ -1339,6 +1348,42 @@ class HumanUserAdmin(ModelAdmin):
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
         return queryset.prefetch_related('memberships', 'client_admin')
+
+    def get_inlines(self, request, obj):
+        """
+        L'onglet « Badges » (app openbadge), seulement si le module est actif.
+        / The "Badges" tab (openbadge app), only when the module is on.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), AttributionDeBadgeInline
+        )
+
+    def save_formset(self, request, form, formset, change):
+        """
+        Un badge ajouté à la main sur la fiche : origine « Donné par un admin », et
+        l'admin qui l'a donné. L'envoi vers Brevo et Ghost part du post_save
+        (openbadge/signals.py).
+        / A badge added by hand: origin ADMIN and the admin who gave it.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        from openbadge.models import AttributionDeBadge
+
+        if formset.model is not AttributionDeBadge:
+            super().save_formset(request, form, formset, change)
+            return
+
+        attributions_a_enregistrer = formset.save(commit=False)
+        for attribution in attributions_a_enregistrer:
+            if attribution._state.adding:
+                attribution.origine = AttributionDeBadge.ADMIN
+                attribution.attribue_par = request.user
+            attribution.save()
+        for attribution_retiree in formset.deleted_objects:
+            attribution_retiree.delete()
+        formset.save_m2m()
 
     change_form_after_template = "admin/human_user/right_and_wallet_info.html"
 
@@ -4664,13 +4709,16 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         sur un événement déjà enregistré, et si le module « Réseaux sociaux » est allumé.
         / The "Réseaux sociaux" tab only shows on a saved event, with the module on.
 
+        L'onglet « Badges » (app openbadge) n'apparaît que si le module est actif.
+        / The "Badges" tab (openbadge app) only shows when the module is on.
+
         LOCALISATION : Administration/admin_tenant.py
         """
         inlines_de_la_fiche = list(super().get_inlines(request, obj))
         module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
         if obj is not None and module_reseaux_sociaux_actif:
             inlines_de_la_fiche.append(PreparationCommunicationInline)
-        return inlines_de_la_fiche
+        return inlines_avec_l_onglet_badges(inlines_de_la_fiche, BadgesDeLEvenementInline)
 
     def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
         # À l'ouverture d'un événement existant, module « Réseaux sociaux » allumé :
@@ -7405,8 +7453,14 @@ class BrevoConfigAdmin(SingletonAdmin):
         defaults.update(kwargs)
         return super().get_form(request, obj, **defaults)
 
-    def save_model(self, request, obj: FormbricksConfig, form, change):
-        if change:
+    def save_model(self, request, obj: BrevoConfig, form, change):
+        # On chiffre SEULEMENT une clé qui vient d'être saisie (formulaire d'ajout).
+        # Le formulaire de modification n'a pas de champ de clé : obj.api_key y est
+        # déjà chiffrée. La chiffrer encore enverrait à Brevo un jeton illisible,
+        # et Brevo répondrait « Key not found ».
+        # / Encrypt ONLY a freshly typed key. Re-encrypting the stored key breaks it.
+        une_nouvelle_cle_a_ete_saisie = "api_key" in form.changed_data
+        if change and une_nouvelle_cle_a_ete_saisie:
             obj.set_api_key(obj.api_key)
             messages.success(request, _("Clé Api chiffrée"))
 

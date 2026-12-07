@@ -10,7 +10,9 @@
 {# referencement du site public. L'encart disparait automatiquement quand #}
 {# tout est rempli.                                                       #}
 {# Recoit `taches_referencement` :                                        #}
-{#   - taches : liste {testid, icone, titre, explication}                 #}
+{#   - taches : liste {testid, icone, titre, explication}, et parfois     #}
+{#     {lien, texte_du_lien} quand la tache se regle ailleurs que dans la #}
+{#     page Configuration (ex. destinataires du recap du matin)           #}
 {#   - lien_configuration : URL de la page Configuration du tenant        #}
 {# / Shown at the very top of the dashboard. Disappears once complete.    #}
 {# ---------------------------------------------------------------------- #}
@@ -29,10 +31,10 @@
             </h2>
             <p class="text-sm text-base-500 dark:text-base-400 mt-1">
                 {% blocktranslate trimmed %}
-                    Pour accepter les paiements en ligne, et pour que votre site soit bien
-                    référencé sur les moteurs de recherche et correctement affiché lorsqu'il
-                    est partagé, il reste quelques informations à compléter dans votre page
-                    de configuration.
+                    Pour accepter les paiements en ligne, recevoir le récap du matin, et pour
+                    que votre site soit bien référencé sur les moteurs de recherche et
+                    correctement affiché lorsqu'il est partagé, il reste quelques informations
+                    à compléter.
                 {% endblocktranslate %}
             </p>
         </div>
@@ -49,6 +51,14 @@
                 <div>
                     <div class="font-medium text-sm text-important">{{ tache.titre }}</div>
                     <div class="text-sm text-base-500 dark:text-base-400 mt-0.5">{{ tache.explication }}</div>
+                    {% if tache.lien %}
+                        <a href="{{ tache.lien }}"
+                           data-testid="dashboard-{{ tache.testid }}-lien"
+                           class="inline-flex items-center gap-1 mt-1 text-sm font-medium text-primary-600 hover:text-primary-700 dark:text-primary-500">
+                            {{ tache.texte_du_lien }}
+                            <span class="material-symbols-outlined" aria-hidden="true" style="font-size:1rem">arrow_forward</span>
+                        </a>
+                    {% endif %}
                 </div>
             </li>
         {% endfor %}
@@ -56,12 +66,14 @@
 
     {# Bouton unique vers la page de configuration, ou tout se remplit #}
     {# / Single button to the configuration page, where everything is filled #}
+    {% if taches_referencement.au_moins_une_tache_dans_la_configuration %}
     <a href="{{ taches_referencement.lien_configuration }}"
        data-testid="dashboard-taches-lien-configuration"
        class="bg-primary-600 border border-transparent flex font-medium gap-2 items-center justify-center px-3 py-2 rounded-default text-white text-sm self-start hover:bg-primary-700">
         <span class="material-symbols-outlined" aria-hidden="true" style="font-size:1.1rem">settings</span>
         {% translate "Compléter ma configuration" %}
     </a>
+    {% endif %}
 
 </div>
 {% endif %}

@@ -179,7 +179,9 @@
     </fieldset>
 
     {# Fieldset: Right (Unfold layout) #}
-    <fieldset class="module relative min-w-0">
+    {# Visible dans l'onglet « General » seulement, comme les autres blocs de ce gabarit. #}
+    {# / Shown in the "General" tab only, like the other blocks of this template. #}
+    <fieldset class="module relative min-w-0" x-show="activeTab == 'general'">
         <h2 class="bg-base-100 font-semibold mb-6 px-4 py-3 rounded-default text-font-important-light text-sm dark:bg-white/[.02] dark:text-font-important-dark ">
             {% translate "User rights" %}
         </h2>

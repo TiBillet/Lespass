@@ -212,6 +212,16 @@
 .bv-place--renfort { background: var(--bv-succes-doux); color: var(--bv-succes-texte); font-weight: 700; }
 .bv-place--libre { background: transparent; border-style: dashed; border-color: var(--bv-bord-champ); color: var(--bv-encre-pale); }
 
+/* Pastilles des badges (app openbadge) : à côté du prénom, et dans la légende sous la grille.
+   La couleur vient du badge (style en ligne). Le liseré blanc la détache du fond de la place.
+   / Badge dots (openbadge app): next to the first name, and in the legend. */
+.bv-pastille-badge {
+    display: inline-block; width: .6rem; height: .6rem; margin-left: 4px;
+    border-radius: 50%; box-shadow: 0 0 0 1.5px #fff; flex-shrink: 0;
+}
+.bv-legende-badges { margin: 12px 0 0; font-size: .8rem; color: var(--bv-encre-pale); }
+.bv-legende-badges .bv-pastille-badge { margin-left: 0; margin-right: 4px; box-shadow: none; }
+
 /* ---------- Vue mobile / Mobile view ---------- */
 .bv-barre-jours { display: none; gap: 8px; overflow-x: auto; padding-block: 4px 12px; margin-bottom: 8px; }
 .bv-puce-jour {

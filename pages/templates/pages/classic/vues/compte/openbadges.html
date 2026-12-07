@@ -1,0 +1,25 @@
+{% extends 'fonctionnel/account_base.html' %}
+{% load i18n %}
+
+<!--
+LOCALISATION : pages/templates/pages/classic/vues/compte/openbadges.html
+
+Mes badges — les badges reçus, et ceux que je peux demander (app openbadge).
+/ My badges — badges received, and those I can request (openbadge app).
+
+Flux / Flow : GET /my_account/openbadges/ (MyAccount.openbadges, BaseBillet/views.py)
+La liste est dans openbadge/templates/openbadge/partials/mes_badges.html.
+-->
+
+{% block title %}{% translate "Mes badges" %}{% endblock %}
+
+{% block account_page %}
+    <section class="card pt-3 mb-3">
+        <div class="card-body">
+            <h1 class="card-title">{% translate "Mes badges" %}</h1>
+            <p class="lead">{% translate "Les badges reconnaissent ce que tu fais avec le lieu : bénévolat, formations, adhésion." %}</p>
+        </div>
+    </section>
+
+    {% include "openbadge/partials/mes_badges.html" %}
+{% endblock account_page %}

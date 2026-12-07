@@ -338,7 +338,48 @@ def evenements_par_jour_de_la_semaine(lundi, fuseau_du_lieu):
     return evenements_par_jour
 
 
-def case_du_besoin(besoin, user, user_peut_s_inscrire, maintenant, user_est_admin=False, fuseau_du_lieu=None):
+def badges_des_personnes_inscrites(besoins):
+    """
+    Les badges de chaque personne inscrite sur ces besoins, en UNE requête :
+    { user_id: [Badge, ...] }, badges triés par nom. Vide si le module « Badges et
+    valorisation » est éteint (app openbadge).
+    / Each signed-up person's badges, in ONE query. Empty if the badges module is off.
+
+    LOCALISATION : booking/benevolat.py
+
+    Sert aux pastilles de couleur à côté des prénoms, et à la légende sous la grille
+    (spec TECH_DOC/SESSIONS/OPENBADGE/SPEC.md, §5.8). Le planning est public : seule la
+    couleur est montrée à côté du prénom, le nom du badge est dans la légende.
+    / Feeds the colour dots next to first names and the legend under the grid.
+    """
+    from openbadge.models import AttributionDeBadge
+    from openbadge.services import le_module_openbadge_est_actif
+
+    if not le_module_openbadge_est_actif():
+        return {}
+
+    ids_des_personnes_inscrites = set()
+    for besoin in besoins:
+        for inscription in besoin.inscriptions.all():
+            ids_des_personnes_inscrites.add(inscription.user_id)
+    if not ids_des_personnes_inscrites:
+        return {}
+
+    attributions = (
+        AttributionDeBadge.objects.filter(user_id__in=ids_des_personnes_inscrites)
+        .select_related("badge")
+        .order_by("badge__nom")
+    )
+    badges_par_personne = {}
+    for attribution in attributions:
+        badges_par_personne.setdefault(attribution.user_id, []).append(attribution.badge)
+    return badges_par_personne
+
+
+def case_du_besoin(
+    besoin, user, user_peut_s_inscrire, maintenant, user_est_admin=False, fuseau_du_lieu=None,
+    badges_par_personne=None,
+):
     """
     Tout ce qu'il faut pour afficher un besoin (une « case ») pour cette personne.
     / Everything needed to display one need (a "cell") for this person.
@@ -354,7 +395,13 @@ def case_du_besoin(besoin, user, user_peut_s_inscrire, maintenant, user_est_admi
     - "je_ne_peux_plus"     : déjà inscrite, après le délai (l'équipe sera prévenue)
     En plus, pour un·e admin du lieu : « peut_inscrire_quelqu_un » (lien « Inscrire
     quelqu'un », §5.10).
+
+    :param badges_par_personne: { user_id: [badges] } (badges_des_personnes_inscrites),
+        pour les pastilles de couleur à côté des prénoms (app openbadge). None = aucune.
     """
+    if badges_par_personne is None:
+        badges_par_personne = {}
+
     inscriptions_dans_l_ordre = sorted(besoin.inscriptions.all(), key=lambda inscription: inscription.created_at)
 
     personnes_affichees = []
@@ -366,6 +413,7 @@ def case_du_besoin(besoin, user, user_peut_s_inscrire, maintenant, user_est_admi
         personnes_affichees.append({
             "prenom": _("Toi") if c_est_moi else prenom_public(inscription.user),
             "c_est_moi": c_est_moi,
+            "badges": badges_par_personne.get(inscription.user_id, []),
         })
     # « Toi » en premier : on se repère tout de suite.
     # / "You" first: easy to spot.
@@ -468,11 +516,22 @@ def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
     if il_y_a_des_besoins_apres_la_semaine:
         semaine_suivante = lundi_affiche + datetime.timedelta(days=7)
 
+    # Les badges des personnes inscrites cette semaine (app openbadge), et la légende :
+    # chaque badge présent sur la semaine, une seule fois, trié par nom.
+    # / This week's sign-ups' badges (openbadge app), and the legend.
+    badges_par_personne = badges_des_personnes_inscrites(besoins_de_la_semaine)
+    badges_de_la_legende_par_uuid = {}
+    for badges_d_une_personne in badges_par_personne.values():
+        for badge in badges_d_une_personne:
+            badges_de_la_legende_par_uuid[badge.uuid] = badge
+    legende_des_badges = sorted(badges_de_la_legende_par_uuid.values(), key=lambda badge: badge.nom.lower())
+
     cases_par_besoin = {}
     for besoin in besoins_de_la_semaine:
         cases_par_besoin[besoin.pk] = case_du_besoin(
             besoin, user, user_peut_s_inscrire, maintenant,
             user_est_admin=user_est_admin, fuseau_du_lieu=fuseau_du_lieu,
+            badges_par_personne=badges_par_personne,
         )
 
     # Les jours de la semaine qui ont au moins un besoin, dans l'ordre (déjà triés).
@@ -544,6 +603,9 @@ def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
         "user_est_admin": user_est_admin,
         "jours": jours,
         "lignes": lignes,
+        # La légende des pastilles de badges, sous la grille (app openbadge).
+        # / The badge dots legend, under the grid (openbadge app).
+        "legende_des_badges": legende_des_badges,
         "il_y_a_des_evenements_sur_les_jours_affiches": il_y_a_des_evenements_sur_les_jours_affiches,
         "il_y_a_des_besoins_a_venir": bool(besoins),
         "semaine": {

@@ -416,6 +416,12 @@ TENANT_APPS = (
     # Réseaux sociaux : annonce les événements sur Instagram et Mastodon.
     # / Social networks: announces events on Instagram and Mastodon.
     'reseaux_sociaux',
+    # Badges et valorisation : les badges qu'un lieu donne aux personnes.
+    # / Badges: the badges a venue gives to people.
+    'openbadge',
+    # Alertes : les problèmes que l'admin du lieu doit régler, envoyés dans le récap.
+    # / Alerts: problems the venue admin must fix, sent in the morning recap.
+    'alertes',
 )
 
 INSTALLED_APPS = list(SHARED_APPS) + [app for app in TENANT_APPS if app not in SHARED_APPS]

@@ -37,6 +37,9 @@ from unfold.contrib.forms.widgets import WysiwygWidget
 from Administration.admin.mixins import ExportCsvLisibleParExcelMixin
 from Administration.importers.resources_bookings_exporters import BookingExportResource
 from Administration.admin.site import staff_admin_site, sanitize_textfields
+# L'onglet « Badges » des fiches (app openbadge).
+# / The "Badges" tab of the change pages (openbadge app).
+from Administration.admin.openbadge import BadgesDeLaRessourceInline, inlines_avec_l_onglet_badges
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from AuthBillet.models import TibilletUser
 from AuthBillet.utils import get_or_create_user
@@ -756,6 +759,16 @@ class ResourceAdmin(ModelAdmin):
         # Pour filter les produits de type billet, regarder le get_search_results dans ProductAdmin
         "product",
     ]
+
+    # « Badges à donner » n'est pas dans le formulaire : il a son onglet (app openbadge),
+    # ajouté par get_inlines seulement si le module est actif.
+    # / "Badges à donner" is not in the form: it has its own tab, when the module is on.
+    exclude = ["badges_a_donner"]
+
+    def get_inlines(self, request, obj):
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), BadgesDeLaRessourceInline
+        )
 
     # La description est du texte riche : éditeur WYSIWYG d'Unfold.
     # / The description is rich text: Unfold WYSIWYG editor.

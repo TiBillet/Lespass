@@ -33,6 +33,9 @@ from unfold.widgets import (
 )
 
 from Administration.admin.help_messages_dictionnary import HELP_MESSAGES_DICT
+# L'onglet « Badges » des fiches (app openbadge).
+# / The "Badges" tab of the change pages (openbadge app).
+from Administration.admin.openbadge import BadgesDuProduitInline, inlines_avec_l_onglet_badges
 from Administration.admin.mixins import HelpDisplayMixin
 from Administration.admin.site import staff_admin_site, sanitize_textfields
 from inventaire.models import UniteStock
@@ -2133,6 +2136,13 @@ class TicketProductAdmin(ProductAdmin):
 
     list_filter = ["publish", ProductArchiveFilter]  # categorie_article inutile, deja filtre
 
+    # Onglet « Badges » (app openbadge), seulement si le module est actif.
+    # / "Badges" tab (openbadge app), only when the module is on.
+    def get_inlines(self, request, obj):
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), BadgesDuProduitInline
+        )
+
 
 @admin.register(PassProduct, site=staff_admin_site)
 class PassProductAdmin(ProductAdmin):
@@ -2171,6 +2181,13 @@ class PassProductAdmin(ProductAdmin):
             },
         ),
     )
+
+    # Onglet « Badges » (app openbadge), seulement si le module est actif.
+    # / "Badges" tab (openbadge app), only when the module is on.
+    def get_inlines(self, request, obj):
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), BadgesDuProduitInline
+        )
 
     def save_model(self, request, obj, form, change):
         # Le formulaire n'a pas de case : un produit enregistré ici est toujours un pass.
@@ -2224,6 +2241,13 @@ class MembershipProductAdmin(HelpDisplayMixin, ProductAdmin):
     changeform_help_url = HELP_MESSAGES_DICT["ADHESION_PRODUIT"]["changeform_help_url"]
 
     list_filter = ["publish", ProductArchiveFilter]  # categorie_article inutile, deja filtre
+
+    # Onglet « Badges » (app openbadge), seulement si le module est actif.
+    # / "Badges" tab (openbadge app), only when the module is on.
+    def get_inlines(self, request, obj):
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), BadgesDuProduitInline
+        )
 
 
 class ResourceProductForm(ProductAdminCustomForm):
