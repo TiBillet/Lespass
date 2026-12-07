@@ -1887,27 +1887,76 @@ class PromotionalCode(models.Model):
         help_text=_("Maximum number of times this code can be used. Leave empty for unlimited usage.")
     )
 
-    usage_count = models.PositiveIntegerField(
-        default=0,
-        verbose_name=_("Usage count"),
-        help_text=_("Number of times this code has been used.")
-    )
-
     date_created = models.DateTimeField(auto_now_add=True, verbose_name=_("Creation date"))
 
+    def nombre_d_utilisations(self):
+        """
+        Compte les billets vendus avec ce code promo, remboursements déduits.
+        / Counts the tickets sold with this promo code, refunds deducted.
+
+        LOCALISATION : BaseBillet/models.py
+
+        Le compte vient des lignes de vente (`LigneArticle.promotional_code`).
+        Il n'y a pas de compteur stocké : le compte ne peut pas dériver, et il
+        inclut toutes les ventes passées.
+
+        On additionne la quantité (`qty`), pas le nombre de lignes :
+        une ligne peut porter plusieurs billets.
+
+        Lignes comptées :
+        - les lignes payées (`PAID`) ou confirmées (`VALID`) qui portent le code.
+          Un billet rendu gratuit par le code finit aussi en `PAID` ou `VALID` ;
+        - les lignes d'avoir (`REFUNDED`, `CREDIT_NOTE`) d'une ligne qui porte le code.
+          Leur quantité est négative : elles retirent les billets remboursés.
+          Une ligne d'avoir ne recopie pas le code promo : on le lit sur la ligne
+          d'origine (`credit_note_for`).
+
+        Lignes ignorées : panier non payé (`CREATED`, `UNPAID`), échec, annulation.
+
+        Appelé par : is_usable(), remaining_uses(), l'admin des codes promo
+        (Administration/admin/prices.py).
+        """
+        lignes_payees_avec_ce_code = Q(
+            promotional_code=self,
+            status__in=[LigneArticle.PAID, LigneArticle.VALID],
+        )
+        lignes_d_avoir_de_ce_code = Q(
+            credit_note_for__promotional_code=self,
+            status__in=[LigneArticle.REFUNDED, LigneArticle.CREDIT_NOTE],
+        )
+        lignes_a_compter = LigneArticle.objects.filter(
+            lignes_payees_avec_ce_code | lignes_d_avoir_de_ce_code
+        )
+
+        somme_des_quantites = lignes_a_compter.aggregate(
+            total=models.Sum("qty")
+        )["total"]
+
+        # Aucune ligne : la somme vaut None.
+        # / No line: the sum is None.
+        if somme_des_quantites is None:
+            return 0
+        return int(somme_des_quantites)
+
     def is_usable(self):
-        """Check if the promotional code can still be used."""
+        """
+        Dit si le code promo peut encore servir : actif, et limite pas atteinte.
+        / Tells if the promo code can still be used: active, limit not reached.
+        """
         if not self.is_active:
             return False
         if self.usage_limit is None:
             return True
-        return self.usage_count < self.usage_limit
+        return self.nombre_d_utilisations() < self.usage_limit
 
     def remaining_uses(self):
-        """Return the number of remaining uses, or None if unlimited."""
+        """
+        Nombre d'utilisations restantes, ou None si le code n'a pas de limite.
+        / Remaining uses, or None if the code has no limit.
+        """
         if self.usage_limit is None:
             return None
-        return max(0, self.usage_limit - self.usage_count)
+        return max(0, self.usage_limit - self.nombre_d_utilisations())
 
     def __str__(self):
         return f"{self.name} - {self.discount_rate}% ({self.product.name})"

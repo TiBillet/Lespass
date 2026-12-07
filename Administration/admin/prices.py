@@ -33,7 +33,7 @@ class PromotionalCodeAdmin(ModelAdmin):
         "product",
         "discount_rate",
         "is_active",
-        "usage_count",
+        "nombre_d_utilisations",
         "usage_limit",
         "remaining_uses",
         "date_created",
@@ -45,10 +45,10 @@ class PromotionalCodeAdmin(ModelAdmin):
         "discount_rate",
         "is_active",
         "usage_limit",
-        "usage_count",
+        "nombre_d_utilisations",
     )
 
-    readonly_fields = ("usage_count",)
+    readonly_fields = ("nombre_d_utilisations",)
 
     # Filtre en liste déroulante avec recherche (Unfold), envoyé par le bouton « Filtrer ».
     # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
@@ -69,6 +69,20 @@ class PromotionalCodeAdmin(ModelAdmin):
                 archive=False, categorie_article=Product.BILLET, est_un_pass=False
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    @display(description=_("Utilisations"))
+    def nombre_d_utilisations(self, obj):
+        """
+        Colonne et champ en lecture seule : billets vendus avec ce code.
+        Le calcul est dans PromotionalCode.nombre_d_utilisations()
+        (BaseBillet/models.py). Une requête par code affiché.
+        / Column and read-only field: tickets sold with this code.
+        """
+        # Fiche d'ajout : le code n'existe pas encore en base.
+        # / Add form: the code is not in the database yet.
+        if obj._state.adding:
+            return 0
+        return obj.nombre_d_utilisations()
 
     @display(description=_("Remaining uses"))
     def remaining_uses(self, obj):

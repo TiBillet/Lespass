@@ -551,9 +551,26 @@ def test_add_ticket_refuse_un_code_promo_inutilisable(lieu, defaut_du_code):
     elif defaut_du_code == "inactif":
         nom_du_code = creer_code_promo(concert.produit, is_active=False).name
     elif defaut_du_code == "epuise":
-        nom_du_code = creer_code_promo(
-            concert.produit, usage_limit=1, usage_count=1
-        ).name
+        # Limite de 1, et un billet déjà vendu avec le code : le compte vient des
+        # lignes de vente (PromotionalCode.nombre_d_utilisations).
+        # / Limit of 1, one ticket already sold with the code.
+        from BaseBillet.models import LigneArticle, PriceSold, ProductSold
+
+        code_epuise = creer_code_promo(concert.produit, usage_limit=1)
+        produit_vendu, _produit_vendu_cree = ProductSold.objects.get_or_create(
+            product=concert.produit, event=concert.evenement
+        )
+        tarif_vendu = PriceSold.objects.create(
+            productsold=produit_vendu, price=concert.tarif, prix=concert.tarif.prix
+        )
+        LigneArticle.objects.create(
+            pricesold=tarif_vendu,
+            qty=Decimal("1"),
+            amount=900,
+            status=LigneArticle.VALID,
+            promotional_code=code_epuise,
+        )
+        nom_du_code = code_epuise.name
     else:
         autre_billetterie = creer_evenement_avec_tarif(prix="5.00")
         nom_du_code = creer_code_promo(autre_billetterie.produit).name
