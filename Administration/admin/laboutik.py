@@ -53,6 +53,7 @@ from laboutik.models import (
     MappingMonnaie,
     MappingMoyenDePaiement,
 )
+from laboutik.services_table import commandes_a_payer_de_la_table
 from laboutik.plan_comptable import (
     CompteComptableManquant,
     ce_qui_manque_pour_exporter,
@@ -1050,6 +1051,75 @@ class CategorieTableAdmin(ModelAdmin):
         return TenantAdminPermissionWithRequest(request)
 
 
+def _la_table_doit_encore_quelque_chose(table):
+    """
+    Vrai si la table a des commandes non payees (une addition ouverte).
+    / True if the table has unpaid orders (an open bill).
+
+    LOCALISATION : Administration/admin/laboutik.py
+
+    Une table qui doit quelque chose ne se supprime pas et ne s'archive pas depuis
+    l'admin. Supprimer la table viderait le champ `table` de ses commandes
+    (on_delete=SET_NULL) : la vente de l'addition, avec ses lignes et son stock sorti,
+    ne serait plus retrouvee par aucun ecran. Archiver la table la cacherait de la
+    caisse : son addition ne pourrait plus etre encaissee ni partagee.
+    / A table that owes something cannot be deleted or archived from the admin.
+
+    Fonction au niveau du module : Unfold enveloppe les methodes d'un ModelAdmin.
+    / Module-level function: Unfold wraps ModelAdmin methods.
+    """
+    return commandes_a_payer_de_la_table(table).exists()
+
+
+class TableAdminForm(forms.ModelForm):
+    """
+    Formulaire de l'admin des tables : refuse l'archivage d'une table qui doit
+    quelque chose, et explique un nom deja pris par une table temporaire.
+    / Table admin form: refuses archiving a table that owes something, and explains
+    a name already taken by a temporary table.
+
+    LOCALISATION : Administration/admin/laboutik.py
+    """
+
+    class Meta:
+        model = Table
+        fields = ('name', 'categorie', 'poids', 'archive')
+
+    def clean_name(self):
+        # Les tables temporaires (creees en caisse) sont cachees de cette liste.
+        # Sans ce message, l'erreur d'unicite citerait une table invisible ici.
+        # / Temporary tables are hidden from this list: explain the conflict.
+        nom_de_la_table = self.cleaned_data["name"]
+        table_temporaire_du_meme_nom = Table.objects.filter(
+            name=nom_de_la_table,
+            ephemere=True,
+        ).exclude(pk=self.instance.pk)
+        if table_temporaire_du_meme_nom.exists():
+            raise ValidationError(
+                _(
+                    "Une table temporaire, créée depuis la caisse, porte déjà ce nom. "
+                    "Supprimez-la depuis la caisse ou choisissez un autre nom."
+                )
+            )
+        return nom_de_la_table
+
+    def clean_archive(self):
+        table_a_archiver = self.cleaned_data["archive"]
+        table_deja_enregistree = self.instance.pk is not None and not self.instance._state.adding
+        if (
+            table_a_archiver
+            and table_deja_enregistree
+            and _la_table_doit_encore_quelque_chose(self.instance)
+        ):
+            raise ValidationError(
+                _(
+                    "Cette table a une addition non encaissée : encaissez-la ou "
+                    "abandonnez-la depuis la caisse avant de l'archiver."
+                )
+            )
+        return table_a_archiver
+
+
 @admin.register(Table, site=staff_admin_site)
 class TableAdmin(ModelAdmin):
     """
@@ -1066,6 +1136,7 @@ class TableAdmin(ModelAdmin):
     Le statut (libre, occupee, servie) est pilote par la caisse : il est affiche
     dans la liste, mais il n'est pas modifiable dans le formulaire.
     """
+    form = TableAdminForm
     list_display = ('name', 'categorie', 'poids', 'statut', 'archive')
     list_filter = ['categorie', 'archive']
     search_fields = ['name']
@@ -1093,7 +1164,17 @@ class TableAdmin(ModelAdmin):
         return TenantAdminPermissionWithRequest(request)
 
     def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
+        # Une table qui doit quelque chose ne se supprime pas (voir
+        # _la_table_doit_encore_quelque_chose). La suppression groupee passe aussi
+        # par ici : Django verifie chaque table selectionnee, et refuse tout (403)
+        # si l'une d'elles doit quelque chose.
+        # / A table that owes cannot be deleted. Bulk delete checks each selected
+        # table too, and refuses everything (403) if one owes something.
+        if not TenantAdminPermissionWithRequest(request):
+            return False
+        if obj is not None and _la_table_doit_encore_quelque_chose(obj):
+            return False
+        return True
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)

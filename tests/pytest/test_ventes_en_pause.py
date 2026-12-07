@@ -26,6 +26,7 @@ django.setup()
 
 import uuid as uuid_module
 from decimal import Decimal
+from unittest import mock
 
 from django.db import connection
 from django_tenants.test.cases import FastTenantTestCase
@@ -42,12 +43,16 @@ from BaseBillet.models import (
 from BaseBillet.models_vente import Vente
 from comptabilite.models import ClotureCaisse
 from inventaire.models import Stock
+from django.core.exceptions import PermissionDenied
+
 from laboutik.models import (
     ArticleCommandeSauvegarde,
     CommandeSauvegarde,
     PointDeVente,
     Table,
 )
+from laboutik.services_ventes_en_pause import reprendre_la_vente_en_pause
+from laboutik.views import _tarifs_vendables_a_la_caisse
 
 
 class TestVentesEnPause(FastTenantTestCase):
@@ -426,9 +431,69 @@ class TestVentesEnPause(FastTenantTestCase):
         self.assertNotIn(f'data-line-id="{self.burger.uuid}--', html)
         self.assertIn(f'data-line-id="{self.biere.uuid}"', html)
 
+    def test_une_vente_en_pause_ne_se_reprend_qu_une_fois(self):
+        """
+        Deux reprises de la meme vente (deux caisses) : la 1re recoit les lignes,
+        la 2e ne recoit rien. La vente en pause est effacee.
+        / Two resumes of the same sale: only the 1st gets the lines.
+        """
+        commande = self._une_vente_en_pause()
+
+        premiere_reprise = reprendre_la_vente_en_pause(
+            str(commande.uuid), self.comptoir, _tarifs_vendables_a_la_caisse()
+        )
+        deuxieme_reprise = reprendre_la_vente_en_pause(
+            str(commande.uuid), self.comptoir, _tarifs_vendables_a_la_caisse()
+        )
+
+        lignes_reprises, _noms_ecartes = premiere_reprise
+        self.assertEqual(len(lignes_reprises), 2)
+        self.assertIsNone(deuxieme_reprise)
+        self.assertFalse(CommandeSauvegarde.objects.exists())
+
+    def test_une_vente_deja_reprise_affiche_un_bandeau(self):
+        """
+        La caisse ouverte avec ?reprendre=<uuid> d'une vente qui n'existe plus : un
+        bandeau le dit, aucune ligne n'est remise.
+        / A resume URL for a sale that no longer exists: a banner, no line.
+        """
+        commande = self._une_vente_en_pause()
+        reponse = self.client_http.post(
+            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+        )
+        self.client_http.get(reponse["HX-Redirect"])
+
+        html = self.client_http.get(reponse["HX-Redirect"]).content.decode()
+
+        self.assertIn('data-testid="vente-reprise-introuvable"', html)
+        self.assertNotIn('data-testid="vente-a-reprendre"', html)
+
     # ------------------------------------------------------------------ #
     #  Supprimer / Delete
     # ------------------------------------------------------------------ #
+
+    def test_supprimer_verifie_la_carte_primaire_sur_le_point_de_vente(self):
+        """
+        La carte primaire n'a pas acces au point de vente de la vente en pause :
+        403, la vente en pause reste.
+        / The primary card has no access to the sale's POS: 403, nothing deleted.
+        """
+        commande = self._une_vente_en_pause()
+
+        with mock.patch(
+            "laboutik.views._valider_carte_primaire_pour_pv",
+            side_effect=PermissionDenied("refus"),
+        ) as validation_de_la_carte:
+            reponse = self.client_http.post(
+                "/laboutik/pause/supprimer/?tag_id_cm=CARTE01",
+                {"uuid_commande": str(commande.uuid)},
+            )
+
+        self.assertEqual(reponse.status_code, 403)
+        validation_de_la_carte.assert_called_once_with(
+            "CARTE01", str(self.comptoir.uuid)
+        )
+        self.assertTrue(CommandeSauvegarde.objects.filter(pk=commande.pk).exists())
 
     def test_supprimer_efface_la_vente_en_pause(self):
         commande = self._une_vente_en_pause()

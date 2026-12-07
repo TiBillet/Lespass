@@ -146,6 +146,7 @@ from laboutik.services_table import (
     ajouter_le_panier_a_la_table,
     articles_panier_de_l_addition,
     cloturer_l_addition,
+    commandes_a_payer_de_la_table,
     commandes_a_reimprimer_de_la_table,
     envoyer_l_addition_en_preparation,
     noms_des_imprimantes_desactivees,
@@ -155,7 +156,7 @@ from laboutik.services_table import (
     resume_de_l_addition,
     supprimer_la_table,
     vente_de_l_addition_de_la_table,
-    vente_reglee_de_l_addition_de_la_table,
+    ventes_reglees_de_l_addition_de_la_table,
     montants_du_partage_de_la_vente,
     additions_de_tables_non_encaissees,
     abandonner_les_additions_ouvertes,
@@ -178,8 +179,8 @@ from laboutik.services_addition_partagee import (
     une_addition_est_en_cours_de_partage,
 )
 from laboutik.services_ventes_en_pause import (
-    lignes_pour_reprendre,
     mettre_le_panier_en_pause,
+    reprendre_la_vente_en_pause,
     supprimer_la_vente_en_pause,
     supprimer_toutes_les_ventes_en_pause,
     ventes_en_pause,
@@ -3574,22 +3575,23 @@ class CaisseViewSet(viewsets.ViewSet):
         # trouve plus rien (le panier ne se remplit pas deux fois).
         # Seulement une vente en pause de CE point de vente.
         # / Resumed paused sale: read here, then deleted. A reload finds nothing.
+        # La lecture et la suppression se font sous verrou : deux caisses qui
+        # reprennent la meme vente, une seule recoit ses lignes. L'autre affiche
+        # « deja reprise » (deja_reprise=True).
+        # / Read and delete under lock: only one terminal gets the lines.
         vente_a_reprendre = None
         uuid_de_la_vente_a_reprendre = request.GET.get("reprendre", "")
         if uuid_de_la_vente_a_reprendre:
             try:
-                commande_a_reprendre = CommandeSauvegarde.objects.get(
-                    uuid=uuid_de_la_vente_a_reprendre,
-                    statut=CommandeSauvegarde.EN_PAUSE,
-                    point_de_vente=pv,
+                resultat_de_la_reprise = reprendre_la_vente_en_pause(
+                    uuid_de_la_vente_a_reprendre, pv, _tarifs_vendables_a_la_caisse()
                 )
-            except (CommandeSauvegarde.DoesNotExist, ValueError, DjangoValidationError):
-                commande_a_reprendre = None
-            if commande_a_reprendre is not None:
-                lignes_reprises, noms_ecartes = lignes_pour_reprendre(
-                    commande_a_reprendre, _tarifs_vendables_a_la_caisse()
-                )
-                supprimer_la_vente_en_pause(commande_a_reprendre)
+            except (ValueError, DjangoValidationError):
+                resultat_de_la_reprise = None
+            if resultat_de_la_reprise is None:
+                vente_a_reprendre = {"deja_reprise": True}
+            else:
+                lignes_reprises, noms_ecartes = resultat_de_la_reprise
                 vente_a_reprendre = {
                     "lignes": lignes_reprises,
                     "noms_ecartes": noms_ecartes,
@@ -3935,6 +3937,62 @@ class CaisseViewSet(viewsets.ViewSet):
     #  Cash register closure (Phase 5)                                         #
     # ----------------------------------------------------------------------- #
 
+    def _terminer_le_service(self, additions_non_encaissees, ventes_en_pause_a_la_cloture):
+        """
+        Les effets de fin de service du bouton de cloture.
+        / The end-of-service effects of the closure button.
+
+        LOCALISATION : laboutik/views.py
+
+        1. Additions non encaissees abandonnees : ventes annulees, commandes CANCEL,
+           tables LIBRES. Le stock n'est pas remis : les articles ont ete servis.
+           Une addition reglee ou partiellement payee entre-temps sur un autre
+           terminal est epargnee (services_table.abandonner_les_additions_ouvertes).
+        2. Ventes en pause effacees (rien n'avait ete vendu).
+        3. Commandes OPEN restantes → CANCEL, tables OCCUPEE/SERVIE → LIBRE.
+           On ne touche JAMAIS a une commande dont la vente est EN_ATTENTE : une table
+           a pu commander apres les controles de la cloture. L'annuler laisserait sa
+           vente EN_ATTENTE sans aucune commande (lignes ecrites, stock sorti), que
+           plus aucun ecran ne retrouverait.
+        / 3. Remaining OPEN orders → CANCEL, tables → FREE. Never an order whose sale
+        is still pending: it may have arrived after the closure's checks.
+
+        Appelee par / Called by : cloturer()
+
+        :param additions_non_encaissees: liste lue avant la J (additions_de_tables_non_encaissees)
+        :param ventes_en_pause_a_la_cloture: ventes en pause lues avant la J
+        """
+        if additions_non_encaissees:
+            resultat_de_l_abandon = abandonner_les_additions_ouvertes()
+            for vente_epargnee in resultat_de_l_abandon["epargnees"]:
+                logger.warning(
+                    f"[{connection.schema_name}] Clôture forcée : l'addition "
+                    f"{vente_epargnee.uuid} est épargnée (statut {vente_epargnee.statut}"
+                    f" ou part déjà payée)."
+                )
+        if ventes_en_pause_a_la_cloture:
+            supprimer_toutes_les_ventes_en_pause()
+
+        commandes_d_une_addition_en_attente = CommandeSauvegarde.objects.filter(
+            statut__in=[CommandeSauvegarde.OPEN, CommandeSauvegarde.SERVED],
+            vente__statut=Vente.Statut.EN_ATTENTE,
+        )
+        tables_qui_ont_une_addition_en_attente = commandes_d_une_addition_en_attente.filter(
+            table__isnull=False,
+        ).values("table_id")
+
+        Table.objects.filter(
+            statut__in=[Table.OCCUPEE, Table.SERVIE],
+        ).exclude(
+            pk__in=tables_qui_ont_une_addition_en_attente,
+        ).update(statut=Table.LIBRE)
+
+        CommandeSauvegarde.objects.filter(
+            statut=CommandeSauvegarde.OPEN,
+        ).exclude(
+            vente__statut=Vente.Statut.EN_ATTENTE,
+        ).update(statut=CommandeSauvegarde.CANCEL)
+
     @action(detail=False, methods=["post"], url_path="cloturer", url_name="cloturer")
     def cloturer(self, request):
         """
@@ -3951,12 +4009,13 @@ class CaisseViewSet(viewsets.ViewSet):
         1. Validation (point de vente, carte primaire).
         2. `comptabilite.tasks.creer_la_cloture_journaliere_de_la_caisse` : la J, avec
            l'operateur et le point de vente. Rien a cloturer (aucune vente reglee
-           depuis la derniere J) : 400, aucun autre effet.
-        3. Les deux effets du bouton : commandes ouvertes annulees, tables libres.
-           Avant la J : refus pendant un partage d'addition ; s'il reste des tables
-           non encaissees ou des ventes en pause, une alerte
+           depuis la derniere J) : 400, aucun autre effet, sauf avec forcer=1.
+        3. Les effets de fin de service (`_terminer_le_service`) : commandes ouvertes
+           annulees, tables libres. Avant la J : refus pendant un partage d'addition ;
+           s'il reste des tables non encaissees ou des ventes en pause, une alerte
            (hx_cloture_tables_ouvertes.html) et rien n'est cloture, sauf avec
-           forcer=1 (additions abandonnees, ventes en pause supprimees).
+           forcer=1 (additions abandonnees, ventes en pause supprimees). Avec
+           forcer=1 et sans J : ces effets ont lieu, puis un message (pas de Z).
         4. Les demandes au broker, chacune protegee (un echec est journalise) : le
            ticket Z, sur l'imprimante du terminal, trace (type CLOT, lien vers la J) ;
            l'e-mail automatique de la J, si le lieu l'a regle.
@@ -4057,9 +4116,10 @@ class CaisseViewSet(viewsets.ViewSet):
         )
 
         # Rien a cloturer : aucune vente reglee depuis la derniere J (ou aucune
-        # vente). Aucune cloture vide, aucun autre effet.
+        # vente). Aucune cloture vide. Sans « forcer », aucun autre effet.
         # / Nothing to close: no settled sale since the last J. No empty closure.
-        if cloture is None:
+        #   Without "force", no other effect.
+        if cloture is None and not cloture_forcee:
             context_erreur = {
                 "msg_type": "warning",
                 "msg_content": _("Aucune vente à clôturer"),
@@ -4069,30 +4129,27 @@ class CaisseViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=400
             )
 
-        # --- 5. Abandonner les additions non encaissees (cloture forcee) ---
-        # Ventes annulees, commandes CANCEL, tables LIBRES. Le stock n'est pas remis :
-        # les articles ont ete servis (services_table.abandonner_les_additions_ouvertes).
-        # / 5. Give up unpaid table bills (forced closure). Stock is not restored.
-        if additions_non_encaissees:
-            abandonner_les_additions_ouvertes()
-        # Les ventes en pause sont effacees (rien n'avait ete vendu).
-        # / Paused sales are deleted (nothing had been sold).
-        if ventes_en_pause_a_la_cloture:
-            supprimer_toutes_les_ventes_en_pause()
+        # --- 5. Fin de service : additions, ventes en pause, tables, commandes ---
+        # Avec « forcer », ces effets ont lieu MEME sans J : une soiree ou aucune table
+        # n'a ete encaissee doit quand meme pouvoir liberer ses tables.
+        # / 5. End of service. With "force", these effects run EVEN without a J.
+        self._terminer_le_service(
+            additions_non_encaissees, ventes_en_pause_a_la_cloture
+        )
 
-        # --- 5 bis. Fermer les tables ouvertes (OCCUPEE ou SERVIE → LIBRE) ---
-        # Les commandes sans vente d'addition (anciennes API) ; les additions ont ete
-        # traitees juste au-dessus.
-        # --- 5b. Close open tables (OCCUPIED or SERVED → FREE) ---
-        Table.objects.filter(
-            statut__in=[Table.OCCUPEE, Table.SERVIE],
-        ).update(statut=Table.LIBRE)
-
-        # --- Annuler les commandes encore ouvertes ---
-        # --- Cancel still-open orders ---
-        CommandeSauvegarde.objects.filter(
-            statut=CommandeSauvegarde.OPEN,
-        ).update(statut=CommandeSauvegarde.CANCEL)
+        if cloture is None:
+            context_fin_de_service = {
+                "action": "window.location.reload();",
+                "msg_type": "success",
+                "msg_content": _(
+                    "Aucune vente à clôturer. Les tables non encaissées et les "
+                    "ventes en pause ont été abandonnées."
+                ),
+                "selector_bt_retour": "#messages",
+            }
+            return render(
+                request, "laboutik/partial/hx_messages.html", context_fin_de_service
+            )
 
         # --- 6. Imprimer le Ticket Z sur l'imprimante du terminal qui cloture ---
         #
@@ -9142,6 +9199,12 @@ CODE_DES_LIGNES_D_UNE_COMMANDE_DE_TABLE = "espece"
 # montants SUR la ligne au paiement (part en jetons cadeau, part offerte) : les lignes
 # d'une addition sont deja ecrites et chainees, elles ne peuvent plus changer.
 # / Methods that pay a table bill. Cashless and GIFT would change already-written lines.
+# TODO : NFC desactive temporairement pour les additions de table. Les branches qui
+# reprennent la vente de l'addition dans `_payer_par_nfc` et
+# `_executer_paiement_complementaire` restent en place pour sa reactivation : ce
+# n'est pas du code mort. Pour reactiver, ajouter "nfc" a ce tuple.
+# / NFC temporarily disabled for table bills. The bill-sale branches in the NFC and
+# complement flows stay in place for re-enabling: not dead code.
 MOYENS_D_UNE_ADDITION_DE_TABLE = ("espece", "carte_bancaire", "CH")
 
 
@@ -9462,6 +9525,42 @@ def _reponse_table_deja_encaissee(request):
     )
 
 
+def _reponse_vente_incoherente(request, erreur_d_egalite):
+    """
+    Message du paiement refuse : les reglements ne couvrent pas les lignes de la vente.
+    / Message of a refused payment: the payments do not cover the sale's lines.
+
+    LOCALISATION : laboutik/views.py
+
+    `encaisser_vente` (BaseBillet/services_vente.py) leve `EgaliteDeVenteRompue`
+    DANS le bloc atomic du paiement : tout est deja annule quand on arrive ici
+    (lignes, reglement, stock). On journalise et on affiche un message, jamais une 500.
+    Les flux NFC attrapent cette exception eux-memes : ils ont un debit du reseau a
+    journaliser en plus.
+    / Raised inside the payment's atomic block: everything is already rolled back.
+    We log it and show a message, never a 500.
+
+    Appelee par / Called by : PaiementViewSet.payer(), payer_complementaire()
+
+    :param request: la requete du paiement
+    :param erreur_d_egalite: l'exception `EgaliteDeVenteRompue`
+    :return: reponse 409 avec le message d'erreur
+    """
+    logger.error(f"Paiement refusé (égalité de vente rompue) : {erreur_d_egalite}")
+    context_erreur = {
+        "action": "initUrlAddition();",
+        "msg_type": "warning",
+        "msg_content": _(
+            "Le paiement n'a pas été enregistré : la vente est incohérente. "
+            "Prévenez un responsable du lieu."
+        ),
+        "selector_bt_retour": "#messages",
+    }
+    return render(
+        request, "laboutik/partial/hx_messages.html", context_erreur, status=409
+    )
+
+
 def _url_de_la_grille_des_tables(uuid_pv, tag_id_carte_manager, type_app):
     """
     L'adresse du point de vente sans id_table : la grille des tables.
@@ -9503,25 +9602,36 @@ def _bandeau_de_table_hors_bande(request, table, donnees_post):
     ).content.decode()
 
 
-def _cloturer_l_addition_payee(request, reponse_du_paiement):
+def _cloturer_l_addition_payee(request, reponse_du_paiement, cle_du_paiement=None):
     """
     Apres un paiement : si l'addition de la table est reglee, on la cloture.
     / After a payment: if the table bill is settled, close it.
 
     LOCALISATION : laboutik/views.py
 
-    Appelee par payer() et payer_complementaire(), apres le paiement.
+    Appelee par payer() et payer_complementaire(), apres le paiement, SOUS LE MEME
+    VERROU d'idempotence (_executer_avec_cle_idempotence) : un double envoi attend la
+    fin de la premiere requete (paiement ET cloture), puis voit « deja enregistre ».
+    / Called under the same idempotency lock as the payment.
+
     La vente de l'addition est REGLEE seulement si le paiement a reussi : un
     refus, un ecran « fonds insuffisants » ou une popup laissent la table telle
-    quelle. Un rejeu (meme cle) ne trouve plus de commande a payer : rien ne change.
+    quelle.
 
-    FLUX :
-    1. Le panier en cours, paye avec l'addition, devient une derniere commande.
-    2. `cloturer_l_addition` : commandes PAID, table LIBRE.
-    3. Le bandeau de table a jour est ajoute a la reponse (swap hors bande).
+    FLUX (une seule transaction) :
+    1. Chaque vente REGLEE dont des commandes de la table restent a payer est cloturee.
+    2. Le panier en cours devient une derniere commande de la vente, SEULEMENT si
+       c'est CE paiement qui a regle la vente (`idempotency_key` = cle du paiement).
+       Une vente reglee par une autre requete (cloture interrompue, par exemple
+       quand le processus s'est arrete entre le paiement et la cloture) est
+       cloturee sans le panier : ce panier n'a pas ete paye avec elle.
+    3. `cloturer_l_addition` : commandes PAID, table LIBRE.
+    4. Le bandeau de table a jour est ajoute a la reponse (swap hors bande).
 
     :param request: la requete du paiement (POST de #addition-form)
     :param reponse_du_paiement: la reponse HTML du flux de paiement
+    :param cle_du_paiement: la cle d'idempotence du paiement (uuid), ou None
+        (ancien client sans cle : le panier rejoint la vente reglee, comme avant)
     :return: la meme reponse, avec le bandeau a jour si la table a ete payee
     """
     id_table = request.POST.get("id_table", "")
@@ -9532,8 +9642,8 @@ def _cloturer_l_addition_payee(request, reponse_du_paiement):
     except (Table.DoesNotExist, ValueError, DjangoValidationError):
         return reponse_du_paiement
 
-    vente_reglee = vente_reglee_de_l_addition_de_la_table(table)
-    if vente_reglee is None:
+    ventes_reglees_a_cloturer = ventes_reglees_de_l_addition_de_la_table(table)
+    if not ventes_reglees_a_cloturer:
         return reponse_du_paiement
 
     try:
@@ -9543,15 +9653,26 @@ def _cloturer_l_addition_payee(request, reponse_du_paiement):
         point_de_vente = None
         articles_du_panier = []
 
-    if articles_du_panier:
-        ajouter_le_panier_a_la_table(
-            table,
-            point_de_vente,
-            articles_du_panier,
-            _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
-            vente_de_l_addition=vente_reglee,
-        )
-    cloturer_l_addition(table, vente_reglee)
+    with db_transaction.atomic():
+        for vente_reglee in ventes_reglees_a_cloturer:
+            if cle_du_paiement is None:
+                ce_paiement_a_regle_la_vente = True
+            else:
+                ce_paiement_a_regle_la_vente = (
+                    vente_reglee.idempotency_key == str(cle_du_paiement)
+                )
+
+            if articles_du_panier and ce_paiement_a_regle_la_vente:
+                ajouter_le_panier_a_la_table(
+                    table,
+                    point_de_vente,
+                    articles_du_panier,
+                    _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+                    vente_de_l_addition=vente_reglee,
+                )
+                # Le panier n'est rattache qu'une fois. / The cart is attached once.
+                articles_du_panier = []
+            cloturer_l_addition(table, vente_reglee)
 
     reponse_du_paiement.content = (
         reponse_du_paiement.content.decode()
@@ -10160,18 +10281,29 @@ class PaiementViewSet(viewsets.ViewSet):
         Sans cle (ancien client) : le paiement s'execute comme avant.
         / Without a key (old client): the payment runs as before.
         """
+        # Paiement PUIS cloture de l'addition, sous le meme verrou d'idempotence.
+        # / Payment THEN bill closure, under the same idempotency lock.
+        def payer_puis_cloturer_l_addition(request, uuid_transaction_impose=None):
+            reponse_du_paiement = self._executer_paiement(
+                request, uuid_transaction_impose=uuid_transaction_impose
+            )
+            return _cloturer_l_addition_payee(
+                request, reponse_du_paiement, cle_du_paiement=uuid_transaction_impose
+            )
+
         try:
-            reponse_du_paiement = _executer_avec_cle_idempotence(
+            return _executer_avec_cle_idempotence(
                 request,
-                self._executer_paiement,
+                payer_puis_cloturer_l_addition,
             )
         except AdditionDejaReglee:
             return _reponse_table_deja_encaissee(request)
         except AdditionModifiee:
             return _reponse_addition_modifiee(request)
-        # Table payee : on cloture son addition (services_table.py).
-        # / Paid table: close its bill.
-        return _cloturer_l_addition_payee(request, reponse_du_paiement)
+        except EgaliteDeVenteRompue as erreur_d_egalite:
+            # Especes, CB, cheque : l'exception sort du bloc atomic du paiement.
+            # / Cash, card, cheque: the exception leaves the payment's atomic block.
+            return _reponse_vente_incoherente(request, erreur_d_egalite)
 
     def _executer_paiement(self, request, uuid_transaction_impose=None):
         """
@@ -12809,18 +12941,29 @@ class PaiementViewSet(viewsets.ViewSet):
         / Same idempotency key as payer(). The "2nd card insufficient" first pass
         writes nothing, so the second pass can reuse the key.
         """
+        # Paiement PUIS cloture de l'addition, sous le meme verrou d'idempotence.
+        # / Payment THEN bill closure, under the same idempotency lock.
+        def payer_puis_cloturer_l_addition(request, uuid_transaction_impose=None):
+            reponse_du_paiement = self._executer_paiement_complementaire(
+                request, uuid_transaction_impose=uuid_transaction_impose
+            )
+            return _cloturer_l_addition_payee(
+                request, reponse_du_paiement, cle_du_paiement=uuid_transaction_impose
+            )
+
         try:
-            reponse_du_paiement = _executer_avec_cle_idempotence(
+            return _executer_avec_cle_idempotence(
                 request,
-                self._executer_paiement_complementaire,
+                payer_puis_cloturer_l_addition,
             )
         except AdditionDejaReglee:
             return _reponse_table_deja_encaissee(request)
         except AdditionModifiee:
             return _reponse_addition_modifiee(request)
-        # Table payee : on cloture son addition (services_table.py).
-        # / Paid table: close its bill.
-        return _cloturer_l_addition_payee(request, reponse_du_paiement)
+        except EgaliteDeVenteRompue as erreur_d_egalite:
+            # Filet : les flux du complement l'attrapent deja en interne.
+            # / Safety net: the complement flows already catch it internally.
+            return _reponse_vente_incoherente(request, erreur_d_egalite)
 
     def _executer_paiement_complementaire(self, request, uuid_transaction_impose=None):
         """
@@ -16251,6 +16394,22 @@ class PartageViewSet(viewsets.ViewSet):
             if addition["vente"] is not None:
                 addition["vente"].refresh_from_db()
             return _refus_sur_la_page(str(refus))
+        except EgaliteDeVenteRompue as erreur_d_egalite:
+            # Derniere part : `encaisser_vente` refuse une vente dont les reglements
+            # ne couvrent pas les lignes. Le bloc atomic a tout annule, la part comprise.
+            # / Last part: the sale's payments do not cover its lines. All rolled back.
+            logger.error(
+                f"Part refusée (égalité de vente rompue) — cle={cle_de_la_part} : "
+                f"{erreur_d_egalite}"
+            )
+            if addition["vente"] is not None:
+                addition["vente"].refresh_from_db()
+            return _refus_sur_la_page(
+                _(
+                    "Le paiement n'a pas été enregistré : la vente est incohérente. "
+                    "Prévenez un responsable du lieu."
+                )
+            )
 
         if est_la_derniere_part:
             return self._rendre_le_succes(
@@ -16495,9 +16654,18 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
 
         Envoye par « Supprimer » (confirmation en deux temps,
         partial/_ventes_en_pause.html). Rien n'a ete vendu : rien d'autre a defaire.
+
+        Meme controle que reprendre() : la carte primaire doit avoir acces au point
+        de vente de la vente en pause (sinon PermissionDenied, 403).
+        / Same check as reprendre(): the primary card must access the sale's POS.
         """
         commande = self._vente_en_pause_postee(request)
         if commande is not None:
+            if commande.point_de_vente is not None:
+                _valider_carte_primaire_pour_pv(
+                    request.GET.get("tag_id_cm", ""),
+                    str(commande.point_de_vente.uuid),
+                )
             supprimer_la_vente_en_pause(commande)
         params_ventes = _construire_params_ventes(
             request.GET.get("uuid_pv", ""),
@@ -16531,6 +16699,51 @@ class CommandeViewSet(viewsets.ViewSet):
     """
 
     permission_classes = [HasLaBoutikTerminalAccess]
+
+    # ----------------------------------------------------------------------- #
+    #  Garde commune : ces routes ne touchent jamais une addition de table     #
+    #  Shared guard: these routes never touch a table bill                     #
+    # ----------------------------------------------------------------------- #
+
+    # REGLE : une table porte soit des commandes de ces routes (sans vente), soit
+    # une addition (services_table.py : commandes rattachees a une vente, lignes
+    # ecrites des la commande). Jamais les deux. Ces routes n'ecrivent aucune ligne
+    # de vente : si elles touchaient une addition, la somme des reglements ne
+    # vaudrait plus la somme des lignes, et `encaisser_vente` refuserait tout
+    # paiement de la table (EgaliteDeVenteRompue).
+    # / RULE: a table holds either orders from these routes (no sale) or a bill
+    # (orders tied to a sale). Never both, or the bill can no longer be paid.
+
+    def _refus_si_commande_d_une_addition(self, request, commande):
+        """
+        Refuse une commande rattachee a l'addition d'une table.
+        / Refuses an order tied to a table bill.
+
+        LOCALISATION : laboutik/views.py
+
+        Une commande de l'addition porte une vente (`ajouter_le_panier_a_la_table`).
+        Elle se paie, s'annule et se complete depuis la caisse, avec toute l'addition.
+
+        Appelee par / Called by : ajouter_articles(), payer_commande(), annuler_commande()
+
+        :param request: la requete
+        :param commande: la `CommandeSauvegarde` visee
+        :return: reponse 400, ou None si la commande n'appartient a aucune addition
+        """
+        commande_rattachee_a_une_addition = commande.vente_id is not None
+        if not commande_rattachee_a_une_addition:
+            return None
+        context_erreur = {
+            "msg_type": "warning",
+            "msg_content": _(
+                "Cette commande fait partie de l'addition de la table : "
+                "gérez-la depuis la caisse."
+            ),
+            "selector_bt_retour": "#messages",
+        }
+        return render(
+            request, "laboutik/partial/hx_messages.html", context_erreur, status=400
+        )
 
     # ----------------------------------------------------------------------- #
     #  1. Ouvrir une commande                                                  #
@@ -16604,6 +16817,31 @@ class CommandeViewSet(viewsets.ViewSet):
                     "laboutik/partial/hx_messages.html",
                     context_erreur,
                     status=404,
+                )
+
+        # Une table qui a une addition (commandes rattachees a une vente) ne recoit
+        # pas de commande sans vente : voir la REGLE en tete de classe.
+        # / A table with a bill gets no sale-less order: see the RULE above.
+        if table_obj is not None:
+            la_table_a_une_addition = (
+                commandes_a_payer_de_la_table(table_obj)
+                .filter(vente__isnull=False)
+                .exists()
+            )
+            if la_table_a_une_addition:
+                context_erreur = {
+                    "msg_type": "warning",
+                    "msg_content": _(
+                        "Cette table a une addition en cours : "
+                        "ajoutez la commande depuis la caisse."
+                    ),
+                    "selector_bt_retour": "#messages",
+                }
+                return render(
+                    request,
+                    "laboutik/partial/hx_messages.html",
+                    context_erreur,
+                    status=400,
                 )
 
         # Charger les produits autorisés du PV (en une seule requête)
@@ -16792,6 +17030,12 @@ class CommandeViewSet(viewsets.ViewSet):
             return render(
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=400
             )
+
+        # Un article ajoute ici n'aurait pas de ligne dans la vente de l'addition.
+        # / An article added here would have no line in the bill's sale.
+        refus_addition = self._refus_si_commande_d_une_addition(request, commande)
+        if refus_addition is not None:
+            return refus_addition
 
         # Valider les articles
         # Validate articles
@@ -17155,14 +17399,21 @@ class CommandeViewSet(viewsets.ViewSet):
                 )
 
             # L'impression part apres le commit : la tache relit les commandes.
-            # / Printing starts after commit: the task reads the orders back.
+            # robust=True : si le broker ne repond pas, Django journalise l'erreur et
+            # la reponse reste un succes. Sans lui, l'erreur remonterait APRES le
+            # commit : 500 alors que la commande est enregistree, panier non vide,
+            # et un 2e appui ecrirait la commande (et sortirait le stock) en double.
+            # Le bouton « Réimprimer » sert de rattrapage.
+            # / Printing starts after commit. robust=True: a broker failure is logged
+            # and the response stays a success, never a 500 after the commit.
             nom_du_schema = connection.schema_name
             for commande_envoyee in commandes_envoyees:
                 uuid_de_la_commande = str(commande_envoyee.uuid)
                 db_transaction.on_commit(
                     lambda uuid_de_la_commande=uuid_de_la_commande: imprimer_commande.delay(
                         uuid_de_la_commande, nom_du_schema
-                    )
+                    ),
+                    robust=True,
                 )
 
         if not commandes_envoyees:
@@ -17225,9 +17476,33 @@ class CommandeViewSet(viewsets.ViewSet):
                 status=400,
             )
 
+        # Broker injoignable : rien n'est ecrit en base, on le dit au serveur.
+        # / Unreachable broker: nothing is written, the waiter is told.
         nom_du_schema = connection.schema_name
-        for commande_a_reimprimer in commandes_a_reimprimer:
-            imprimer_commande.delay(str(commande_a_reimprimer.uuid), nom_du_schema)
+        try:
+            for commande_a_reimprimer in commandes_a_reimprimer:
+                imprimer_commande.delay(str(commande_a_reimprimer.uuid), nom_du_schema)
+        except Exception:
+            logger.exception(
+                f"[{nom_du_schema}] Échec de la demande de réimpression "
+                f"pour la table {table.name}."
+            )
+            context_erreur = {
+                "msg_type": "warning",
+                "msg_content": _(
+                    "Les tickets n'ont pas pu être envoyés aux imprimantes. "
+                    "Réessayez dans un instant."
+                ),
+                "selector_bt_retour": "#messages",
+            }
+            # 400 : le hook htmx:beforeSwap de base.html n'affiche que 400 et 422.
+            # / 400: base.html's beforeSwap hook only swaps 400 and 422.
+            return render(
+                request,
+                "laboutik/partial/hx_messages.html",
+                context_erreur,
+                status=400,
+            )
 
         context_du_succes = {
             "msg_type": "success",
@@ -17431,22 +17706,9 @@ class CommandeViewSet(viewsets.ViewSet):
         # la vente de l'addition avec ses seuls articles : les autres commandes de
         # la table pointeraient alors vers une vente reglee sans eux.
         # / An order on a table bill is paid with the whole bill, from the POS.
-        commande_rattachee_a_une_addition = (
-            commande.vente_id is not None
-            and commande.vente.statut == Vente.Statut.EN_ATTENTE
-        )
-        if commande_rattachee_a_une_addition:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _(
-                    "Cette commande fait partie de l'addition de la table : "
-                    "payez l'addition depuis la caisse."
-                ),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
+        refus_addition = self._refus_si_commande_d_une_addition(request, commande)
+        if refus_addition is not None:
+            return refus_addition
 
         # Charger le PV
         # Load the PV
@@ -17813,6 +18075,13 @@ class CommandeViewSet(viewsets.ViewSet):
             return render(
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=400
             )
+
+        # Annuler ici laisserait les lignes de la commande dans la vente de
+        # l'addition, et son stock sorti.
+        # / Cancelling here would leave the order's lines in the bill's sale.
+        refus_addition = self._refus_si_commande_d_une_addition(request, commande)
+        if refus_addition is not None:
+            return refus_addition
 
         with db_transaction.atomic():
             # Annuler la commande et ses articles

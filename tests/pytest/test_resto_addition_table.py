@@ -38,6 +38,7 @@ import django
 
 django.setup()
 
+import uuid as uuid_module
 from decimal import Decimal
 from unittest import mock
 
@@ -50,10 +51,12 @@ from BaseBillet.models import (
     CategorieProduct,
     Configuration,
     LigneArticle,
+    PaymentMethod,
     Price,
     Product,
 )
-from BaseBillet.models_vente import Vente
+from BaseBillet.models_vente import Reglement, Vente
+from BaseBillet.services_vente import ajouter_reglement
 from inventaire.models import Stock
 from laboutik.models import (
     ArticleCommandeSauvegarde,
@@ -1229,6 +1232,42 @@ class TestRestoAdditionTable(FastTenantTestCase):
             str(commande.uuid), self.tenant.schema_name
         )
 
+    def test_reimprimer_avec_un_broker_injoignable_affiche_un_message(self):
+        """
+        Le broker ne repond pas : message (400), pas d'erreur 500.
+        / Unreachable broker: a message (400), no 500.
+        """
+        self._commande_envoyee()
+
+        with mock.patch("laboutik.views.imprimer_commande") as tache_d_impression:
+            tache_d_impression.delay.side_effect = ConnectionError("broker")
+            reponse = self.client_http.post(
+                "/laboutik/commande/reimprimer/",
+                data=self._formulaire_d_addition([]),
+            )
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertIn("pas pu être envoyés", reponse.content.decode())
+
+    def test_ajouter_a_la_table_avec_un_broker_injoignable_reste_un_succes(self):
+        """
+        Le broker ne repond pas au moment d'imprimer (apres le commit) : l'erreur est
+        journalisee, la commande est enregistree et rien ne remonte.
+        / Unreachable broker after commit: logged, the order is saved, nothing raised.
+        """
+        self._brancher_la_cuisine()
+
+        with mock.patch("laboutik.views.imprimer_commande") as tache_d_impression:
+            tache_d_impression.delay.side_effect = ConnectionError("broker")
+            with self.captureOnCommitCallbacks(execute=True):
+                reponse = self._ajouter_a_la_table(
+                    [(self.burger, self.prix_du_burger, 1)]
+                )
+
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(CommandeSauvegarde.objects.filter(table=self.table).count(), 1)
+        tache_d_impression.delay.assert_called_once()
+
     def test_reimprimer_relance_un_article_pret(self):
         """Un article PRET reste reimprimable. / A ready article can be printed again."""
         commande = self._commande_envoyee()
@@ -1441,3 +1480,217 @@ class TestRestoAdditionTable(FastTenantTestCase):
         html = self._ecran_de_la_table().content.decode()
 
         self.assertIn('data-testid="addition-check-carte"', html)
+
+    # ------------------------------------------------------------------ #
+    #  Anciennes routes de commande et addition / Old order routes and bill
+    # ------------------------------------------------------------------ #
+
+    def _ancienne_commande_sans_vente(self):
+        """Une commande OPEN de la table, sans vente, comme l'ecrit ouvrir_commande.
+        Un cafe a 2 €. / An OPEN sale-less order, as ouvrir_commande writes it."""
+        commande = CommandeSauvegarde.objects.create(
+            table=self.table, statut=CommandeSauvegarde.OPEN
+        )
+        ArticleCommandeSauvegarde.objects.create(
+            commande=commande,
+            product=self.cafe,
+            price=self.prix_du_cafe,
+            qty=1,
+            reste_a_payer=200,
+            reste_a_servir=1,
+            statut=ArticleCommandeSauvegarde.EN_ATTENTE,
+        )
+        return commande
+
+    def test_ouvrir_commande_refuse_une_table_qui_a_une_addition(self):
+        """
+        La table a une addition : l'ancienne route n'y ajoute pas de commande sans
+        vente. 400, une seule commande sur la table.
+        / The table has a bill: the old route adds no sale-less order. 400.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+
+        reponse = self.client_http.post(
+            "/laboutik/commande/ouvrir/",
+            data={
+                "table_uuid": str(self.table.uuid),
+                "uuid_pv": str(self.point_de_vente.uuid),
+                "articles": [
+                    {
+                        "product_uuid": str(self.cafe.uuid),
+                        "price_uuid": str(self.prix_du_cafe.uuid),
+                        "qty": 1,
+                    }
+                ],
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(reponse.status_code, 400, reponse.content.decode()[:400])
+        self.assertEqual(CommandeSauvegarde.objects.filter(table=self.table).count(), 1)
+
+    def test_ajouter_articles_refuse_une_commande_d_addition(self):
+        """
+        Un article ajoute par l'ancienne route n'aurait pas de ligne dans la vente :
+        400, la commande garde son seul burger.
+        / An article added by the old route would have no line: 400, nothing added.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        commande = CommandeSauvegarde.objects.get(table=self.table)
+
+        reponse = self.client_http.post(
+            f"/laboutik/commande/ajouter/{commande.uuid}/",
+            data=[
+                {
+                    "product_uuid": str(self.cafe.uuid),
+                    "price_uuid": str(self.prix_du_cafe.uuid),
+                    "qty": 1,
+                }
+            ],
+            content_type="application/json",
+        )
+
+        self.assertEqual(reponse.status_code, 400, reponse.content.decode()[:400])
+        self.assertEqual(commande.articles.count(), 1)
+
+    def test_annuler_commande_refuse_une_commande_d_addition(self):
+        """
+        Annuler par l'ancienne route laisserait les lignes dans la vente : 400, la
+        commande reste ouverte et la vente en attente.
+        / Cancelling by the old route would leave lines in the sale: 400.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        commande = CommandeSauvegarde.objects.get(table=self.table)
+
+        reponse = self.client_http.post(f"/laboutik/commande/annuler/{commande.uuid}/")
+
+        self.assertEqual(reponse.status_code, 400, reponse.content.decode()[:400])
+        commande.refresh_from_db()
+        self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
+        self.assertEqual(commande.vente.statut, Vente.Statut.EN_ATTENTE)
+
+    def test_une_commande_sans_vente_ne_fait_pas_partie_de_l_addition(self):
+        """
+        La table a un cafe d'une ancienne commande (sans vente), puis un burger
+        ajoute depuis la caisse. L'addition vaut 14 € : le cafe n'a pas de ligne
+        dans sa vente. Le paiement passe, le cafe reste a payer, la table reste occupee.
+        / A sale-less coffee + a burger from the POS: the bill is 14 €, paid; the
+        coffee stays due and the table stays occupied.
+        """
+        ancienne_commande = self._ancienne_commande_sans_vente()
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+
+        self.assertEqual(resume_de_l_addition(self.table)["total_centimes"], 1400)
+        reponse = self._payer_en_especes([], somme_donnee_en_centimes=1400)
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        self.assertEqual(Vente.objects.get().statut, Vente.Statut.REGLEE)
+        ancienne_commande.refresh_from_db()
+        self.assertEqual(ancienne_commande.statut, CommandeSauvegarde.OPEN)
+        self.assertIsNone(ancienne_commande.vente_id)
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.OCCUPEE)
+
+    def test_une_vente_incoherente_affiche_un_message_sans_erreur_500(self):
+        """
+        Les articles dus (2 burgers) ne correspondent plus aux lignes de la vente
+        (1 burger) : `encaisser_vente` leve EgaliteDeVenteRompue. Les especes
+        renvoient un message (409), rien n'est regle.
+        / Owed articles no longer match the sale's lines: cash returns 409, nothing
+        is settled.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        ArticleCommandeSauvegarde.objects.filter(commande__table=self.table).update(
+            qty=2, reste_a_payer=2800
+        )
+
+        reponse = self._payer_en_especes([], somme_donnee_en_centimes=2800)
+
+        self.assertEqual(reponse.status_code, 409, reponse.content.decode()[:500])
+        self.assertIn("incohérente", reponse.content.decode())
+        self.assertEqual(Vente.objects.get().statut, Vente.Statut.EN_ATTENTE)
+        self.assertFalse(Reglement.objects.exists())
+
+    def test_reprendre_refuse_une_vente_qui_a_deja_une_part_payee(self):
+        """
+        Une part de 5 € est deja reglee (partage) : payer toute l'addition ajouterait
+        14 € en plus. AdditionModifiee, relu sous verrou.
+        / A 5 € part is already paid: paying the whole bill is refused under lock.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        vente = Vente.objects.get()
+        ajouter_reglement(vente, moyen=PaymentMethod.CASH, montant=500)
+
+        with self.assertRaises(AdditionModifiee):
+            reprendre_la_vente_de_l_addition(
+                self.table, vente, 1400, idempotency_key="cle-test"
+            )
+
+    # ------------------------------------------------------------------ #
+    #  Cloture de l'addition apres paiement / Bill closure after payment
+    # ------------------------------------------------------------------ #
+
+    def test_une_vente_reglee_par_une_autre_requete_est_cloturee_sans_le_panier(self):
+        """
+        Une 1re addition (burger) a ete reglee, mais sa cloture n'a pas eu lieu
+        (processus arrete) : ses commandes restent ouvertes. Une 2e addition (cafe)
+        est payee avec un 2e cafe au panier.
+        - la 2e addition ne compte que le cafe : 2 € + 2 € de panier = 4 € ;
+        - la 1re vente est cloturee, sans le panier ;
+        - le panier rejoint la vente de CE paiement ; la table est libre.
+        / An older settled sale whose closure was interrupted is closed without the
+        cart; the cart joins the sale of THIS payment.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        ancienne_vente = Vente.objects.get()
+        Vente.objects.filter(pk=ancienne_vente.pk).update(
+            statut=Vente.Statut.REGLEE, idempotency_key="paiement-d-une-autre-requete"
+        )
+        self._ajouter_a_la_table([(self.cafe, self.prix_du_cafe, 1)])
+        nouvelle_vente = Vente.objects.exclude(pk=ancienne_vente.pk).get()
+
+        donnees = self._formulaire_d_addition([(self.cafe, self.prix_du_cafe, 1)])
+        donnees["moyen_paiement"] = "espece"
+        donnees["total_attendu_addition"] = "400"
+        donnees["total"] = ""
+        donnees["given_sum"] = "400"
+        donnees["cle_idempotence_paiement"] = str(uuid_module.uuid4())
+        reponse = self.client_http.post("/laboutik/paiement/payer/", data=donnees)
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        nouvelle_vente.refresh_from_db()
+        self.assertEqual(nouvelle_vente.statut, Vente.Statut.REGLEE)
+        self.assertEqual(nouvelle_vente.total_ttc, 400)
+        for commande in CommandeSauvegarde.objects.filter(table=self.table):
+            self.assertEqual(commande.statut, CommandeSauvegarde.PAID)
+        self.assertEqual(
+            CommandeSauvegarde.objects.filter(vente=ancienne_vente).count(), 1
+        )
+        self.assertEqual(
+            CommandeSauvegarde.objects.filter(vente=nouvelle_vente).count(), 2
+        )
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.LIBRE)
+
+    def test_un_double_envoi_du_paiement_ne_cree_qu_une_commande_du_panier(self):
+        """
+        Meme cle d'idempotence envoyee deux fois : le 2e envoi est « deja
+        enregistre », la commande du panier n'existe qu'une fois.
+        / Same idempotency key twice: the 2nd is "already recorded", the cart order
+        exists once.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        donnees = self._formulaire_d_addition([(self.cafe, self.prix_du_cafe, 1)])
+        donnees["moyen_paiement"] = "espece"
+        donnees["total_attendu_addition"] = "1600"
+        donnees["total"] = ""
+        donnees["given_sum"] = "1600"
+        donnees["cle_idempotence_paiement"] = str(uuid_module.uuid4())
+
+        premiere_reponse = self.client_http.post("/laboutik/paiement/payer/", data=donnees)
+        deuxieme_reponse = self.client_http.post("/laboutik/paiement/payer/", data=donnees)
+
+        self.assertEqual(premiere_reponse.status_code, 200)
+        self.assertIn("déjà enregistré", deuxieme_reponse.content.decode())
+        self.assertEqual(CommandeSauvegarde.objects.filter(table=self.table).count(), 2)
+        self.assertEqual(Reglement.objects.count(), 1)

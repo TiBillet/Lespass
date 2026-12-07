@@ -44,7 +44,7 @@ moyens_paiement, _executer_paiement, _ouvrir_la_vente_de_caisse...).
 """
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef
 from django.utils.translation import gettext as _
 
 from BaseBillet.models import Product, SaleOrigin
@@ -398,29 +398,38 @@ def vente_de_l_addition_de_la_table(table):
     return commande_rattachee.vente
 
 
-def vente_reglee_de_l_addition_de_la_table(table):
+def ventes_reglees_de_l_addition_de_la_table(table):
     """
-    La vente de l'addition, si elle vient d'etre reglee, ou None.
-    / The bill's sale if it has just been settled, or None.
+    Les ventes REGLEES de la table dont des commandes restent a payer.
+    / The table's SETTLED sales that still have unpaid orders.
 
     LOCALISATION : laboutik/services_table.py
 
     Juste apres un paiement reussi, la vente est REGLEE mais les commandes ne
     sont pas encore marquees payees : c'est le signe qu'il faut cloturer
     l'addition (`cloturer_l_addition`). Une fois cloturee, plus rien a trouver.
+    Il peut y en avoir plusieurs : une cloture interrompue (processus arrete entre
+    le paiement et la cloture) laisse une ancienne vente reglee a cloturer.
+    / There may be several: an interrupted closure leaves an older settled sale.
+
+    Appele par / Called by : views.py:_cloturer_l_addition_payee
 
     :param table: `Table`
-    :return: `Vente` REGLEE ou None
+    :return: liste de `Vente` REGLEES, sans doublon
     """
-    commande_rattachee = (
+    commandes_rattachees = (
         commandes_a_payer_de_la_table(table)
         .filter(vente__statut=Vente.Statut.REGLEE)
         .select_related("vente")
-        .first()
     )
-    if commande_rattachee is None:
-        return None
-    return commande_rattachee.vente
+    ventes_reglees = []
+    cles_des_ventes_deja_vues = set()
+    for commande in commandes_rattachees:
+        if commande.vente_id in cles_des_ventes_deja_vues:
+            continue
+        cles_des_ventes_deja_vues.add(commande.vente_id)
+        ventes_reglees.append(commande.vente)
+    return ventes_reglees
 
 
 def ajouter_le_panier_a_la_table(
@@ -508,10 +517,21 @@ def _articles_a_payer_de_la_table(table):
     Chaque article porte `demande_une_preparation` (bool) : sa categorie a une
     imprimante pour le point de vente de sa commande. Une seule requete pour tous.
     / Each article carries `demande_une_preparation` (bool), in a single query.
+
+    Seules les commandes rattachees a une vente EN_ATTENTE font partie de l'addition.
+    - Une commande sans vente (anciennes routes de CommandeViewSet) n'a aucune ligne
+      dans la vente de l'addition : la compter ferait payer des articles sans ligne,
+      et `encaisser_vente` refuserait le paiement (EgaliteDeVenteRompue).
+    - Une commande d'une vente deja REGLEE (cloture interrompue) est payee : la
+      compter la ferait payer une 2e fois. Le prochain paiement de la table la cloture
+      (views.py:_cloturer_l_addition_payee).
+    / Only orders of a PENDING sale belong to the bill: sale-less orders have no
+    lines, and orders of a settled sale are already paid.
     """
     return (
         ArticleCommandeSauvegarde.objects.filter(
             commande__table=table,
+            commande__vente__statut=Vente.Statut.EN_ATTENTE,
             commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
             statut__in=STATUTS_DES_ARTICLES_A_PAYER,
         )
@@ -775,7 +795,10 @@ def reprendre_la_vente_de_l_addition(
     pendant ce temps attend, voit la vente reglee et ouvre sa propre vente. Une commande
     arrivee AVANT le verrou porte la meme vente, sans etre dans les articles encaisses :
     le total relu sous verrou doit donc valoir le total lu, sinon AdditionModifiee.
-    Ces deux verifications empechent de cloturer un article qui n'a pas ete paye.
+    Une vente qui a deja un reglement (une part payee) leve aussi AdditionModifiee :
+    elle se termine par le partage, jamais par un paiement de toute l'addition.
+    Ces verifications empechent de cloturer un article qui n'a pas ete paye, et
+    d'encaisser deux fois une part.
     On pose ce que l'ouverture n'a pas pu connaitre : la cle d'idempotence du
     paiement (un rejeu retrouve cette vente, comme avec `ouvrir_vente`), le client
     et la carte du client.
@@ -795,6 +818,21 @@ def reprendre_la_vente_de_l_addition(
             raise AdditionDejaReglee(
                 f"L'addition {vente_verrouillee.uuid} n'est plus en attente "
                 f"(statut {vente_verrouillee.statut})."
+            )
+
+        # Une part deja payee (addition partagee) : le paiement de toute l'addition
+        # ajouterait un reglement du total complet, en plus de la part. On relit ici,
+        # sous verrou : une part peut etre payee sur un autre terminal entre la
+        # lecture de l'ecran et ce verrou. Le caissier doit continuer le partage.
+        # / A part already paid: paying the full bill would add the full total on
+        # top of it. Re-read under lock: a part may be paid on another terminal.
+        une_part_est_deja_payee = Reglement.objects.filter(
+            vente=vente_verrouillee
+        ).exists()
+        if une_part_est_deja_payee:
+            raise AdditionModifiee(
+                f"L'addition {vente_verrouillee.uuid} a deja des reglements "
+                f"(partage en cours)."
             )
 
         total_de_l_addition_relu = resume_de_l_addition(table)["total_centimes"]
@@ -828,7 +866,8 @@ def cloturer_l_addition(table, vente):
 
     LOCALISATION : laboutik/services_table.py
 
-    - commandes de cette vente (ou sans vente) → PAID ;
+    - commandes de cette vente → PAID (une commande sans vente n'est pas dans
+      l'addition : elle se paie par CommandeViewSet.payer_commande) ;
     - articles encore dus → SERVI, reste a payer 0 (les annules restent annules) ;
     - table → LIBRE, sauf si une commande arrivee pendant le paiement reste a payer.
 
@@ -841,11 +880,7 @@ def cloturer_l_addition(table, vente):
     with transaction.atomic():
         Table.objects.select_for_update().get(pk=table.pk)
 
-        commandes_payees = list(
-            commandes_a_payer_de_la_table(table).filter(
-                Q(vente=vente) | Q(vente__isnull=True)
-            )
-        )
+        commandes_payees = list(commandes_a_payer_de_la_table(table).filter(vente=vente))
         for commande in commandes_payees:
             ArticleCommandeSauvegarde.objects.filter(
                 commande=commande,
@@ -856,8 +891,7 @@ def cloturer_l_addition(table, vente):
                 reste_a_servir=0,
             )
             commande.statut = CommandeSauvegarde.PAID
-            commande.vente = vente
-            commande.save(update_fields=["statut", "vente"])
+            commande.save(update_fields=["statut"])
 
         reste_une_commande_a_payer = commandes_a_payer_de_la_table(table).exists()
         if not reste_une_commande_a_payer:
@@ -965,21 +999,39 @@ def abandonner_les_additions_ouvertes():
 
     Pour chaque addition : la vente est annulee (ses lignes restent dans une vente
     ANNULEE, que les rapports ne lisent pas), ses commandes passent CANCEL, la table
-    redevient LIBRE. Le stock n'est pas remis : les articles ont ete servis.
-    Une addition qui a deja des reglements (partage en cours) n'est jamais abandonnee :
-    la cloture la refuse avant (services_addition_partagee.une_addition_est_en_cours_de_partage).
-    / Each bill: sale cancelled, orders CANCEL, table FREE. Stock is not restored.
+    redevient LIBRE si elle ne doit plus rien. Le stock n'est pas remis : les articles
+    ont ete servis.
+    / Each bill: sale cancelled, orders CANCEL, table FREE if nothing else is due.
+    Stock is not restored.
+
+    La vente est relue SOUS VERROU (table, puis vente : meme ordre que les paiements).
+    La cloture a fait ses controles avant de creer la J, sans verrou : entre-temps, un
+    autre terminal a pu encaisser l'addition ou en payer une part. Deux cas sont donc
+    epargnes, jamais annules :
+    - la vente n'est plus EN_ATTENTE (elle vient d'etre reglee) ;
+    - la vente a deja un reglement (une part payee) : l'annuler ferait disparaitre de
+      l'argent encaisse, qui n'apparaitrait dans aucun Z.
+    / The sale is re-read UNDER LOCK. Two cases are spared, never cancelled: the sale
+    is no longer pending, or it already has a payment (a paid part).
 
     Appele par / Called by : views.py:CaisseViewSet.cloturer (forcer=1)
 
-    :return: nombre d'additions abandonnees (int)
+    :return: dict (abandonnees: int, epargnees: liste des `Vente` epargnees)
     """
     nombre_d_additions_abandonnees = 0
+    ventes_epargnees = []
     with transaction.atomic():
         for addition in additions_de_tables_non_encaissees():
             table = addition["table"]
-            vente = addition["vente"]
             Table.objects.select_for_update().get(pk=table.pk)
+            vente = Vente.objects.select_for_update().get(pk=addition["vente"].pk)
+
+            vente_toujours_en_attente = vente.statut == Vente.Statut.EN_ATTENTE
+            une_part_est_deja_payee = Reglement.objects.filter(vente=vente).exists()
+            if not vente_toujours_en_attente or une_part_est_deja_payee:
+                ventes_epargnees.append(vente)
+                continue
+
             for commande in commandes_a_payer_de_la_vente(vente):
                 commande.articles.exclude(
                     statut=ArticleCommandeSauvegarde.ANNULE,
@@ -987,7 +1039,15 @@ def abandonner_les_additions_ouvertes():
                 commande.statut = CommandeSauvegarde.CANCEL
                 commande.save(update_fields=["statut"])
             annuler_vente(vente)
-            table.statut = Table.LIBRE
-            table.save(update_fields=["statut"])
+
+            la_table_doit_encore_quelque_chose = commandes_a_payer_de_la_table(
+                table
+            ).exists()
+            if not la_table_doit_encore_quelque_chose:
+                table.statut = Table.LIBRE
+                table.save(update_fields=["statut"])
             nombre_d_additions_abandonnees += 1
-    return nombre_d_additions_abandonnees
+    return {
+        "abandonnees": nombre_d_additions_abandonnees,
+        "epargnees": ventes_epargnees,
+    }

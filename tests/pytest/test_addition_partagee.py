@@ -29,6 +29,7 @@ django.setup()
 
 import uuid as uuid_module
 from decimal import Decimal
+from unittest import mock
 
 from django.db import connection
 from django_tenants.test.cases import FastTenantTestCase
@@ -44,6 +45,7 @@ from BaseBillet.models import (
     Product,
 )
 from BaseBillet.models_vente import Reglement, Vente
+from BaseBillet.services_vente import EgaliteDeVenteRompue
 from laboutik.models import (
     ArticleCommandeSauvegarde,
     CommandeSauvegarde,
@@ -400,6 +402,29 @@ class TestAdditionPartagee(FastTenantTestCase):
     # ------------------------------------------------------------------ #
     #  Derniere part / Last part
     # ------------------------------------------------------------------ #
+
+    def test_derniere_part_incoherente_affiche_la_page_sans_erreur_500(self):
+        """
+        La derniere part : `encaisser_vente` leve EgaliteDeVenteRompue (reglements et
+        lignes ne tiennent pas). La page du partage revient avec un message (400) ;
+        le bloc atomic a tout annule, la part comprise.
+        / Last part with broken equality: the sharing page comes back (400), all
+        rolled back, the part included.
+        """
+        self._table_a_34_euros()
+        vente = self._vente_de_la_table()
+
+        with mock.patch(
+            "laboutik.views.encaisser_vente",
+            side_effect=EgaliteDeVenteRompue("egalite rompue"),
+        ):
+            reponse = self._payer_une_part("reste", "espece", 3400)
+
+        self.assertEqual(reponse.status_code, 400, reponse.content.decode()[:500])
+        self.assertIn("incohérente", reponse.content.decode())
+        self.assertFalse(Reglement.objects.exists())
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
 
     def test_derniere_part_encaisse_la_vente_et_libere_la_table(self):
         """1 burger en CB, 10 € en especes, le reste en cheque : la vente est encaissee,

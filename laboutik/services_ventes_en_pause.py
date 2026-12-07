@@ -14,8 +14,8 @@ CYCLE DE VIE :
 1. Mettre en pause (caisse, sans table) : le panier devient une commande EN_PAUSE.
 2. Ecran Ventes : la liste des ventes en pause (`ventes_en_pause`).
 3. Reprendre : la caisse de son point de vente s'ouvre avec ?reprendre=<uuid>. Elle
-   lit la commande, remet ses lignes dans le panier (`lignes_pour_reprendre`), puis la
-   supprime. Les lignes y sont modifiables.
+   lit la commande sous verrou, remet ses lignes dans le panier, puis la supprime
+   (`reprendre_la_vente_en_pause`). Les lignes y sont modifiables.
    Les prix sont recalcules a l'encaissement, comme pour tout panier.
 4. Ou supprimer.
 5. Cloture de caisse : elles sont listees avec les tables non encaissees ; une
@@ -189,6 +189,49 @@ def lignes_pour_reprendre(commande, tarifs_vendables):
             }
         )
     return lignes, noms_ecartes
+
+
+def reprendre_la_vente_en_pause(uuid_de_la_commande, point_de_vente, tarifs_vendables):
+    """
+    Reprend une vente en pause : lit ses lignes, puis l'efface. Une seule fois.
+    / Resumes a paused sale: reads its lines, then deletes it. Only once.
+
+    LOCALISATION : laboutik/services_ventes_en_pause.py
+
+    La commande est relue SOUS VERROU (select_for_update), dans la meme transaction
+    que sa suppression. Deux caisses qui reprennent la meme vente en meme temps :
+    la 2e attend la fin de la 1re, puis ne trouve plus rien (la ligne est effacee).
+    Sans ce verrou, les deux recevraient les lignes, et le panier pourrait etre
+    encaisse deux fois.
+    / Re-read UNDER LOCK, in the same transaction as the deletion: a 2nd terminal
+    waits, then finds nothing. Without it, the cart could be paid twice.
+
+    Seulement une vente en pause de CE point de vente.
+
+    Appele par / Called by : views.py:CaisseViewSet.point_de_vente (?reprendre=<uuid>)
+
+    :param uuid_de_la_commande: uuid de la `CommandeSauvegarde` EN_PAUSE (str)
+    :param point_de_vente: `PointDeVente` de la caisse
+    :param tarifs_vendables: QuerySet des tarifs que la caisse vend
+    :return: tuple (lignes, noms_ecartes), ou None si la vente n'existe plus
+    """
+    with transaction.atomic():
+        commande_a_reprendre = (
+            CommandeSauvegarde.objects.select_for_update()
+            .filter(
+                uuid=uuid_de_la_commande,
+                statut=CommandeSauvegarde.EN_PAUSE,
+                point_de_vente=point_de_vente,
+            )
+            .first()
+        )
+        if commande_a_reprendre is None:
+            return None
+        lignes_reprises, noms_ecartes = lignes_pour_reprendre(
+            commande_a_reprendre, tarifs_vendables
+        )
+        supprimer_la_vente_en_pause(commande_a_reprendre)
+    return lignes_reprises, noms_ecartes
 
 
 def supprimer_la_vente_en_pause(commande):

@@ -26,6 +26,7 @@ django.setup()
 
 import uuid as uuid_module
 from decimal import Decimal
+from unittest import mock
 
 from django.db import connection
 from django_tenants.test.cases import FastTenantTestCase
@@ -43,7 +44,12 @@ from BaseBillet.models_vente import Reglement, Vente
 from comptabilite.models import ClotureCaisse
 from inventaire.models import Stock
 from laboutik.models import CommandeSauvegarde, PointDeVente, Table
-from laboutik.services_table import vente_de_l_addition_de_la_table
+from BaseBillet.models import PaymentMethod
+from BaseBillet.services_vente import ajouter_reglement
+from laboutik.services_table import (
+    abandonner_les_additions_ouvertes,
+    vente_de_l_addition_de_la_table,
+)
 
 
 class TestLignesDesLaCommande(FastTenantTestCase):
@@ -343,5 +349,110 @@ class TestLignesDesLaCommande(FastTenantTestCase):
 
         self.assertEqual(reponse.status_code, 400)
         self.assertIn("en cours de partage", reponse.content.decode())
+
+    def test_cloture_forcee_sans_vente_reglee_libere_quand_meme_les_tables(self):
+        """
+        Aucune vente reglee depuis la derniere J, une table non encaissee : « Tout
+        clôturer quand même » abandonne l'addition et libere la table, sans creer de J.
+        / No settled sale, one unpaid table: forced closure gives up the bill and
+        frees the table, without creating a J.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+        nombre_de_clotures_avant = ClotureCaisse.objects.count()
+
+        reponse = self._cloturer(forcer=True)
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        self.assertIn("Aucune vente à clôturer", reponse.content.decode())
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.ANNULEE)
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.LIBRE)
+        self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant)
+
+    def test_cloture_sans_forcer_et_sans_vente_ne_change_rien(self):
+        """
+        Sans « forcer » et sans vente reglee : 400, la table garde son addition.
+        / Not forced, no settled sale: 400, the table keeps its bill.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+
+        with mock.patch(
+            "laboutik.views.additions_de_tables_non_encaissees", return_value=[]
+        ):
+            reponse = self._cloturer()
+
+        self.assertEqual(reponse.status_code, 400)
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
+
+    def test_abandon_epargne_une_addition_qui_a_une_part_payee(self):
+        """
+        Une part de 10 € est payee apres les controles de la cloture : l'abandon
+        relit la vente sous verrou et l'epargne. Rien n'est annule.
+        / A part paid after the closure checks: the give-up spares the sale.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+        ajouter_reglement(vente, moyen=PaymentMethod.CASH, montant=1000)
+
+        resultat = abandonner_les_additions_ouvertes()
+
+        self.assertEqual(resultat["abandonnees"], 0)
+        self.assertEqual(resultat["epargnees"], [vente])
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
+        commande = CommandeSauvegarde.objects.get(table=self.table)
+        self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
+
+    def test_abandon_epargne_une_addition_reglee_entre_temps(self):
+        """
+        L'addition est encaissee sur un autre terminal apres la lecture de la liste :
+        la vente relue sous verrou est REGLEE, elle est epargnee (pas de ValueError).
+        / The bill is settled elsewhere after the list was read: spared, no error.
+        """
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+        liste_lue_avant_l_encaissement = [
+            {"table": self.table, "vente": vente, "reste_centimes": 1400}
+        ]
+        Vente.objects.filter(pk=vente.pk).update(statut=Vente.Statut.REGLEE)
+
+        with mock.patch(
+            "laboutik.services_table.additions_de_tables_non_encaissees",
+            return_value=liste_lue_avant_l_encaissement,
+        ):
+            resultat = abandonner_les_additions_ouvertes()
+
+        self.assertEqual(resultat["abandonnees"], 0)
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.REGLEE)
+
+    def test_la_cloture_epargne_une_table_arrivee_apres_les_controles(self):
+        """
+        La cloture lit « aucune table ouverte », puis une table commande avant la
+        fin de service. Sa commande reste ouverte, sa vente en attente, la table
+        occupee : rien n'est orphelin.
+        / The closure reads "no open table", then a table orders: its order, its
+        pending sale and its occupied status are kept.
+        """
+        self._vendre_au_comptoir()
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+
+        with mock.patch(
+            "laboutik.views.additions_de_tables_non_encaissees", return_value=[]
+        ):
+            reponse = self._cloturer()
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        commande = CommandeSauvegarde.objects.get(table=self.table)
+        self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.OCCUPEE)
         vente = vente_de_l_addition_de_la_table(self.table)
         self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
