@@ -1,10 +1,21 @@
 {% load i18n static %}
+{% comment %}
+BOUTON ET QR CODE « TÉLÉCHARGER L'APPLICATION DE SCAN »
+/ "Download the Scan app" button and QR code
 
+LOCALISATION : Administration/templates/admin/scanapp/list_before.html
+
+Le lien pointe vers l'APK de la release scan-vX.Y.Z du dépôt Lespass (dossier scan-app/).
+À chaque nouvelle release de l'application Scan, mettre à jour ce lien
+(voir scan-app/README.md, « Publier une release »).
+/ Points to the APK of the latest scan-vX.Y.Z release; update it on each Scan release.
+{% endcomment %}
+{% with lien_de_telechargement_de_l_apk="https://github.com/TiBillet/Lespass/releases/download/scan-v1.1.2/tibillet-scan-1.1.2.apk" %}
 <div class="mb-4 flex flex-row gap-4">
     <div class="flex flex-col">
         <a
                 class="bg-primary-600 font-medium gap-2 items-center h-[38px] justify-center px-3 py-2 rounded-default text-white"
-                href="https://nuage.codecommun.coop/s/zaG9wqHBfjaqj38"
+                href="{{ lien_de_telechargement_de_l_apk }}"
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="{% trans 'Télécharger l’application de scan' %}">
@@ -17,7 +28,7 @@
                 <script src="{% static 'commun/js/qrcode.min.js' %}"></script>
                 <script>
                     (function(){
-                        const content = "https://nuage.codecommun.coop/s/zaG9wqHBfjaqj38";
+                        const content = "{{ lien_de_telechargement_de_l_apk }}";
                         const container = document.querySelector('.qr-code-container');
                         const holder = document.getElementById('qrcode-js');
                         if(!container || !holder || !content){ return; }
@@ -54,3 +65,4 @@
         </div>
     </div>
 </div>
+{% endwith %}

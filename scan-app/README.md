@@ -80,3 +80,7 @@ Toutes les commandes se lancent depuis le dossier `scan-app/` du dépôt Lespass
    cp scan-app/platforms/android/app/build/outputs/apk/release/app-release.apk tibillet-scan-X.Y.Z.apk
    gh release create scan-vX.Y.Z tibillet-scan-X.Y.Z.apk --target <branche> --title "Scan vX.Y.Z" --notes "..."
    ```
+7. **Mettre à jour le lien de téléchargement** du bouton et du QR code de l'admin Lespass
+   (page « Scan App ») : `Administration/templates/admin/scanapp/list_before.html`, variable
+   `lien_de_telechargement_de_l_apk`. Elle pointe vers l'APK de la release :
+   `https://github.com/TiBillet/Lespass/releases/download/scan-vX.Y.Z/tibillet-scan-X.Y.Z.apk`
