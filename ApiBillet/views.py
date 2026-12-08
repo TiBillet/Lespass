@@ -257,23 +257,19 @@ class EventsViewSet(DeprecatedV1Mixin, viewsets.ViewSet):
         ).order_by('datetime')
 
         if only_futur:
-            # On part d'HIER : un evenement commence hier soir est encore d'actualite.
+            # L'application Scan 1.1 appelle cette route. Un événement déjà fini ne
+            # doit plus y apparaître. Même règle que Event.est_termine et que
+            # GET /scan/events/ : avec une heure de fin, tant qu'elle n'est pas
+            # passée ; sans heure de fin, pendant 24 h après le début.
             #
-            # ATTENTION — NE PAS revenir a `now.replace(day=now.day - 1)` : le 1er du mois,
-            # `day - 1` vaut 0 et Python leve `ValueError: day is out of range for month`.
-            # L'endpoint plantait donc un jour sur trente. C'est `timedelta` qu'il faut,
-            # jamais `replace(day=...)`.
-            #
-            # `django.utils.timezone.now()` est deja "aware" : le comparer a un
-            # DateTimeField suffit. Convertir vers la timezone du tenant ne changeait rien
-            # au filtrage (meme instant, seul l'AFFICHAGE differe).
-            # / Start from YESTERDAY. NEVER go back to `replace(day=now.day - 1)`: on the
-            # 1st of the month day-1 == 0 and Python raises ValueError. Use timedelta.
-            hier = timezone.now() - timedelta(days=1)
-
+            # NE PAS revenir à `now.replace(day=now.day - 1)` : le 1er du mois,
+            # `day - 1` vaut 0 et Python lève ValueError. C'est `timedelta` qu'il faut.
+            # / Same rule as Event.est_termine. Never use replace(day=now.day - 1).
+            maintenant = timezone.now()
+            il_y_a_24_heures = maintenant - timedelta(hours=24)
             events = events.filter(
-                Q(datetime__gte=hier) |
-                Q(end_datetime__gte=hier)
+                Q(end_datetime__gte=maintenant) |
+                Q(end_datetime__isnull=True, datetime__gte=il_y_a_24_heures)
             )
 
         if filter:

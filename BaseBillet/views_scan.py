@@ -967,9 +967,10 @@ class list_events(APIView):
 
     - Publiés ou non : un événement dépublié se scanne encore le soir même.
     - Non archivés, sans parent (les sous-événements ne se scannent pas).
-    - Fenêtre de temps : début dans les dernières 24 h ou plus tard, OU fin pas encore
-      passée. Une soirée commencée la veille à 22 h reste visible à 2 h du matin, même
-      sans heure de fin.
+    - Pas encore terminés, même règle que Event.est_termine : avec une heure de fin,
+      tant qu'elle n'est pas passée (un festival en cours reste) ; sans heure de fin,
+      pendant 24 h après le début (une soirée de la veille sans fin reste visible le
+      matin). Un concert dont l'heure de fin est passée ne revient plus.
     - Triés par date de début, au plus NOMBRE_MAXIMUM_D_EVENEMENTS_A_SCANNER.
 
     `public_key_pem` sert à l'application pour vérifier les billets hors ligne.
@@ -987,9 +988,18 @@ class list_events(APIView):
         maintenant = timezone.now()
         il_y_a_24_heures = maintenant - timedelta(hours=24)
 
+        # Un début dans les dernières 24 h ne suffit pas : s'il y a une heure de fin
+        # et qu'elle est passée, l'événement est terminé (Event.est_termine) et ne
+        # doit plus apparaître. Sans heure de fin, les 24 h gardent la soirée de la
+        # veille visible le matin.
+        # / A start in the last 24 h is not enough once the end time has passed.
+        pas_termine = Q(end_datetime__gte=maintenant) | Q(
+            end_datetime__isnull=True, datetime__gte=il_y_a_24_heures
+        )
+
         evenements_a_scanner = (
             Event.objects.filter(archived=False, parent__isnull=True)
-            .filter(Q(datetime__gte=il_y_a_24_heures) | Q(end_datetime__gte=maintenant))
+            .filter(pas_termine)
             .select_related('rsa_key')
             .order_by('datetime')[:NOMBRE_MAXIMUM_D_EVENEMENTS_A_SCANNER]
         )
