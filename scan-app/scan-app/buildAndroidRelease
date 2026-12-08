@@ -1,22 +1,66 @@
 #!/bin/bash
-# Compile l'APK signe avec la cle release, pour une release GitHub.
-# A lancer dans le conteneur de build, avec le dossier de signature monte
-# en lecture seule sur /signature (voir README, « Publier une release »).
-# Le fichier produit : platforms/android/app/build/outputs/apk/release/app-release.apk
+# ETAPE 1 DE LA RELEASE : compile l'APK release NON SIGNE.
+# / Release step 1: builds the UNSIGNED release APK.
+#
+# LOCALISATION : scan-app/scan-app/buildAndroidRelease
+#
+# A lancer dans le conteneur de build, SANS le dossier de la cle.
+# La cle de signature ne doit jamais etre visible ici :
+# npm et les plugins Cordova lancent des scripts et ont acces au reseau.
+# La signature se fait apres, hors reseau, avec ./signerApkRelease.
+# Voir README, « Publier une release ».
+#
+# FLUX :
+# 1. Refuse de tourner si le dossier de la cle est monte sur /signature.
+# 2. Refuse de tourner si un fichier de signature traine dans le projet.
+# 3. Repart d'un dossier propre (plateforme et plugins effaces).
+# 4. npm ci : installe exactement les versions de package-lock.json.
+# 5. cordova prepare : recree la plateforme et les plugins decrits dans package.json.
+# 6. cordova build --release : produit l'APK non signe.
+#
+# Fichier produit :
+# platforms/android/app/build/outputs/apk/release/app-release-unsigned.apk
 set -e
 
-if [ ! -f /signature/build.json ]; then
-  echo "Dossier de signature absent : monter le dossier de la cle sur /signature (voir README)."
+# La cle ne doit pas etre montee pendant la compilation.
+# / The signing key must not be mounted during the build.
+if [ -e /signature ]; then
+  echo "ERREUR : le dossier /signature est monte. La compilation se fait SANS la cle."
+  echo "Relancer sans '-v ...:/signature:ro'. La signature se fait avec ./signerApkRelease."
   exit 1
 fi
 
-npm install
+# Aucun fichier de signature ne doit trainer dans le projet (copie par erreur).
+# On ne cherche pas dans node_modules, platforms et plugins : dossiers generes.
+# / No signing file may lie in the project. Generated folders are skipped.
+fichiers_de_signature_trouves=$(find /scan-app \
+  \( -path /scan-app/node_modules -o -path /scan-app/platforms -o -path /scan-app/plugins \) -prune \
+  -o -type f \( -name "*.p12" -o -name "*.jks" -o -name "*.keystore" -o -name "build.json" -o -name "mot_de_passe*" \) \
+  -print)
+if [ -n "$fichiers_de_signature_trouves" ]; then
+  echo "ERREUR : fichier(s) de signature dans le projet. Les deplacer hors du depot :"
+  echo "$fichiers_de_signature_trouves"
+  exit 1
+fi
 
-# On repart d'une plateforme Android propre, comme ./buildAndroid
-cordova platform remove android || true
-cordova plugin add https://github.com/fluxguide/cordova-plugin-qr-barcode-scanner/tree/58fed73a7c6e306a0a9fef3fe4586706e9b73a33
-cordova plugin add cordova-plugin-advanced-http
-cordova platform add android@14.0.0
+# On repart d'une plateforme et de plugins propres.
+# node_modules est efface par npm ci lui-meme.
+# / Start from a clean platform and plugins. npm ci removes node_modules itself.
+rm -rf ./platforms ./plugins
 
-# --release + build.json : APK signe avec la cle release (packageType apk dans build.json)
-cordova build android --release --buildConfig=/signature/build.json
+# Installe exactement les versions du fichier package-lock.json.
+# Deux builds du meme commit ont donc les memes dependances.
+# / Installs the exact versions from package-lock.json.
+npm ci
+
+# Recree la plateforme Android et les plugins listes dans package.json
+# (champs "cordova.platforms" et "cordova.plugins"), depuis node_modules.
+# / Restores the Android platform and plugins listed in package.json.
+cordova prepare android
+
+# Compile l'APK release. Sans fichier build.json, Cordova ne signe pas.
+# / Builds the release APK. Without build.json, Cordova does not sign it.
+cordova build android --release -- --packageType=apk
+
+echo "APK non signe : platforms/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+echo "Etape suivante : ./signerApkRelease, dans un conteneur sans reseau (voir README)."

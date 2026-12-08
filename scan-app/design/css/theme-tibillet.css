@@ -1,0 +1,1818 @@
+/* Hallmark · system: app Scan TiBillet · genre: utilitaire (terrain, nuit) · theme: studied-DNA (source: TECH_DOC/DESIGN/design-V2/da-tibillet v5.html)
+ * paper: sable #f4ede0 (clair) / #141116 (sombre) · accent: letchi #fb4f7c (action) · display: Unbounded · text: Luciole
+ * pre-emit critique: P5 H5 E4 S5 R4 V4
+ */
+
+/* ==========================================================================
+   THEME TIBILLET POUR L'APP SCAN
+   / TiBillet theme for the Scan app
+
+   LOCALISATION : scan-app/design/css/theme-tibillet.css
+   Destination prevue : scan-app/scan-app/www/css/theme-tibillet.css
+
+   Ce fichier porte toute l'identite visuelle de l'app Scan.
+   Il reprend la direction artistique TiBillet (document da-tibillet v5).
+   Il ne contient aucune adresse externe : l'app marche sans reseau.
+   Les chemins sont relatifs : ../fonts/ et ../img/.
+   Il marche donc tel quel dans scan-app/design/ et dans www/.
+
+   ORGANISATION DU FICHIER :
+   1. Polices (fichiers locaux)
+   2. Jetons : couleurs, textes, espaces, rayons, mouvements
+   3. Jetons du mode sombre
+   4. Base : page, titres, focus, texte cache
+   5. Ecran : la coquille de chaque page
+   6. Entete : lieu, evenement, etat du reseau
+   7. Icones (masques SVG)
+   8. Boutons
+   9. Bandeau de message (remplace les alert())
+   10. Champs de saisie et recherche
+   11. Badges d'etat
+   12. Liste des evenements
+   13. Liste des billets
+   14. Compteur « X / Y scannes »
+   15. Carte de marque (volutes blanches sur aplat)
+   16. Camera (ecran de scan)
+   17. Retour de scan plein ecran
+   18. Mouvement reduit
+
+   Les noms de classes suivent le modele bloc__element--variante.
+   / Class names follow the block__element--modifier pattern.
+   ========================================================================== */
+
+
+/* ==========================================================================
+   1. POLICES
+   / Fonts
+
+   Luciole porte tout le texte. Elle est concue pour les personnes malvoyantes.
+   Licence : Creative Commons Attribution 4.0 (voir ../fonts/Luciole-LICENCE.txt).
+   Unbounded porte les gros mots et les chiffres. Licence : SIL OFL 1.1.
+   Les deux licences autorisent l'embarquement dans l'APK.
+   / Luciole (CC BY 4.0) for text, Unbounded (OFL) for big words and numbers.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Luciole";
+  src: url("../fonts/Luciole-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Luciole";
+  src: url("../fonts/Luciole-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Unbounded";
+  src: url("../fonts/Unbounded-Variable-latin.woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+
+/* ==========================================================================
+   2. JETONS (MODE CLAIR)
+   / Design tokens (light mode)
+
+   Regle : le reste du fichier n'ecrit jamais une couleur en dur.
+   Il passe toujours par une variable ci-dessous.
+   / Rule: the rest of the file never hard-codes a colour.
+   ========================================================================== */
+
+:root {
+  /* --- Couleurs de la charte, telles quelles ---
+     / Brand colours, unchanged */
+  --letchi: #e93363;
+  --zanana: #e9b322;
+  --chouchou: #259d49;
+  --loseyan: #4296cc;
+  --violet: #8b5fb0;
+  --encre: #17141a;
+  --papier: #faf8f5;
+  --sable: #f4ede0;
+  --brume: #ece7e1;
+  --letchi-fond: #ea3b69;  /* letchi de la carte, a peine plus doux (comme le skin V2) */
+
+  /* Ruban signature : les voisines de la roue, dans l'ordre.
+     Sert seulement en filet fin (entete, jauge du compteur).
+     / Signature ribbon: thin lines only. */
+  --ruban: linear-gradient(90deg, #e93363 0%, #e9b322 25%, #259d49 50%, #4296cc 72%, #8b5fb0 88%, #e93363 100%);
+
+  /* --- Fonds ---
+     Trois niveaux : page en volutes, bloc papier, carte en couleur.
+     / Three levels: patterned page, paper block, coloured card. */
+  --couleur-fond-page: var(--sable);
+  --image-fond-page: url("../img/tibillet-volutes-fond-sable.svg");
+  --couleur-surface: var(--papier);
+  --couleur-surface-creuse: #f2f0ea;     /* survol, bouton desactive */
+  --couleur-fond-champ: #ffffff;         /* un champ reste blanc, comme dans la DA */
+
+  /* --- Textes ---
+     Le piton #63515e est assombri en #584854 pour passer 7:1 (AAA).
+     / Secondary text darkened to reach 7:1. */
+  --couleur-texte: var(--encre);                 /* 17,2:1 sur papier */
+  --couleur-texte-secondaire: #584854;           /* 8,0:1 sur papier, 7,1:1 sur le sable le plus sombre */
+
+  /* --- Bordures ---
+     #988264 = brun-sable des volutes en plus fonce : 3,5:1, visible.
+     / Field border reaches 3.5:1. */
+  --couleur-bordure-champ: #988264;
+  --couleur-bordure-douce: #ded7cd;              /* separation de blocs, jamais seule pour un champ */
+
+  /* --- Anneau de focus clavier ---
+     / Keyboard focus ring */
+  --couleur-focus: var(--encre);
+
+  /* --- Action principale (bouton primary de la DA) ---
+     Texte encre sur rose : 5,7:1. En 19px gras, c'est AAA (texte large).
+     / Primary button: ink on pink, 5.7:1, AAA for 19px bold. */
+  --couleur-action: #fb4f7c;
+  --couleur-action-survol: #fa99b2;
+  --couleur-action-actif: #fa3166;
+  --couleur-texte-sur-action: var(--encre);
+
+  /* --- Bouton secondaire ---
+     / Secondary button */
+  --couleur-secondaire-fond: #ffffff;
+  --couleur-secondaire-survol: #f2f0ea;
+  --couleur-secondaire-actif: #e8e4db;
+  --couleur-secondaire-bordure: var(--couleur-bordure-champ);
+
+  /* --- Danger : action qui efface quelque chose ---
+     Rouge brique, jamais letchi (letchi = action).
+     / Danger: brick red, never letchi. */
+  --couleur-danger: #922220;
+  --couleur-danger-actif: #7a1b19;
+  --couleur-texte-sur-danger: #ffffff;           /* 8,5:1 */
+
+  /* --- Messages (bandeaux et badges) ---
+     Chaque teinte de texte atteint 7:1 sur son fond.
+     / Message colours, each one reaches 7:1. */
+  --message-erreur-fond: #fbeaea;
+  --message-erreur-trait: #922220;               /* 7,3:1 */
+  --message-succes-fond: #e6f3ea;
+  --message-succes-trait: #155829;               /* 7,5:1 */
+  --message-alerte-fond: #fbf2d9;
+  --message-alerte-trait: #61490a;               /* 7,6:1 */
+  --message-info-fond: #e6f0f8;
+  --message-info-trait: #1f5172;                 /* 7,3:1 */
+
+  /* --- Retour de scan plein ecran ---
+     Trois aplats, trois niveaux de clarte tres differents
+     (vert 0,25 · rouge 0,07 · jaune 0,50 de luminance) :
+     on les distingue meme sans voir les couleurs.
+     / Three flat colours with very different lightness. */
+  --retour-valide-fond: var(--chouchou);
+  --retour-valide-texte: var(--encre);           /* 5,2:1 : AAA pour un texte large */
+  --retour-refuse-fond: var(--couleur-danger);
+  --retour-refuse-texte: var(--couleur-texte-sur-danger);  /* 8,5:1 : AAA */
+  --retour-consigne-fond: var(--zanana);
+  --retour-consigne-texte: var(--encre);         /* 9,5:1 : AAA */
+
+  /* --- Etat du reseau dans l'entete ---
+     / Network state pill */
+  --reseau-hors-ligne-fond: var(--encre);
+  --reseau-hors-ligne-texte: var(--papier);      /* 17,2:1 */
+
+  /* --- Bouton pose sur un aplat de couleur ---
+     / Button on a coloured flat */
+  --couleur-sur-aplat-fond: var(--encre);
+  --couleur-sur-aplat-survol: #2c2630;
+  --couleur-sur-aplat-texte: var(--papier);      /* 17,2:1 */
+
+  /* --- Texte pose sur la carte de marque et sur l'aplat rouge ---
+     / Text on the brand card and on the red flat */
+  --couleur-texte-sur-couleur: #ffffff;
+
+  /* --- Masque autour du cadre de la camera ---
+     / Dim layer around the camera frame */
+  --couleur-voile-camera: rgba(23, 20, 26, 0.62);
+
+  /* --- Polices ---
+     Pas de troisieme police. Le repli systeme garde l'esprit si un fichier manque.
+     / Two fonts only, with a system fallback. */
+  --police-texte: "Luciole", "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --police-titre: "Unbounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* --- Tailles de texte ---
+     Rien sous 15px : l'app se lit debout, de nuit, a bout de bras.
+     / Nothing below 15px. */
+  --taille-petit: 0.9375rem;     /* 15px : dates, details */
+  --taille-normal: 1.0625rem;    /* 17px : texte courant (taille de la DA) */
+  --taille-fort: 1.1875rem;      /* 19px : boutons, noms : « texte large » en gras */
+  --taille-titre-2: 1.375rem;    /* 22px */
+  --taille-titre-1: 1.625rem;    /* 26px : titre d'ecran, Unbounded */
+  --taille-chiffre: 2.5rem;      /* 40px : compteur, Unbounded */
+  --taille-mot-retour: clamp(2.5rem, 14vw, 4rem);  /* « Valide », « Refuse » */
+  --taille-mot-retour-long: clamp(2.25rem, 11vw, 3.25rem);  /* « Consigne » (8 lettres) */
+
+  /* --- Espaces (echelle de la DA, on n'en sort pas) ---
+     / Spacing scale from the art direction */
+  --espace-1: 4px;
+  --espace-2: 8px;
+  --espace-3: 12px;
+  --espace-4: 16px;
+  --espace-5: 24px;
+  --espace-6: 32px;
+  --espace-7: 48px;
+  --espace-8: 64px;
+
+  /* --- Rayons ---
+     / Radii */
+  --rayon-petit: 8px;
+  --rayon-moyen: 12px;    /* cartes, champs, lignes */
+  --rayon-grand: 16px;    /* grands blocs, panneau du bas */
+  --rayon-pilule: 999px;  /* boutons, badges, recherche */
+
+  /* --- Cibles tactiles ---
+     48px minimum partout. 56px pour l'action principale (gants).
+     / Touch targets: 48px minimum, 56px for main actions. */
+  --cible-minimum: 48px;
+  --cible-principale: 56px;
+
+  /* --- Mouvements : courts, jamais de rebond ---
+     / Motion: short, no bounce */
+  --duree-rapide: 150ms;
+  --duree-apparition: 180ms;
+  --courbe-sortie: cubic-bezier(0.2, 0, 0, 1);
+}
+
+
+/* ==========================================================================
+   3. JETONS DU MODE SOMBRE
+   / Dark mode tokens
+
+   Le telephone choisit (reglage systeme). Les valeurs viennent de la
+   section 18 de la DA, mesurees sur le papier sombre #1f1a20.
+   Les aplats de marque ne changent pas : seuls les neutres et les textes
+   basculent sur leurs variantes claires.
+   / Follows the system setting. Brand flats stay the same.
+   ========================================================================== */
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --couleur-fond-page: #141116;
+    --image-fond-page: url("../img/tibillet-volutes-fond-nuit.svg");  /* volutes a 0,06 */
+    --couleur-surface: #1f1a20;
+    --couleur-surface-creuse: #2a242b;
+    --couleur-fond-champ: #17141a;
+
+    --couleur-texte: #f4ede0;                    /* 14,7:1 sur #1f1a20 */
+    --couleur-texte-secondaire: #b3a2ae;         /* 7,1:1 */
+
+    --couleur-bordure-champ: #756371;            /* 3,1:1 */
+    --couleur-bordure-douce: #3a3138;
+
+    --couleur-focus: #f4ede0;
+
+    --couleur-secondaire-fond: transparent;
+    --couleur-secondaire-survol: #2a242b;
+    --couleur-secondaire-actif: #342c35;
+    --couleur-secondaire-bordure: #756371;
+
+    /* En sombre, un message garde le fond du bloc.
+       Le trait et le titre prennent la variante claire (7,1:1 environ).
+       / Dark messages: block background, light accent colour. */
+    --message-erreur-fond: #1f1a20;
+    --message-erreur-trait: #e68f8d;
+    --message-succes-fond: #1f1a20;
+    --message-succes-trait: #2dbf59;
+    --message-alerte-fond: #1f1a20;
+    --message-alerte-trait: #e9b322;             /* 8,9:1 */
+    --message-info-fond: #1f1a20;
+    --message-info-trait: #6daed7;
+
+    --reseau-hors-ligne-fond: #f4ede0;
+    --reseau-hors-ligne-texte: #17141a;
+  }
+}
+
+
+/* ==========================================================================
+   4. BASE
+   / Base
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* Le texte suit le reglage de taille du telephone.
+     / Text follows the phone's font size setting. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--police-texte);
+  font-size: var(--taille-normal);
+  line-height: 1.5;
+  color: var(--couleur-texte);
+  /* Fond de page : volutes ton sur ton, a peine devinables.
+     Le motif defile avec la page et grandit avec la largeur.
+     / Page background: tone-on-tone volutes. */
+  background-color: var(--couleur-fond-page);
+  background-image: var(--image-fond-page);
+  background-repeat: repeat-y;
+  background-size: 100% auto;
+  background-position: center top;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+}
+
+/* Titre d'ecran : Unbounded, droit, cadrage serre.
+   / Screen title: Unbounded, upright, tight tracking. */
+.titre-ecran {
+  font-family: var(--police-titre);
+  font-weight: 800;
+  font-size: var(--taille-titre-1);
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+/* Sous-titre : Luciole gras, jamais Unbounded.
+   / Subtitle: Luciole bold. */
+.sous-titre {
+  font-weight: 700;
+  font-size: var(--taille-titre-2);
+  line-height: 1.25;
+}
+
+.texte-aide {
+  color: var(--couleur-texte-secondaire);
+  font-size: var(--taille-normal);
+}
+
+/* Focus clavier : un contour de 3px, visible tout de suite, sans animation.
+   / Keyboard focus: 3px ring, shown instantly. */
+:focus-visible {
+  outline: 3px solid var(--couleur-focus);
+  outline-offset: 2px;
+}
+
+/* Texte lu par le lecteur d'ecran, mais invisible a l'ecran.
+   / Screen-reader-only text. */
+.visuellement-cache {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Element masque par le JavaScript (remplace style.display).
+   / Hidden by JavaScript (replaces inline display). */
+[hidden] {
+  display: none !important;
+}
+
+
+/* ==========================================================================
+   5. ECRAN : LA COQUILLE DE CHAQUE PAGE
+   / Screen shell
+
+   Structure HTML attendue :
+   <body class="ecran">
+     <header class="entete">…</header>
+     <main class="ecran__contenu">…</main>
+     <footer class="ecran__pied">…</footer>   (optionnel)
+   </body>
+   ========================================================================== */
+
+.ecran {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.ecran__contenu {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: var(--espace-5) var(--espace-4) var(--espace-6);
+}
+
+/* Espace regulier entre les blocs du contenu.
+   / Even spacing between content blocks. */
+.ecran__contenu > * + * {
+  margin-top: var(--espace-5);
+}
+
+/* Pied d'ecran : les actions restent sous le pouce.
+   / Screen footer: actions stay under the thumb. */
+.ecran__pied {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-3);
+  padding: var(--espace-4);
+  padding-bottom: calc(var(--espace-4) + env(safe-area-inset-bottom, 0px));
+  background: var(--couleur-surface);
+  border-top: 1px solid var(--couleur-bordure-douce);
+}
+
+/* Bloc papier pose sur le fond en volutes. Il masque le motif.
+   / Paper block on the patterned background. */
+.bloc {
+  background: var(--couleur-surface);
+  border: 1px solid var(--couleur-bordure-douce);
+  border-radius: var(--rayon-grand);
+  padding: var(--espace-5) var(--espace-4);
+}
+
+.bloc > * + * {
+  margin-top: var(--espace-4);
+}
+
+/* Liste d'etapes numerotees (appairage).
+   / Numbered steps (pairing). */
+.etapes {
+  list-style: none;
+  counter-reset: etape;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-4);
+}
+
+.etapes__item {
+  counter-increment: etape;
+  display: grid;
+  grid-template-columns: 36px 1fr;
+  gap: var(--espace-3);
+  align-items: start;
+}
+
+.etapes__item::before {
+  content: counter(etape);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--rayon-pilule);
+  /* Pastille inversee : texte sur fond de texte. Reste visible en sombre.
+     / Inverted pill: stays visible in dark mode. */
+  background: var(--couleur-texte);
+  color: var(--couleur-surface);
+  font-family: var(--police-titre);
+  font-weight: 700;
+  font-size: var(--taille-petit);
+}
+
+
+/* ==========================================================================
+   6. ENTETE : LIEU · EVENEMENT · RESEAU
+   / Header: venue, event, network state
+
+   Le nom du lieu est sur toutes les pages (issue #536).
+   Le ruban signature fait un filet de 4px en haut : c'est le seul endroit
+   colore de l'entete. Le contenu du lieu reste en encre et papier.
+   / Venue name on every page. Signature ribbon as a 4px top line.
+   ========================================================================== */
+
+.entete {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--espace-2);
+  padding: calc(var(--espace-2) + 4px) var(--espace-3) var(--espace-3);
+  padding-top: calc(var(--espace-2) + 4px + env(safe-area-inset-top, 0px));
+  background: var(--couleur-surface);
+  border-bottom: 1px solid var(--couleur-bordure-douce);
+}
+
+.entete::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: var(--ruban);
+}
+
+/* Ligne 1 : retour, nom du lieu, pastille reseau.
+   Le nom du lieu tient sur une ligne (points de suspension si trop long).
+   / Row 1: back, venue name (one line), network pill. */
+.entete__lieu {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--cible-minimum);
+  padding-left: var(--espace-1);
+  font-size: var(--taille-petit);
+  font-weight: 700;
+  line-height: var(--cible-minimum);
+  color: var(--couleur-texte-secondaire);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.entete__lieu .icone {
+  vertical-align: -3px;
+  margin-right: var(--espace-1);
+}
+
+/* Ligne 2 : l'evenement et sa date, sur toute la largeur, deux lignes au plus.
+   / Row 2: event and date, full width, two lines at most. */
+.entete__evenement {
+  flex: 1 0 100%;
+  padding: 0 var(--espace-1);
+  font-size: var(--taille-fort);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-height: 2.6em;  /* 2 lignes de 1,3 : coupe net, sans morceau de 3e ligne */
+}
+
+/* Pastille d'etat du reseau : une icone ET un mot, jamais la couleur seule.
+   / Network pill: icon AND word, never colour alone. */
+.reseau {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--espace-1);
+  min-height: 36px;
+  padding: 0 var(--espace-3) 0 var(--espace-2);
+  border-radius: var(--rayon-pilule);
+  border: 1.5px solid transparent;
+  font-size: var(--taille-petit);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.reseau--en-ligne {
+  background: var(--message-succes-fond);
+  border-color: var(--message-succes-trait);
+  color: var(--message-succes-trait);
+}
+
+.reseau--hors-ligne {
+  background: var(--reseau-hors-ligne-fond);
+  border-color: var(--reseau-hors-ligne-fond);
+  color: var(--reseau-hors-ligne-texte);
+}
+
+
+/* ==========================================================================
+   7. ICONES
+   / Icons
+
+   Une icone = un <span class="icone icone--nom" aria-hidden="true">.
+   Le dessin vient d'un fichier SVG utilise comme masque :
+   l'icone prend donc la couleur du texte autour (currentColor).
+   Le JavaScript n'a qu'a poser une classe, sans innerHTML ni SVG.
+   / Icon = span + modifier class. SVG file used as a mask, takes currentColor.
+   ========================================================================== */
+
+.icone {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  background-color: currentColor;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+.icone--petite {
+  width: 18px;
+  height: 18px;
+}
+
+.icone--valide { -webkit-mask-image: url("../img/icones/valide.svg"); mask-image: url("../img/icones/valide.svg"); }
+.icone--refuse { -webkit-mask-image: url("../img/icones/refuse.svg"); mask-image: url("../img/icones/refuse.svg"); }
+.icone--consigne { -webkit-mask-image: url("../img/icones/consigne.svg"); mask-image: url("../img/icones/consigne.svg"); }
+.icone--hors-ligne { -webkit-mask-image: url("../img/icones/hors-ligne.svg"); mask-image: url("../img/icones/hors-ligne.svg"); }
+.icone--en-ligne { -webkit-mask-image: url("../img/icones/en-ligne.svg"); mask-image: url("../img/icones/en-ligne.svg"); }
+.icone--retour { -webkit-mask-image: url("../img/icones/retour.svg"); mask-image: url("../img/icones/retour.svg"); }
+.icone--recherche { -webkit-mask-image: url("../img/icones/recherche.svg"); mask-image: url("../img/icones/recherche.svg"); }
+.icone--scan { -webkit-mask-image: url("../img/icones/scan.svg"); mask-image: url("../img/icones/scan.svg"); }
+.icone--liste { -webkit-mask-image: url("../img/icones/liste.svg"); mask-image: url("../img/icones/liste.svg"); }
+.icone--lieu { -webkit-mask-image: url("../img/icones/lieu.svg"); mask-image: url("../img/icones/lieu.svg"); }
+.icone--info { -webkit-mask-image: url("../img/icones/info.svg"); mask-image: url("../img/icones/info.svg"); }
+.icone--attente { -webkit-mask-image: url("../img/icones/attente.svg"); mask-image: url("../img/icones/attente.svg"); }
+.icone--non-scanne { -webkit-mask-image: url("../img/icones/non-scanne.svg"); mask-image: url("../img/icones/non-scanne.svg"); }
+.icone--fermer { -webkit-mask-image: url("../img/icones/fermer.svg"); mask-image: url("../img/icones/fermer.svg"); }
+.icone--synchro { -webkit-mask-image: url("../img/icones/synchro.svg"); mask-image: url("../img/icones/synchro.svg"); }
+.icone--chevron { -webkit-mask-image: url("../img/icones/chevron.svg"); mask-image: url("../img/icones/chevron.svg"); }
+
+
+/* ==========================================================================
+   8. BOUTONS
+   / Buttons
+
+   Pilule, Luciole gras 19px, jamais Unbounded.
+   Hauteur 56px (principal) ou 48px (compact, dans une ligne de liste).
+   Un seul bouton principal par ecran.
+   Etats : normal, survol, focus, actif (descend de 1px), desactive,
+   chargement (aria-busy="true").
+   / Pill, Luciole bold 19px. 56px or 48px. One primary per screen.
+   ========================================================================== */
+
+.bouton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--espace-2);
+  min-height: var(--cible-principale);
+  padding: var(--espace-2) var(--espace-5);
+  border: 1.5px solid transparent;
+  border-radius: var(--rayon-pilule);
+  font-family: var(--police-texte);
+  font-size: var(--taille-fort);
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duree-rapide) var(--courbe-sortie), transform 80ms var(--courbe-sortie);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.bouton:active {
+  transform: translateY(1px);
+}
+
+/* Bouton qui prend toute la largeur. Marges laterales reduites :
+   le libelle tient sur une ligne sur un ecran de 360px.
+   / Full-width button, smaller side padding for 360px screens. */
+.bouton--bloc {
+  display: flex;
+  width: 100%;
+  padding-left: var(--espace-4);
+  padding-right: var(--espace-4);
+}
+
+/* Bouton compact : dans une ligne de liste. Reste a 48px.
+   / Compact button: 48px, inside a list row. */
+.bouton--compact {
+  min-height: var(--cible-minimum);
+  padding: var(--espace-1) var(--espace-4);
+  font-size: var(--taille-normal);
+}
+
+/* Principal : rose de la DA, texte encre.
+   / Primary: DA pink, ink text. */
+.bouton--principal {
+  background: var(--couleur-action);
+  color: var(--couleur-texte-sur-action);
+}
+
+.bouton--principal:hover {
+  background: var(--couleur-action-survol);
+}
+
+.bouton--principal:active {
+  background: var(--couleur-action-actif);
+}
+
+/* Secondaire : blanc (ou transparent en sombre), bordure visible a 3,5:1.
+   / Secondary: white (transparent in dark), 3.5:1 border. */
+.bouton--secondaire {
+  background: var(--couleur-secondaire-fond);
+  border-color: var(--couleur-secondaire-bordure);
+  color: var(--couleur-texte);
+}
+
+.bouton--secondaire:hover {
+  background: var(--couleur-secondaire-survol);
+}
+
+.bouton--secondaire:active {
+  background: var(--couleur-secondaire-actif);
+}
+
+/* Danger : seulement pour une action qui efface (« Changer de lieu »).
+   / Danger: only for an action that erases data. */
+.bouton--danger {
+  background: var(--couleur-danger);
+  color: var(--couleur-texte-sur-danger);
+}
+
+.bouton--danger:hover,
+.bouton--danger:active {
+  background: var(--couleur-danger-actif);
+}
+
+/* Bouton pose sur un aplat de couleur (retour de scan) : encre et papier.
+   / Button on a coloured flat: ink and paper. */
+.bouton--sur-aplat {
+  background: var(--couleur-sur-aplat-fond);
+  color: var(--couleur-sur-aplat-texte);
+}
+
+.bouton--sur-aplat:hover,
+.bouton--sur-aplat:active {
+  background: var(--couleur-sur-aplat-survol);
+}
+
+/* Bouton discret : texte souligne, pour une action rare.
+   / Quiet button: underlined text, for a rare action. */
+.bouton--discret {
+  background: transparent;
+  color: var(--couleur-texte);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1.5px;
+}
+
+.bouton--discret:hover {
+  background: var(--couleur-surface-creuse);
+}
+
+/* Desactive : lisible, et le libelle dit pourquoi.
+   / Disabled: still readable. */
+.bouton:disabled,
+.bouton[aria-disabled="true"] {
+  background: var(--couleur-surface-creuse);
+  border-color: var(--couleur-bordure-douce);
+  color: var(--couleur-texte-secondaire);
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Chargement : un anneau tourne devant le libelle, le bouton ne reagit plus.
+   Le JavaScript pose aria-busy="true" et disabled pendant la requete.
+   / Loading: spinner before the label. */
+.bouton[aria-busy="true"]::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border: 3px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: tourner 800ms linear infinite;
+}
+
+@keyframes tourner {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Bouton rond avec une seule icone (retour, fermer). 48 x 48.
+   Il porte toujours un aria-label.
+   / Round icon-only button, always with aria-label. */
+.bouton-icone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: var(--cible-minimum);
+  height: var(--cible-minimum);
+  padding: 0;
+  border: 0;
+  border-radius: var(--rayon-pilule);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.bouton-icone:hover,
+.bouton-icone:active {
+  background: var(--couleur-surface-creuse);
+}
+
+/* Deux boutons cote a cote, de meme hauteur.
+   / Two buttons side by side, same height. */
+.groupe-boutons {
+  display: flex;
+  gap: var(--espace-3);
+}
+
+.groupe-boutons > .bouton {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+
+/* ==========================================================================
+   9. BANDEAU DE MESSAGE
+   / In-page banner (replaces alert())
+
+   Toujours trois signaux : une icone, un titre en mots, une teinte.
+   role="alert" pour une erreur, role="status" pour le reste.
+   Le bandeau ne disparait pas tout seul : on le ferme, ou il est remplace.
+   / Icon + worded title + tint. Never auto-dismissed.
+   ========================================================================== */
+
+.bandeau {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--espace-3);
+  padding: var(--espace-3) var(--espace-2) var(--espace-3) var(--espace-4);
+  border: 1.5px solid;
+  border-radius: var(--rayon-moyen);
+}
+
+.bandeau__icone {
+  margin-top: 2px;
+}
+
+.bandeau__corps {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: var(--espace-2);
+}
+
+.bandeau__titre {
+  font-weight: 700;
+  font-size: var(--taille-normal);
+  line-height: 1.35;
+}
+
+/* Le corps du message reste en couleur de texte normale.
+   / Message body keeps the normal text colour. */
+.bandeau__texte {
+  margin-top: 2px;
+  font-size: var(--taille-petit);
+  color: var(--couleur-texte);
+}
+
+.bandeau__action {
+  margin-top: var(--espace-3);
+}
+
+.bandeau__fermer {
+  margin: calc(var(--espace-2) * -1) 0;
+}
+
+.bandeau--erreur {
+  background: var(--message-erreur-fond);
+  border-color: var(--message-erreur-trait);
+  color: var(--message-erreur-trait);
+}
+
+.bandeau--succes {
+  background: var(--message-succes-fond);
+  border-color: var(--message-succes-trait);
+  color: var(--message-succes-trait);
+}
+
+.bandeau--alerte {
+  background: var(--message-alerte-fond);
+  border-color: var(--message-alerte-trait);
+  color: var(--message-alerte-trait);
+}
+
+.bandeau--info {
+  background: var(--message-info-fond);
+  border-color: var(--message-info-trait);
+  color: var(--message-info-trait);
+}
+
+
+/* ==========================================================================
+   10. CHAMPS DE SAISIE ET RECHERCHE
+   / Inputs and search
+
+   Un libelle toujours visible au-dessus, relie par for.
+   Le texte d'exemple (placeholder) ne remplace jamais le libelle.
+   Au focus, la bordure passe en encre et s'epaissit : pas de contour en plus.
+   Hauteur 56px, texte 18px (le telephone ne zoome pas au-dessus de 16px).
+   / Visible label, no placeholder-as-label, 56px, 18px text.
+   ========================================================================== */
+
+.champ {
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-2);
+}
+
+.champ__libelle {
+  font-weight: 700;
+  font-size: var(--taille-normal);
+}
+
+.champ__aide {
+  font-size: var(--taille-petit);
+  color: var(--couleur-texte-secondaire);
+}
+
+.champ__saisie {
+  width: 100%;
+  min-height: var(--cible-principale);
+  padding: 0 var(--espace-4);
+  border: 1.5px solid var(--couleur-bordure-champ);
+  border-radius: var(--rayon-moyen);
+  background: var(--couleur-fond-champ);
+  color: var(--couleur-texte);
+  font-family: var(--police-texte);
+  font-size: 1.125rem;
+}
+
+.champ__saisie::placeholder {
+  color: var(--couleur-texte-secondaire);
+  opacity: 1;
+}
+
+.champ__saisie:focus-visible {
+  outline: none;
+  border-color: var(--couleur-focus);
+  box-shadow: 0 0 0 1px var(--couleur-focus);
+}
+
+.champ__saisie[aria-invalid="true"] {
+  border: 2px solid var(--message-erreur-trait);
+}
+
+/* L'erreur s'ecrit sous le champ, avec une icone (aria-describedby).
+   / Error below the field, with an icon. */
+.champ__erreur {
+  display: flex;
+  align-items: center;
+  gap: var(--espace-2);
+  font-size: var(--taille-petit);
+  font-weight: 700;
+  color: var(--message-erreur-trait);
+}
+
+/* Recherche en pilule : l'icone loupe est a l'interieur du champ.
+   / Pill search with the magnifier inside. */
+.recherche {
+  display: flex;
+  align-items: center;
+  gap: var(--espace-2);
+  min-height: var(--cible-principale);
+  padding: 0 var(--espace-2) 0 var(--espace-4);
+  border: 1.5px solid var(--couleur-bordure-champ);
+  border-radius: var(--rayon-pilule);
+  background: var(--couleur-fond-champ);
+  color: var(--couleur-texte-secondaire);
+}
+
+.recherche:focus-within {
+  border-color: var(--couleur-focus);
+  box-shadow: 0 0 0 1px var(--couleur-focus);
+}
+
+.recherche__saisie {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 52px;
+  border: 0;
+  background: transparent;
+  color: var(--couleur-texte);
+  font-family: var(--police-texte);
+  font-size: 1.125rem;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.recherche__saisie::placeholder {
+  color: var(--couleur-texte-secondaire);
+  opacity: 1;
+}
+
+.recherche__saisie:focus-visible {
+  outline: none;
+}
+
+
+/* ==========================================================================
+   11. BADGES D'ETAT
+   / State badges
+
+   Un badge = une icone + un mot. Il tient sur une ligne.
+   Les etats viennent du champ « state » de l'API :
+   not_scanned, scanned, canceled, not_valid.
+   / Badge = icon + word, one line. Maps the API "state" field.
+   ========================================================================== */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 2px var(--espace-3) 2px var(--espace-2);
+  border: 1.5px solid;
+  border-radius: var(--rayon-pilule);
+  font-size: var(--taille-petit);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* not_scanned */
+.badge--non-scanne {
+  background: var(--couleur-surface);
+  border-color: var(--couleur-bordure-champ);
+  color: var(--couleur-texte);
+}
+
+/* scanned */
+.badge--scanne {
+  background: var(--message-succes-fond);
+  border-color: var(--message-succes-trait);
+  color: var(--message-succes-trait);
+}
+
+/* canceled */
+.badge--annule {
+  background: var(--message-erreur-fond);
+  border-color: var(--message-erreur-trait);
+  color: var(--message-erreur-trait);
+}
+
+/* not_valid (cree, non paye, inactif) */
+.badge--non-paye {
+  background: var(--message-alerte-fond);
+  border-color: var(--message-alerte-trait);
+  color: var(--message-alerte-trait);
+}
+
+/* Billet scanne hors ligne, pas encore envoye au serveur.
+   / Scanned offline, not yet sent. */
+.badge--en-attente {
+  background: var(--message-info-fond);
+  border-color: var(--message-info-trait);
+  color: var(--message-info-trait);
+}
+
+/* Evenement non publie : information neutre, pas une alerte.
+   / Unpublished event: neutral information. */
+.badge--neutre {
+  background: transparent;
+  border-color: var(--couleur-bordure-champ);
+  color: var(--couleur-texte-secondaire);
+}
+
+/* Evenement choisi : encre pleine.
+   / Chosen event: solid ink. */
+.badge--choisi {
+  background: var(--reseau-hors-ligne-fond);
+  border-color: var(--reseau-hors-ligne-fond);
+  color: var(--reseau-hors-ligne-texte);
+}
+
+
+/* ==========================================================================
+   12. LISTE DES EVENEMENTS
+   / Event list
+
+   Chaque evenement est un vrai <button> : il se prend au doigt, au clavier
+   et au lecteur d'ecran. Le nom d'un evenement appartient au lieu :
+   il reste en encre, jamais en couleur de marque.
+   / Each event is a real button. Venue content stays ink-coloured.
+   ========================================================================== */
+
+.liste-evenements {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-3);
+}
+
+.evenement {
+  display: flex;
+  align-items: center;
+  gap: var(--espace-3);
+  width: 100%;
+  min-height: 80px;
+  padding: var(--espace-3) var(--espace-3) var(--espace-3) var(--espace-4);
+  border: 1px solid var(--couleur-bordure-douce);
+  border-radius: var(--rayon-moyen);
+  background: var(--couleur-surface);
+  color: var(--couleur-texte);
+  font-family: var(--police-texte);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duree-rapide) var(--courbe-sortie);
+}
+
+.evenement:hover {
+  background: var(--couleur-surface-creuse);
+}
+
+.evenement:active {
+  transform: translateY(1px);
+}
+
+/* L'evenement en cours de scan : bordure encre epaisse + badge « Choisi ».
+   / Current event: thick ink border + "Chosen" badge. */
+.evenement--choisi {
+  border: 2.5px solid var(--couleur-texte);
+}
+
+.evenement__textes {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.evenement__nom {
+  font-size: var(--taille-fort);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.evenement__date {
+  font-size: var(--taille-petit);
+  color: var(--couleur-texte-secondaire);
+}
+
+/* Les heures sont un geste de marque : Unbounded, comme dans la DA.
+   / Times use Unbounded, a brand signature. */
+.heure {
+  font-family: var(--police-titre);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.evenement__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--espace-2);
+  margin-top: var(--espace-1);
+}
+
+.evenement__chevron {
+  color: var(--couleur-texte-secondaire);
+}
+
+
+/* ==========================================================================
+   13. LISTE DES BILLETS
+   / Ticket list
+
+   Une ligne = le nom, le tarif, l'etat (badge) et, si le billet peut entrer,
+   un bouton « Valider » de 48px. Annule et non paye : pas de bouton.
+   La confirmation se fait dans la ligne (billet--confirmation).
+   / Row = name, price, state badge, 48px "Validate" button when allowed.
+   ========================================================================== */
+
+.liste-billets {
+  list-style: none;
+  background: var(--couleur-surface);
+  border: 1px solid var(--couleur-bordure-douce);
+  border-radius: var(--rayon-grand);
+  overflow: hidden;
+}
+
+.billet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--espace-2) var(--espace-3);
+  align-items: center;
+  padding: var(--espace-4);
+}
+
+.billet + .billet {
+  border-top: 1px solid var(--couleur-bordure-douce);
+}
+
+.billet__textes {
+  min-width: 0;
+}
+
+.billet__nom {
+  font-size: var(--taille-fort);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.billet__detail {
+  font-size: var(--taille-petit);
+  color: var(--couleur-texte-secondaire);
+  overflow-wrap: anywhere;
+}
+
+.billet__etat {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--espace-3);
+}
+
+/* Confirmation dans la ligne : fond creuse, question + deux boutons.
+   / In-row confirmation: question + two buttons. */
+.billet--confirmation {
+  background: var(--couleur-surface-creuse);
+}
+
+.billet__confirmation {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-3);
+}
+
+.billet__question {
+  font-weight: 700;
+}
+
+/* Message quand la liste est vide OU quand le chargement a echoue.
+   Les deux ne se ressemblent pas : la panne utilise un bandeau d'erreur.
+   / Empty list message (a failure uses an error banner instead). */
+.liste-vide {
+  padding: var(--espace-6) var(--espace-4);
+  text-align: center;
+  color: var(--couleur-texte-secondaire);
+}
+
+
+/* ==========================================================================
+   14. COMPTEUR « X / Y SCANNES »
+   / Scan counter (issue #538)
+
+   Les chiffres sont en Unbounded : c'est la signature de la DA.
+   La jauge est un vrai <progress> : accessible, et sans style en ligne
+   (la CSP l'interdit). Son remplissage est le ruban signature.
+   Hors ligne, le compteur passe en « perime » : chiffres en gris et mention.
+   / Numbers in Unbounded. Native <progress> with the ribbon fill.
+   ========================================================================== */
+
+.compteur {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 0 var(--espace-3);
+}
+
+.compteur__chiffres {
+  font-family: var(--police-titre);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.compteur__nombre {
+  font-size: var(--taille-chiffre);
+}
+
+.compteur__total {
+  font-size: var(--taille-titre-2);
+  font-weight: 600;
+  color: var(--couleur-texte-secondaire);
+}
+
+.compteur__libelle {
+  font-weight: 700;
+  font-size: var(--taille-normal);
+}
+
+.compteur__jauge {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 8px;
+  margin-top: var(--espace-3);
+  border: 0;
+  border-radius: var(--rayon-pilule);
+  background: var(--couleur-bordure-douce);
+  overflow: hidden;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.compteur__jauge::-webkit-progress-bar {
+  background: var(--couleur-bordure-douce);
+  border-radius: var(--rayon-pilule);
+}
+
+.compteur__jauge::-webkit-progress-value {
+  background: var(--ruban);
+  background-size: 300px 100%;
+  border-radius: var(--rayon-pilule);
+}
+
+.compteur__jauge::-moz-progress-bar {
+  background: var(--ruban);
+  border-radius: var(--rayon-pilule);
+}
+
+/* Mention « non a jour » sous les chiffres, hors ligne.
+   / "Not up to date" note, offline. */
+.compteur__mention {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--espace-2);
+  margin-top: var(--espace-2);
+  font-size: var(--taille-petit);
+  font-weight: 700;
+  color: var(--couleur-texte-secondaire);
+}
+
+.compteur--perime .compteur__nombre {
+  color: var(--couleur-texte-secondaire);
+}
+
+.compteur--perime .compteur__jauge::-webkit-progress-value {
+  background: var(--couleur-texte-secondaire);
+}
+
+.compteur--perime .compteur__jauge::-moz-progress-bar {
+  background: var(--couleur-texte-secondaire);
+}
+
+
+/* ==========================================================================
+   15. CARTE DE MARQUE
+   / Brand card
+
+   Le geste TiBillet de l'ecran d'accueil : aplat letchi plein,
+   volutes blanches a 0,04 sur toute la surface, logo blanc.
+   Le texte pose dessus est grand (24px et plus) : blanc sur letchi = 3,8:1,
+   valable seulement pour un texte large.
+   / Letchi flat, white volutes at 0.04, white logo, large text only.
+   ========================================================================== */
+
+.carte-marque {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-4);
+  padding: var(--espace-5);
+  border-radius: var(--rayon-grand);
+  background: var(--letchi-fond);
+  color: var(--couleur-texte-sur-couleur);
+}
+
+.carte-marque::before,
+.retour-scan::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: url("../img/tibillet-volutes-blanc.svg") center / cover no-repeat;
+  opacity: 0.04;
+  pointer-events: none;
+}
+
+.carte-marque > *,
+.retour-scan > * {
+  position: relative;
+  z-index: 1;
+}
+
+.carte-marque__logo {
+  display: block;
+  width: 148px;
+  height: auto;
+}
+
+.carte-marque__titre {
+  font-family: var(--police-titre);
+  font-weight: 900;
+  font-size: 1.75rem;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+
+/* ==========================================================================
+   16. CAMERA (ECRAN DE SCAN)
+   / Camera (scan screen)
+
+   Le plugin QRScanner affiche la camera DERRIERE la page.
+   La page doit donc etre transparente : <body class="ecran ecran--camera">.
+   Le cadre de visee assombrit tout autour de lui avec une ombre geante
+   (un seul element, pas quatre masques).
+   / The camera is behind the WebView: the page must be transparent.
+   ========================================================================== */
+
+.ecran--camera {
+  background: transparent;
+}
+
+.camera {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--espace-5);
+  min-height: 320px;
+  padding: var(--espace-5) var(--espace-4);
+  overflow: hidden;
+}
+
+.camera__cadre {
+  position: relative;
+  width: 240px;
+  height: 240px;
+  border-radius: var(--rayon-grand);
+  box-shadow: 0 0 0 100vmax var(--couleur-voile-camera);
+}
+
+/* Quatre coins blancs, 6px d'epaisseur : visibles sur toute image.
+   / Four white corners, 6px thick. */
+.camera__coin {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border: 0 solid var(--couleur-texte-sur-couleur);
+}
+
+.camera__coin--haut-gauche { top: 0; left: 0; border-top-width: 6px; border-left-width: 6px; border-top-left-radius: var(--rayon-grand); }
+.camera__coin--haut-droite { top: 0; right: 0; border-top-width: 6px; border-right-width: 6px; border-top-right-radius: var(--rayon-grand); }
+.camera__coin--bas-gauche { bottom: 0; left: 0; border-bottom-width: 6px; border-left-width: 6px; border-bottom-left-radius: var(--rayon-grand); }
+.camera__coin--bas-droite { bottom: 0; right: 0; border-bottom-width: 6px; border-right-width: 6px; border-bottom-right-radius: var(--rayon-grand); }
+
+/* La consigne est posee sur une pastille encre : lisible quelle que soit
+   l'image de la camera derriere.
+   / Hint on an ink pill: readable over any camera image. */
+.camera__consigne {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--espace-2);
+  max-width: 100%;
+  padding: var(--espace-2) var(--espace-4);
+  border-radius: var(--rayon-pilule);
+  background: var(--encre);
+  color: var(--papier);
+  font-weight: 700;
+  font-size: var(--taille-normal);
+  text-align: center;
+}
+
+/* Panneau du bas de l'ecran de scan : compteur et actions.
+   / Bottom panel of the scan screen. */
+.panneau-scan {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-4);
+  padding: var(--espace-5) var(--espace-4);
+  padding-bottom: calc(var(--espace-4) + env(safe-area-inset-bottom, 0px));
+  background: var(--couleur-surface);
+  border-radius: var(--rayon-grand) var(--rayon-grand) 0 0;
+}
+
+
+/* ==========================================================================
+   17. RETOUR DE SCAN PLEIN ECRAN
+   / Full-screen scan feedback
+
+   Lisible a deux metres, en un coup d'oeil :
+   - un aplat qui couvre tout l'ecran ;
+   - une icone de FORME differente (rond coche, octogone croix, triangle) ;
+   - un mot en tres grand (Unbounded 900) ;
+   - la raison, puis les details du billet.
+   Vert « Valide » : se ferme seul ou au toucher.
+   Rouge « Refuse » et jaune « Consigne » : restent jusqu'au toucher.
+   Structure : <section class="retour-scan retour-scan--valide" role="alert">.
+   / Full-screen flat + shaped icon + huge word + reason + details.
+   ========================================================================== */
+
+.retour-scan {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-5);
+  padding: var(--espace-7) var(--espace-5) var(--espace-5);
+  padding-top: calc(var(--espace-7) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--espace-5) + env(safe-area-inset-bottom, 0px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  animation: apparaitre var(--duree-apparition) var(--courbe-sortie);
+}
+
+.retour-scan--valide {
+  background: var(--retour-valide-fond);
+  color: var(--retour-valide-texte);
+  --couleur-focus: var(--encre);
+}
+
+.retour-scan--refuse {
+  background: var(--retour-refuse-fond);
+  color: var(--retour-refuse-texte);
+  --couleur-focus: var(--couleur-texte-sur-couleur);
+}
+
+.retour-scan--consigne {
+  background: var(--retour-consigne-fond);
+  color: var(--retour-consigne-texte);
+  --couleur-focus: var(--encre);
+}
+
+.retour-scan__tete {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--espace-3);
+}
+
+.retour-scan__icone {
+  width: 88px;
+  height: 88px;
+  animation: grandir var(--duree-apparition) var(--courbe-sortie);
+}
+
+/* Le mot est ecrit en minuscules dans le HTML (« Refusé ») et affiche en
+   capitales ici : le lecteur d'ecran le lit comme un mot, pas lettre a lettre.
+   / Word written in lowercase in HTML, shown uppercase by CSS. */
+.retour-scan__mot {
+  font-family: var(--police-titre);
+  font-weight: 900;
+  font-size: var(--taille-mot-retour);
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.retour-scan--consigne .retour-scan__mot {
+  font-size: var(--taille-mot-retour-long);
+}
+
+.retour-scan__raison {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* Mention « Hors ligne » : pastille encre, posee sous le mot.
+   / "Offline" mention: ink pill under the word. */
+.retour-scan__mention {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--espace-2);
+  padding: var(--espace-2) var(--espace-4) var(--espace-2) var(--espace-3);
+  border-radius: var(--rayon-pilule);
+  background: var(--encre);
+  color: var(--papier);
+  font-size: var(--taille-fort);
+  font-weight: 700;
+}
+
+/* Consigne du tarif : cadre epais, texte tres grand.
+   Le texte de la consigne vient du lieu : il reste en encre.
+   / Price instruction: thick frame, very large text. */
+.retour-scan__consigne {
+  padding: var(--espace-4);
+  border: 4px solid currentColor;
+  border-radius: var(--rayon-moyen);
+  font-size: 1.625rem;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* Note d'explication sur l'aplat (hors ligne : ce qui n'est pas verifie).
+   / Explanation note on the flat. */
+.retour-scan__note {
+  font-size: var(--taille-fort);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+/* Details du billet : liste de couples libelle / valeur.
+   Valeurs en 19px gras minimum : « texte large » au sens des WCAG.
+   / Ticket details: label / value pairs, values 19px bold minimum. */
+.retour-scan__details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-3);
+}
+
+.retour-scan__ligne {
+  display: flex;
+  flex-direction: column;
+}
+
+.retour-scan__libelle {
+  font-size: var(--taille-petit);
+  font-weight: 700;
+}
+
+.retour-scan__valeur {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+/* Les actions se collent en bas de l'ecran.
+   / Actions stick to the bottom. */
+.retour-scan__actions {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-3);
+}
+
+/* « Touchez pour continuer » est un vrai bouton : le lecteur d'ecran
+   et le clavier peuvent fermer l'ecran, pas seulement le doigt.
+   / "Tap to continue" is a real button. */
+.retour-scan__continuer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: var(--cible-principale);
+  padding: var(--espace-3) var(--espace-4);
+  border: 2px solid currentColor;
+  border-radius: var(--rayon-pilule);
+  background: transparent;
+  color: inherit;
+  font-family: var(--police-texte);
+  font-size: var(--taille-fort);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@keyframes apparaitre {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes grandir {
+  from {
+    transform: scale(0.85);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+
+/* ==========================================================================
+   18. MOUVEMENT REDUIT
+   / Reduced motion
+
+   Si la personne a demande moins d'animations, on coupe tout.
+   L'anneau de chargement reste visible, mais immobile.
+   / Respect prefers-reduced-motion: everything stops.
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+
+/* ==========================================================================
+   19. REPLI SANS « GAP » EN FLEXBOX (WebView Chromium < 84)
+   / Fallback without flexbox "gap" (WebView Chromium < 84)
+
+   Un vieux terminal (Sunmi) peut avoir une WebView antérieure à Chromium 84 : elle
+   ignore « gap » dans une flexbox, et les boutons, icônes et blocs se collent.
+   js/index.js (detecterLeGapDesFlexbox) pose alors la classe sans-gap-flex sur
+   <html>. Ces règles redonnent les mêmes espaces avec des marges.
+   La détection est obligatoire : « @supports (gap: …) » répond oui dès que la
+   grille sait faire « gap » (Chromium 66), même quand la flexbox ne sait pas.
+   Les grilles (.etapes__item, .billet, .compteur) n'ont pas besoin de repli.
+   / Old WebViews ignore flex gap: html.sans-gap-flex switches to margins.
+   ========================================================================== */
+
+/* Colonnes : marge au-dessus de chaque élément qui suit un autre.
+   / Columns: top margin on each following element. */
+.sans-gap-flex .ecran__pied > * + *,
+.sans-gap-flex .billet__confirmation > * + *,
+.sans-gap-flex .liste-evenements > * + *,
+.sans-gap-flex .retour-scan__tete > * + *,
+.sans-gap-flex .retour-scan__details > * + *,
+.sans-gap-flex .retour-scan__actions > * + * {
+  margin-top: var(--espace-3);
+}
+
+.sans-gap-flex .etapes > * + *,
+.sans-gap-flex .carte-marque > * + *,
+.sans-gap-flex .panneau-scan > * + * {
+  margin-top: var(--espace-4);
+}
+
+.sans-gap-flex .camera > * + *,
+.sans-gap-flex .retour-scan > * + * {
+  margin-top: var(--espace-5);
+}
+
+.sans-gap-flex .champ > * + * {
+  margin-top: var(--espace-2);
+}
+
+.sans-gap-flex .evenement__textes > * + * {
+  margin-top: 2px;
+}
+
+/* Lignes : marge à gauche de chaque élément qui suit un autre.
+   / Rows: left margin on each following element. */
+.sans-gap-flex .groupe-boutons > * + *,
+.sans-gap-flex .bandeau > * + *,
+.sans-gap-flex .evenement > * + *,
+.sans-gap-flex .billet__etat > * + * {
+  margin-left: var(--espace-3);
+}
+
+.sans-gap-flex .recherche > * + * {
+  margin-left: var(--espace-2);
+}
+
+/* Lignes qui passent à la ligne : un espace à droite et en dessous de chacun.
+   / Wrapping rows: space on the right and below each item. */
+.sans-gap-flex .evenement__badges > * {
+  margin-right: var(--espace-2);
+  margin-bottom: var(--espace-2);
+}
+
+.sans-gap-flex .entete > .bouton-icone,
+.sans-gap-flex .entete > .entete__lieu {
+  margin-right: var(--espace-2);
+}
+
+/* Icône suivie d'un texte (le texte n'est pas un élément : « * + * » ne le voit pas).
+   / Icon followed by text: the text is not an element. */
+.sans-gap-flex .bouton > .icone,
+.sans-gap-flex .camera__consigne > .icone,
+.sans-gap-flex .retour-scan__mention > .icone,
+.sans-gap-flex .compteur__mention > .icone,
+.sans-gap-flex .champ__erreur > .icone {
+  margin-right: var(--espace-2);
+}
+
+.sans-gap-flex .reseau > .icone {
+  margin-right: var(--espace-1);
+}
+
+.sans-gap-flex .badge > .icone {
+  margin-right: 6px;
+}
+
+/* L'heure d'un badge (« Scanné à 21:42 ») suit un texte : l'espace avant elle venait
+   de « gap ». / The badge time follows text: its space came from gap. */
+.sans-gap-flex .badge > .heure {
+  margin-left: 6px;
+}
+
+/* Les actions de l'écran de retour restent collées en bas (margin-top: auto), avec le
+   même espace minimum au-dessus que « gap ».
+   / Feedback actions stay at the bottom, with the same minimum space above. */
+.sans-gap-flex .retour-scan > .retour-scan__actions {
+  margin-top: auto;
+  padding-top: var(--espace-5);
+}

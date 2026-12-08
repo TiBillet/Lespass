@@ -1,0 +1,113 @@
+#!/bin/bash
+# ETAPE 2 DE LA RELEASE : signe l'APK avec la cle release de la cooperative.
+# / Release step 2: signs the APK with the cooperative release key.
+#
+# LOCALISATION : scan-app/scan-app/signerApkRelease
+#
+# A lancer dans le conteneur de build, SANS reseau (docker run --network none).
+# Trois dossiers sont montes (voir README, « Publier une release ») :
+# - /scan-app en LECTURE SEULE : rien ne peut y etre modifie pendant la signature ;
+# - /signature en LECTURE SEULE : le dossier de la cle ;
+# - /sortie en ecriture : le seul endroit ou l'APK signe est ecrit.
+#
+# Ce script ne lance ni npm ni Cordova : seulement zipalign et apksigner,
+# des outils du SDK Android installes dans l'image.
+#
+# Le mot de passe n'est jamais ecrit dans la commande :
+# apksigner le lit dans le fichier /signature/mot_de_passe.txt (option "file:").
+# Il n'apparait donc ni dans la liste des processus, ni dans l'historique, ni dans les logs.
+#
+# FLUX :
+# 1. Refuse de tourner si le conteneur a acces au reseau.
+# 2. Verifie que l'APK non signe, la cle et le dossier de sortie sont presents.
+# 3. zipalign : aligne les fichiers dans l'APK (obligatoire avant apksigner).
+# 4. apksigner sign : signe l'APK aligne.
+# 5. apksigner verify : lit le certificat et compare son empreinte SHA-256 a celle attendue.
+#
+# Entree : /scan-app/platforms/android/app/build/outputs/apk/release/app-release-unsigned.apk
+# Sortie : /sortie/app-release.apk
+set -e
+
+APK_NON_SIGNE=/scan-app/platforms/android/app/build/outputs/apk/release/app-release-unsigned.apk
+DOSSIER_SORTIE=/sortie
+APK_ALIGNE=$DOSSIER_SORTIE/app-release-aligned.apk
+APK_SIGNE=$DOSSIER_SORTIE/app-release.apk
+
+FICHIER_CLE=/signature/scan-tibillet-release.p12
+FICHIER_MOT_DE_PASSE=/signature/mot_de_passe.txt
+ALIAS_CLE=scan-tibillet
+
+# Empreinte SHA-256 du certificat de la cle release de la cooperative.
+# Si la cle change un jour, mettre ici la nouvelle empreinte (et dans le README).
+# / SHA-256 fingerprint of the cooperative release certificate. Update it if the key changes.
+EMPREINTE_SHA256_ATTENDUE=6a68ee4cf804a768e510f78b4d2ec00423629472b29242d72033c73560664858
+
+# Le conteneur ne doit avoir que l'interface locale "lo".
+# Avec --network none, /sys/class/net ne contient que "lo".
+# / The container must only have the loopback interface (--network none).
+for interface_reseau in /sys/class/net/*; do
+  nom_interface=$(basename "$interface_reseau")
+  if [ "$nom_interface" != "lo" ]; then
+    echo "ERREUR : le conteneur a acces au reseau (interface $nom_interface)."
+    echo "Relancer avec 'docker run --network none ...' (voir README)."
+    exit 1
+  fi
+done
+
+if [ ! -f "$APK_NON_SIGNE" ]; then
+  echo "ERREUR : APK non signe absent ($APK_NON_SIGNE). Lancer d'abord ./buildAndroidRelease."
+  exit 1
+fi
+
+if [ ! -f "$FICHIER_CLE" ] || [ ! -f "$FICHIER_MOT_DE_PASSE" ]; then
+  echo "ERREUR : cle absente. Monter le dossier de la cle sur /signature en lecture seule (voir README)."
+  exit 1
+fi
+
+if [ ! -d "$DOSSIER_SORTIE" ] || [ ! -w "$DOSSIER_SORTIE" ]; then
+  echo "ERREUR : dossier de sortie absent ou en lecture seule. Monter un dossier sur /sortie (voir README)."
+  exit 1
+fi
+
+# Efface un ancien APK signe : seul l'APK de cette signature doit rester.
+# / Removes an old signed APK: only this run's APK must remain.
+rm -f "$APK_SIGNE"
+
+# Aligne l'APK. -P 16 aligne les bibliotheques natives sur des pages de 16 Ko,
+# comme le demande Android 15.
+# / Aligns the APK. -P 16 aligns native libraries on 16 KB pages (Android 15).
+zipalign -f -P 16 4 "$APK_NON_SIGNE" "$APK_ALIGNE"
+
+# Signe l'APK aligne. Le mot de passe est lu dans un fichier, jamais en clair.
+# La signature v4 est desactivee : elle produit un fichier .idsig a part,
+# utile seulement pour l'installation incrementale par adb, pas pour une release.
+# / Signs the aligned APK. Password read from a file. No v4 signature (no .idsig file).
+apksigner sign \
+  --ks "$FICHIER_CLE" \
+  --ks-type pkcs12 \
+  --ks-key-alias "$ALIAS_CLE" \
+  --ks-pass "file:$FICHIER_MOT_DE_PASSE" \
+  --v4-signing-enabled false \
+  --out "$APK_SIGNE" \
+  "$APK_ALIGNE"
+
+rm -f "$APK_ALIGNE"
+
+# Affiche le certificat de l'APK signe, puis garde l'empreinte SHA-256 du signataire.
+# / Prints the signed APK certificate, then keeps the signer SHA-256 fingerprint.
+certificat_de_l_apk=$(apksigner verify --print-certs "$APK_SIGNE")
+echo "$certificat_de_l_apk"
+empreinte_sha256_trouvee=$(echo "$certificat_de_l_apk" | grep "Signer #1 certificate SHA-256 digest:" | awk '{print $NF}')
+
+# Une empreinte differente veut dire : mauvaise cle. On efface l'APK et on s'arrete.
+# / A different fingerprint means the wrong key: delete the APK and stop.
+if [ "$empreinte_sha256_trouvee" != "$EMPREINTE_SHA256_ATTENDUE" ]; then
+  echo "ERREUR : empreinte du certificat inattendue."
+  echo "Trouvee  : $empreinte_sha256_trouvee"
+  echo "Attendue : $EMPREINTE_SHA256_ATTENDUE"
+  rm -f "$APK_SIGNE"
+  exit 1
+fi
+
+echo "Empreinte du certificat conforme : $EMPREINTE_SHA256_ATTENDUE"
+echo "APK signe : $APK_SIGNE"

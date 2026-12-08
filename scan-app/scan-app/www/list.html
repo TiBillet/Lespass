@@ -1,29 +1,89 @@
 <!DOCTYPE html>
-<html>
+<html lang="fr">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Liste des billets</title>
-    <link rel="stylesheet" href="./css/style.css" />
+    <!-- Politique de sécurité : seuls les fichiers de l'application peuvent s'exécuter.
+         / Only the app's own files may run. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Billets · Scan TiBillet</title>
+    <link rel="stylesheet" href="css/theme-tibillet.css" />
+    <link rel="stylesheet" href="css/style.css" />
   </head>
+  <!--
+  LISTE DES BILLETS (maquette 09 de scan-app/design/maquettes/)
+  / Ticket list
 
-  <body>
-    <header class="bandeau">
-      <div id="nom-lieu">Nom du Lieu</div>
-      <div id="network-status" class="ping">...</div>
+  Rempli par js/list.js : une ligne li.billet par billet, avec son badge d'état
+  (data-etat = state de l'API) et, s'il peut entrer, le bouton « Valider » qui ouvre
+  la confirmation dans la ligne.
+  -->
+  <body class="ecran" data-testid="ecran-billets">
+    <header class="entete" data-testid="entete">
+      <a class="bouton-icone" href="scanner.html" aria-label="Retour au scan" data-testid="entete-retour">
+        <span class="icone icone--retour" aria-hidden="true"></span>
+      </a>
+      <p class="entete__lieu" data-testid="entete-lieu">
+        <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+        <span id="nom-lieu">Lieu</span>
+      </p>
+      <p id="network-status" class="reseau reseau--en-ligne" role="status" data-testid="entete-reseau">En ligne</p>
+      <p id="entete-evenement" class="entete__evenement" data-testid="entete-evenement" hidden></p>
     </header>
-    <main>
-      <h1>Billets réservés</h1>
-      <input
-        type="text"
-        id="search"
-        placeholder="🔍 Rechercher un nom ou un email..."
-      />
 
-      <ul id="reservation-list"></ul>
+    <main class="ecran__contenu">
+      <div id="compteur" class="compteur" aria-live="polite" data-testid="compteur" hidden>
+        <p id="compteur-chiffres" class="compteur__chiffres">
+          <span id="compteur-scannes" class="compteur__nombre" data-testid="compteur-scannes">0</span><span class="compteur__total"><span aria-hidden="true"> / </span><span class="visuellement-cache"> sur </span><span id="compteur-valides" data-testid="compteur-valides">0</span></span>
+        </p>
+        <p id="compteur-libelle" class="compteur__libelle">billets scannés</p>
+        <progress id="compteur-jauge" class="compteur__jauge" max="1" value="0" aria-hidden="true">0 sur 0</progress>
+        <p id="compteur-mention" class="compteur__mention" data-testid="compteur-mention" hidden></p>
+      </div>
+
+      <form id="formulaire-recherche" class="champ" role="search" data-testid="billets-recherche">
+        <label class="champ__libelle" for="search">Rechercher un billet</label>
+        <div class="recherche">
+          <span class="icone icone--recherche" aria-hidden="true"></span>
+          <input
+            id="search"
+            class="recherche__saisie"
+            type="search"
+            name="recherche"
+            placeholder="Nom, prénom ou e-mail"
+            autocomplete="off"
+            enterkeyhint="search"
+            data-testid="billets-recherche-saisie"
+          />
+        </div>
+      </form>
+
+      <!-- Messages : validation réussie ou refusée, panne réseau (avec « Réessayer »).
+           / Messages: validation result, network failure with retry. -->
+      <div id="bandeau-liste" data-zone-bandeau data-testid="billets-bandeau" hidden></div>
+
+      <ul id="reservation-list" class="liste-billets" aria-label="Billets de l'événement" data-testid="billets-liste"></ul>
+      <!-- Court statut annoncé au lecteur d'écran (« 40 billets affichés »), à la place
+           d'annoncer toute la liste. / Short status announced instead of the whole list. -->
+      <p id="statut-liste" class="visuellement-cache" role="status" data-testid="billets-statut"></p>
+      <p id="liste-vide" class="liste-vide" data-testid="billets-liste-vide" hidden></p>
+
+      <button id="load-more" type="button" class="bouton bouton--secondaire bouton--bloc" data-testid="billets-afficher-plus" hidden>
+        Afficher plus de billets
+      </button>
     </main>
+
     <script src="cordova.js"></script>
+    <script src="js/decisions.js"></script>
     <script src="js/index.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/db.js"></script>
+    <script src="js/synchro.js"></script>
+    <script src="js/compteur.js"></script>
     <script src="js/list.js"></script>
   </body>
 </html>

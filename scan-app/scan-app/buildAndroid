@@ -1,7 +1,27 @@
 #!/bin/bash
-clear \
-&& cordova platform remove android \
-&& cordova plugin add https://github.com/fluxguide/cordova-plugin-qr-barcode-scanner/tree/58fed73a7c6e306a0a9fef3fe4586706e9b73a33 \
-&& cordova plugin add cordova-plugin-advanced-http \
-&& cordova platform add android@14.0.0 \
-&& cordova build android
+# Compile un APK DEBUG, pour les tests sur telephone.
+# / Builds a DEBUG APK, for phone tests.
+#
+# LOCALISATION : scan-app/scan-app/buildAndroid
+#
+# A lancer dans le conteneur de dev (docker compose, voir README).
+# L'APK est signe avec la cle debug de la machine : il ne sert pas a distribuer.
+# Pour une release, voir ./buildAndroidRelease et ./signerApkRelease.
+#
+# FLUX :
+# 1. npm ci : installe exactement les versions de package-lock.json.
+# 2. cordova prepare : cree la plateforme et les plugins decrits dans package.json.
+# 3. cordova build : produit l'APK debug.
+#
+# Fichier produit : platforms/android/app/build/outputs/apk/debug/app-debug.apk
+set -e
+
+# Installe exactement les versions du fichier package-lock.json.
+# / Installs the exact versions from package-lock.json.
+npm ci
+
+# Cree la plateforme Android et les plugins listes dans package.json.
+# / Restores the Android platform and plugins listed in package.json.
+cordova prepare android
+
+cordova build android

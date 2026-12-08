@@ -1,0 +1,63 @@
+/* ==========================================================================
+   FEUILLE DE REVUE DES MAQUETTES (ne va PAS dans l'app)
+   / Mockup review stylesheet (NOT for the app)
+
+   LOCALISATION : scan-app/design/maquettes/revue.css
+
+   Deux choses seulement :
+   1. Simuler le flux de la camera sur l'ecran de scan.
+      Dans l'app, la camera est derriere la page (plugin QRScanner) :
+      ce faux fond n'existe pas.
+   2. Mettre les ecrans cote a cote dans index.html.
+   / 1. Fake camera feed. 2. Side-by-side layout for index.html.
+   ========================================================================== */
+
+/* Faux flux camera : un gris neutre, sans rien imiter.
+   / Fake camera feed: neutral grey. */
+.maquette-camera {
+  background-color: #5b5752;
+  background-image: radial-gradient(120% 80% at 30% 40%, #8a847c 0%, #5b5752 55%, #3c3936 100%);
+}
+
+/* Page d'index : grille d'ecrans de 360 x 780.
+   / Index page: grid of 360 x 780 screens. */
+.revue {
+  padding: 32px 24px 64px;
+}
+
+.revue__entete {
+  max-width: 72ch;
+  margin-bottom: 32px;
+}
+
+.revue__entete > * + * {
+  margin-top: 12px;
+}
+
+.revue__grille {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 32px 24px;
+}
+
+.revue__ecran {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.revue__legende {
+  font-weight: 700;
+}
+
+.revue__lien {
+  color: inherit;
+}
+
+.revue__cadre {
+  display: block;
+  border: 1px solid #988264;
+  border-radius: 16px;
+  background: #ffffff;
+}

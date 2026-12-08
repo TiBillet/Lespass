@@ -2,31 +2,79 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Application de Scan</title>
-    <link rel="stylesheet" href="./css/style.css" />
+    <!-- Politique de sécurité : seuls les fichiers de l'application peuvent s'exécuter.
+         / Only the app's own files may run. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Appairage · Scan TiBillet</title>
+    <link rel="stylesheet" href="css/theme-tibillet.css" />
+    <link rel="stylesheet" href="css/style.css" />
   </head>
+  <!--
+  ACCUEIL ET APPAIRAGE (maquette 01 de scan-app/design/maquettes/)
+  / Welcome and pairing
 
-  <body>
-    <button id="startPairing">Scanner le QR d'appairage</button>
+  Pas d'en-tête : aucun lieu n'est encore relié. Pendant la lecture du QR, js/pairing.js
+  cache le contenu, montre le cadre de visée (main#pairing-camera) et pose
+  ecran--camera sur <body> (la caméra est derrière la page).
+  -->
+  <body class="ecran" data-testid="ecran-appairage">
+    <main id="pairing-contenu" class="ecran__contenu">
+      <section class="carte-marque" aria-labelledby="appairage-titre-app" data-testid="appairage-carte">
+        <img class="carte-marque__logo" src="img/tibillet-logo-blanc.png" alt="TiBillet" width="148" height="65" />
+        <h1 class="carte-marque__titre" id="appairage-titre-app">Scan des entrées</h1>
+      </section>
 
-    <div id="pairing-overlay" class="hidden">
-      <div class="mask top"></div>
-      <div class="mask left"></div>
-      <div class="mask right"></div>
-      <div class="mask bottom"></div>
-    </div>
+      <!-- Erreur de l'appairage (QR expiré, déjà utilisé, réseau…). / Pairing error. -->
+      <div id="pairing-message" data-zone-bandeau data-testid="appairage-message" hidden></div>
 
-    <div id="scanner-frame" class="hidden">
-      <div class="corner top-left"></div>
-      <div class="corner top-right"></div>
-      <div class="corner bottom-left"></div>
-      <div class="corner bottom-right"></div>
-    </div>
+      <section class="bloc" aria-labelledby="appairage-titre-etapes" data-testid="appairage-etapes">
+        <h2 class="sous-titre" id="appairage-titre-etapes">Relier ce téléphone à un lieu</h2>
+        <ol class="etapes">
+          <li class="etapes__item">
+            <p>Sur un ordinateur, ouvrez l'administration du lieu, puis la page « Application de Scan ».</p>
+          </li>
+          <li class="etapes__item">
+            <p>Touchez « Scanner le QR d'appairage » et visez le QR affiché à l'écran.</p>
+          </li>
+          <li class="etapes__item">
+            <p>Le QR est valable 5 minutes. S'il a expiré, rechargez la page de l'administration.</p>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <main id="pairing-camera" class="camera" data-testid="appairage-camera" hidden>
+      <p id="pairing-consigne" class="camera__consigne" role="status" data-testid="appairage-consigne">
+        <span class="icone icone--scan" aria-hidden="true"></span>
+        Visez le QR d'appairage
+      </p>
+      <div class="camera__cadre" aria-hidden="true">
+        <span class="camera__coin camera__coin--haut-gauche"></span>
+        <span class="camera__coin camera__coin--haut-droite"></span>
+        <span class="camera__coin camera__coin--bas-gauche"></span>
+        <span class="camera__coin camera__coin--bas-droite"></span>
+      </div>
+    </main>
+
+    <footer class="ecran__pied">
+      <button id="startPairing" type="button" class="bouton bouton--principal bouton--bloc" data-testid="appairage-scanner">
+        <span class="icone icone--scan" aria-hidden="true"></span>
+        Scanner le QR d'appairage
+      </button>
+      <button id="pairing-annuler" type="button" class="bouton bouton--secondaire bouton--bloc" data-testid="appairage-annuler" hidden>
+        Annuler
+      </button>
+    </footer>
 
     <script src="cordova.js"></script>
+    <script src="js/decisions.js"></script>
     <script src="js/index.js"></script>
+    <script src="js/api.js"></script>
     <script src="js/pairing.js"></script>
-    <script src="js/noscroll.js"></script>
   </body>
 </html>

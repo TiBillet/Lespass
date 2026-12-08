@@ -2,31 +2,74 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Application de Scan</title>
-    <link rel="stylesheet" href="./css/style.css" />
+    <!-- Politique de sécurité : seuls les fichiers de l'application peuvent s'exécuter.
+         / Only the app's own files may run. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Événements · Scan TiBillet</title>
+    <link rel="stylesheet" href="css/theme-tibillet.css" />
+    <link rel="stylesheet" href="css/style.css" />
   </head>
-  <body>
-    <header class="bandeau">
-      <div id="nom-lieu">Nom du Lieu</div>
-      <!--appel nom lieu -->
-      <div id="network-status" class="ping">...</div>
+  <!--
+  CHOIX DE L'ÉVÉNEMENT (maquette 02 de scan-app/design/maquettes/)
+  / Event choice
+
+  Rempli par js/events.js : un <button class="evenement"> par événement.
+  -->
+  <body class="ecran" data-testid="ecran-evenements">
+    <header class="entete" data-testid="entete">
+      <p class="entete__lieu" data-testid="entete-lieu">
+        <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+        <span id="nom-lieu">Lieu</span>
+      </p>
+      <p id="network-status" class="reseau reseau--en-ligne" role="status" data-testid="entete-reseau">En ligne</p>
     </header>
-    <main>
-      <h1>Événements à venir</h1>
+
+    <main class="ecran__contenu">
       <div>
-        <input
-                type="text"
-                id="search"
-                placeholder="🔍 Rechercher un événement par nom"
-        />
+        <h1 class="titre-ecran">Événements</h1>
+        <p class="texte-aide">Ceux des dernières 24 heures et ceux à venir. Touchez un événement pour scanner ses billets.</p>
       </div>
-      <ul id="events-list" class="ticket-list">
-        <li>Chargement des événements...</li>
-      </ul>
+
+      <form id="formulaire-recherche-evenement" class="champ" role="search" data-testid="evenements-recherche">
+        <label class="champ__libelle" for="search">Rechercher un événement</label>
+        <div class="recherche">
+          <span class="icone icone--recherche" aria-hidden="true"></span>
+          <input
+            id="search"
+            class="recherche__saisie"
+            type="search"
+            placeholder="Nom de l'événement"
+            autocomplete="off"
+            data-testid="evenements-recherche-saisie"
+          />
+        </div>
+      </form>
+
+      <!-- Panne de chargement (avec « Réessayer ») ou clé refusée.
+           / Loading failure (with retry) or refused key. -->
+      <div id="bandeau-evenements" data-zone-bandeau data-testid="evenements-bandeau" hidden></div>
+
+      <ul id="events-list" class="liste-evenements" aria-label="Événements à scanner" data-testid="evenements-liste"></ul>
+      <!-- Court statut annoncé au lecteur d'écran (« 12 événements »). / Short status. -->
+      <p id="statut-evenements" class="visuellement-cache" role="status" data-testid="evenements-statut"></p>
+      <p id="evenements-vide" class="liste-vide" data-testid="evenements-liste-vide" hidden></p>
+
+      <a class="bouton bouton--discret bouton--bloc" href="changer-lieu.html" data-testid="evenements-changer-lieu">
+        <span class="icone icone--lieu" aria-hidden="true"></span>
+        Changer de lieu
+      </a>
     </main>
+
     <script src="cordova.js"></script>
-    <script src="js/events.js"></script>
+    <script src="js/decisions.js"></script>
     <script src="js/index.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/db.js"></script>
+    <script src="js/events.js"></script>
   </body>
 </html>

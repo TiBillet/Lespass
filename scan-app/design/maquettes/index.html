@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Maquettes · App Scan TiBillet V1.2</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+  <link rel="stylesheet" href="revue.css">
+</head>
+<!--
+INDEX DES MAQUETTES — revue cote a cote, 360 x 780 chacune
+/ Mockup index — side-by-side review
+
+Le mode sombre suit le reglage du systeme (ou l'emulation des DevTools).
+Spec de la DA : TECH_DOC/SESSIONS/SCAN_APP/DESIGN-V1.2.md
+-->
+<body class="revue">
+  <header class="revue__entete">
+    <h1 class="titre-ecran">App Scan · maquettes V1.2</h1>
+    <p class="texte-aide">Dix écrans à la taille d'un téléphone (360 × 780). Ils n'utilisent que <code>css/theme-tibillet.css</code>, sans script ni style en ligne. Passez le système en mode sombre pour voir la variante nuit.</p>
+  </header>
+
+  <ul class="revue__grille">
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="01-accueil-appairage.html">01 · Accueil et appairage</a>
+      <iframe class="revue__cadre" src="01-accueil-appairage.html" width="360" height="780" title="Accueil et appairage"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="02-evenements.html">02 · Événements</a>
+      <iframe class="revue__cadre" src="02-evenements.html" width="360" height="780" title="Événements"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="03-scan-attente.html">03 · Scan en attente</a>
+      <iframe class="revue__cadre" src="03-scan-attente.html" width="360" height="780" title="Scan en attente"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="04-scan-attente-hors-ligne.html">04 · Scan en attente, hors ligne</a>
+      <iframe class="revue__cadre" src="04-scan-attente-hors-ligne.html" width="360" height="780" title="Scan en attente hors ligne"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="05-scan-valide.html">05 · Valide (réservation de 3)</a>
+      <iframe class="revue__cadre" src="05-scan-valide.html" width="360" height="780" title="Valide"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="06-scan-refuse.html">06 · Refusé (déjà scanné)</a>
+      <iframe class="revue__cadre" src="06-scan-refuse.html" width="360" height="780" title="Refusé"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="07-scan-consigne.html">07 · Consigne</a>
+      <iframe class="revue__cadre" src="07-scan-consigne.html" width="360" height="780" title="Consigne"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="08-scan-valide-hors-ligne.html">08 · Valide (hors ligne)</a>
+      <iframe class="revue__cadre" src="08-scan-valide-hors-ligne.html" width="360" height="780" title="Valide hors ligne"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="09-billets.html">09 · Liste des billets</a>
+      <iframe class="revue__cadre" src="09-billets.html" width="360" height="780" title="Liste des billets"></iframe>
+    </li>
+    <li class="revue__ecran">
+      <a class="revue__legende revue__lien" href="10-changer-de-lieu.html">10 · Changer de lieu</a>
+      <iframe class="revue__cadre" src="10-changer-de-lieu.html" width="360" height="780" title="Changer de lieu"></iframe>
+    </li>
+  </ul>
+</body>
+</html>

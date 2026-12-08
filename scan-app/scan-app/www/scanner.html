@@ -2,70 +2,119 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>QR Code Scanner</title>
+    <!-- Politique de sécurité : seuls les fichiers de l'application peuvent s'exécuter.
+         Les requêtes au serveur passent par le code natif (cordova.plugin.http),
+         pas par la WebView : connect-src reste fermé.
+         / Only the app's own files may run; requests go through native code. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Scan · Scan TiBillet</title>
+    <link rel="stylesheet" href="css/theme-tibillet.css" />
     <link rel="stylesheet" href="css/style.css" />
   </head>
-  <body>
-    <header class="bandeau">
-      <div id="nom-lieu">Nom du Lieu</div>
-      <!--appel nom lieu -->
-      <div id="network-status" class="ping">...</div>
+  <!--
+  ÉCRAN DE SCAN (maquettes 03, 04, 05 à 08 de scan-app/design/maquettes/)
+  / Scan screen
+
+  La caméra du plugin QRScanner est DERRIÈRE la page : quand elle tourne, scanner.js
+  pose la classe ecran--camera sur <body> (fond transparent).
+  Le retour de scan plein écran est la section #scan-feedback, remplie par scanner.js.
+  -->
+  <body class="ecran" data-testid="ecran-scan">
+    <header id="entete-scan" class="entete" data-testid="entete">
+      <a id="entete-retour" class="bouton-icone" href="events.html" aria-label="Retour aux événements" data-testid="entete-retour">
+        <span class="icone icone--retour" aria-hidden="true"></span>
+      </a>
+      <p class="entete__lieu" data-testid="entete-lieu">
+        <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+        <span id="nom-lieu">Lieu</span>
+      </p>
+      <p id="network-status" class="reseau reseau--en-ligne" role="status" data-testid="entete-reseau">En ligne</p>
+      <p id="entete-evenement" class="entete__evenement" data-testid="entete-evenement" hidden></p>
     </header>
-    <main>
-      <div id="result" class="event-card">
-        <h2 id="event-name">Chargement de l'événement...</h2>
-        <button id="startScan" class="btn-scan">Lancer le scan</button>
-      </div>
 
-      <div id="scanner-overlay" class="hidden">
-        <div class="mask top"></div>
-        <div class="mask left"></div>
-        <div class="mask right"></div>
-        <div class="mask bottom"></div>
-      </div>
-
-      <div id="scanner-frame" class="hidden">
-        <div class="corner top-left"></div>
-        <div class="corner top-right"></div>
-        <div class="corner bottom-left"></div>
-        <div class="corner bottom-right"></div>
+    <main id="zone-camera" class="camera" tabindex="-1" aria-label="Caméra" data-testid="scan-camera">
+      <p id="scan-consigne-visee" class="camera__consigne" data-testid="scan-consigne">
+        <span class="icone icone--scan" aria-hidden="true"></span>
+        Visez le QR code du billet
+      </p>
+      <!-- Affiché pendant la vérification en ligne d'un billet (jusqu'à 8 s).
+           / Shown while a ticket is checked online. -->
+      <p id="scan-verification" class="camera__consigne" role="status" data-testid="scan-verification" hidden>
+        <span class="icone icone--synchro" aria-hidden="true"></span>
+        Vérification du billet…
+      </p>
+      <div class="camera__cadre" data-testid="scan-cadre" aria-hidden="true">
+        <span class="camera__coin camera__coin--haut-gauche"></span>
+        <span class="camera__coin camera__coin--haut-droite"></span>
+        <span class="camera__coin camera__coin--bas-gauche"></span>
+        <span class="camera__coin camera__coin--bas-droite"></span>
       </div>
     </main>
-    <footer>
-      <!-- <button id="btn-show-reservations">📋 Liste des billets</button> -->
-      <button id="btn-liste-billets" onclick="window.location.href='list.html'">
-        📋 Liste des billets
-      </button>
 
-      <div id="reservation-panel" style="display: none">
-        <input
-          type="text"
-          id="search-reservation"
-          placeholder="🔍 Nom, prénom ou email"
-        />
-
-        <ul id="reservation-list"></ul>
+    <section id="panneau-scan" class="panneau-scan" aria-label="Avancement des entrées" data-testid="scan-panneau">
+      <div id="compteur" class="compteur" aria-live="polite" data-testid="compteur" hidden>
+        <p id="compteur-chiffres" class="compteur__chiffres">
+          <span id="compteur-scannes" class="compteur__nombre" data-testid="compteur-scannes">0</span><span class="compteur__total"><span aria-hidden="true"> / </span><span class="visuellement-cache"> sur </span><span id="compteur-valides" data-testid="compteur-valides">0</span></span>
+        </p>
+        <p id="compteur-libelle" class="compteur__libelle">billets scannés</p>
+        <progress id="compteur-jauge" class="compteur__jauge" max="1" value="0" aria-hidden="true">0 sur 0</progress>
+        <p id="compteur-mention" class="compteur__mention" data-testid="compteur-mention" hidden></p>
       </div>
-    </footer>
 
-    <script src="cordova.js"></script>
-    <script src="js/index.js"></script>
-    <script src="js/db.js"></script>
-    <script src="js/rsa.js"></script>
-    <script src="js/scanner.js"></script>
-    <script src="js/noscroll.js"></script>
+      <!-- Messages de la page (caméra, clé refusée…). Remplacent les alert().
+           / Page messages (camera, refused key…), instead of alert(). -->
+      <div id="bandeau-scanner" data-zone-bandeau data-testid="scanner-bandeau" hidden></div>
 
-    <!-- Retour de scan : vert (accepté), rouge (refusé), orange (accepté avec une
-         instruction du tarif, masqué au toucher, voir js/scanner.js).
-         / Scan feedback: green, red, or orange (instruction, hidden on tap). -->
-    <div id="scan-feedback" class="hidden" role="alert" aria-live="assertive">
-      <div id="scan-icon" aria-hidden="true"></div>
-      <p id="scan-message"></p>
-      <p id="scan-consigne" class="hidden">Toucher pour continuer</p>
-    </div>
+      <!-- Billets acceptés hors ligne puis refusés par le serveur à la synchro.
+           / Offline-accepted tickets later refused by the server. -->
+      <div id="compteur-refus-hors-ligne" data-zone-bandeau data-testid="scanner-compteur-refus-hors-ligne" hidden></div>
+
+      <button id="startScan" type="button" class="bouton bouton--principal bouton--bloc" data-testid="scanner-btn-lancer-scan" hidden>
+        <span class="icone icone--scan" aria-hidden="true"></span>
+        Lancer le scan
+      </button>
+      <button id="btn-liste-billets" type="button" class="bouton bouton--secondaire bouton--bloc" data-testid="scan-liste-billets">
+        <span class="icone icone--liste" aria-hidden="true"></span>
+        Liste des billets
+      </button>
+    </section>
+
+    <!-- Retour de scan plein écran : vert (valide, se ferme seul), rouge (refusé) et
+         jaune (consigne du tarif), fermés au toucher ou par le bouton « Continuer ».
+         Rempli par js/scanner.js (afficherLeRetourDuScan).
+         / Full-screen scan feedback, filled by js/scanner.js. -->
+    <section id="scan-feedback" class="retour-scan" role="dialog" aria-modal="true" aria-labelledby="scan-titre" data-testid="retour-scan" hidden>
+      <div class="retour-scan__tete">
+        <span id="scan-icone" class="retour-scan__icone icone" aria-hidden="true"></span>
+        <h1 id="scan-titre" class="retour-scan__mot" data-testid="retour-scan-mot"></h1>
+      </div>
+      <div id="scan-details" class="retour-scan__corps" data-testid="retour-scan-corps"></div>
+      <div class="retour-scan__actions">
+        <button id="scan-valider-reservation" type="button" class="bouton bouton--sur-aplat bouton--bloc" data-testid="retour-scan-valider-reservation" hidden></button>
+        <button id="scan-continuer" type="button" class="retour-scan__continuer" data-testid="retour-scan-continuer">Continuer le scan</button>
+      </div>
+    </section>
+
+    <!-- Annonce du résultat pour les lecteurs d'écran (mot, raison, détails).
+         / Result announcement for screen readers. -->
+    <p id="annonce-du-scan" class="visuellement-cache" aria-live="assertive" aria-atomic="true" data-testid="scanner-annonce"></p>
 
     <audio id="sound-success" src="sounds/success.mp3" preload="auto"></audio>
     <audio id="sound-error" src="sounds/error.mp3" preload="auto"></audio>
+
+    <script src="cordova.js"></script>
+    <script src="js/decisions.js"></script>
+    <script src="js/index.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/db.js"></script>
+    <script src="js/rsa.js"></script>
+    <script src="js/synchro.js"></script>
+    <script src="js/compteur.js"></script>
+    <script src="js/scanner.js"></script>
   </body>
 </html>

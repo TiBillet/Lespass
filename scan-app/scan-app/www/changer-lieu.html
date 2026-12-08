@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Politique de sécurité : seuls les fichiers de l'application peuvent s'exécuter.
+         / Only the app's own files may run. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Changer de lieu · Scan TiBillet</title>
+    <link rel="stylesheet" href="css/theme-tibillet.css" />
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <!--
+  CHANGER DE LIEU (maquette 10 de scan-app/design/maquettes/, issue #536)
+  / Change venue
+
+  js/changer-lieu.js tente d'abord d'envoyer les billets hors ligne en attente, puis
+  affiche combien seraient perdus. « Oui, changer de lieu » efface la clé, l'événement
+  et les billets hors ligne de ce lieu, puis ouvre l'appairage.
+  -->
+  <body class="ecran" data-testid="ecran-changer-lieu">
+    <header class="entete" data-testid="entete">
+      <a class="bouton-icone" href="events.html" aria-label="Retour aux événements" data-testid="entete-retour">
+        <span class="icone icone--retour" aria-hidden="true"></span>
+      </a>
+      <p class="entete__lieu" data-testid="entete-lieu">
+        <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+        <span id="nom-lieu">Lieu</span>
+      </p>
+      <p id="network-status" class="reseau reseau--en-ligne" role="status" data-testid="entete-reseau">En ligne</p>
+    </header>
+
+    <main class="ecran__contenu">
+      <div>
+        <h1 id="changer-lieu-titre" class="titre-ecran" data-testid="changer-lieu-titre">Quitter ce lieu ?</h1>
+      </div>
+
+      <section class="bloc" aria-label="Ce qui va se passer" data-testid="changer-lieu-explication">
+        <p id="changer-lieu-consequence" data-testid="changer-lieu-consequence">Ce téléphone ne pourra plus scanner les billets de ce lieu.</p>
+        <p>Pour scanner dans un autre lieu, il faudra un nouveau QR d'appairage, affiché dans l'administration de ce lieu.</p>
+      </section>
+
+      <!-- Billets hors ligne pas encore envoyés, qui seraient perdus.
+           / Offline tickets not sent yet, which would be lost. -->
+      <div id="bandeau-changer-lieu" data-zone-bandeau data-testid="changer-lieu-bandeau" hidden></div>
+    </main>
+
+    <footer class="ecran__pied">
+      <button id="changer-lieu-confirmer" type="button" class="bouton bouton--danger bouton--bloc" data-testid="changer-lieu-confirmer">
+        Oui, changer de lieu
+      </button>
+      <a class="bouton bouton--secondaire bouton--bloc" href="events.html" data-testid="changer-lieu-annuler">
+        Annuler
+      </a>
+    </footer>
+
+    <script src="cordova.js"></script>
+    <script src="js/decisions.js"></script>
+    <script src="js/index.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/db.js"></script>
+    <script src="js/synchro.js"></script>
+    <script src="js/changer-lieu.js"></script>
+  </body>
+</html>
