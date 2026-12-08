@@ -103,6 +103,7 @@ celerybeat.pid
 
 # Environments
 .env
+.env.bak-*
 .env-https
 .venv
 env/

@@ -11,8 +11,10 @@ Endpoints appeles :
 - POST /controlvanne/auth-kiosk/             → token API → cookie session
 """
 
+import socket
 import time
 from http.cookiejar import DefaultCookiePolicy
+from urllib.parse import urlparse
 
 import requests
 from config.settings import SERVER_URL, API_KEY, TIREUSE_UUID, SSL_VERIFY
@@ -81,6 +83,11 @@ class BackendClient:
         """
         url = f"{self.server_url}/controlvanne/api/tireuse/ping/"
         payload = {"tireuse_uuid": self.tireuse_uuid}
+        # Adresse du Pi sur le réseau du lieu, affichée dans l'admin de la tireuse
+        # / Pi address on the venue network, shown in the tap admin
+        ip_locale = self._adresse_ip_locale()
+        if ip_locale:
+            payload["ip_locale"] = ip_locale
 
         try:
             response = self._post(url, payload, 5.0)
@@ -92,6 +99,27 @@ class BackendClient:
         except Exception as e:
             logger.error(f"Ping impossible: {e}")
             raise BackendError(f"Serveur injoignable: {e}") from e
+
+    def _adresse_ip_locale(self):
+        """
+        Adresse IP locale du Pi : celle de l'interface qui mène au serveur.
+        / The Pi's local IP: the one of the interface that reaches the server.
+
+        Un socket UDP « connecté » n'envoie aucun paquet : le système choisit
+        seulement l'interface de sortie, et getsockname() donne son adresse.
+        Si le réseau ou le DNS ne répond pas, on renvoie None : le ping part
+        quand même, sans l'adresse.
+        / A "connected" UDP socket sends nothing: the OS only picks the outgoing
+        interface. On failure, None: the ping is still sent, without the address.
+        """
+        hote_du_serveur = urlparse(self.server_url).hostname
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sonde:
+                sonde.connect((hote_du_serveur, 443))
+                return sonde.getsockname()[0]
+        except OSError as e:
+            logger.warning(f"Adresse IP locale introuvable : {e}")
+            return None
 
     def authorize(self, uid):
         """

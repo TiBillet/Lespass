@@ -21,12 +21,14 @@ import time
 from decimal import Decimal
 
 from django.db import connection
+from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle
 
+from AuthBillet.utils import get_client_ip
 from controlvanne.acces import peut_voir_les_kiosks
 from controlvanne.groupes_ws import pousser_aux_kiosks, uuid_du_lieu_courant
 from controlvanne.models import (
@@ -614,6 +616,21 @@ class TireuseViewSet(viewsets.ViewSet):
         # La clé doit être celle de cette tireuse / The key must be this tap's key
         if not _la_cle_appartient_a_la_tireuse(request, tireuse):
             return _refus_cle_d_une_autre_tireuse(tireuse)
+
+        # Adresses du Pi, pour l'admin de la tireuse.
+        # - publique : lue par get_client_ip (AuthBillet/utils.py), la lecture de
+        #   l'adresse client du projet (X-Real-IP posé par nginx, sinon la fin de
+        #   X-Forwarded-For). C'est l'adresse client du journal Traefik.
+        # - locale : envoyée par le Pi ; absente si le Pi n'est pas à jour.
+        # update() et pas save() : save() déclencherait post_save, qui pousse
+        # l'état de la tireuse aux écrans (signals.py). Un ping n'a rien à afficher.
+        # / Pi addresses for the admin. update(), not save(): save() would fire
+        # post_save, which pushes the tap state to the screens.
+        TireuseBec.objects.filter(pk=tireuse.pk).update(
+            ip_publique=get_client_ip(request),
+            ip_locale=serializer.validated_data.get("ip_locale"),
+            dernier_ping=timezone.now(),
+        )
 
         return Response(
             {

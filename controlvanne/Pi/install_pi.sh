@@ -104,7 +104,9 @@ echo ""
 echo "[3/3] Lancement de l'installation via make..."
 cd "$TARGET_DIR"
 
-make claim PIN="$PIN_CODE" SERVER="$SERVER" RFID="$RFID_TYPE" REPO="$GIT_REPO" BRANCH="$GIT_BRANCH"
+# INSECURE=1 bash install_pi.sh : accepte un certificat TLS auto-signe (dev seulement).
+# / INSECURE=1 bash install_pi.sh: accept a self-signed TLS certificate (dev only).
+make claim PIN="$PIN_CODE" SERVER="$SERVER" RFID="$RFID_TYPE" INSECURE="${INSECURE:-}"
 make install RFID="$RFID_TYPE"
 make deploy
 make start

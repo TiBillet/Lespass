@@ -7,9 +7,12 @@ export LANG=fr_FR.UTF-8
 export LANGUAGE=fr_FR:fr
 export LC_ALL=fr_FR.UTF-8
 
-# URL de secours calculée depuis .env (utilisée si tibeer ne fournit pas d'URL)
-# / Fallback URL computed from .env (used if tibeer provides no URL)
-set -a; [ -f /home/sysop/tibeer/controlvanne/Pi/.env ] && . /home/sysop/tibeer/controlvanne/Pi/.env; set +a
+# URL de secours calculée depuis .env (utilisée si tibeer ne fournit pas d'URL).
+# grep et pas ". .env" : sous "set -x", la clé d'API finirait dans ~/.xinitrc.log.
+# / Fallback URL from .env. grep, not sourcing: "set -x" would log the API key.
+FICHIER_ENV=/home/sysop/tibeer/controlvanne/Pi/.env
+SERVER_URL="$(grep -m1 '^SERVER_URL=' "$FICHIER_ENV" 2>/dev/null | cut -d= -f2-)"
+TIREUSE_UUID="$(grep -m1 '^TIREUSE_UUID=' "$FICHIER_ENV" 2>/dev/null | cut -d= -f2-)"
 if [ -n "$TIREUSE_UUID" ]; then
     FALLBACK_URL="${SERVER_URL}/controlvanne/kiosk/${TIREUSE_UUID}/"
 else
@@ -43,6 +46,9 @@ while [ ! -f /tmp/tibeer_cookie_ready ] && [ $WAIT -lt 60 ]; do
     sleep 0.5
     WAIT=$((WAIT + 1))
 done
+if [ ! -f /tmp/tibeer_cookie_ready ]; then
+    echo "Programme de la tireuse : pas prêt après 30 s (voir journalctl -u tibeer)" >> /tmp/tibeer_demarrage.txt
+fi
 rm -f /tmp/tibeer_cookie_ready
 
 # Lire l'URL fournie par tibeer (kiosk avec token d'auth)
@@ -53,6 +59,54 @@ if [ -f /tmp/tibeer_kiosk_url ]; then
 else
     URL="$FALLBACK_URL"
 fi
+
+# ── Page d'état du démarrage ──────────────────────────────
+# Affichée DELAI_PAGE_ETAT secondes, puis la page redirige seule vers $URL.
+# Lignes : mise à jour du code (git-update.sh), serveur et écran (main.py),
+# puis les adresses IP, ajoutées ici.
+# IP publique introuvable = le Pi n'a pas Internet. IP publique trouvée mais
+# serveur injoignable = le problème est côté serveur.
+# / Startup status page, shown DELAI_PAGE_ETAT seconds, then redirects to $URL.
+# / No public IP = the Pi has no Internet. Public IP but no server = server side.
+DELAI_PAGE_ETAT=10
+IP_LOCALE="$(hostname -I 2>/dev/null)"
+IP_PUBLIQUE="$(curl -s --max-time 5 https://api.ipify.org || true)"
+[ -n "$IP_LOCALE" ]   || IP_LOCALE="aucune : le Pi n'est sur aucun réseau"
+[ -n "$IP_PUBLIQUE" ] || IP_PUBLIQUE="introuvable : le Pi n'a pas accès à Internet"
+echo "IP locale : $IP_LOCALE"     >> /tmp/tibeer_demarrage.txt
+echo "IP publique : $IP_PUBLIQUE" >> /tmp/tibeer_demarrage.txt
+
+# Le texte vient de messages d'erreur : on neutralise & < > avant de l'insérer en HTML.
+# / The text comes from error messages: escape & < > before inserting it in HTML.
+LIGNES_ETAT_EN_HTML="$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' /tmp/tibeer_demarrage.txt)"
+
+cat > /tmp/tibeer_demarrage.html <<FIN_PAGE_ETAT
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="${DELAI_PAGE_ETAT};url=${URL}">
+<title>Tireuse — démarrage</title>
+<style>
+  body { background: #111; color: #eee; font-family: sans-serif; padding: 4vmin; }
+  h1   { font-size: 6vmin; margin: 0 0 3vmin; }
+  pre  { font-size: 4vmin; line-height: 1.5; white-space: pre-wrap; }
+  p    { font-size: 3vmin; color: #aaa; }
+</style>
+</head>
+<body>
+<h1>Tireuse — démarrage</h1>
+<pre data-testid="tireuse-etat-demarrage">${LIGNES_ETAT_EN_HTML}</pre>
+<p>Ouverture de la tireuse dans ${DELAI_PAGE_ETAT} s…</p>
+</body>
+</html>
+FIN_PAGE_ETAT
+
+# Chromium s'ouvre d'abord sur la page d'état. Après un plantage, la boucle
+# ci-dessous repart directement sur la tireuse ($FALLBACK_URL).
+# / Chromium first opens the status page. After a crash, the loop goes straight
+# to the tap ($FALLBACK_URL).
+URL="file:///tmp/tibeer_demarrage.html"
 
 # Boucle de relance Chromium (X reste actif si Chromium crash)
 while true; do

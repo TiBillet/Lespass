@@ -383,6 +383,56 @@ class TestTireuseViewSet:
         assert data["tireuse"]["enabled"] is True
         assert data["tireuse"]["calibration_factor"] == 6.5
 
+    def test_07b_ping_enregistre_les_adresses_du_pi(
+        self, tenant, tireuse_client, tireuse_headers, test_tireuse
+    ):
+        """
+        Le ping range sur la tireuse l'adresse locale envoyée par le Pi, et
+        l'adresse publique vue par le serveur. L'adresse publique est la
+        dernière de X-Forwarded-For (ajoutée par nginx, NUM_PROXIES = 1).
+        / Ping stores the Pi's local address and the public address seen by the server.
+        """
+        response = tireuse_client.post(
+            "/controlvanne/api/tireuse/ping/",
+            content_type="application/json",
+            data=json.dumps(
+                {"tireuse_uuid": str(test_tireuse.uuid), "ip_locale": "192.168.1.42"}
+            ),
+            HTTP_X_FORWARDED_FOR="198.51.100.1, 203.0.113.7",
+            **tireuse_headers,
+        )
+        assert response.status_code == 200
+
+        with schema_context(tenant.schema_name):
+            from controlvanne.models import TireuseBec
+
+            tireuse = TireuseBec.objects.get(pk=test_tireuse.pk)
+            assert tireuse.ip_locale == "192.168.1.42"
+            assert tireuse.ip_publique == "203.0.113.7"
+            assert tireuse.dernier_ping is not None
+
+    def test_07c_ping_sans_ip_locale_d_un_ancien_pi(
+        self, tenant, tireuse_client, tireuse_headers, test_tireuse
+    ):
+        """
+        Un Pi pas encore mis à jour n'envoie pas son adresse locale : le ping
+        répond quand même, et l'adresse locale reste vide.
+        / An old Pi sends no local address: ping still answers, local address empty.
+        """
+        response = tireuse_client.post(
+            "/controlvanne/api/tireuse/ping/",
+            content_type="application/json",
+            data=json.dumps({"tireuse_uuid": str(test_tireuse.uuid)}),
+            **tireuse_headers,
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "pong"
+
+        with schema_context(tenant.schema_name):
+            from controlvanne.models import TireuseBec
+
+            assert TireuseBec.objects.get(pk=test_tireuse.pk).ip_locale is None
+
     def test_08_ping_uuid_inexistant(self, tireuse_client, tireuse_headers):
         """Ping avec UUID invalide → 404.
         / Ping with invalid UUID → 404."""

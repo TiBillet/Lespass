@@ -247,6 +247,32 @@ class TireuseBec(models.Model):
         help_text=_("Le Raspberry Pi qui pilote cette tireuse."),
     )
 
+    # Adresses du Raspberry Pi, relevées à chaque « ping » (démarrage du Pi).
+    # Écrites par la vue ping (viewsets.py), jamais par l'admin.
+    # - ip_locale : l'adresse du Pi sur le réseau du lieu, envoyée par le Pi.
+    #   Sert à s'y connecter en SSH.
+    # - ip_publique : l'adresse vue par le serveur (sortie de la box ou 4G).
+    #   C'est l'adresse client du journal d'accès de Traefik.
+    # / Pi addresses, recorded on each ping (Pi startup). Written by the ping view.
+    ip_locale = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        verbose_name=_("Adresse IP locale du Pi"),
+        help_text=_("Adresse du Raspberry Pi sur le réseau du lieu, envoyée au démarrage."),
+    )
+    ip_publique = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        verbose_name=_("Adresse IP publique du Pi"),
+        help_text=_("Adresse vue par le serveur (box ou 4G), relevée au démarrage du Pi."),
+    )
+    dernier_ping = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("Dernier démarrage du Pi"),
+        help_text=_("Heure du dernier « ping » reçu du Raspberry Pi."),
+    )
+
     # --- Volume / jauge ---
 
     reservoir_illimite = models.BooleanField(

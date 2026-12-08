@@ -30,10 +30,10 @@ chantiers de review appliqués), câblée dans Lespass le 2026-07-06.
 ## Actions au merge de main-fedow-import (ne pas oublier)
 
 - **Repointer la branche par défaut du client Pi** vers la branche stable :
-  `controlvanne/Pi/install_pi.sh` (`DEFAULT_BRANCH`), `config/claim.sh`
-  (défaut `GIT_BRANCH`), `Makefile` (fallback `DEFAULT_BRANCH`), et les URLs
+  `controlvanne/Pi/install_pi.sh` (`DEFAULT_BRANCH`) et les URLs
   wget des deux README (`controlvanne/README.md` ×2, `controlvanne/Pi/README.md`).
-  Actuellement : `main-fedow-import` (l'ancien défaut `V2` pointait le proto).
+  Actuellement : `main`. La branche n'est plus écrite dans le `.env`
+  (2026-12-08) : c'est celle du clone qui est suivie.
 
 ## Reste à faire (par priorité)
 

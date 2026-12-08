@@ -263,23 +263,34 @@ class TireuseBecAdmin(ModelAdmin):
         """
         En edition, affiche le point de vente, le terminal et le code PIN en lecture seule :
         tous trois sont fabriques par le signal a la creation de la tireuse.
+        Les adresses du Pi et l'heure du dernier ping sont ecrites par la vue ping.
         En creation, on ne les affiche pas — ils n'existent pas encore.
-        / On edit, show point of sale, terminal and PIN read-only. On creation, hide them.
+        / On edit, show point of sale, terminal, PIN and Pi addresses read-only.
         """
         if obj is not None:
-            return ("uuid", "point_de_vente", "terminal", "pin_code_display")
+            return (
+                "uuid",
+                "point_de_vente",
+                "terminal",
+                "pin_code_display",
+                "ip_locale",
+                "ip_publique",
+                "dernier_ping",
+            )
         return ("uuid",)
 
     def get_fields(self, request, obj=None):
         """
-        En edition, ajoute le point de vente, le terminal et le code PIN apres le nom.
-        / On edit, add point of sale, terminal and PIN after the name.
+        En edition, ajoute le point de vente, le terminal et le code PIN apres le nom,
+        et les adresses du Pi a la fin.
+        / On edit, add point of sale, terminal and PIN after the name, Pi addresses at the end.
         """
         champs_de_base = list(self.fields)
         if obj is not None:
             champs_de_base.insert(1, "point_de_vente")
             champs_de_base.insert(2, "terminal")
             champs_de_base.insert(3, "pin_code_display")
+            champs_de_base.extend(["ip_locale", "ip_publique", "dernier_ping"])
         return champs_de_base
 
     search_fields = ("nom_tireuse", "notes")

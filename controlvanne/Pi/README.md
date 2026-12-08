@@ -70,12 +70,12 @@ make help
 | Commande | Description |
 |----------|-------------|
 | `make all PIN=123456 [SERVER=...] [RFID=RC522]` | Installation complète |
-| `make claim PIN=123456 [SERVER=...] [RFID=...]` | Appairage : génère `.env`. `SERVER` repris du `.env` (`CLAIM_SERVER_URL`) s'il existe |
+| `make claim PIN=123456 [SERVER=...] [RFID=...] [INSECURE=1]` | Appairage : écrit le `.env` (un `.env` existant est gardé, voir plus bas). `SERVER` repris du `.env` (`CLAIM_SERVER_URL`) s'il existe. `INSECURE=1` : certificat auto-signé accepté, **dev seulement** |
 | `make install [RFID=RC522]` | Dépendances système + virtualenv |
 | `make deploy` | Copie les services systemd et fichiers de config |
 `make deploy` pose aussi une policy Chromium (`config/chromium-kiosk-policy.json` → `/etc/chromium/policies/managed/`) qui coupe les bandeaux inutiles sur un kiosk : traduction automatique (la bulle « French | English »), proposition « navigateur par défaut », ajout de profil. L'ancienne option `--disable-translate` est sans effet sur les Chromium récents.
 | `make start` | Active et démarre `tibeer` + `kiosk` |
-| `make update` | `git pull` + `pip install` + redémarrage |
+| `make update` | `git pull` + `pip install` + redémarrage de `tibeer`. Ne redéploie **pas** les fichiers système (voir « Mise à jour du code ») |
 | `make logs` | Logs en direct (`journalctl -u tibeer -f`) |
 | `make status` | État des services `tibeer` et `kiosk` |
 | `make test-rfid` | Test du lecteur défini dans `.env` (RC522/VMA405/ACR122U) |
@@ -100,19 +100,87 @@ sudo systemctl status kiosk
 journalctl -u tibeer -f
 ```
 
+## Page d'état au démarrage
+
+Après le boot, l'écran affiche une page d'état pendant 10 secondes, puis la tireuse s'ouvre :
+
+```
+Mise à jour du code : OK — version a1b2c3d du 08/12/2026 12:00
+Serveur : OK — tireuse « Bec 1 »
+Écran : authentifié
+IP locale : 192.168.1.42
+IP publique : 81.x.x.x
+```
+
+| Ligne | Écrite par | Si ça ne va pas |
+|---|---|---|
+| Mise à jour du code | `git-update.sh` | `ÉCHEC (…)` : le Pi tourne avec l'ancien code, affiché à côté (`version …`) |
+| Serveur | `main.py` (ping) | `injoignable` : voir la ligne « IP publique » |
+| Écran | `main.py` (auth kiosk) | `NON authentifié` : l'écran s'ouvre quand même, sans session |
+| Appairage | `main.py` | `Pi NON appairé` : `make claim PIN=<code>` en SSH |
+| Programme de la tireuse | `~/.xinitrc` | `pas prêt après 30 s` : `journalctl -u tibeer` |
+| IP locale | `~/.xinitrc` (`hostname -I`) | `aucune` : le Pi n'est sur aucun réseau |
+| IP publique | `~/.xinitrc` (`api.ipify.org`) | `introuvable` : le Pi n'a pas Internet |
+
+**Lire le diagnostic :** si l'IP publique est trouvée mais que le serveur est injoignable, le réseau
+du Pi marche : le problème est côté serveur (serveur arrêté, DNS, certificat). Si l'IP publique est
+introuvable, c'est le réseau du Pi (wifi, câble, 4G, box).
+
+L'IP publique est demandée à un service extérieur, `https://api.ipify.org`, à chaque démarrage.
+
+Les lignes passent par `/tmp/tibeer_demarrage.txt`, et la page est `/tmp/tibeer_demarrage.html`.
+On peut les relire en SSH après le démarrage.
+
 ## Mise à jour du code
+
+### Automatique, à chaque démarrage de `tibeer`
+
+Avant de lancer `main.py`, le service `tibeer` exécute `git-update.sh`, qui fait un `git pull`.
+Ce `pull` a lieu à **chaque** démarrage du service : au boot, mais aussi après chaque plantage
+(`Restart=always`). S'il échoue (pas de réseau, fichier modifié sur le Pi), le service démarre
+quand même avec l'ancien code. La seule trace est dans `journalctl -u tibeer`.
+
+La branche suivie est celle du clone, choisie par `install_pi.sh`.
+
+### À la main
 
 ```bash
 make update
 ```
 
-Effectue un `git pull` sur le dépôt, réinstalle les dépendances Python si nécessaire, et redémarre `tibeer`.
+Fait un `git pull`, réinstalle les dépendances Python (`requirements.txt`) et redémarre `tibeer`.
 
-Le service `tibeer` fait aussi un `git pull` automatique à chaque démarrage via `git-update.sh`.
+### Ce que le `git pull` met à jour, et ce qu'il ne met PAS à jour
+
+| Après un `git pull`… | Fichiers | Ce qu'il faut faire |
+|---|---|---|
+| **Pris en compte** au redémarrage de `tibeer` | `main.py`, `controllers/`, `hardware/`, `network/`, `utils/`, `config/settings.py`, `git-update.sh` | Rien : ils sont lus directement dans le dépôt |
+| **Pas pris en compte** si une dépendance Python change | `requirements.txt` | `make update`. Sans ça, `main.py` plante en boucle au démarrage |
+| **Pas pris en compte** : ils sont COPIÉS ailleurs par `make deploy` | `config/tibeer.service`, `config/kiosk.service`, `config/xinitrc.bash` (→ `~/.xinitrc`), `config/chromium-kiosk-policy.json`, `config/dpms.conf`, `config/xwrapper.conf`, `config/pigpiod-override.conf`, réglages de `/boot/.../config.txt` | `make deploy` puis `sudo reboot`, sur chaque Pi |
+| **Jamais touché** | `.env` | Voir ci-dessous |
+
+L'écran de la tireuse (HTML, JS, CSS) n'est pas sur le Pi : il est servi par le serveur Lespass.
+Il change quand on déploie le serveur. Chromium ne recharge la page qu'à son redémarrage, ou
+quand le fût de la tireuse change dans l'admin.
 
 ## Variables d'environnement (`.env`)
 
-Généré par `make claim`. Les adresses (`SERVER_URL`, `CLAIM_SERVER_URL`) sont modifiables à la main si le serveur change de domaine — puis `sudo systemctl restart tibeer kiosk`. Variables principales :
+Écrit par `make claim`. Les adresses (`SERVER_URL`, `CLAIM_SERVER_URL`) sont modifiables à la main si le serveur change de domaine — puis `sudo systemctl restart tibeer kiosk`.
+
+**Qui écrit le `.env` ?** Seulement `make claim` (appelé aussi par `make all` et `install_pi.sh`).
+`make update`, `make install`, `make deploy` et le `git pull` n'y touchent jamais : il est ignoré par git.
+
+- **Premier appairage :** le `.env` est créé depuis `config/env_example`.
+- **Réappairage :** le `.env` est **gardé**. `make claim` en fait d'abord une copie datée
+  (`.env.bak-AAAAMMJJ-HHMMSS`), puis ne remplace que `SERVER_URL`, `CLAIM_SERVER_URL`, `API_KEY`,
+  `TIREUSE_UUID` et `RFID_TYPE`. Les réglages faits à la main (`VALVE_ACTIVE_HIGH`, GPIO,
+  `SSL_VERIFY`…) restent.
+- Le `.env` et ses copies sont en `chmod 600` : ils contiennent la clé d'API.
+  Les copies ne sont pas effacées automatiquement : les supprimer quand elles ne servent plus.
+- Aucun script ne charge le `.env` en entier : le `Makefile` et `~/.xinitrc` lisent seulement
+  les lignes dont ils ont besoin.
+
+Variables principales :
 
 | Variable | Rôle |
 |----------|------|
@@ -125,8 +193,8 @@ Généré par `make claim`. Les adresses (`SERVER_URL`, `CLAIM_SERVER_URL`) sont
 | `GPIO_FLOW_SENSOR` | Pin GPIO du débitmètre (défaut : 23) |
 | `VALVE_ACTIVE_HIGH` | `True` si GPIO HIGH = vanne ouverte (défaut : `True`) |
 | `SSL_VERIFY` | `True` pour vérifier le certificat TLS (défaut : `True`, mettre `False` en dev local) |
-| `GIT_BRANCH` | Branche git tirée au démarrage du service (défaut : `main`) |
-| `GIT_REPO` | URL du dépôt git (défaut : `https://github.com/TiBillet/Lespass`) |
+
+La branche git n'est pas dans le `.env` : c'est celle du clone, choisie à l'installation par `install_pi.sh`.
 
 ## Dépannage
 
@@ -153,6 +221,10 @@ make claim PIN=<code> SERVER=https://votre-domaine.tld
 **Le `make claim` échoue :** le script affiche désormais le code HTTP et la réponse du serveur.
 - **HTTP 400** → le code PIN est faux, déjà utilisé, ou **expiré** (1 h). Régénérez-le.
 - **HTTP 429** → trop de tentatives, attendez une minute.
+- **HTTP 000** → le serveur n'a pas répondu : pas de réseau, adresse fausse, ou **certificat TLS
+  refusé**. `make claim` vérifie toujours le certificat, car la réponse contient la clé d'API.
+  Seulement en dev, avec un certificat auto-signé : ajouter `INSECURE=1`
+  (`INSECURE=1 bash install_pi.sh` pour l'installation complète).
 - **Autre** → vérifiez `SERVER` : c'est l'adresse **racine** de TiBillet (`https://tibillet.org`),
   **pas** le sous-domaine du lieu. Le Pi ne connaît pas encore son lieu au moment de l'appairage :
   c'est le serveur qui le lui apprend, dans sa réponse (`server_url`).

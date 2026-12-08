@@ -338,6 +338,8 @@ Le script appelle automatiquement `/api/discovery/claim/` avec le PIN et recoit 
 - Mise a jour systeme + installation des dependances (pigpio, chromium, python3-venv)
 - Clonage du depot + creation de l'environnement virtuel Python
 - Generation du fichier `.env` avec les valeurs recues de discovery
+  (certificat TLS du serveur verifie : la reponse contient la cle d'API ; en dev avec un
+  certificat auto-signe, lancer `INSECURE=1 bash install_pi.sh`)
 - Configuration du kiosk Chromium (Openbox + plein ecran sur `{server_url}/controlvanne/kiosk/{tireuse_uuid}/`)
 - Activation des services systemd :
   - `pigpiod` — daemon GPIO
@@ -358,17 +360,21 @@ GPIO_VANNE=18
 GPIO_FLOW_SENSOR=23
 FLOW_CALIBRATION_FACTOR=6.5
 SYSTEMD_NOTIFY=True
-GIT_REPO=https://github.com/TiBillet/Lespass.git
-GIT_BRANCH=main
 ```
 
 `FLOW_CALIBRATION_FACTOR` ne sert qu'avant le premier contact avec le serveur. Ensuite, le Pi prend le facteur de la fiche de la tireuse (au demarrage et a chaque badge) : c'est la qu'il se regle, avec la page de calibration.
 
 **Changer l'adresse du serveur ou du tenant** : editer ces deux lignes dans le
 `.env` puis `sudo systemctl restart tibeer kiosk`. Le Makefile reprend aussi
-ses valeurs par defaut (`CLAIM_SERVER_URL`, `GIT_REPO`, `GIT_BRANCH`,
-`RFID_TYPE`) depuis ce fichier : un `make claim PIN=<code>` sans argument
+ses valeurs par defaut (`CLAIM_SERVER_URL`, `RFID_TYPE`) depuis ce fichier : un `make claim PIN=<code>` sans argument
 `SERVER=` re-appaire sur la meme adresse.
+
+**Qui ecrit le `.env` ?** Seulement `make claim` (appele aussi par `make all` et
+`install_pi.sh`). `make update`, `make install`, `make deploy` et le `git pull` n'y
+touchent jamais. Au re-appairage, le `.env` est **garde** : `make claim` en fait une copie
+datee (`.env.bak-AAAAMMJJ-HHMMSS`, `chmod 600`), puis ne remplace que `SERVER_URL`,
+`CLAIM_SERVER_URL`, `API_KEY`, `TIREUSE_UUID` et `RFID_TYPE`. Les reglages faits a la main
+(`VALVE_ACTIVE_HIGH`, GPIO, `SSL_VERIFY`…) restent.
 
 ### Commandes utiles sur le Pi
 
@@ -389,18 +395,46 @@ nano /home/sysop/tibeer/controlvanne/Pi/.env
 # SERVER est optionnel : repris du .env (CLAIM_SERVER_URL) s'il existe
 cd /home/sysop/tibeer/controlvanne/Pi
 make claim PIN=<code> [SERVER=https://votre-domaine.tld]
+
+# Mettre a jour le code Python (git pull + pip install + redemarrage de tibeer)
+make update
+
+# Apres une mise a jour qui touche config/ (services, xinitrc, policy Chromium...)
+make deploy && sudo reboot
 ```
+
+### Mise a jour du Pi
+
+- **Automatique :** `tibeer.service` lance `git-update.sh` (un `git pull`) avant chaque
+  demarrage : au boot, et apres chaque plantage (`Restart=always`). En cas d'echec (pas de
+  reseau), le service demarre avec l'ancien code. La branche suivie est celle du clone.
+- **A la main :** `make update` = `git pull` + `pip install -r requirements.txt` + redemarrage.
+- **Ce que le `git pull` ne met PAS a jour :**
+  - les dependances Python : une nouvelle ligne dans `requirements.txt` demande `make update`,
+    sinon `main.py` plante en boucle ;
+  - les fichiers **copies** par `make deploy` : `tibeer.service`, `kiosk.service`,
+    `xinitrc.bash` (→ `~/.xinitrc`), la policy Chromium, `dpms.conf`, `xwrapper.conf`,
+    l'override `pigpiod`, `config.txt`. Il faut `make deploy` puis `sudo reboot`, sur chaque Pi ;
+  - le `.env`, jamais touche.
+- **L'ecran** (HTML/JS/CSS du kiosk) vient du serveur : il change au deploiement du serveur.
+  Chromium ne recharge la page qu'a son redemarrage, ou quand le fut change dans l'admin.
+
+Detail : `Pi/README.md`, section « Mise à jour du code ».
 
 ### Demarrage automatique
 
 Au demarrage du Pi, la sequence est :
 1. `pigpiod` demarre (GPIO)
 2. `tibeer.service` demarre :
+   - `git pull` du code (`git-update.sh`, voir ci-dessus)
    - Ping serveur (verif connectivite + calibration)
    - Auth kiosk (token usage unique → `?kiosk_token=` dans URL Chromium → cookie session pose par Django)
    - Lance Chromium kiosk en arriere-plan
    - Boucle controleur (RFID + vanne + API)
-3. `kiosk.service` demarre (X11 + Chromium plein ecran)
+3. `kiosk.service` demarre (X11 + Chromium plein ecran). Chromium affiche d'abord, 10 s,
+   une **page d'etat** : mise a jour du code, serveur, ecran, IP locale, IP publique.
+   Puis il ouvre la tireuse. Detail et lecture du diagnostic : `Pi/README.md`,
+   section « Page d'état au démarrage ».
 
 Si le serveur est injoignable au demarrage, le Pi continue — le kiosk affichera une page d'erreur et le controleur retentera les appels API.
 
@@ -679,8 +713,9 @@ c'est `VALVE_ACTIVE_HIGH` (dans `.env`) qui le decrit :
 Cette valeur n'est pas une preference : elle se **mesure** sur chaque Pi (service arrete,
 vanne sans pression : `pigs w 18 1` puis `pigs w 18 0`, observer quel niveau ouvre).
 Une valeur fausse **inverse** le comportement — la « fermeture de securite » du demarrage
-ouvre alors la vanne. `make claim` regenere le `.env` avec la valeur par defaut (`True`) :
-re-verifier apres tout re-appairage. Voir `Pi/tireuses-FAQ.md`.
+ouvre alors la vanne. Un re-appairage (`make claim`) garde la valeur deja ecrite dans le
+`.env`. Seul un **premier** appairage (pas de `.env`) pose la valeur par defaut (`True`) :
+la mesurer apres l'installation. Voir `Pi/tireuses-FAQ.md`.
 
 **Securite — ce que le code garantit** :
 - vanne forcee fermee au demarrage (`close()` dans `__init__`) ;
