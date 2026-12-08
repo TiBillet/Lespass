@@ -14,18 +14,43 @@ logger = logging.getLogger(__name__)
 
 
 class HasScanApi(BaseHasAPIKey):
-    # Permission pour billetterie : Place Api key + wallet user signature
+    """
+    Permission des routes de l'application Scan (BaseBillet/views_scan.py).
+    / Permission of the Scan app routes.
+
+    LOCALISATION : BaseBillet/permissions.py
+
+    L'appareil envoie l'en-tête `Authorization: Api-Key <clé>`. La clé lui a été donnée à
+    l'appairage (views_scan.Pair). Si tout va bien, l'appareil (ScanApp) est posé dans
+    `request.scan_app`.
+
+    Chaque refus répond 403, au format DRF {"detail": "..."} :
+    - en-tête absent ;
+    - clé inconnue ou révoquée (get_from_key lève ScannerAPIKey.DoesNotExist) ;
+    - clé sans appareil ;
+    - appareil archivé dans l'admin.
+    L'application Scan propose alors de refaire l'appairage.
+    / Every refusal answers 403 (missing header, unknown/revoked key, no device, archived).
+    """
     model = ScannerAPIKey
 
     def has_permission(self, request: HttpRequest, view: typing.Any) -> bool:
         key = self.get_key(request)
-        try :
+        if not key:
+            raise PermissionDenied("Missing scan API key.")
+
+        try:
             api_key = ScannerAPIKey.objects.get_from_key(key)
+        except ScannerAPIKey.DoesNotExist:
+            raise PermissionDenied("Invalid scan API key.")
+
+        try:
             scan_app: ScanApp = api_key.scan_app
-            if scan_app.archive:
-                raise PermissionDenied("App is archived.")
-        except AttributeError:
+        except ScanApp.DoesNotExist:
             raise PermissionDenied("No app associated with this key.")
+
+        if scan_app.archive:
+            raise PermissionDenied("App is archived.")
 
         request.scan_app = scan_app
         return super().has_permission(request, view)

@@ -76,6 +76,14 @@ urlpatterns = [
     path('scan/ticket/', views_scan.ticket.as_view(), name='ticket'),
     path('scan/search_ticket/', views_scan.search_ticket.as_view(), name='search_ticket'),
     path('scan/list_tickets/', views_scan.list_tickets.as_view(), name='list_tickets'),
+    # Routes de l'application Scan 1.2. L'application teste GET /scan/events/ : un 200
+    # lui dit que les trois autres routes existent aussi.
+    # / Scan app 1.2 routes. A 200 on /scan/events/ tells the app the others exist too.
+    path('scan/events/', views_scan.list_events.as_view(), name='scan_list_events'),
+    path('scan/validate_ticket/', views_scan.validate_ticket.as_view(), name='scan_validate_ticket'),
+    path('scan/validate_reservation/', views_scan.validate_reservation.as_view(),
+         name='scan_validate_reservation'),
+    path('scan/event_stats/', views_scan.event_stats.as_view(), name='scan_event_stats'),
 
     # Test routes for error templates
 

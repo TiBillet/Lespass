@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Appairage · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+</head>
+<!--
+MAQUETTE 01 — ACCUEIL ET APPAIRAGE
+/ Mockup 01 — Welcome and pairing
+
+Ecran affiche quand le telephone n'a pas encore de cle d'API.
+Pas d'entete : aucun lieu n'est encore relie.
+Le bandeau d'erreur montre le cas « QR expire » (code pairing_expired).
+Sans erreur, le bandeau n'est pas dans la page.
+-->
+<body class="ecran" data-testid="ecran-appairage">
+  <main class="ecran__contenu">
+    <section class="carte-marque" aria-labelledby="appairage-titre-app" data-testid="appairage-carte">
+      <img class="carte-marque__logo" src="../img/tibillet-logo-blanc.png" alt="TiBillet" width="148" height="65">
+      <h1 class="carte-marque__titre" id="appairage-titre-app">Scan des entrées</h1>
+    </section>
+
+    <div class="bandeau bandeau--erreur" role="alert" data-testid="bandeau">
+      <span class="bandeau__icone icone icone--refuse" aria-hidden="true"></span>
+      <div class="bandeau__corps">
+        <p class="bandeau__titre" data-testid="bandeau-titre">Ce QR d'appairage a expiré</p>
+        <p class="bandeau__texte" data-testid="bandeau-texte">Rechargez la page d'appairage dans l'administration du lieu, puis scannez le nouveau QR.</p>
+      </div>
+      <button class="bandeau__fermer bouton-icone" type="button" aria-label="Fermer le message" data-testid="bandeau-fermer">
+        <span class="icone icone--fermer" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <section class="bloc" aria-labelledby="appairage-titre-etapes" data-testid="appairage-etapes">
+      <h2 class="sous-titre" id="appairage-titre-etapes">Relier ce téléphone à un lieu</h2>
+      <ol class="etapes">
+        <li class="etapes__item">
+          <p>Sur un ordinateur, ouvrez l'administration du lieu, puis la page d'appairage de l'app Scan.</p>
+        </li>
+        <li class="etapes__item">
+          <p>Touchez « Scanner le QR » et visez le QR affiché à l'écran.</p>
+        </li>
+        <li class="etapes__item">
+          <p>Le QR est valable 5 minutes. S'il a expiré, rechargez la page de l'administration.</p>
+        </li>
+      </ol>
+    </section>
+  </main>
+
+  <footer class="ecran__pied">
+    <button class="bouton bouton--principal bouton--bloc" type="button" data-testid="appairage-scanner">
+      <span class="icone icone--scan" aria-hidden="true"></span>
+      Scanner le QR
+    </button>
+  </footer>
+</body>
+</html>

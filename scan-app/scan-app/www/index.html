@@ -2,51 +2,40 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Application de Scan</title>
-    <link rel="stylesheet" href="./css/style.css" />
+    <!-- Politique de sécurité : seuls les fichiers de l'application peuvent s'exécuter.
+         Les requêtes au serveur passent par le code natif (cordova.plugin.http).
+         / Only the app's own files may run; requests go through native code. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Scan TiBillet</title>
+    <link rel="stylesheet" href="css/theme-tibillet.css" />
+    <link rel="stylesheet" href="css/style.css" />
   </head>
-  <body>
-    <header class="bandeau">
-      <div id="nom-lieu">Nom du Lieu</div>
-      <!--appel nom lieu -->
-      <div id="network-status" class="ping">...</div>
-    </header>
-    <main>
-      <div class="container">
-        <button id="startApp">Démarrer l'application</button>
-      </div>
+  <!--
+  ACCUEIL : la carte TiBillet et un bouton. js/accueil.js ouvre la liste des
+  événements si l'appareil est appairé, sinon l'appairage.
+  / Home: brand card and one button.
+  -->
+  <body class="ecran" data-testid="ecran-accueil">
+    <main class="ecran__contenu">
+      <section class="carte-marque" aria-labelledby="accueil-titre" data-testid="accueil-carte">
+        <img class="carte-marque__logo" src="img/tibillet-logo-blanc.png" alt="TiBillet" width="148" height="65" />
+        <h1 class="carte-marque__titre" id="accueil-titre">Scan des entrées</h1>
+      </section>
     </main>
-    <script>
-      document.getElementById("startApp").addEventListener("click", () => {
-        const apiKey = localStorage.getItem("apiKey");
-
-        if (apiKey) {
-          window.location.href = "events.html";
-        } else {
-          window.location.href = "pairing.html";
-        }
-      });
-    </script>
-    <script>
-      if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.getRegistrations().then((registrations) => {
-          for (let registration of registrations) {
-            registration.unregister().then(() => {
-              console.log("✅ SW désinstallé");
-            });
-          }
-        });
-        caches.keys().then(function (names) {
-          for (let name of names) {
-            caches.delete(name);
-          }
-        });
-      }
-    </script>
+    <footer class="ecran__pied">
+      <button id="startApp" type="button" class="bouton bouton--principal bouton--bloc" data-testid="accueil-btn-demarrer">
+        <span class="icone icone--scan" aria-hidden="true"></span>
+        Démarrer l'application
+      </button>
+    </footer>
 
     <script src="cordova.js"></script>
     <script src="js/index.js"></script>
-    <script src="js/noscroll.js"></script>
+    <script src="js/accueil.js"></script>
   </body>
 </html>

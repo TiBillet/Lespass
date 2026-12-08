@@ -259,40 +259,40 @@ if os.environ.get('ADDITIONAL_DOMAINS'):
         CSRF_TRUSTED_ORIGINS.append(f'https://*.{domain}')
 
 # ----------------------------------------------------------------------
-# CORS — ETAT REEL : LE PARTAGE CROSS-ORIGIN EST DESACTIVE
+# CORS — ETAT REEL : SEULES LES ORIGINES DE CETTE LISTE SONT AUTORISEES
 #
-# Ce bloc trompe la lecture, d'ou cet avertissement. DEUX raisons cumulees
-# font qu'aucun reglage CORS n'est actif aujourd'hui :
+# 1. `CORS_ORIGIN_WHITELIST` est l'ancien nom de `CORS_ALLOWED_ORIGINS`.
+#    django-cors-headers 4.9 (version du projet) le lit encore comme un alias :
+#    si `CORS_ALLOWED_ORIGINS` n'existe pas, il prend `CORS_ORIGIN_WHITELIST`
+#    (voir `corsheaders/conf.py`). Cette ligne est donc ACTIVE.
+#    Verification :
+#      manage.py shell -c "from corsheaders.conf import conf; \
+#          print(conf.CORS_ALLOWED_ORIGINS)"
 #
-# 1. `CORS_ORIGIN_WHITELIST` ci-dessous ne veut plus rien dire. Ce nom a ete
-#    remplace par `CORS_ALLOWED_ORIGINS` dans django-cors-headers 3.0, puis
-#    SUPPRIME en 4.0. Le projet est en 4.9 : ce reglage est ignore, en
-#    silence. Il n'autorise donc rien. (Accessoirement, les entrees a
-#    caractere joker comme `https://*.domaine` n'auraient de toute facon
-#    jamais fonctionne : CORS_ALLOWED_ORIGINS n'accepte que des origines
-#    exactes, les motifs passent par CORS_ALLOWED_ORIGIN_REGEXES.)
+# 2. `http://localhost` est INDISPENSABLE. L'application Scan (Cordova,
+#    dossier scan-app/) jusqu'a la version 1.1.2 envoie son scan en ligne par
+#    `fetch()` depuis la WebView, dont l'origine est `http://localhost`.
+#    Retirer cette origine casse le scan en ligne de ces applications.
+#    (Les autres appels de l'application passent par le plugin natif
+#    `cordova.plugin.http`, qui n'est pas soumis au CORS.)
 #
-# 2. Le bloc qui suit est encadre par des triples guillemets. Ce n'est pas
+# 3. Les entrees a joker de CSRF_TRUSTED_ORIGINS (`https://*.domaine`) ne
+#    servent a rien ici : CORS_ALLOWED_ORIGINS n'accepte que des origines
+#    exactes. Les motifs passent par CORS_ALLOWED_ORIGIN_REGEXES.
+#
+# 4. Le bloc qui suit est encadre par des triples guillemets. Ce n'est pas
 #    du code : c'est une CHAINE DE CARACTERES que Python evalue et jette.
-#    `CORS_ALLOW_ALL_ORIGINS = True` n'est donc PAS applique — ce qui est
-#    une bonne nouvelle, car combine a `CORS_ALLOW_CREDENTIALS = True` il
-#    aurait laisse n'importe quel site lire des reponses authentifiees.
+#    `CORS_ALLOW_ALL_ORIGINS = True` n'est donc PAS applique. Ne pas le sortir
+#    de ses guillemets : combine a `CORS_ALLOW_CREDENTIALS = True`, il
+#    laisserait n'importe quel site lire des reponses authentifiees.
 #
-# Verification, si un doute subsiste :
-#   manage.py shell -c "from django.conf import settings; \
-#       print(getattr(settings, 'CORS_ALLOW_ALL_ORIGINS', 'ABSENT'))"
-#
-# CONSEQUENCE PRATIQUE : le site ne repond a aucune requete cross-origin.
-# C'est la position la plus sure, et elle convient tant que tout est servi
-# depuis la meme origine (rendu serveur + HTMX). Si un client externe doit
-# un jour appeler l'API depuis un autre domaine, il faudra ecrire un vrai
-# `CORS_ALLOWED_ORIGINS` — ne PAS se contenter de sortir le bloc ci-dessous
-# de ses guillemets, il ouvrirait tout.
-# / CORS is fully OFF: `CORS_ORIGIN_WHITELIST` was removed in
-# django-cors-headers 4.0 (project runs 4.9) and the block below is a
-# string literal, not code. Safest position; keep it unless an external
-# origin genuinely needs the API — and then write CORS_ALLOWED_ORIGINS
-# properly rather than un-quoting the block.
+# Pour renommer en `CORS_ALLOWED_ORIGINS` un jour : garder la meme liste,
+# `http://localhost` compris, tant qu'une application Scan <= 1.1.2 tourne.
+# / CORS: django-cors-headers 4.9 still reads CORS_ORIGIN_WHITELIST as an
+# alias of CORS_ALLOWED_ORIGINS, so this line is active. `http://localhost`
+# is required: Scan apps <= 1.1.2 send their online scan with fetch() from
+# the Cordova WebView (origin http://localhost). The quoted block below is
+# a string literal, not code: keep it that way.
 # ----------------------------------------------------------------------
 CORS_ORIGIN_WHITELIST = CSRF_TRUSTED_ORIGINS + ['http://localhost', ]
 """

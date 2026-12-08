@@ -409,9 +409,14 @@ class ScanAppAdmin(ModelAdmin):
             token = urlsafe_base64_encode(signer.sign(f"{obj.uuid}").encode('utf8'))
             qrcode_data = f"{base_url}/scan/{token}/pair"
 
-            logger.info(qrcode_data)
+            # L'URL d'appairage n'est jamais écrite dans les logs : elle donne une clé API
+            # à qui l'ouvre en premier.
+            # / The pairing URL is never logged: it gives an API key to whoever opens it first.
 
             ### VERIFICATION SIGNATURE AVANT D'ENVOYER
+            # 300 secondes : même durée que la vue d'appairage
+            # (BaseBillet/views_scan.py, DUREE_DE_VALIDITE_DU_QR_D_APPAIRAGE_EN_SECONDES).
+            # / Same 300 s as the pairing view.
             scanapp_uuid = signer.unsign(urlsafe_base64_decode(token).decode('utf8'), max_age=(300))  # 5 min
             sc = ScanApp.objects.get(uuid=scanapp_uuid)
             if not obj == sc:
@@ -423,8 +428,14 @@ class ScanAppAdmin(ModelAdmin):
             # Get SVG as string with white background
             svg_string = qr.svg_inline(scale=4, light="white")
 
-            # Use mark_safe for the SVG content to prevent escaping
-            return format_html(f'{mark_safe(svg_string)}')
+            # Le QR code, puis sa durée de validité. format_html échappe le texte traduit ;
+            # le SVG, produit par segno, est marqué sûr.
+            # / The QR code, then its validity. The translated text is escaped.
+            return format_html(
+                '{}<p style="margin-top: 8px;" data-testid="scanapp-pairing-validity">{}</p>',
+                mark_safe(svg_string),
+                _("QR valable 5 minutes : rechargez la page s'il a expiré"),
+            )
         elif obj.pk and obj.name and obj.claimed:
             return "Claimed"
         return "Sauvegarder pour afficher le qr code de pairing. ( bouton Enregistrer et afficher )"
@@ -6675,6 +6686,11 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFil
         return custom_urls + urls
 
     def scanner(self, request, ticket_pk, *arg, **kwarg):
+        # TODO : ce scan depuis l'admin n'a pas de verrou (select_for_update) et fait un
+        # save() complet. Un scan simultané par l'application Scan peut donc passer
+        # aussi. Modèle à suivre : BaseBillet/views_scan.py,
+        # chercher_le_billet_verrouille() et passer_le_billet_en_scanne_s_il_est_valide().
+        # / TODO: no row lock and a full save(); see the Scan API helpers in views_scan.py.
         list_to_scan = []
         ticket = Ticket.objects.get(pk=ticket_pk)
         list_to_scan.append(ticket)
@@ -6693,7 +6709,13 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFil
                 ticket.scanned_at = timezone.now()
                 ticket.save()
 
-        return redirect(request.META["HTTP_REFERER"])
+        # Sans en-tête Referer (lien ouvert directement), on revient à la liste des billets.
+        # / Without a Referer header, go back to the ticket list.
+        page_precedente = request.META.get(
+            "HTTP_REFERER",
+            reverse("staff_admin:BaseBillet_ticket_changelist"),
+        )
+        return redirect(page_precedente)
 
     @display(description=_("Ticket n°"))
     def ticket(self, instance: Ticket):

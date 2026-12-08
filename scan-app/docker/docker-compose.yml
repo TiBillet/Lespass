@@ -1,13 +1,31 @@
+# Conteneur de DEVELOPPEMENT de l'app Scan (Cordova + SDK Android).
+# / DEVELOPMENT container for the Scan app (Cordova + Android SDK).
+#
+# LOCALISATION : scan-app/docker/docker-compose.yml
+#
+# Lancer depuis le dossier scan-app/docker/ :
+#   docker compose up -d
+#   docker compose exec cordova bash
+# Puis, dans le conteneur : ./buildAndroid, ./runAndroid, ./reset_projet.
+#
+# Ce conteneur ne sert pas aux releases : voir README, « Publier une release ».
 services:
   cordova:
     build: CordovaDockerFile
-    container_name: cordova
+    # Meme nom d'image que dans le README : une seule image a construire.
+    # / Same image name as in the README: only one image to build.
+    image: scan-cordova-build
+    # Reseau de la machine : adb parle au telephone par le port 5037 de l'hote.
+    # / Host network: adb talks to the phone through host port 5037.
     network_mode: host
-    ports:
-      - 5037:5037
-    privileged: true
+    # Acces au telephone branche en USB, sans le mode "privileged".
+    # Le dossier /dev/bus/usb est monte : un telephone branche apres le demarrage apparait aussi.
+    # La regle "c 189:* rmw" autorise les peripheriques USB (numero majeur 189 sous Linux).
+    # Si ./runAndroid ne voit pas le telephone, remettre "privileged: true" a la place.
+    # / USB phone access without privileged mode. Fallback: "privileged: true".
+    device_cgroup_rules:
+      - "c 189:* rmw"
     volumes:
-    #  - ../cordova_local_plugins:/cordova_local_plugins
       - ../scan-app:/scan-app
       - /dev/bus/usb:/dev/bus/usb
       - ./.bashrc:/root/.bashrc

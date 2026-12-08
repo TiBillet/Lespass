@@ -151,6 +151,10 @@ node_modules/
 .settings/
 
 www/
+# Exception : le dossier www/ de l'app mobile Scan est du code source, pas une sortie
+# de collectstatic. Sans cette ligne, ses nouveaux fichiers seraient ignorés en silence.
+# / Exception: the Scan app's www/ is source code, not collectstatic output.
+!/scan-app/scan-app/www/
 logs/
 backup/
 database/
