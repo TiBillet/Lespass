@@ -175,6 +175,7 @@ def _construire_payload_session(
     prix_litre=None,
     solde_centimes=None,
     montant_servi_centimes=None,
+    solde_depart_centimes=None,
     **extras,
 ):
     """
@@ -186,7 +187,9 @@ def _construire_payload_session(
     Les montants d'argent sont calculés ICI, avec les mêmes fonctions que la
     facture (controlvanne/billing.py) : l'écran ne calcule plus rien.
     - prix_servi_centimes / prix_servi_affiche : prix du volume servi ;
-    - balance / solde_affiche / nombre_verres : si solde_centimes est donné.
+    - balance / solde_affiche / nombre_verres : si solde_centimes est donné ;
+    - solde_depart_affiche : solde lu à la pose de la carte, si donné
+      (case « Départ » de l'écran de service).
     / Money amounts are computed HERE with the bill's functions.
 
     :param tireuse: TireuseBec
@@ -196,6 +199,7 @@ def _construire_payload_session(
     :param solde_centimes: int ou None — solde de la carte à afficher
     :param montant_servi_centimes: int ou None — montant réellement facturé
                        (fin de service) ; sinon calculé depuis le volume
+    :param solde_depart_centimes: int ou None — solde lu à l'authorize
     :param extras: champs supplémentaires à fusionner (vanne_ouverte, session_done, etc.)
     :return: dict payload
     """
@@ -205,7 +209,7 @@ def _construire_payload_session(
         prix_litre = tireuse.prix_litre
 
     # Prénom du client si la carte est liée à un compte. Carte anonyme → chaîne vide.
-    # Affiché sur l'écran de la tireuse : « Bonjour Camille », « Merci Camille ! ».
+    # Affiché sur l'écran de la tireuse : puce de la carte et « Merci Camille, à bientôt. ».
     # / Customer first name if the card is linked to an account. Anonymous card → empty string.
     prenom_du_client = ""
     carte_de_la_session = session.carte if session else None
@@ -245,6 +249,10 @@ def _construire_payload_session(
     # Solde de la carte, s'il est connu / Card balance, if known
     if solde_centimes is not None:
         payload.update(_champs_du_solde(solde_centimes, prix_litre))
+
+    # Solde au moment de la pose de la carte / Balance when the card was placed
+    if solde_depart_centimes is not None:
+        payload["solde_depart_affiche"] = formater_euros(solde_depart_centimes)
 
     # Fusionner les champs supplémentaires (vanne_ouverte, balance, message, etc.)
     # / Merge extra fields (vanne_ouverte, balance, message, etc.)
@@ -334,15 +342,18 @@ def _cloturer_session_et_facturer(tireuse, session, volume_ml, ip="0.0.0.0"):
         # lisait tireuse.reservoir_ml (sans verrou) puis on réécrivait le
         # résultat : deux fermetures simultanées (session orpheline + pour_end)
         # perdaient une décrémentation (audit 2026-09-26, point 2.2).
-        # update() ne déclenche pas post_save : on envoie donc l'état de la
-        # tireuse aux kiosks nous-mêmes (à la fin de la transaction).
+        # update() ne déclenche pas post_save, et on n'envoie PAS l'état de la
+        # tireuse aux kiosks ici. Cet état dit « carte absente » sans « fin de
+        # service » : l'écran passerait en veille juste avant l'écran « Santé ».
+        # Le réservoir à jour part avec le message suivant de l'appelant
+        # (fin de service dans event, carte acceptée dans authorize), qui lit
+        # la tireuse rafraîchie ci-dessous.
         # / Decrement the reservoir in SQL, on the CURRENT value (no stale read).
-        # update() skips post_save: push the tap state ourselves (on commit).
+        # No tap-state push here: it would flash the idle screen before "Santé".
+        # The caller's next message carries the refreshed reservoir.
         if volume_ml > 0 and not session.is_maintenance:
             from django.db.models import DecimalField, F, Value
             from django.db.models.functions import Greatest
-
-            from controlvanne.signals import pousser_etat_de_la_tireuse
 
             volume_a_retirer_ml = Decimal(str(float(volume_ml)))
             zero_ml = Value(
@@ -353,7 +364,6 @@ def _cloturer_session_et_facturer(tireuse, session, volume_ml, ip="0.0.0.0"):
                 reservoir_ml=Greatest(F("reservoir_ml") - volume_a_retirer_ml, zero_ml)
             )
             tireuse.refresh_from_db(fields=["reservoir_ml"])
-            pousser_etat_de_la_tireuse(tireuse)
 
         # --- Facturation (sauf maintenance) ---
         # / Billing (except maintenance)
@@ -906,6 +916,7 @@ class TireuseViewSet(viewsets.ViewSet):
                 session,
                 prix_litre=prix_litre,
                 solde_centimes=solde_centimes,
+                solde_depart_centimes=solde_centimes,
                 vanne_ouverte=True,
                 message=gettext("Carte %(uid)s — service autorisé") % {"uid": uid},
             ),
@@ -1061,6 +1072,17 @@ class TireuseViewSet(viewsets.ViewSet):
         # requête à chaque lecture) / Price per liter read ONCE (the property queries)
         prix_litre = tireuse.prix_litre
 
+        # Solde lu à la pose de la carte (case « Départ » de l'écran), gardé en
+        # cache par authorize. Lu ICI, avant l'effacement du cache au pour_end.
+        # Rinçage de maintenance : pas d'argent, donc pas de solde.
+        # / Balance read when the card was placed (cached by authorize). Read
+        # HERE, before the cache is cleared at pour_end. No balance for a rinse.
+        from django.core.cache import cache
+
+        solde_de_depart_centimes = None
+        if not session.is_maintenance:
+            solde_de_depart_centimes = cache.get(_cle_de_cache_du_solde(session))
+
         if event_type == "pour_start":
             _push_ws_kiosk(
                 tireuse,
@@ -1068,6 +1090,7 @@ class TireuseViewSet(viewsets.ViewSet):
                     tireuse,
                     session,
                     prix_litre=prix_litre,
+                    solde_depart_centimes=solde_de_depart_centimes,
                     vanne_ouverte=True,
                     message=gettext("Tirage en cours"),
                 ),
@@ -1080,16 +1103,13 @@ class TireuseViewSet(viewsets.ViewSet):
             # / Estimated balance = authorize balance − price of volume served.
             solde_estime_centimes = None
             if not session.is_maintenance and prix_litre > 0:
-                from django.core.cache import cache
-
                 from controlvanne.billing import calculer_montant_centimes
 
-                solde_a_l_authorize = cache.get(_cle_de_cache_du_solde(session))
-                if solde_a_l_authorize is None:
-                    solde_a_l_authorize = _lire_le_solde_de_la_carte(session.carte)
-                if solde_a_l_authorize is not None:
+                if solde_de_depart_centimes is None:
+                    solde_de_depart_centimes = _lire_le_solde_de_la_carte(session.carte)
+                if solde_de_depart_centimes is not None:
                     prix_deja_servi = calculer_montant_centimes(volume_ml, prix_litre)
-                    solde_estime_centimes = max(0, solde_a_l_authorize - prix_deja_servi)
+                    solde_estime_centimes = max(0, solde_de_depart_centimes - prix_deja_servi)
             _push_ws_kiosk(
                 tireuse,
                 _construire_payload_session(
@@ -1097,6 +1117,7 @@ class TireuseViewSet(viewsets.ViewSet):
                     session,
                     prix_litre=prix_litre,
                     solde_centimes=solde_estime_centimes,
+                    solde_depart_centimes=solde_de_depart_centimes,
                     vanne_ouverte=True,
                     message=gettext("Tirage en cours"),
                 ),
@@ -1120,8 +1141,6 @@ class TireuseViewSet(viewsets.ViewSet):
 
             # Le solde gardé pour les pour_update ne sert plus
             # / The balance kept for pour_update is no longer needed
-            from django.core.cache import cache
-
             cache.delete(_cle_de_cache_du_solde(session))
 
             payload_fin = _construire_payload_session(
@@ -1130,6 +1149,7 @@ class TireuseViewSet(viewsets.ViewSet):
                 prix_litre=prix_litre,
                 solde_centimes=solde_apres,
                 montant_servi_centimes=montant_facture_centimes,
+                solde_depart_centimes=solde_de_depart_centimes,
                 session_done=True,
                 message=gettext("Fin de service — %(volume)s ml")
                 % {"volume": f"{float(volume_ml):.0f}"},

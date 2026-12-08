@@ -302,6 +302,12 @@ class TireuseBec(models.Model):
         return self.prix_litre * Decimal("0.25")
 
     @property
+    def prix_pinte_50cl(self) -> Decimal:
+        """Prix d'une pinte de 50 cl, pour la liste de prix de l'écran.
+        / Price of a 50 cl pint, for the screen price list."""
+        return self.prix_litre * Decimal("0.5")
+
+    @property
     def reservoir_max_ml(self) -> float:
         """Volume de reference (fut plein) en ml, pour calcul du % jauge.
         Lit la quantite initiale depuis le Stock inventaire du fut actif.

@@ -23,6 +23,7 @@ class WsPayload(TypedDict, total=False):
     liquid_label: str  # Nom de la boisson affichée
     balance: str  # Solde de la carte en euros, « 14.10 » (compatibilité)
     solde_affiche: str  # Solde prêt à afficher, « 14,10 € » (calculé par le serveur)
+    solde_depart_affiche: str  # Solde à la pose de la carte, « 15,00 € » (case « Départ »)
     nombre_verres: int  # Verres de 25 cl que le solde permet (None si pas de prix)
     prix_servi_centimes: int  # Prix du volume servi (fin : montant réellement facturé)
     prix_servi_affiche: str  # Même prix, prêt à afficher, « 3,75 € »

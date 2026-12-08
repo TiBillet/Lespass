@@ -8,7 +8,8 @@
 
    LOCALISATION : controlvanne/static/controlvanne/css/tireuse.css
 
-   Reprise de la maquette TEMP-tibillet-tireuse-main/tireuses-non-tactile.
+   Reprise de la maquette de Brann : dépôt Brann-E/tibillet-tireuse, dossier
+   tireuses-non-tactile/ (v1, puis v2 au commit 3d8853c).
    La maquette est dessinée pour un écran de 1280×800.
    L'écran du Pi n'est pas tactile.
    / Taken from the mockup, drawn for a 1280×800 screen. Non-touch screen.
@@ -104,15 +105,12 @@
   --tireuse-accent: #40b5d0;
   --tireuse-ink: #2a2d2f;     /* carte sombre / dark card */
   --tireuse-fg: #ffffff;      /* texte sur la carte / text on card */
-  --beer-liquid: #f5c045;     /* bière dans le verre / beer in the glass */
+  --beer-liquid: #f5c045;     /* jauge du fût (page liste) / keg gauge (list page) */
   --tireuse-alerte: var(--letchi);
 
   /* Filets et voiles sur la carte sombre / Rules and veils on the dark card */
   --tireuse-filet: rgba(255, 255, 255, .12);
   --tireuse-filet-fort: rgba(255, 255, 255, .35);
-  --tireuse-verre-bord: rgba(255, 255, 255, .85);
-  --tireuse-verre-fond: rgba(255, 255, 255, .04);
-  --tireuse-mousse: rgba(255, 255, 255, .55);
   --tireuse-panneau-demo: rgba(42, 45, 47, .95);
   --tireuse-noir: #111111;
   --tireuse-gris-clair: #e6e6e6;
@@ -130,17 +128,19 @@
   --tireuse-fs-screen-title: max(30px, calc(56 * var(--tireuse-u)));
   --tireuse-fs-lead: max(18px, calc(28 * var(--tireuse-u)));
   --tireuse-fs-body: max(16px, calc(24 * var(--tireuse-u)));
-  --tireuse-fs-step: max(16px, calc(18 * var(--tireuse-u)));
+  --tireuse-fs-step: max(16px, calc(24 * var(--tireuse-u)));
   --tireuse-fs-legal: max(14px, calc(16 * var(--tireuse-u)));
   --tireuse-fs-brand: max(12px, calc(14 * var(--tireuse-u)));
   --tireuse-fs-mention: max(14px, calc(18 * var(--tireuse-u)));         /* mention légale obligatoire / legal notice */
   --tireuse-fs-title-long: max(32px, calc(60 * var(--tireuse-u)));      /* nom de bière de 13 à 20 caractères */
   --tireuse-fs-title-tres-long: max(26px, calc(44 * var(--tireuse-u))); /* nom de bière de plus de 20 caractères */
   --tireuse-fs-serve-name: max(26px, calc(48 * var(--tireuse-u)));      /* nom de la bière pendant le service */
-  --tireuse-fs-readout: max(32px, calc(56 * var(--tireuse-u)));         /* volume sous le verre / volume under the glass */
-  --tireuse-fs-card-value: max(18px, calc(26 * var(--tireuse-u)));      /* valeurs Prix / Solde / Verres */
+  --tireuse-fs-card-value: max(18px, calc(26 * var(--tireuse-u)));      /* valeurs des vignettes (Solde, Volume) */
   --tireuse-fs-serve-heading: max(22px, calc(34 * var(--tireuse-u)));   /* « Je me sers » */
-  --tireuse-fs-cheers: max(24px, calc(40 * var(--tireuse-u)));          /* « Bonne soif ! » */
+  --tireuse-fs-cheers: max(32px, calc(64 * var(--tireuse-u)));          /* « Santé ! » */
+  --tireuse-fs-price-chip: max(15px, calc(21.5 * var(--tireuse-u)));    /* prix rappelés sous le prénom */
+  --tireuse-fs-account-label: max(13px, calc(20 * var(--tireuse-u)));   /* Départ / Servi / Reste */
+  --tireuse-fs-account-value: max(18px, calc(30 * var(--tireuse-u)));   /* montants de la boîte de compte */
   /* Tailles fixes : page liste, bandeau, vignettes
      / Fixed sizes: list page, banner, thumbnails */
   --tireuse-fs-banner: clamp(16px, 2.5vw, 24px);  /* bandeau « connexion perdue » */
@@ -157,8 +157,9 @@
   --tireuse-card-pad-x: calc(55 * var(--tireuse-u));
   --tireuse-media-w: max(120px, calc(192 * var(--tireuse-u)));
   --tireuse-label-h: max(137px, calc(219 * var(--tireuse-u)));
-  --tireuse-glass-w: max(78px, calc(130 * var(--tireuse-u)));
-  --tireuse-glass-h: max(120px, calc(200 * var(--tireuse-u)));
+  --tireuse-gap-bloc: calc(28 * var(--tireuse-u));                 /* écart entre les blocs de la veille */
+  --tireuse-price-w: max(240px, calc(380 * var(--tireuse-u)));      /* liste de prix de la veille */
+  --tireuse-price-w-chip: max(190px, calc(280 * var(--tireuse-u))); /* liste de prix sous le prénom */
   --tireuse-step-num: max(26px, calc(30 * var(--tireuse-u)));
   --tireuse-mark: max(60px, calc(88 * var(--tireuse-u)));
 
@@ -171,7 +172,6 @@
 .serve2__beer-name,
 .screen__title,
 .serve-block__title,
-.done__cheers,
 .tireuses-page__titre,
 .vignette__biere,
 .tireuse__brand .brand-lieu { text-transform: uppercase; }
@@ -278,7 +278,7 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 [data-etat="veille"] .stage--veille,
 [data-etat="service"] .stage--service,
 [data-etat="tirage"] .stage--service,
-[data-etat="fin"] .stage--fin,
+[data-etat="fin"] .stage--service,
 [data-etat="refus"] .stage--refus,
 [data-etat="maintenance"] .stage--maintenance {
   display: flex;
@@ -348,11 +348,11 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
    / Long name: smaller size so it stays inside the frame. */
 .beer-card__title--long { font-size: var(--tireuse-fs-title-long); }
 .beer-card__title--tres-long { font-size: var(--tireuse-fs-title-tres-long); }
-/* Pendant le service, l'info utile est le volume et le solde, pas le nom :
+/* Pendant le service, l'info utile est le compte, pas le nom :
    nom sur une seule ligne, pastilles sur une seule rangée, pour laisser la
-   place au mode d'emploi et au verre.
-   / While serving, volume and balance matter more than the name: one-line
-   name and one row of chips, to leave room for the instructions and glass. */
+   place au mode d'emploi et à la boîte Départ / Servi / Reste.
+   / While serving, the account matters more than the name: one-line name
+   and one row of chips, to leave room for instructions and the account box. */
 .serve2__beer-name {
   font-size: var(--tireuse-fs-serve-name);
   display: -webkit-box;
@@ -402,7 +402,7 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
    / Admin editor HTML, clamped to 7 lines to stay inside the frame. */
 .beer-card__desc {
   --lignes-description: 7;
-  margin-top: var(--tireuse-s-6);
+  margin-top: var(--tireuse-gap-bloc);
   max-width: min(100%, max(calc(719 * var(--tireuse-u)), 32ch));
   font-size: var(--tireuse-fs-body);
   line-height: 1.25;
@@ -418,17 +418,46 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 .beer-card__desc :is(ul, ol) { margin: 0; padding-left: 1.2em; }
 .beer-card__desc p { margin: 0; }
 .beer-card__price {
-  margin-top: var(--tireuse-s-7);
+  margin-top: var(--tireuse-gap-bloc);
   font-weight: 700;
   font-size: var(--tireuse-fs-lead);
 }
 
+/* Liste de prix : contenance à gauche, prix aligné à droite, et entre les
+   deux une ligne de points fins (dégradé radial répété, rien d'animé).
+   Partiel : partial/biere_liste_prix.html.
+   / Price list: size left, price right, fine dotted line between. */
+.price-list {
+  list-style: none;
+  margin-bottom: 0;
+  padding: 0;
+  width: min(100%, var(--tireuse-price-w));
+}
+.price-list__row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--tireuse-s-3);
+  line-height: 1.35;
+}
+.price-list__size,
+.price-list__amount { white-space: nowrap; }
+.price-list__amount { font-variant-numeric: tabular-nums; }
+.price-list__dots {
+  flex: 1 1 auto;
+  align-self: flex-end;
+  height: 4px;
+  margin-bottom: .22em;
+  opacity: .4;
+  background-image: radial-gradient(circle, currentColor 1px, transparent 1.3px);
+  background-size: 7px 4px;
+  background-repeat: repeat-x;
+}
+
 /* Indice « Présentez votre carte » (pas de bouton : écran non tactile)
-   margin-top: auto le colle en bas de la carte.
-   / "Present your card" hint, pinned to the bottom of the card. */
+   Même écart que les autres blocs de la fiche.
+   / "Present your card" hint, same gap as the other blocks. */
 .present-hint {
-  margin-top: auto;
-  padding-top: var(--tireuse-s-4);
+  margin-top: var(--tireuse-gap-bloc);
   display: inline-flex;
   align-items: center;
   gap: var(--tireuse-s-3);
@@ -497,11 +526,17 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 }
 .serve2__ident { display: flex; flex-direction: column; min-width: 0; }
 
-/* Salutation : « Bonjour Camille » ou juste « Bonjour »
-   / Greeting: "Hello Camille" or just "Hello" */
+/* Puce de la carte : prénom, fin de l'UID, prix rappelés
+   / Card chip: first name, end of the UID, price reminder */
 .card-chip { flex: 0 0 auto; text-align: right; }
 .card-chip__line { font-size: var(--tireuse-fs-body); }
-.card-chip__hello { opacity: .8; }
+.price-list--chip {
+  width: var(--tireuse-price-w-chip);
+  margin: var(--tireuse-s-3) 0 0 auto;
+  font-size: var(--tireuse-fs-price-chip);
+  font-weight: 700;
+  text-align: left;
+}
 .card-chip__name { font-family: var(--font-display); font-weight: 600; }
 .card-chip__id {
   margin-top: var(--tireuse-s-1);
@@ -512,13 +547,13 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 }
 
 /* Carte anonyme : le prénom est vide, on le cache sans laisser d'espace.
-   Sinon on ajoute une espace devant.
+   Sinon on ajoute une espace devant (« Merci Camille, à bientôt. »).
    / Anonymous card: empty first name is hidden. Otherwise add a space before. */
 [data-champ="prenom"]:empty { display: none; }
 [data-champ="prenom"]:not(:empty)::before { content: " "; }
 
-/* Bandeau Prix / Solde / Soit N verres (cases jointives)
-   / Price / Balance / N glasses strip (touching boxes) */
+/* Cases jointives (vignettes de la page liste : Solde, Volume)
+   / Touching boxes (list page thumbnails: balance, volume) */
 .card-facts { display: flex; align-items: stretch; }
 .card-fact {
   flex: 1;
@@ -548,29 +583,35 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
   font-variant-numeric: tabular-nums;
 }
 
-/* Bas de l'écran : mode d'emploi + verre (deux boîtes jointives)
-   / Bottom: instructions + glass (two touching boxes) */
+/* Bas de l'écran : deux colonnes. À gauche, le mode d'emploi (sans cadre),
+   puis « Santé » à la fin. À droite, la boîte Départ / Servi / Reste.
+   / Bottom: two columns. Left: instructions, then "Cheers". Right: account box. */
 .serve2__body {
   flex: 1 1 auto;
   display: flex;
   align-items: stretch;
+  gap: var(--tireuse-s-5);
   min-height: 0;
   overflow: hidden;
-  margin-top: -1px;
 }
 .serve-block,
-.glass-block {
+.account-block {
   flex: 1 1 0;
   min-width: 0;
-  border: 1px solid var(--tireuse-fg);
-  padding: var(--tireuse-s-5);
 }
-.glass-block { margin-left: -1px; }
 
-.serve-block {
+/* COLONNE GAUCHE — « Je me sers » + 4 étapes, réparties sur la hauteur.
+   « Santé » se superpose au guide, qui garde sa place : la boîte de
+   droite ne bouge pas quand on passe en fin de service.
+   / LEFT COLUMN — instructions spread on the height. "Cheers" overlays
+   the guide, which keeps its room: the right box does not move. */
+.serve-block { position: relative; }
+.serve-guide {
+  height: 100%;
   display: flex;
   flex-direction: column;
-  gap: var(--tireuse-s-5);
+  justify-content: space-between;
+  gap: var(--tireuse-s-4);
 }
 .serve-block__title {
   margin: 0;
@@ -585,14 +626,14 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
   padding: 0;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
+  flex: 1 1 auto;
   gap: var(--tireuse-s-4);
 }
 .step-line {
   display: flex;
   align-items: center;
   gap: var(--tireuse-s-3);
-  opacity: .5;
-  transition: opacity .25s var(--ease-out);
 }
 .step-line__num {
   flex: 0 0 auto;
@@ -608,79 +649,92 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 }
 .step-line__text { font-size: var(--tireuse-fs-step); line-height: 1.25; }
 
-/* Mode d'emploi piloté par l'état, sans JS :
-   - service : carte posée, rien versé → étapes 1 et 2 à faire
-   - tirage  : la bière coule → 1 et 2 faites, 3 et 4 à faire
-   / Instructions driven by state, no JS. */
-[data-etat="service"] .step-line[data-serve-step="1"],
-[data-etat="service"] .step-line[data-serve-step="2"],
-[data-etat="tirage"] .step-line[data-serve-step="3"],
-[data-etat="tirage"] .step-line[data-serve-step="4"] { opacity: 1; }
-
-[data-etat="service"] .step-line[data-serve-step="1"] .step-line__num,
-[data-etat="service"] .step-line[data-serve-step="2"] .step-line__num,
-[data-etat="tirage"] .step-line[data-serve-step="3"] .step-line__num {
+/* Étapes allumées par l'état, sans animation ni JS :
+   - service : 1, 2 et 3 (les gestes à faire avant de tirer) ;
+   - tirage  : les 4.
+   Une étape allumée = pastille remplie de la couleur d'accent.
+   / Steps lit by state, no animation, no JS. service: 1-3. tirage: all 4. */
+[data-etat="service"] .step-line:not([data-serve-step="4"]) .step-line__num,
+[data-etat="tirage"] .step-line__num {
   background: var(--tireuse-accent);
   border-color: var(--tireuse-accent);
 }
-[data-etat="tirage"] .step-line[data-serve-step="1"],
-[data-etat="tirage"] .step-line[data-serve-step="2"] { opacity: .8; }
 
-/* Le verre : le niveau de bière vient de la variable --remplissage-verre
-   (entre 0 et 1), posée par ecran_tireuse.js sur la racine de la tireuse.
-   La bière occupe tout le verre et descend avec translateY : on anime
-   transform, pas height (pas de recalcul de mise en page).
-   / Glass: beer level from --remplissage-verre (0 to 1). The beer fills the
-   glass and is moved with translateY: transform, not height, is animated. */
-.glass-block {
+/* « Santé » : caché, sauf en fin de service. Le guide devient invisible
+   mais garde sa place (visibility et non display).
+   Unbounded et pas Sonder Sans : Sonder Sans n'a pas de « É ».
+   / "Cheers": hidden except at the end. The guide keeps its room. */
+.serve-thanks {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--tireuse-s-2);
+}
+[data-etat="fin"] .serve-thanks { display: flex; }
+[data-etat="fin"] .serve-guide { visibility: hidden; }
+.serve-thanks__cheers {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: var(--tireuse-fs-cheers);
+  line-height: 1;
+  text-transform: uppercase;
+}
+.serve-thanks__merci { margin: 0; font-size: var(--tireuse-fs-lead); }
+.serve-thanks__merci strong { font-family: var(--font-display); font-weight: 600; }
+
+/* COLONNE DROITE — Départ (1/4), Servi (2/4, sur l'accent), Reste (1/4).
+   Les rangées se touchent (filet partagé). Servi est coupé en deux :
+   centilitres au-dessus, euros en dessous.
+   Chiffres à chasse fixe : la boîte ne bouge pas à chaque message.
+   / RIGHT COLUMN — start, served (accent), left. Tabular figures. */
+.account-block {
   display: flex;
   flex-direction: column;
+  border: 1px solid var(--tireuse-fg);
+}
+.account-block > * + * { border-top: 1px solid var(--tireuse-fg); }
+.account-row {
+  flex: 1 1 0;
+  display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: var(--tireuse-s-4);
+  padding: 0 var(--tireuse-s-4);
+  white-space: nowrap;
 }
-.serve__glass {
-  position: relative;
-  flex: 0 0 auto;
-  width: var(--tireuse-glass-w);
-  height: var(--tireuse-glass-h);
-  border: 4px solid var(--tireuse-verre-bord);
-  border-top: 0;
-  border-radius: 6px 6px 22px 22px;
-  overflow: hidden;
-  background: var(--tireuse-verre-fond);
+.account-group {
+  flex: 2 1 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: 1fr 1fr;
+  column-gap: var(--tireuse-s-4);
+  padding: 0 var(--tireuse-s-4);
+  white-space: nowrap;
 }
-.serve__liquid {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 100%;
-  background: var(--beer-liquid);
-  transform: translateY(calc((1 - var(--remplissage-verre, 0)) * 100%));
-  transition: transform .3s var(--ease-out);
+.account-group--accent { background: var(--tireuse-accent); }
+.account-group .account-row__label { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
+.account-group__cell {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
 }
-/* Mousse en haut du liquide / Foam on top */
-.serve__liquid::before {
-  content: '';
-  position: absolute;
-  top: -6px;
-  left: 0;
-  right: 0;
-  height: 12px;
-  background: var(--tireuse-mousse);
-  border-radius: 50%;
+.account-group__cell + .account-group__cell { border-top: 1px solid var(--tireuse-fg); }
+.account-row__label {
+  font-size: var(--tireuse-fs-account-label);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  opacity: .75;
 }
-.serve2__readout {
+.account-row__value {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: var(--tireuse-fs-lead);
-  white-space: nowrap;
-  text-align: center;
+  font-size: var(--tireuse-fs-account-value);
   font-variant-numeric: tabular-nums;
 }
-.serve2__readout-value { color: var(--tireuse-accent); font-size: var(--tireuse-fs-readout); }
-.serve2__readout-unit { opacity: .7; }
 
 /* =================================================================
    ÉTAPES FIN, REFUS, MAINTENANCE — écrans centrés
@@ -713,12 +767,6 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 /* Volume rincé : caché tant qu'aucun rinçage n'a commencé (champ vide)
    / Rinsed volume: hidden until a rinse starts (empty field) */
 .maintenance__volume:has([data-champ="volume-cl"]:empty) { display: none; }
-.done__cheers {
-  margin-top: var(--tireuse-s-3);
-  font-family: var(--tireuse-font-title);
-  font-weight: 900;
-  font-size: var(--tireuse-fs-cheers);
-}
 
 /* Refus : un large liseré rouge autour de la carte, pour qu'on le distingue
    du bilan d'un coup d'œil, même de loin et quelle que soit la couleur du fût.
@@ -770,13 +818,16 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
   .beer-card__desc { --lignes-description: 4; margin-top: var(--tireuse-s-5); }
   .beer-specs { margin-top: var(--tireuse-s-5); }
   .beer-card__price { margin-top: var(--tireuse-s-5); }
-  .serve-block { gap: var(--tireuse-s-3); }
+  .present-hint { margin-top: var(--tireuse-s-5); }
+  .serve-guide,
   .serve-block__steps { gap: var(--tireuse-s-2); }
-  .serve-block,
-  .glass-block { padding: var(--tireuse-s-4); }
   .serve2__head { margin-bottom: var(--tireuse-s-4); padding-bottom: var(--tireuse-s-4); }
   .serve2__ident .beer-specs { margin-top: var(--tireuse-s-2); }
-  .glass-block { gap: var(--tireuse-s-2); }
+  /* Prix rappelés sous le prénom : une seule ligne, sans les points
+     / Price reminder under the name: one line, no dots */
+  .price-list--chip { display: flex; gap: 1em; width: auto; }
+  .price-list--chip .price-list__row { gap: .4em; }
+  .price-list--chip .price-list__dots { display: none; }
 }
 
 /* Très bas (téléphone couché, moins de 440 px de haut) : on garde
@@ -788,11 +839,6 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
   .beer-card__media { display: none; }
   .serve-block__steps .step-line__text { font-size: var(--tireuse-fs-legal); }
   .serve2__head { margin-bottom: var(--tireuse-s-3); padding-bottom: var(--tireuse-s-3); }
-  .glass-block { flex-direction: row; }
-  .tireuse__frame {
-    --tireuse-glass-w: 52px;
-    --tireuse-glass-h: 80px;
-  }
 }
 
 /* =================================================================
@@ -852,32 +898,24 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
   }
   .tireuse__frame .beer-media__brewery { text-align: left; }
 
-  /* Service : salutation sous le nom, mode d'emploi au-dessus du verre.
-     Le verre prend la place qui reste et grandit avec la largeur.
-     / Service: greeting under the name, instructions above the glass.
-     The glass takes the remaining space and grows with the width. */
+  /* Service : la puce de la carte passe sous le nom, la boîte de compte
+     sous le mode d'emploi. La boîte prend la place qui reste.
+     / Service: card chip under the name, account box under the instructions. */
   .tireuse__frame .serve2__head { flex-direction: column; gap: var(--space-2); }
   .tireuse__frame .card-chip { text-align: left; }
+  .tireuse__frame .price-list--chip { margin-left: 0; }
   .tireuse__frame .serve2__body { flex-direction: column; overflow: visible; }
   .tireuse__frame .serve-block { flex: 0 0 auto; }
-  .tireuse__frame .glass-block {
-    flex: 1 1 auto;
-    margin-left: 0;
-    margin-top: -1px;
-  }
-  .tireuse__frame {
-    --tireuse-glass-w: clamp(78px, 26cqi, 260px);
-    --tireuse-glass-h: clamp(120px, 40cqi, 400px);
-  }
+  .tireuse__frame .account-block { flex: 0 0 auto; }
+  .tireuse__frame .account-row,
+  .tireuse__frame .account-group__cell { padding-block: var(--space-4); }
+  .tireuse__frame .account-row__label { font-size: max(14px, 3cqi); }
+  .tireuse__frame .account-row__value { font-size: max(22px, 5.5cqi); }
 }
 
-/* Téléphone debout : les cases Prix / Solde / Verres peuvent passer
-   à la ligne, les pastilles aussi.
-   / Phone portrait: fact boxes and chips may wrap. */
+/* Téléphone debout : les pastilles peuvent passer à la ligne.
+   / Phone portrait: chips may wrap. */
 @media (orientation: portrait) and (max-width: 480px) {
-  .tireuse__frame .card-facts { flex-wrap: wrap; }
-  .tireuse__frame .card-fact { flex: 1 1 140px; margin-top: -1px; }
-  .tireuse__frame .card-fact__value { white-space: normal; overflow-wrap: anywhere; }
   .tireuse__frame .serve2__ident .beer-specs { flex-wrap: wrap; }
 }
 
@@ -1146,7 +1184,5 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
    ================================================================= */
 @media (prefers-reduced-motion: reduce) {
   .present-hint__icon { animation: none; }
-  .serve__liquid,
-  .niveau-fut__barre,
-  .step-line { transition: none; }
+  .niveau-fut__barre { transition: none; }
 }

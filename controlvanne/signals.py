@@ -79,12 +79,8 @@ def pousser_etat_de_la_tireuse(tireuse):
 
     LOCALISATION : controlvanne/signals.py
 
-    Appelée par :
-    - tireusebec_post_save (après un save() de la tireuse) ;
-    - _cloturer_session_et_facturer (controlvanne/viewsets.py) : le réservoir y
-      est décrémenté par un update() SQL, qui ne déclenche pas post_save.
-    / Called by the post_save signal, and by _cloturer_session_et_facturer
-    (whose SQL update() does not fire post_save).
+    Appelée par tireusebec_post_save (après un save() de la tireuse).
+    / Called by the post_save signal.
 
     on_commit : l'état est lu APRÈS la fin de la transaction (le réservoir se
     met à jour DANS l'atomic de facturation) ; en cas d'annulation, rien ne

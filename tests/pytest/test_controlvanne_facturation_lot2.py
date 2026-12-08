@@ -269,6 +269,99 @@ class TestFacturationLot2:
             {**donnees, "event_type": "card_removed", "volume_ml": "0.00"},
         )
 
+    def test_08_solde_de_depart_dans_les_messages(
+        self, billing_client, billing_headers, tireuse_billing, tenant, asset_tlf
+    ):
+        """
+        La case « Départ » de l'écran garde le solde lu à la pose de la carte.
+        Le serveur l'envoie, formaté, dans les messages de authorize,
+        pour_update et pour_end : le JS n'a aucun calcul à faire.
+        / The "Départ" box keeps the balance read when the card was placed.
+        """
+        carte = _nouvelle_carte(tenant, asset_tlf, 1000)
+        messages_envoyes = []
+
+        def capturer(uuid_tireuse, payload, uuid_du_lieu):
+            messages_envoyes.append(payload)
+
+        donnees = {"tireuse_uuid": str(tireuse_billing.uuid), "uid": carte.tag_id}
+        with mock.patch(
+            "controlvanne.viewsets.pousser_aux_kiosks", side_effect=capturer
+        ):
+            _poster(billing_client, billing_headers, "authorize", donnees)
+            _poster(
+                billing_client,
+                billing_headers,
+                "event",
+                {**donnees, "event_type": "pour_update", "volume_ml": "100.00"},
+            )
+            _poster(
+                billing_client,
+                billing_headers,
+                "event",
+                {**donnees, "event_type": "pour_end", "volume_ml": "200.00"},
+            )
+
+        message_authorize, message_versement, message_fin = messages_envoyes[-3:]
+
+        # 10,00 € au départ, dans les trois messages, même après le débit
+        # / 10.00 € at start, in all three messages, even after the debit
+        for message in (message_authorize, message_versement, message_fin):
+            assert message["solde_depart_affiche"].startswith("10,00")
+        # Le solde restant, lui, a baissé / The remaining balance went down
+        assert message_fin["balance"] == "9.00"
+
+    def test_09_fin_de_service_sans_ecran_de_veille_intercale(
+        self,
+        billing_client,
+        billing_headers,
+        tireuse_billing,
+        tenant,
+        asset_tlf,
+        django_capture_on_commit_callbacks,
+    ):
+        """
+        Au pour_end, le kiosk ne reçoit QUE le message de fin (session_done).
+        Un message « carte absente » sans session_done ferait passer l'écran
+        en veille juste avant « Santé » : un flash de la fiche bière.
+        On écoute les deux points d'envoi : les vues et les signaux. Les
+        signaux envoient dans un on_commit : sous django_db, il faut demander
+        à pytest-django de les exécuter (django_capture_on_commit_callbacks).
+        / At pour_end, the kiosk only gets the end message (no idle flash).
+        """
+        carte = _nouvelle_carte(tenant, asset_tlf, 1000)
+        messages_envoyes = []
+
+        def capturer(uuid_tireuse, payload, uuid_du_lieu):
+            messages_envoyes.append(payload)
+
+        donnees = {"tireuse_uuid": str(tireuse_billing.uuid), "uid": carte.tag_id}
+        with (
+            mock.patch("controlvanne.viewsets.pousser_aux_kiosks", side_effect=capturer),
+            mock.patch("controlvanne.signals.pousser_aux_kiosks", side_effect=capturer),
+        ):
+            _poster(billing_client, billing_headers, "authorize", donnees)
+            _poster(
+                billing_client,
+                billing_headers,
+                "event",
+                {**donnees, "event_type": "pour_update", "volume_ml": "100.00"},
+            )
+            messages_envoyes.clear()
+            with django_capture_on_commit_callbacks(execute=True):
+                _poster(
+                    billing_client,
+                    billing_headers,
+                    "event",
+                    {**donnees, "event_type": "pour_end", "volume_ml": "200.00"},
+                )
+
+        assert len(messages_envoyes) == 1, messages_envoyes
+        assert messages_envoyes[0]["session_done"] is True
+        # Le niveau du fût part avec le message de fin (page liste)
+        # / The keg level travels with the end message (list page)
+        assert "reservoir_ml" in messages_envoyes[0]
+
 
 # ─────────────────────────────────────────────────────────────────────
 # 2.5, 2.6 — refus affichés / refusals shown
