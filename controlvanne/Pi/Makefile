@@ -77,6 +77,12 @@ deploy:
 	sudo cp $(CONFIG)/pigpiod-override.conf /etc/systemd/system/pigpiod.service.d/override.conf
 	sudo mkdir -p /etc/chromium/policies/managed
 	sudo cp $(CONFIG)/chromium-kiosk-policy.json /etc/chromium/policies/managed/tibeer-kiosk.json
+	# Wi-Fi sans economie d'energie (voir config/wifi-powersave-off.conf).
+	# iw coupe tout de suite ; le fichier vaut pour les connexions suivantes.
+	# Un Pi sans Wi-Fi (cable seul) n'a pas de wlan0 : iw echoue, ce n'est pas une erreur.
+	sudo mkdir -p /etc/NetworkManager/conf.d
+	sudo cp $(CONFIG)/wifi-powersave-off.conf /etc/NetworkManager/conf.d/tibeer-wifi-powersave-off.conf
+	-sudo iw dev wlan0 set power_save off
 	sudo systemctl daemon-reload
 	$(eval CFG := $(shell [ -d /boot/firmware ] && echo /boot/firmware/config.txt || echo /boot/config.txt))
 	sudo sed -i '/^dtoverlay=vc4/d;/^hdmi_force_hotplug=/d' $(CFG)

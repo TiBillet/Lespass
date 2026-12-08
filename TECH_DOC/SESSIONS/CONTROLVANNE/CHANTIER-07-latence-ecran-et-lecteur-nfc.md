@@ -3,7 +3,8 @@
 **Statut :** EN COURS (2026-12-08). Code des étapes 1, 2, 4 et 5 fait en dev, non commité. Reste :
 étapes 3 et 6 sur le Pi (section 6), et les points ouverts (section 7).
 **Suite de :** [CHANTIER-05](./CHANTIER-05-fiabilite-client-pi.md) (fiabilité du client Pi).
-**Tireuse de test :** « Test shrub », lieu `le-shrubbery.tibillet.coop`, Pi 4 nommé `pi4tireusetest`.
+**Tireuse de test :** « Test shrub », lieu `le-shrubbery.tibillet.coop`, Pi nommé `pi4tireusetest`.
+**C'est un Raspberry Pi 3 Model B Plus**, pas un Pi 4 (journal du noyau : `Machine model`), en 32 bits.
 
 ---
 
@@ -184,4 +185,46 @@ autre, ni double facture. Corrigé après la relecture :
 Réserves gardées : si l'électrovanne brouille le lecteur 3 tours de suite à l'ouverture, la vanne
 battrait et la limite de 30 `authorize` par minute pourrait tomber (réponse 429 traitée comme un
 refus). C'est l'objet des étapes 3 et 6, à faire sur le Pi.
+
+## 10. Premier test du nouveau code sur le Pi (2026-12-08, version `ea0741d9`)
+
+- **Coupure au retrait :** retrait volontaire à 16:50:07, vanne coupée aussitôt, puis `pour_end` et
+  `card_removed`.
+- **Pas de faux retrait vanne ouverte :** carte posée, électrovanne alimentée, plus de 35 s sans
+  aucune ligne « retire ». (Sans débit : l'étape 6, avec de vrais tirages, reste à faire.)
+- **Deux `ReadTimeout` sur `pour_update`** (16:52:06 et 16:52:37, ~31 s d'écart). Le serveur a traité
+  chacun de ces appels en 81 à 117 ms : la réponse s'est perdue ou attardée sur le Wi-Fi du Pi.
+  Cause probable : **économie d'énergie du Wi-Fi activée** (noyau : `power save enabled`). Coupée sur
+  le Pi (`iw`, et `wifi.powersave` du profil `preconfigured`), et ajoutée à `make deploy`
+  (`CHANGELOG/2026-12-08-tireuse-wifi-sans-economie-energie.md`).
+- **Réseau :** le Pi est sur le Wi-Fi partagé `ACI-Residents`, rabattu sur le 2,4 GHz après un refus
+  en 5 GHz (`status_code=16`). Ce n'est pas la box de la tireuse.
+- **Alimentation :** un faux contact a fait redémarrer le Pi. Après redémarrage,
+  `vcgencmd get_throttled` → `0x0` (pas de sous-tension mesurée). Un Pi 3 B+ demande 5 V et 2,5 A.
+
+## 11. Décrochages du Wi-Fi et DNS invalide : un appel bloqué 10,5 s (2026-12-08)
+
+- **Constat :** toutes les ~31 s, un `pour_update` finissait en `ReadTimeout`. Le serveur avait traité
+  l'appel en ~100 ms ; Traefik voyait la requête arriver en retard (statut 499 : le Pi avait déjà
+  abandonné). Une fois, l'appel SUIVANT a duré **10 565 ms** : la boucle était bloquée (pas de lecture
+  de carte, pas de plafond, écran figé). Un retrait de carte pendant ce blocage n'aurait été vu
+  qu'à la fin : la bière pouvait couler ~10 s de plus.
+- **Cause des 10 s :** après un `ReadTimeout`, `requests` jette la connexion et en rouvre une, en
+  commençant par une résolution DNS, que ses délais ne bornent pas. Le routeur du Wi-Fi
+  (`192.168.10.1`, réseau `ACI-Residents`) distribue par DHCP `8.8.8.8` et **`4.4.4.4`, qui n'est
+  pas un serveur DNS** (sans doute une faute pour `8.8.4.4`). Requête perdue vers `8.8.8.8` : 5 s
+  d'attente, puis `4.4.4.4` muet : 5 s de plus.
+- **Ce n'était pas l'économie d'énergie du Wi-Fi :** les décrochages ont continué après `iw … off`.
+  Le réglage reste dans `make deploy` (sans coût).
+- **Corrigé sur ce Pi** (pas d'accès au routeur) :
+  `nmcli connection modify preconfigured ipv4.ignore-auto-dns yes ipv4.dns "8.8.8.8 1.1.1.1"
+  ipv4.dns-options "timeout:1,attempts:2"`, puis reconnexion du Wi-Fi (`nmcli connection up` lancé
+  en `nohup` ; `device reapply` refusait à cause du réglage `powersave`). Pire cas DNS : ~1-2 s.
+- **Après la reconnexion :** plus aucun `ReadTimeout` sur ~100 s d'observation (96 envois réussis),
+  contre un toutes les ~31 s avant. Cause exacte des décrochages non établie (réseau partagé,
+  association Wi-Fi). À surveiller dans OpenObserve.
+- **Leçon pour toutes les tireuses :** on ne choisit pas le réseau des lieux. Un seul appel réseau
+  peut bloquer la boucle — donc la vanne — plusieurs secondes. C'est l'argument concret pour la
+  « boucle locale + fil réseau » (CHANTIER-05 §6, option (b) section 5), jusqu'ici gardée en réserve.
+  À rouvrir avec une spec.
 

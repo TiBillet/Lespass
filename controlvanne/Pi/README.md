@@ -74,6 +74,8 @@ make help
 | `make install [RFID=RC522]` | Dépendances système + virtualenv |
 | `make deploy` | Copie les services systemd et fichiers de config |
 `make deploy` pose aussi une policy Chromium (`config/chromium-kiosk-policy.json` → `/etc/chromium/policies/managed/`) qui coupe les bandeaux inutiles sur un kiosk : traduction automatique (la bulle « French | English »), proposition « navigateur par défaut », ajout de profil. L'ancienne option `--disable-translate` est sans effet sur les Chromium récents.
+
+`make deploy` coupe aussi l'économie d'énergie du Wi-Fi (`config/wifi-powersave-off.conf` → `/etc/NetworkManager/conf.d/`). Avec elle, la puce Wi-Fi s'endort entre deux paquets : des réponses du serveur arrivaient au Pi avec plus d'1 s de retard, et le Pi abandonnait ses `pour_update`. Vérifier : `iw dev wlan0 get power_save` doit répondre `off`.
 | `make start` | Active et démarre `tibeer` + `kiosk` |
 | `make update` | `git pull` + `pip install` + redémarrage de `tibeer`. Ne redéploie **pas** les fichiers système (voir « Mise à jour du code ») |
 | `make logs` | Logs en direct (`journalctl -u tibeer -f`) |
@@ -156,7 +158,7 @@ Fait un `git pull`, réinstalle les dépendances Python (`requirements.txt`) et 
 |---|---|---|
 | **Pris en compte** au redémarrage de `tibeer` | `main.py`, `controllers/`, `hardware/`, `network/`, `utils/`, `config/settings.py`, `git-update.sh` | Rien : ils sont lus directement dans le dépôt |
 | **Pas pris en compte** si une dépendance Python change | `requirements.txt` | `make update`. Sans ça, `main.py` plante en boucle au démarrage |
-| **Pas pris en compte** : ils sont COPIÉS ailleurs par `make deploy` | `config/tibeer.service`, `config/kiosk.service`, `config/xinitrc.bash` (→ `~/.xinitrc`), `config/chromium-kiosk-policy.json`, `config/dpms.conf`, `config/xwrapper.conf`, `config/pigpiod-override.conf`, réglages de `/boot/.../config.txt` | `make deploy` puis `sudo reboot`, sur chaque Pi |
+| **Pas pris en compte** : ils sont COPIÉS ailleurs par `make deploy` | `config/tibeer.service`, `config/kiosk.service`, `config/xinitrc.bash` (→ `~/.xinitrc`), `config/chromium-kiosk-policy.json`, `config/wifi-powersave-off.conf` (→ `/etc/NetworkManager/conf.d/`), `config/dpms.conf`, `config/xwrapper.conf`, `config/pigpiod-override.conf`, réglages de `/boot/.../config.txt` | `make deploy` puis `sudo reboot`, sur chaque Pi |
 | **Jamais touché** | `.env` | Voir ci-dessous |
 
 L'écran de la tireuse (HTML, JS, CSS) n'est pas sur le Pi : il est servi par le serveur Lespass.
