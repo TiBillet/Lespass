@@ -62,12 +62,48 @@ Les limites de la pile se reglent par variables d'environnement, lues par
 | `BANC_GUNICORN_WORKERS` | `5` | workers Gunicorn |
 | `BANC_GUNICORN_THREADS` | `1` | threads par worker (> 1 : workers `gthread`) |
 | `BANC_CELERY_CONCURRENCY` | `6` | workers Celery |
+| `BANC_CPUSET_FEDOW` | `10-11` | coeurs de l'ancien Fedow et de son memcached |
+| `BANC_FEDOW_WORKERS` | `5` | workers Gunicorn de l'ancien Fedow (5 comme en production) |
 
 Exemple : `BANC_CPUSET=1-4 BANC_CPUS_DJANGO=3.6 BANC_GABARIT=4vcpu make bench`. Le
 conteneur Django doit etre recree pour prendre les nouvelles limites : `make bench` le fait en
 rechargeant l'instantane. Deux relances ne sont comparees que si elles ont la meme machine,
 la meme echelle d'instantane, la meme version des scenarios, et pour Django le meme nombre
 de workers, la meme RAM et le meme quota CPU.
+
+## Les ecrans des tireuses (S5)
+
+Chaque tireuse du banc ouvre aussi le WebSocket de son ecran, comme le Chromium du Pi
+(`locust/ecran_tireuse.py`, active par defaut, `BANC_ECRANS_TIREUSES=0` pour couper). Le
+compte rendu ajoute la ligne **« S5 tireuses — ecran (WebSocket) »** : le temps entre l'envoi
+d'un `pour_update` et l'arrivee du message sur l'ecran. Un message qui n'arrive pas dans les
+3 s apres la fin du tirage compte comme une erreur (« message de l'ecran perdu »). Les
+ouvertures ratees et les coupures sont comptees dans les issues (`ecran : …`).
+
+Depuis la version 3 des scenarios (2026-12-08), S5 envoie toujours `card_removed` juste
+apres `pour_end`, comme le Pi qui voit le retrait en ~0,6 s (CHANTIER-07/08 du dossier
+`TECH_DOC/SESSIONS/CONTROLVANNE/`). Les resultats de version 2 ne se comparent pas aux
+suivants.
+
+## Les Pi simules (`pi_simule/`) — hors du banc de charge
+
+**Attention : contrairement au banc, cet outil ecrit dans la base de DEV** (tireuses
+« Pi simule N », cartes, sessions et factures). Il refuse de tourner si `DEBUG` est faux.
+
+Il ne mesure pas le serveur : il mesure le **client du Pi** sous un reseau degrade. Chaque Pi
+simule fait tourner le vrai code de `controlvanne/Pi/` (controleur, envoyeur, client HTTP),
+avec un faux lecteur NFC, une fausse vanne et un faux debitmetre. Un relais TCP ajoute de la
+latence et des decrochages. Il affiche, par Pi puis pour tous : le temps entre le retrait de
+la carte et la fermeture de la vanne, et le plus long trou de lecture vanne ouverte.
+
+    docker exec -i -e NOMBRE_DE_PIS=3 lespass_django poetry run python manage.py shell \
+        < benchmark/pi_simule/preparer.py | tail -1 > /tmp/pis_simules.json
+    python3 benchmark/pi_simule/pi_simule.py /tmp/pis_simules.json --duree 90 \
+        --latence-ms 50 --decrochage-toutes-les 15 --duree-decrochage 3
+
+`--code-du-pi <dossier>` fait tourner une autre version du code du Pi (par exemple un
+worktree du dernier commit) : c'est ainsi qu'on compare avant / apres. Resultats et
+limites : `TECH_DOC/SESSIONS/CONTROLVANNE/CHANTIER-08-boucle-locale-et-fil-reseau.md`, section 10.
 
 ## Profiler
 

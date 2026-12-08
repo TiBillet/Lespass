@@ -1,15 +1,14 @@
 {% load unfold i18n %}
 
-<div class="bg-base-50 border border-base-200 border-dashed flex flex-col gap-4 p-6 rounded dark:bg-white/[.02] dark:border-base-700 lg:flex-row lg:items-center">
-    <div class="flex flex-col">
-        <h2 class="block font-semibold text-font-important-light text-base dark:text-font-important-dark">
-            {% trans "Besoin d'un coup de main ?" %}
-        </h2>
-
-        <p class="leading-relaxed max-w-3xl mt-2">
-            {% trans "Consultez la documentation ou écrivez à l'équipe TiBillet : accompagnement à la prise en main, support et développement sur mesure." %}
-        </p>
-    </div>
+{# Encart d'aide du tableau de bord : documentation, contact, idees de module. #}
+{# / Dashboard help block: documentation, contact, module ideas.              #}
+<div class="bg-base-50 border border-base-200 border-dashed flex flex-col gap-4 px-6 py-4 rounded dark:bg-white/[.02] dark:border-base-700 lg:flex-row lg:items-center"
+     role="region"
+     aria-label="{% translate 'Aide et contact' %}"
+     data-testid="dashboard-aide">
+    <p class="leading-relaxed max-w-3xl">
+        {% translate "Consultez la documentation ou écrivez à l'équipe TiBillet : accompagnement à la prise en main, support, développement sur mesure, ou pour proposer une idée." %}
+    </p>
 
     <div class="lg:ml-auto">
         {% component "unfold/components/flex.html" with class="flex-col gap-4 lg:flex-row" %}

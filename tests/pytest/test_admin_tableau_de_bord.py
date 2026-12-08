@@ -8,7 +8,7 @@ CE QUE CES TESTS PROTEGENT
 --------------------------
 Le tableau de bord n'avait AUCUN test avant ce fichier. Il vient d'etre
 reecrit : les cartes de module sont desormais rangees par domaine, les
-modules eteints sont replies, et chaque domaine a sa propre page.
+modules eteints suivent les allumes, grises, et chaque domaine a sa propre page.
 
 Trois choses peuvent casser sans bruit :
   1. une carte de module qui disparait — plus personne ne peut activer ce
@@ -147,17 +147,45 @@ def test_les_compteurs_disent_vrai(lieu_et_superadmin):
         assert groupe["actifs"] <= groupe["total"]
 
 
-@pytest.mark.django_db
-def test_le_compteur_de_modules_eteints_est_juste(lieu_et_superadmin):
-    """La pastille de « Découvrir plus de modules » compte les modules eteints."""
-    tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+def _carte_de_test(nom, active, domaine="lesite"):
+    """Une carte minimale, pour tester le tri sans base. / A minimal card."""
+    return {"type": "generic", "name": nom, "domaine": domaine, "active": active}
 
-    attendu = sum(
-        groupe["total"] - groupe["actifs"]
-        for groupe in contexte["groupes_de_domaines"]
-    )
-    assert contexte["modules_eteints"] == attendu
+
+def test_les_modules_allumes_passent_en_tete_de_leur_domaine():
+    """
+    Dans un domaine, les modules allumes viennent d'abord, les eteints ensuite.
+    Chaque moitie garde l'ordre de depart (l'ordre de MODULE_FIELDS).
+    / Lit modules first; each half keeps its original order.
+    """
+    cartes = [
+        _carte_de_test("eteint A", active=False),
+        _carte_de_test("allume B", active=True),
+        _carte_de_test("eteint C", active=False),
+        _carte_de_test("allume D", active=True),
+    ]
+
+    groupes = dashboard._grouper_les_cartes_par_domaine(cartes)
+
+    noms_dans_l_ordre = [carte["name"] for carte in groupes[0]["cartes"]]
+    assert noms_dans_l_ordre == ["allume B", "allume D", "eteint A", "eteint C"]
+
+
+def test_une_caisse_en_v1_n_est_pas_grisee():
+    """
+    La caisse n'a pas de booleen "active" : son etat est dans "state".
+    En V1, elle tourne : elle passe en tete et n'est pas grisee.
+    Eteinte, elle est grisee.
+    / A V1 POS is running: first, not greyed. An off POS is greyed.
+    """
+    caisse_en_v1 = {"type": "pos", "name": "caisse", "domaine": "laboutik", "state": "v1_active"}
+    caisse_eteinte = {"type": "pos", "name": "caisse", "domaine": "laboutik", "state": "inactive"}
+
+    dashboard._grouper_les_cartes_par_domaine([caisse_en_v1])
+    dashboard._grouper_les_cartes_par_domaine([caisse_eteinte])
+
+    assert caisse_en_v1["eteinte"] is False
+    assert caisse_eteinte["eteinte"] is True
 
 
 @pytest.mark.django_db
@@ -179,10 +207,15 @@ def test_une_carte_eteinte_ne_mene_nulle_part(lieu_et_superadmin):
 
 
 @pytest.mark.django_db
-def test_le_bouton_d_idee_pointe_vers_un_contact(navigateur):
-    """Le bouton « Proposer une idée » doit mener quelque part de reel."""
+def test_l_encart_d_aide_invite_a_proposer_une_idee(navigateur):
+    """
+    L'encart d'aide invite a proposer une idee, et son bouton de contact
+    mene a une vraie adresse.
+    / The help block invites ideas, and its contact button has a real address.
+    """
     contenu = navigateur.get("/admin/").content.decode()
-    assert 'data-testid="dashboard-cta-lien"' in contenu
+    assert 'data-testid="dashboard-aide"' in contenu
+    assert "proposer une idée" in contenu
     assert "mailto:contact@tibillet.re" in contenu
 
 
@@ -739,7 +772,6 @@ def test_le_tableau_de_bord_a_son_propre_titre(navigateur):
     """
     contenu = navigateur.get("/admin/").content.decode()
     assert "Tableau de bord" in contenu
-    assert 'data-testid="dashboard-header"' in contenu
 
 
 @pytest.mark.django_db
@@ -1121,82 +1153,44 @@ def test_le_rail_ne_s_anime_pas_au_chargement(navigateur):
 
 
 # --------------------------------------------------------------------------- #
-# L'apparition en cascade des cartes eteintes (revision 12)                    #
+# Les modules eteints : affiches, grises                                       #
 # --------------------------------------------------------------------------- #
-#
-# Une transition CSS ne se teste pas en Python. Ce qui se teste, et ce qui
-# casserait en silence, c'est le CALCUL des delais : il est fait cote serveur
-# (_grouper_les_cartes_par_domaine) precisement pour qu'il soit verifiable ici
-# plutot que noye dans du JavaScript.
-# / The CSS transition is untestable in Python; the delay computation is not,
-#   and it lives server-side precisely so it can be checked here.
 
 
 @pytest.mark.django_db
-def test_le_delai_de_cascade_repart_a_zero_a_chaque_domaine(lieu_et_superadmin):
+def test_seules_les_cartes_eteintes_sont_grisees_dans_le_html(lieu_et_superadmin, navigateur):
     """
-    Les domaines demarrent en parallele, comme dans la maquette.
-
-    Sans remise a zero, la derniere carte du dernier domaine attendrait le
-    cumul de toutes les precedentes — pres d'une seconde avant d'apparaitre.
-    / Domains start in parallel; without the reset the last card would wait
-      for the sum of all the others.
+    La classe `tb-carte-off` grise une carte. Elle doit suivre l'etat du
+    module, et rien d'autre : une carte allumee grisee aurait l'air hors service.
+    / `tb-carte-off` greys a card: it must follow the module state only.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
     contexte = _contexte_du_tableau_de_bord(tenant)
+    html = navigateur.get("/admin/").content.decode()
 
-    groupes = contexte["groupes_de_domaines"]
-    assert groupes, "Aucun domaine : le test ne prouverait rien."
-
-    au_moins_un_groupe_avec_des_eteintes = False
-    for groupe in groupes:
-        eteintes = [c for c in groupe["cartes"] if not c.get("active")]
-        if not eteintes:
-            continue
-        au_moins_un_groupe_avec_des_eteintes = True
-        # Le premier module eteint de CHAQUE domaine part sans attendre.
-        # / The first off card of every domain starts immediately.
-        assert eteintes[0]["delai_ms"] == 0, (
-            f"Le domaine « {groupe['titre']} » ne repart pas de zero."
-        )
-        # Et les suivants s'echelonnent regulierement.
-        attendus = [rang * dashboard.PAS_DE_LA_CASCADE_MS for rang in range(len(eteintes))]
-        assert [c["delai_ms"] for c in eteintes] == attendus
-
-    if not au_moins_un_groupe_avec_des_eteintes:
-        pytest.fail("Tous les modules sont actifs sur ce lieu.")
-
-
-@pytest.mark.django_db
-def test_une_carte_allumee_ne_porte_aucun_delai(lieu_et_superadmin):
-    """
-    Une carte allumee est visible en permanence : elle n'entre jamais. Lui
-    donner un delai la ferait clignoter a chaque ouverture du repli.
-    / An active card is always visible and must never animate in.
-    """
-    tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
-
-    allumees = [
+    toutes_les_cartes = [
         carte
         for groupe in contexte["groupes_de_domaines"]
         for carte in groupe["cartes"]
-        if carte.get("active")
     ]
-    assert allumees, "Aucun module actif : le test ne prouverait rien."
-    for carte in allumees:
-        assert carte["delai_ms"] == 0, carte["nom"]
+    assert any(c["eteinte"] for c in toutes_les_cartes), "Aucun module eteint : le test ne prouverait rien."
+    assert any(not c["eteinte"] for c in toutes_les_cartes), "Aucun module allume : le test ne prouverait rien."
+
+    for carte in toutes_les_cartes:
+        balise = re.search(
+            r'<div class="([^"]*)"\s+data-testid="' + re.escape(carte["testid"]) + '"',
+            html,
+        )
+        assert balise, f"Carte {carte['testid']} absente du HTML."
+        est_grisee = "tb-carte-off" in balise.group(1).split()
+        assert est_grisee == carte["eteinte"], carte["testid"]
 
 
 @pytest.mark.django_db
-def test_le_delai_est_ecrit_sur_la_carte_dans_le_html(navigateur):
+def test_le_repli_des_modules_eteints_a_disparu(navigateur):
     """
-    Le calcul ne sert a rien s'il n'atteint pas le CSS. La variable doit etre
-    posee sur chaque carte, en style inline.
-    / The computation is useless unless it reaches the CSS.
+    Plus d'interrupteur « Découvrir plus de modules » : tout est affiche.
+    / The "discover more modules" switch is gone: everything is shown.
     """
     html = navigateur.get("/admin/").content.decode()
-    delais = re.findall(r"--tb-delai: (\d+)ms", html)
-    assert delais, "Aucune carte ne porte --tb-delai."
-    # Toutes les cartes en portent une, allumees comprises (a 0).
-    assert html.count('class="tb-carte ') == len(delais)
+    assert 'data-testid="dashboard-decouvrir"' not in html

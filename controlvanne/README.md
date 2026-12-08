@@ -533,7 +533,13 @@ DEMARRAGE
 ├── Lance Chromium kiosk (plein ecran, pointe sur le serveur Django)
 │
 ▼
-BOUCLE (toutes les 100ms)
+BOUCLE (un tour toutes les ~0,16 a 0,22 s)
+│   Les evenements « Envoyer event … » ci-dessous sont DEPOSES dans
+│   l'envoyeur (network/envoyeur_d_evenements.py), qui les envoie au serveur
+│   depuis son propre fil, dans l'ordre. La boucle ne les attend jamais :
+│   un reseau lent ne retarde ni la lecture de la carte ni la vanne.
+│   Seul authorize est attendu (vanne fermee), apres que l'envoyeur a vide
+│   sa file. Voir TECH_DOC/SESSIONS/CONTROLVANNE/CHANTIER-08-…
 │
 ├── Lire RFID → uid (ou None)
 ├── Mettre a jour debitmetre (compteur impulsions)

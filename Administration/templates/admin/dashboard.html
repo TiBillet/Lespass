@@ -9,15 +9,11 @@ Contexte fourni par Administration.admin.dashboard.dashboard_callback().
 C'est l'ecran de la maquette : un bloc par domaine, avec son compteur, et
 une grille de cartes de module.
 
-LE REPLI DES MODULES ETEINTS
-Les modules eteints sont masques par defaut ; l'interrupteur « Decouvrir
-plus de modules » les revele. Deux details repris de la maquette :
-  - toutes les cartes restent dans le DOM, seule une classe change. C'est ce
-    qui empeche la grille de sauter quand on ouvre le repli ;
-  - l'etat vit dans Alpine, deja charge par Unfold. Aucun JS maison, aucun
-    aller-retour serveur : c'est une preference d'affichage, pas une donnee.
-/ Off modules are hidden by default; all cards stay in the DOM so the grid
-  never jumps. State lives in Alpine, already loaded by Unfold.
+LES MODULES ETEINTS
+Tous les modules sont affiches. Dans chaque domaine, les modules allumes
+viennent d'abord ; les modules eteints suivent, grises, avec leur
+interrupteur. Le tri est fait en Python (_grouper_les_cartes_par_domaine).
+/ Every module is shown: lit ones first, off ones after, greyed out.
 {% endcomment %}
 
 {# L'encart « Ce qu'il reste a faire » est VOLONTAIREMENT hors de tout test #}
@@ -26,71 +22,17 @@ plus de modules » les revele. Deux details repris de la maquette :
 {# / Deliberately outside any module test: most useful on a brand-new venue. #}
 {% include "admin/partials/dashboard_taches.html" %}
 
-<div id="dashboard-modules" x-data="{ montrerEteints: false }">
+<div id="dashboard-modules">
 
-    {# En-tete de la page, comme sur les pages de domaine et de module.      #}
-    {# <h2> et non <h1> : la barre haute d'Unfold porte deja le seul <h1>.   #}
-    {# / Page header, matching the domain and module pages.                  #}
-    <div class="tb-entete-domaine" data-testid="dashboard-header">
-        <h2 class="tb-entete-titre">
-            <span class="material-symbols-outlined" aria-hidden="true">dashboard</span>
-            {% translate "Tableau de bord" %}
-        </h2>
-        <p class="tb-entete-sous-titre">
-            {% blocktranslate trimmed %}
-                Vue d'ensemble de l'état de vos modules, domaine par domaine.
-                Activez, désactivez, ou entrez dans un module.
-            {% endblocktranslate %}
-        </p>
-    </div>
-
-    {# Appel a idees. Le bouton mene a la meme adresse que « Contacter #}
-    {# l'equipe » de l'encart d'aide.                                    #}
-    {# / Ideas call-out, pointing at the same address as the help block. #}
-    <div class="tb-cta" data-testid="dashboard-cta">
-        <span class="tb-cta-icone" aria-hidden="true">
-            <span class="material-symbols-outlined">lightbulb</span>
-        </span>
-        <span class="tb-cta-texte">
-            <span class="tb-cta-titre">{% translate "Une idée de module ?" %}</span>
-            <span class="tb-cta-desc">
-                {% blocktranslate trimmed %}
-                    TiBillet est un commun numérique en construction. Si vous imaginez
-                    un module qui manque, dites-le-nous — on vous écoute.
-                {% endblocktranslate %}
-            </span>
-        </span>
-        <a class="tb-cta-bouton" href="{{ lien_contact }}" data-testid="dashboard-cta-lien">
-            {% translate "Proposer une idée" %}
-            <span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span>
-        </a>
-    </div>
-
-    {# Le repli. Libelle, pastille et interrupteur forment UN seul bouton :  #}
-    {# une seule zone cliquable, et c'est atteignable au clavier.            #}
-    {# / Label, pill and switch are one button: one hit area, keyboard-reachable. #}
-    <div class="tb-decouvrir">
-        <button type="button"
-                role="switch"
-                x-bind:aria-checked="montrerEteints ? 'true' : 'false'"
-                x-on:click="montrerEteints = !montrerEteints"
-                class="tb-decouvrir-bouton"
-                data-testid="dashboard-decouvrir">
-            <span class="tb-decouvrir-libelle">{% translate "Découvrir plus de modules" %}</span>
-            {% if modules_eteints %}
-                <span class="tb-decouvrir-nombre">{{ modules_eteints }}</span>
-            {% endif %}
-            <span class="tb-interrupteur" x-bind:class="montrerEteints && 'tb-interrupteur-on'">
-                <span class="tb-interrupteur-bouton" aria-hidden="true"></span>
-            </span>
-        </button>
-    </div>
+    {# Pas d'en-tete de page : le titre « Tableau de bord » est deja dans la   #}
+    {# barre haute (le seul <h1>) et dans le menu de gauche.                   #}
+    {# / No page header: the title is already in the top bar and the sidebar. #}
 
     {# Un bloc par domaine. #}
     {# / One block per domain. #}
-    <div class="tb-domaines" x-bind:class="montrerEteints && 'tb-montre-eteints'">
+    <div class="tb-domaines">
         {% for groupe in groupes_de_domaines %}
-            <section class="tb-domaine{% if not groupe.actifs %} tb-domaine-vide{% endif %}"
+            <section class="tb-domaine"
                      data-testid="dashboard-domaine-{{ groupe.cle }}">
 
                 <h2 class="tb-domaine-titre">
@@ -110,18 +52,6 @@ plus de modules » les revele. Deux details repris de la maquette :
                     {% for carte in groupe.cartes %}
                         {% include "admin/partials/dashboard_module_card.html" %}
                     {% endfor %}
-
-                    {# Cellule affichee quand le domaine n'a aucun module actif. #}
-                    {# C'est une cellule de la grille, donc de la largeur d'une  #}
-                    {# carte : le bloc ne saute pas au clic.                     #}
-                    {# / A grid cell, so it is exactly one card wide.            #}
-                    <p class="tb-domaine-aucun">
-                        {% translate "Aucun module activé ici." %}
-                        <button type="button" class="tb-domaine-aucun-lien"
-                                x-on:click="montrerEteints = true">
-                            {% translate "Découvrir les modules disponibles" %}
-                        </button>
-                    </p>
                 </div>
             </section>
         {% endfor %}

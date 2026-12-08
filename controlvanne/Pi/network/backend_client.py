@@ -132,6 +132,15 @@ class BackendClient:
                  Une réponse illisible (page d'erreur HTML) devient un refus.
         :raises BackendError: seulement sur une erreur réseau (serveur injoignable,
                  délai dépassé)
+
+        CONNEXION PARTAGÉE : self.http sert aussi au fil de l'envoyeur
+        (network/envoyeur_d_evenements.py). C'est sûr parce que la boucle n'appelle
+        authorize qu'une fois la file de l'envoyeur vide (tibeer_controller.py,
+        _handle_new_session). Tout nouvel appel direct depuis la boucle (ping
+        périodique...) devra attendre la file de la même façon, sinon les deux fils
+        utiliseraient la connexion en même temps (et http.close() ci-dessous
+        couperait un envoi en cours).
+        / Shared Session: safe only because authorize runs with the sender queue empty.
         """
         url = f"{self.server_url}/controlvanne/api/tireuse/authorize/"
         payload = {
@@ -192,12 +201,13 @@ class BackendClient:
             "volume_ml": str(round(volume_ml, 2)),
         }
 
-        # Délai court pour pour_update et pour_start : ils ne servent qu'à l'écran,
-        # et la boucle ne surveille ni le plafond ni la carte pendant l'appel.
-        # pour_start part juste après l'ouverture de la vanne.
+        # Délai court pour pour_update et pour_start : ils ne servent qu'à l'écran.
         # Délai plus long pour pour_end et card_removed, qui portent la facture.
-        # / Short timeout for screen-only events (the loop is blocked meanwhile);
-        # longer for pour_end and card_removed, which carry the bill.
+        # Ces appels partent du fil de l'envoyeur (network/envoyeur_d_evenements.py) :
+        # ils ne bloquent pas la boucle qui pilote la vanne, mais un délai court
+        # libère plus vite l'envoyeur pour l'événement suivant.
+        # / Short timeout for screen-only events, longer for billing ones. Sent from
+        # the sender thread: they never block the valve loop.
         timeout = 1.0 if event_type in ("pour_update", "pour_start") else 3.0
 
         # Durée de chaque appel dans le journal (console, donc journald, donc la

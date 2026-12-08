@@ -12,10 +12,14 @@ Scenarios de cette version (TECH_DOC/SESSIONS/CHARGE/SPEC.md §7.3) :
   « Recharge ». Il recharge une carte locale au hasard, payee une fois sur deux en carte
   bancaire, une fois sur deux en especes. Ses requetes sont nommees « recharge ... ».
 - S5 tireuses : un utilisateur = une tireuse, qui imite le Pi (controlvanne/Pi/) :
-  authorize, pour_start, un pour_update par seconde, pour_end, et card_removed seulement
-  quand la carte suivante tarde plus que les 3 s de grace.
+  authorize, pour_start, un pour_update par seconde, pour_end puis card_removed (le Pi
+  voit le retrait de la carte en ~0,6 s : le client suivant ne peut pas arriver avant).
+  Avec BANC_ECRANS_TIREUSES=1 (par defaut), chaque tireuse ouvre aussi le WebSocket de
+  son ecran (ecran_tireuse.py) : ligne « tireuse ecran (pour_update) », le temps entre
+  l'envoi d'un pour_update et l'arrivee du message a l'ecran (type ECRAN).
 - S6 billetterie anonyme : un utilisateur = un visiteur qui lit des pages publiques.
-Pas encore dans cette version : S2 (WebSockets), S3 bornes, S4 scans, S7 achat de billet,
+Pas encore dans cette version : S2 (WebSockets des caisses ; ceux des ecrans de tireuse
+sont mesures dans S5), S3 bornes, S4 scans, S7 achat de billet,
 S8 recharge en ligne pendant la mesure (elle sert deja au temps 2, construire_argent.py).
 / S1 registers, S5 taps, S6 anonymous visitors. S2-S4, S7, S8 not yet measured.
 
@@ -24,6 +28,7 @@ RYTHMES (variables d'environnement, posees par mesurer.sh) :
 - BANC_RECHARGES_PAR_MINUTE : recharges par minute et par terminal de recharge (0 = les
   terminaux de recharge ne font rien pendant la mesure) ;
 - BANC_TIREUSES : 1 pour faire servir les tireuses, 0 sinon ;
+- BANC_ECRANS_TIREUSES : 1 pour ouvrir l'ecran (WebSocket) de chaque tireuse, 0 sinon ;
 - BANC_VISITEURS_WEB : nombre de visiteurs anonymes ; BANC_PAGES_PAR_MINUTE : pages par
   minute et par visiteur.
 Rythme FIXE par appareil (constant_pacing) : le debit atteint est compare au debit vise
@@ -51,6 +56,7 @@ from locust import HttpUser, constant, constant_pacing, events, task
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import commun  # noqa: E402
+from ecran_tireuse import EcranDeTireuse  # noqa: E402
 
 BANC = commun.lire_banc_json()
 FESTIVALS = BANC["festivals"]
@@ -58,6 +64,7 @@ FESTIVALS = BANC["festivals"]
 VENTES_PAR_MINUTE = float(os.environ.get("BANC_VENTES_PAR_MINUTE", "2"))
 RECHARGES_PAR_MINUTE = float(os.environ.get("BANC_RECHARGES_PAR_MINUTE", "0"))
 TIREUSES_ACTIVES = os.environ.get("BANC_TIREUSES", "1") == "1"
+ECRANS_DES_TIREUSES = os.environ.get("BANC_ECRANS_TIREUSES", "1") == "1"
 NOMBRE_DE_VISITEURS_WEB = int(os.environ.get("BANC_VISITEURS_WEB", "10"))
 PAGES_PAR_MINUTE = float(os.environ.get("BANC_PAGES_PAR_MINUTE", "6"))
 PART_DES_VENTES_EN_ESPECES = 0.10
@@ -318,6 +325,9 @@ class TireuseConnectee(HttpUser):
         )
         self.client.headers["Authorization"] = f"Api-Key {self.tireuse['cle_api']}"
         self.carte_precedente = None
+        self.ecran = None
+        if ECRANS_DES_TIREUSES:
+            self.ouvrir_l_ecran()
         self.client.post(
             f"{self.adresse}/ping/",
             json={"tireuse_uuid": self.tireuse["uuid"]},
@@ -327,6 +337,32 @@ class TireuseConnectee(HttpUser):
 
     def festival_numero(self):
         return int(self.festival["schema"].split("-")[-1])
+
+    def ouvrir_l_ecran(self):
+        """
+        Ouvre le WebSocket de l'ecran de cette tireuse, comme le Chromium du Pi.
+        Un echec est compte (« ecran : ouverture impossible ») et le tirage continue.
+        / Opens this tap's screen WebSocket; a failure is counted, pouring goes on.
+        """
+        def signaler(type_de_mesure, nom, duree_en_ms, erreur):
+            signaler_une_issue(self.environment, type_de_mesure, nom, duree_en_ms, erreur)
+
+        ecran = EcranDeTireuse(
+            self.festival["domaine"],
+            self.tireuse["uuid"],
+            self.tireuse["cle_api"],
+            commun.ip_d_un_appareil(60000 + self.festival_numero()),
+            commun.AUTORITE_DU_BANC,
+            signaler,
+        )
+        try:
+            ecran.ouvrir()
+            self.ecran = ecran
+        except Exception as erreur:
+            signaler_une_issue(
+                self.environment, "ISSUE", f"ecran : ouverture impossible ({type(erreur).__name__})", 0
+            )
+            self.ecran = None
 
     def envoyer_un_evenement(self, type_d_evenement, tag, volume_ml, delai_s):
         return self.client.post(
@@ -366,15 +402,22 @@ class TireuseConnectee(HttpUser):
         # / Pouring 5 to 8 s, one pour_update per second.
         volume_vise_ml = random.choice([250, 330, 500])
         duree_du_tirage_s = random.randint(5, 8)
+        # Ecran ferme (coupure) : on le rouvre avant ce tirage / Reopen a closed screen
+        if ECRANS_DES_TIREUSES and (self.ecran is None or not self.ecran.est_ouvert):
+            self.ouvrir_l_ecran()
         self.envoyer_un_evenement(
             "pour_start", tag_de_la_carte, 0, self.DELAI_EVENEMENT_S
         )
         for seconde in range(1, duree_du_tirage_s + 1):
             gevent.sleep(1)
             volume_ml = volume_vise_ml * seconde / duree_du_tirage_s
+            if self.ecran is not None:
+                self.ecran.noter_un_envoi(volume_ml, time.time())
             self.envoyer_un_evenement(
                 "pour_update", tag_de_la_carte, volume_ml, self.DELAI_POUR_UPDATE_S
             )
+        if self.ecran is not None:
+            self.ecran.compter_les_messages_perdus()
         reponse = self.envoyer_un_evenement(
             "pour_end", tag_de_la_carte, volume_vise_ml, self.DELAI_EVENEMENT_S
         )
@@ -393,14 +436,15 @@ class TireuseConnectee(HttpUser):
         )
         signaler_une_issue(self.environment, "ISSUE", f"tirage : {issue}", 0)
 
-        # Le client suivant arrive souvent pendant les 3 s de grace (file au bar) : pas de
-        # card_removed. Sinon, une vraie pause, puis card_removed.
-        # / The next client often comes within the 3 s grace: no card_removed.
+        # Le Pi voit le retrait de la carte en ~0,6 s (CHANTIER-07) : card_removed part
+        # toujours, juste apres pour_end. Puis le client suivant pose sa carte (file au
+        # bar : 1 a 2,5 s, parfois une vraie pause).
+        # / The Pi sees removal in ~0.6 s: card_removed always follows pour_end.
+        self.envoyer_un_evenement(
+            "card_removed", tag_de_la_carte, 0, self.DELAI_EVENEMENT_S
+        )
         if random.random() < 0.3:
             gevent.sleep(random.uniform(3.5, 6))
-            self.envoyer_un_evenement(
-                "card_removed", tag_de_la_carte, volume_vise_ml, self.DELAI_EVENEMENT_S
-            )
         else:
             gevent.sleep(random.uniform(1, 2.5))
 

@@ -45,8 +45,7 @@ TECH_DOC/SESSIONS/FEDOW_IMPORT/briefs/15-3.md.
   (`carte["moteur_legacy"]`, les raisons à la place de la phrase fixe du verrou, pas
   d'interrupteur). La carte caisse d'un lieu LaBoutik V1 garde son état `v1_active`.
   Un module V2 resté allumé en base garde un interrupteur, pour l'éteindre (décision Q2).
-  La carte tireuse n'a pas de lien « Open kiosk ». Les cartes fermées ne comptent pas
-  parmi les modules éteints « à découvrir ».
+  La carte tireuse n'a pas de lien « Open kiosk ».
 - Menu latéral : les sections des modules V2 (caisse, terminaux, inventaire, tireuse,
   kiosk) exigent un lieu v2. La section « Monnaies » (slug `monnaies`) : une porte par
   moteur (décision du 2026-10-06). v2 = les pages `fedow_core` puis « Cartes NFC », si la
@@ -65,8 +64,8 @@ Brief TECH_DOC/SESSIONS/FEDOW_IMPORT/briefs/15-bis.md, suivi §5 (I1, M7).
   faux fait échouer, avec la consigne.
 - Le schéma public est toujours fermé, quelle que soit la valeur de sa ligne `Client`.
 - Une carte fermée par le verrou n'a pas d'encart BETA.
-- Le total d'un domaine du tableau de bord compte toutes les cartes réelles ; seule la
-  pastille « Découvrir » écarte les cartes fermées et éteintes.
+- Le total d'un domaine du tableau de bord compte toutes les cartes réelles, fermées
+  comprises.
 - Les assets legacy du lieu ne sont lus qu'une fois par requête HTTP.
 - Un lieu legacy ne supprime pas de fédération V2 ; `AssetAdmin.save_related` retire un
   lieu legacy arrivé dans `pending_invitations`.
@@ -2053,9 +2052,10 @@ class TestAffichageDuVerrou(FastTenantTestCase):
         kiosk », module éteint ou resté allumé. Même chose pour « Open POS » sur une
         caisse V2 restée allumée : la caisse V2 refuse un lieu legacy (test 13), le lien
         mènerait à un refus.
-        Lieu v2 (témoin) : la tireuse garde « Open kiosk », la caisse allumée « Open POS ».
+        Lieu v2 (témoin) : la tireuse allumée garde « Open kiosk », la caisse allumée
+        « Open POS ». Une tireuse éteinte n'a pas de lien, même en v2.
         / Legacy held by a reason: no "Open kiosk" on the tap card, no "Open POS"; v2
-        keeps both.
+        keeps both when lit; an off tap card has no link.
         """
         constats_faux = []
 
@@ -2082,34 +2082,13 @@ class TestAffichageDuVerrou(FastTenantTestCase):
         if cartes["module_caisse"].get("lien_externe") != "/laboutik/caisse/":
             constats_faux.append("v2 : « Open POS » absent")
 
+        # Un module eteint n'a rien a ouvrir, meme sur un lieu v2.
+        # / An off module has nothing to open, even on a v2 venue.
+        cartes_eteintes = self.cartes_par_module(self.configuration_en_memoire([]))
+        if cartes_eteintes["module_tireuse"].get("lien_externe"):
+            constats_faux.append("v2, tireuse éteinte : « Open kiosk » présent")
+
         assert constats_faux == [], "\n".join(constats_faux)
-
-    def test_compteur_des_cartes_eteintes_sans_les_cartes_fermees(self):
-        """
-        La pastille « Découvrir plus de modules » compte les modules éteints qu'on peut
-        allumer. Tous les modules éteints : en legacy retenu par sa monnaie legacy, elle
-        compte 4 de moins qu'en v2 (les 4 cartes fermées par le verrou ne s'allument
-        pas). Lu dans le contexte du tableau de bord (`dashboard_callback`).
-        / The "discover more" pill skips the 4 closed cards of a legacy venue held by a
-        reason.
-        """
-        configuration = self.configuration_en_memoire([])
-
-        def modules_eteints_du_tableau_de_bord():
-            requete = RequestFactory().get("/admin/")
-            with patch.object(Configuration, "get_solo", return_value=configuration):
-                contexte = dashboard.dashboard_callback(requete, {})
-            return contexte["modules_eteints"]
-
-        self.poser_le_moteur_du_lieu_dedie(MOTEUR_V2)
-        modules_eteints_en_v2 = modules_eteints_du_tableau_de_bord()
-        self.poser_le_moteur_du_lieu_dedie(MOTEUR_LEGACY)
-        with self.un_asset_legacy_le_temps_du_bloc("origine"):
-            modules_eteints_en_legacy = modules_eteints_du_tableau_de_bord()
-
-        assert modules_eteints_en_v2 - modules_eteints_en_legacy == 4, (
-            f"v2 : {modules_eteints_en_v2}, legacy : {modules_eteints_en_legacy}"
-        )
 
     # ------------------------------------------------------------------ #
     #  19 — Menu : les sections V2 n'existent que pour un lieu v2         #
@@ -2462,11 +2441,8 @@ class TestAffichageDuVerrou(FastTenantTestCase):
         (`dashboard_callback`) :
         - lieu legacy retenu par sa monnaie legacy : le domaine Laboutik (la caisse) et le
           domaine Lémachines (kiosk, tireuse) affichent 0 / N, N = leurs cartes réelles (hors « bientôt
-          disponible »), comme en v2 : ces modules existent, même fermés ;
-        - la pastille « Découvrir plus de modules » compte toujours 4 de moins en legacy
-          qu'en v2 (les 4 cartes fermées ne s'allument pas).
-        / Legacy: domain counters show 0/N (real cards); the "discover" pill still skips
-        the 4 closed cards.
+          disponible »), comme en v2 : ces modules existent, même fermés.
+        / Legacy: domain counters show 0/N (real cards).
         """
         configuration = self.configuration_en_memoire([])
 
@@ -2488,8 +2464,6 @@ class TestAffichageDuVerrou(FastTenantTestCase):
                     nombre += 1
             return nombre
 
-        self.poser_le_moteur_du_lieu_dedie(MOTEUR_V2)
-        contexte_v2 = contexte_du_tableau_de_bord()
         self.poser_le_moteur_du_lieu_dedie(MOTEUR_LEGACY)
         with self.un_asset_legacy_le_temps_du_bloc("origine"):
             contexte_legacy = contexte_du_tableau_de_bord()
@@ -2510,15 +2484,6 @@ class TestAffichageDuVerrou(FastTenantTestCase):
                 constats_faux.append(
                     f"legacy, {cle_du_domaine} : actifs {groupe['actifs']} (attendu 0)"
                 )
-
-        ecart_de_la_pastille = (
-            contexte_v2["modules_eteints"] - contexte_legacy["modules_eteints"]
-        )
-        if ecart_de_la_pastille != 4:
-            constats_faux.append(
-                f"pastille « Découvrir » : v2 {contexte_v2['modules_eteints']}, "
-                f"legacy {contexte_legacy['modules_eteints']} (écart attendu 4)"
-            )
 
         assert constats_faux == [], "\n".join(constats_faux)
 

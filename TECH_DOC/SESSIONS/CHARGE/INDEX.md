@@ -20,6 +20,7 @@ l'app concernée.
 | [SPEC.md](SPEC.md) | La spec du banc de mesure : cas de référence (festival de 30 000 personnes), hypothèses H1-H17 relevées dans le code (relues par Fable), chiffres cibles, banc sur la machine hôte, fixtures, scénarios Locust, contrôles, campagnes, décisions à prendre |
 | [CONSTATS-2026-12-01.md](CONSTATS-2026-12-01.md) | Première passe : chiffres, lecture, bugs trouvés, pistes d'amélioration (logiciel et matériel), profil `py-spy` des workers (§7) et décision sur `SESSION_SAVE_EVERY_REQUEST` (§7.4) |
 | [CONSTATS-2026-12-02-distant.md](CONSTATS-2026-12-02-distant.md) | Banc distant (VPS 4 vCPU, Traefik + CrowdSec, générateur hors du serveur) : CrowdSec ne bannit pas un festival, plafonds par IP (bridge, codes), production contre nouveau code, workers et cœurs, plafond (l'ancien Fedow), course d'horodatage dans l'ancien Fedow, variante sans ancien Fedow en attente |
+| [CONSTATS-2026-12-08.md](CONSTATS-2026-12-08.md) | Machine du mainteneur, turbo actif, avec les écrans des tireuses : gabarit « production » (OOM de Celery), Lespass sans plafond (10 vCPU, 21 workers : plafond ~11 ventes/s, l'ancien Fedow sature à 2 vCPU dès C2), ancien Fedow sans plafond (`BANC_CPUSET_FEDOW`, `BANC_FEDOW_WORKERS`) : C3 presque tenu avec Lespass 6 vCPU et l'ancien Fedow ~3 vCPU |
 | [ORIGINE-fiche-todo-2026-09-30.md](ORIGINE-fiche-todo-2026-09-30.md) | La fiche d'idée d'origine (`TODO/`), gardée telle quelle |
 
 ## Chantiers

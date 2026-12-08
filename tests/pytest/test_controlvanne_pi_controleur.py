@@ -24,6 +24,7 @@ python-dotenv is stubbed when missing, and LOG_DIR points to a temp folder.
 import os
 import sys
 import tempfile
+import threading
 import types
 from pathlib import Path
 
@@ -45,12 +46,28 @@ except ModuleNotFoundError:
 
 import controllers.tibeer_controller as module_du_controleur  # noqa: E402
 from controllers.tibeer_controller import TibeerController  # noqa: E402
+from network.envoyeur_d_evenements import EnvoyeurDEvenements  # noqa: E402
 from utils.exceptions import BackendError  # noqa: E402
 
 
 # ──────────────────────────────────────────────────────────────────────
 # Faux objets / Fakes
 # ──────────────────────────────────────────────────────────────────────
+
+
+class EnvoyeurImmediat(EnvoyeurDEvenements):
+    """
+    Envoyeur SYNCHRONE pour les tests du contrôleur : chaque événement part tout
+    de suite, dans le fil du test, avec la même gestion d'erreur que le vrai
+    (_envoyer_maintenant). Les scénarios restent ainsi déterministes.
+    / SYNCHRONOUS sender for controller tests, same error handling as the real one.
+    """
+
+    def demarrer(self):
+        pass
+
+    def envoyer(self, event_type, uid, volume_ml):
+        self._envoyer_maintenant((event_type, uid, volume_ml))
 
 
 class FauxLecteurAvecCarte:
@@ -215,7 +232,9 @@ class TestFacteurDeCalibrationRecuAuBadge:
         """
         debimetre = FauxDebitmetre(facteur_de_calibration=6.5, impulsions_deja_comptees=390)
         client = FauxClientDuServeur(reponse_autorisee(calibration_factor=7.5))
-        controleur = TibeerController(FauxLecteurAvecCarte(), FausseVanne(), debimetre, client)
+        controleur = TibeerController(
+            FauxLecteurAvecCarte(), FausseVanne(), debimetre, client, EnvoyeurImmediat(client)
+        )
 
         controleur._handle_new_session("CARTE01")
 
@@ -232,7 +251,9 @@ class TestFacteurDeCalibrationRecuAuBadge:
         """
         debimetre = FauxDebitmetre(facteur_de_calibration=6.5)
         client = FauxClientDuServeur(reponse_autorisee())
-        controleur = TibeerController(FauxLecteurAvecCarte(), FausseVanne(), debimetre, client)
+        controleur = TibeerController(
+            FauxLecteurAvecCarte(), FausseVanne(), debimetre, client, EnvoyeurImmediat(client)
+        )
 
         controleur._handle_new_session("CARTE01")
 
@@ -259,7 +280,9 @@ class TestErreurReseauPendantLeService:
         client = FauxClientDuServeur(
             reponse_autorisee(), evenements_en_erreur_reseau=("pour_start",)
         )
-        controleur = TibeerController(FauxLecteurAvecCarte(), vanne, debimetre, client)
+        controleur = TibeerController(
+            FauxLecteurAvecCarte(), vanne, debimetre, client, EnvoyeurImmediat(client)
+        )
 
         controleur._handle_new_session("CARTE01")
 
@@ -283,7 +306,7 @@ def lancer_un_service_jusqu_au_plafond(monkeypatch, client, debimetre):
     lecteur = FauxLecteurQuiVerse(
         "CARTE01", vanne, debimetre, impulsions_par_lecture=10, nombre_de_lectures=40
     )
-    controleur = TibeerController(lecteur, vanne, debimetre, client)
+    controleur = TibeerController(lecteur, vanne, debimetre, client, EnvoyeurImmediat(client))
     lecteur.controleur = controleur
     controleur.run()
     return vanne, controleur
@@ -413,7 +436,7 @@ class FauxClientQuiCompteLesAuthorize(FauxClientDuServeur):
         return super().send_event(event_type, uid, volume_ml)
 
 
-def jouer_un_scenario(monkeypatch, lectures, client=None):
+def jouer_un_scenario(monkeypatch, lectures, client=None, envoyeur=None):
     """
     Lance la vraie boucle run() avec une fausse horloge et le scénario de lectures.
     / Runs the real run() loop with a fake clock and the read scenario.
@@ -428,7 +451,9 @@ def jouer_un_scenario(monkeypatch, lectures, client=None):
         client.horloge = horloge
     vanne = FausseVanneQuiSeSouvient()
     lecteur = FauxLecteurAScenario(lectures, vanne, client)
-    controleur = TibeerController(lecteur, vanne, FauxDebitmetre(6.5), client)
+    if envoyeur is None:
+        envoyeur = EnvoyeurImmediat(client)
+    controleur = TibeerController(lecteur, vanne, FauxDebitmetre(6.5), client, envoyeur)
     lecteur.controleur = controleur
     controleur.run()
     return lecteur, vanne, client
@@ -484,10 +509,10 @@ class TestRetraitDeLaCarte:
 
     def test_un_pour_update_lent_ne_fait_pas_croire_au_retrait(self, monkeypatch):
         """
-        Pendant un appel réseau, la boucle ne lit pas la carte. Un pour_update de
-        3,5 s suivi d'une lecture ratée ne doit pas fermer la vanne : la carte n'a
-        été ratée qu'une fois. Le retrait se compte en tours, pas en secondes.
-        / A slow 3.5 s pour_update followed by one missed read must not close the valve.
+        Envoyeur synchrone ici : chaque pour_update bloque la boucle 3,5 s (pire
+        cas, comme si l'envoi était dans la boucle). Suivi d'une lecture ratée, il
+        ne doit pas fermer la vanne : le retrait se compte en tours, pas en secondes.
+        / Even if a 3.5 s pour_update blocked the loop, one missed read must not close it.
         """
         client = FauxClientQuiCompteLesAuthorize(
             reponse_autorisee(), horloge=None, duree_d_un_pour_update_s=3.5
@@ -556,9 +581,9 @@ class TestRetraitDeLaCarte:
 class TestDelaiDePourStart:
     def test_pour_start_a_le_meme_delai_court_que_pour_update(self, monkeypatch):
         """
-        pour_start part juste après l'ouverture de la vanne. Il ne sert qu'à
-        l'écran : il ne doit pas bloquer la boucle plus d'1 s.
-        / pour_start only feeds the screen: it must not block the loop over 1 s.
+        pour_start ne sert qu'à l'écran : un délai court libère vite l'envoyeur
+        pour l'événement suivant (pour_end, qui porte la facture).
+        / pour_start only feeds the screen: a short timeout frees the sender sooner.
         """
         from network.backend_client import BackendClient
 
@@ -665,3 +690,271 @@ class TestDoubleLectureRC522:
 
         assert lecteur.read_uid() is None
         assert faux_rc522.nombre_de_demandes == 2
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Envoyeur d'événements dans son propre fil (CHANTIER-08)
+# / Event sender in its own thread
+# ──────────────────────────────────────────────────────────────────────
+
+DELAI_DE_SECURITE_DES_TESTS_S = 5.0  # jamais atteint si tout va bien / never reached if fine
+
+
+class FauxClientBloquable(FauxClientDuServeur):
+    """
+    send_event attend `feu_vert` avant de répondre pour les types listés dans
+    `types_bloques`. Note l'ordre des envois. Peut lever une erreur imprévue.
+    / send_event waits for `feu_vert` for the listed types. Records the order.
+    """
+
+    def __init__(self, reponse_a_authorize, types_bloques=(), types_en_erreur_imprevue=()):
+        super().__init__(reponse_a_authorize)
+        self.feu_vert = threading.Event()
+        self.types_bloques = types_bloques
+        self.types_en_erreur_imprevue = types_en_erreur_imprevue
+        self.envoi_bloque_commence = threading.Event()
+        # Vrai seulement PENDANT un envoi bloqué / True only DURING a blocked send
+        self.envoi_bloque_en_cours = False
+
+    def send_event(self, event_type, uid, volume_ml=0):
+        if event_type in self.types_bloques:
+            self.envoi_bloque_en_cours = True
+            self.envoi_bloque_commence.set()
+            self.feu_vert.wait(DELAI_DE_SECURITE_DES_TESTS_S)
+            self.envoi_bloque_en_cours = False
+        if event_type in self.types_en_erreur_imprevue:
+            raise ValueError("reponse 200 qui n'est pas du JSON (simulee)")
+        return super().send_event(event_type, uid, volume_ml)
+
+
+class TestEnvoyeurDEvenements:
+    def test_les_evenements_partent_dans_l_ordre_de_depot(self):
+        """/ Events leave in the order they were dropped."""
+        client = FauxClientBloquable(reponse_autorisee())
+        envoyeur = EnvoyeurDEvenements(client)
+        envoyeur.demarrer()
+        for event_type in ("pour_start", "pour_update", "pour_end", "card_removed"):
+            envoyeur.envoyer(event_type, CARTE, 0)
+
+        assert envoyeur.attendre_que_tout_soit_parti(DELAI_DE_SECURITE_DES_TESTS_S)
+        assert [e[0] for e in client.evenements_envoyes] == [
+            "pour_start", "pour_update", "pour_end", "card_removed",
+        ]
+
+    def test_attendre_respecte_son_delai_puis_rend_vrai_quand_tout_est_parti(self):
+        """
+        Envoi bloqué : est_libre() est faux et l'attente rend faux à son délai.
+        Envoi débloqué : l'attente rend vrai.
+        / Blocked send: not free, wait times out. Unblocked: wait returns True.
+        """
+        client = FauxClientBloquable(reponse_autorisee(), types_bloques=("pour_end",))
+        envoyeur = EnvoyeurDEvenements(client)
+        envoyeur.demarrer()
+        envoyeur.envoyer("pour_end", CARTE, 100)
+        assert client.envoi_bloque_commence.wait(DELAI_DE_SECURITE_DES_TESTS_S)
+
+        assert envoyeur.est_libre() is False
+        assert envoyeur.attendre_que_tout_soit_parti(delai_max_s=0.2) is False
+
+        client.feu_vert.set()
+        assert envoyeur.attendre_que_tout_soit_parti(DELAI_DE_SECURITE_DES_TESTS_S) is True
+        assert envoyeur.est_libre() is True
+
+    def test_une_erreur_imprevue_n_arrete_pas_l_envoyeur(self):
+        """
+        Une erreur qui n'est pas réseau (réponse illisible) est journalisée, et
+        l'événement suivant part quand même. L'attente ne reste pas bloquée.
+        / A non-network error is logged; the next event still leaves.
+        """
+        client = FauxClientBloquable(
+            reponse_autorisee(), types_en_erreur_imprevue=("pour_update",)
+        )
+        envoyeur = EnvoyeurDEvenements(client)
+        envoyeur.demarrer()
+        envoyeur.envoyer("pour_update", CARTE, 50)
+        envoyeur.envoyer("pour_end", CARTE, 100)
+
+        assert envoyeur.attendre_que_tout_soit_parti(DELAI_DE_SECURITE_DES_TESTS_S) is True
+        assert [e[0] for e in client.evenements_envoyes] == ["pour_end"]
+
+
+class TestBouclePendantUnEnvoiBloque:
+    def test_la_vanne_se_ferme_au_retrait_pendant_qu_un_envoi_est_bloque(self, monkeypatch):
+        """
+        LA propriété du chantier 08. pour_start reste bloqué (réseau coupé). La
+        carte est retirée pendant ce temps : la boucle ferme quand même la vanne,
+        sans attendre la fin de l'envoi. Le faux lecteur note l'état à sa dernière
+        lecture, puis libère l'envoi.
+        / The valve closes on removal while a network send is still blocked.
+        """
+        client = FauxClientBloquable(reponse_autorisee(), types_bloques=("pour_start",))
+        etat_a_la_derniere_lecture = {}
+
+        class LecteurQuiLibereLEnvoi(FauxLecteurAScenario):
+            def read_uid(self):
+                # Vanne ouverte = pour_start déposé : on attend que l'envoyeur soit
+                # VRAIMENT entré dans l'envoi bloqué (sinon le test dépend de
+                # l'ordonnancement des fils). / Wait until the send really blocks.
+                if self.vanne.est_ouverte:
+                    assert client.envoi_bloque_commence.wait(DELAI_DE_SECURITE_DES_TESTS_S)
+                if len(self.lectures_a_rejouer) == 1:
+                    etat_a_la_derniere_lecture["vanne_ouverte"] = self.vanne.est_ouverte
+                    etat_a_la_derniere_lecture["envoi_encore_bloque"] = client.envoi_bloque_en_cours
+                    client.feu_vert.set()
+                return super().read_uid()
+
+        monkeypatch.setattr(module_du_controleur, "time", FausseHorloge())
+        monkeypatch.setattr(module_du_controleur, "DELAI_MAX_ATTENTE_A_L_ARRET_S", 2.0)
+        vanne = FausseVanneQuiSeSouvient()
+        lectures = [CARTE, CARTE, CARTE] + [RIEN] * 4
+        lecteur = LecteurQuiLibereLEnvoi(lectures, vanne, client)
+        controleur = TibeerController(lecteur, vanne, FauxDebitmetre(6.5), client)
+        lecteur.controleur = controleur
+        controleur.run()
+
+        assert vanne.a_ete_ouverte is True
+        assert etat_a_la_derniere_lecture == {"vanne_ouverte": False, "envoi_encore_bloque": True}
+        assert [e[0] for e in client.evenements_envoyes] == ["pour_start", "pour_end", "card_removed"]
+
+    def test_l_arret_ferme_la_vanne_et_ne_reste_pas_bloque(self, monkeypatch):
+        """
+        Arrêt pendant un service, réseau coupé (envoi bloqué) : la vanne est
+        fermée, et l'arrêt rend la main après son délai maximal. Un second
+        cleanup() ne refait rien.
+        / Stop with a blocked send: valve closed, stop returns after its max delay.
+        """
+        client = FauxClientBloquable(reponse_autorisee(), types_bloques=("pour_start",))
+        monkeypatch.setattr(module_du_controleur, "time", FausseHorloge())
+        monkeypatch.setattr(module_du_controleur, "DELAI_MAX_ATTENTE_A_L_ARRET_S", 0.3)
+        vanne = FausseVanneQuiSeSouvient()
+        lecteur = FauxLecteurAScenario([CARTE] * 6, vanne, client)
+        controleur = TibeerController(lecteur, vanne, FauxDebitmetre(6.5), client)
+        lecteur.controleur = controleur
+        try:
+            controleur.run()
+            assert vanne.a_ete_ouverte is True
+            assert vanne.est_ouverte is False
+            import time as horloge_reelle
+
+            debut = horloge_reelle.monotonic()
+            controleur.cleanup()  # second appel : ne refait rien / second call: no-op
+            assert horloge_reelle.monotonic() - debut < 0.1
+        finally:
+            client.feu_vert.set()
+
+
+class FauxEnvoyeurQuiNote(EnvoyeurImmediat):
+    """
+    Envoyeur synchrone qui note, dans un journal partagé avec le client, chaque
+    attente et chaque dépôt. `libre` règle la réponse de est_libre().
+    / Synchronous sender recording waits and drops in a shared journal.
+    """
+
+    def __init__(self, client, journal, libre=True):
+        super().__init__(client)
+        self.journal = journal
+        self.libre = libre
+
+    def envoyer(self, event_type, uid, volume_ml):
+        self.journal.append(f"depot {event_type} {uid}")
+        super().envoyer(event_type, uid, volume_ml)
+
+    def est_libre(self):
+        return self.libre
+
+    def attendre_que_tout_soit_parti(self, delai_max_s=None):
+        self.journal.append("attente")
+        return True
+
+
+class FauxClientQuiNoteAuthorize(FauxClientDuServeur):
+    """Note chaque authorize dans le journal partagé. / Records authorize calls."""
+
+    def __init__(self, reponse_a_authorize, journal):
+        super().__init__(reponse_a_authorize)
+        self.journal = journal
+
+    def authorize(self, uid):
+        self.journal.append(f"authorize {uid}")
+        return super().authorize(uid)
+
+
+class TestOrdreEtFileAvecLaBoucle:
+    def test_changement_de_carte_pour_end_puis_attente_puis_authorize(self, monkeypatch):
+        """
+        Carte A remplacée par B sans retrait : pour_end(A) est déposé, la boucle
+        attend que la file soit vide, PUIS demande authorize(B).
+        / A replaced by B: pour_end(A) dropped, then wait, then authorize(B).
+        """
+        journal = []
+        client = FauxClientQuiNoteAuthorize(reponse_autorisee(), journal)
+        envoyeur = FauxEnvoyeurQuiNote(client, journal)
+        lectures = ["CARTE01", "CARTE01", "CARTE01", "CARTE02", "CARTE02", "CARTE02"]
+        jouer_un_scenario(monkeypatch, lectures, client, envoyeur)
+
+        position_pour_end_a = journal.index("depot pour_end CARTE01")
+        position_authorize_b = journal.index("authorize CARTE02")
+        assert "attente" in journal[position_pour_end_a:position_authorize_b]
+
+    def test_aucun_pour_update_depose_quand_l_envoyeur_est_occupe(self, monkeypatch):
+        """
+        Envoyeur occupé (réseau lent) : aucun pour_update n'est déposé, ils ne
+        s'empilent pas. Envoyeur libre : ils sont déposés.
+        / Busy sender: no pour_update dropped. Free sender: they are.
+        """
+        lectures = [CARTE] * 40
+
+        journal_occupe = []
+        client = FauxClientQuiNoteAuthorize(reponse_autorisee(), journal_occupe)
+        jouer_un_scenario(
+            monkeypatch, lectures, client, FauxEnvoyeurQuiNote(client, journal_occupe, libre=False)
+        )
+        assert not any("pour_update" in ligne for ligne in journal_occupe)
+
+        journal_libre = []
+        client = FauxClientQuiNoteAuthorize(reponse_autorisee(), journal_libre)
+        jouer_un_scenario(
+            monkeypatch, lectures, client, FauxEnvoyeurQuiNote(client, journal_libre, libre=True)
+        )
+        assert any("pour_update" in ligne for ligne in journal_libre)
+
+
+class TestPlafondPendantUnEnvoiBloque:
+    def test_le_plafond_ferme_la_vanne_pendant_qu_un_envoi_est_bloque(self, monkeypatch):
+        """
+        pour_start pend (réseau coupé) pendant que la bière coule. Le plafond est
+        atteint : la boucle ferme la vanne sans attendre la fin de l'envoi.
+        / pour_start hangs while pouring; the cap closes the valve anyway.
+        """
+        client = FauxClientBloquable(
+            reponse_autorisee(allowed_ml=100.0), types_bloques=("pour_start",)
+        )
+        debimetre = FauxDebitmetre(facteur_de_calibration=6.5)
+        vanne = FausseVanne(debitmetre=debimetre)
+        etat_a_la_derniere_lecture = {}
+
+        class LecteurQuiVerseEtLibere(FauxLecteurQuiVerse):
+            def read_uid(self):
+                if self.vanne.est_ouverte:
+                    assert client.envoi_bloque_commence.wait(DELAI_DE_SECURITE_DES_TESTS_S)
+                if self.lectures_restantes == 1:
+                    etat_a_la_derniere_lecture["envoi_encore_bloque"] = client.envoi_bloque_en_cours
+                    client.feu_vert.set()
+                return super().read_uid()
+
+        monkeypatch.setattr(module_du_controleur, "time", FausseHorloge())
+        monkeypatch.setattr(module_du_controleur, "DELAI_MAX_ATTENTE_A_L_ARRET_S", 2.0)
+        lecteur = LecteurQuiVerseEtLibere(
+            "CARTE01", vanne, debimetre, impulsions_par_lecture=10, nombre_de_lectures=40
+        )
+        controleur = TibeerController(lecteur, vanne, debimetre, client)
+        lecteur.controleur = controleur
+        try:
+            controleur.run()
+        finally:
+            client.feu_vert.set()
+
+        assert etat_a_la_derniere_lecture == {"envoi_encore_bloque": True}
+        assert vanne.volume_ml_a_la_premiere_fermeture is not None
+        assert 100.0 <= vanne.volume_ml_a_la_premiere_fermeture < 130.0
+

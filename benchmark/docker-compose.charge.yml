@@ -15,6 +15,8 @@
 # - BANC_CPUS_DJANGO : quota du conteneur Django (1.8 = gabarit « production »).
 # - BANC_MEM_* : RAM de chaque conteneur ; memswap_limit = mem_limit (pas de swap).
 # - L'ancien Fedow a ses propres coeurs (10-11) et 2 Go, comme son serveur de production.
+#   BANC_CPUSET_FEDOW et BANC_FEDOW_WORKERS changent ses coeurs et ses workers Gunicorn
+#   (5 par defaut, comme en production), pour mesurer un ancien Fedow sans plafond.
 # - Le generateur (Locust) tourne sur les coeurs efficacite (12-19) ; le faux Stripe et
 #   mailpit sur les coeurs basse consommation (20-21).
 #
@@ -205,7 +207,9 @@ services:
       - ./fedow:/banc:ro
       - ./certs:/certs:ro
     command: "bash /banc/start_banc_fedow.sh"
-    cpuset: "10-11"
+    environment:
+      BANC_FEDOW_WORKERS: "${BANC_FEDOW_WORKERS:-5}"
+    cpuset: "${BANC_CPUSET_FEDOW:-10-11}"
     mem_limit: 2g
     memswap_limit: 2g
     depends_on: [fedow_memcached]
@@ -217,7 +221,7 @@ services:
     image: memcached:1.6
     container_name: charge_fedow_memcached
     logging: *journaux
-    cpuset: "10-11"
+    cpuset: "${BANC_CPUSET_FEDOW:-10-11}"
     networks:
       banc_fedow:
         aliases: [memcached]

@@ -834,115 +834,7 @@ html {
   scrollbar-gutter: stable;
 }
 
-/* --- L'appel a idees ------------------------------------------------------ */
-
-.tb-cta {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 24px;
-  padding: 16px 18px;
-  border: 1px solid var(--tb-brand-soft);
-  border-radius: 14px;
-  background: linear-gradient(90deg, var(--tb-brand-soft), #fff);
-}
-
-.tb-cta-icone {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 11px;
-  background: var(--tb-grad);
-  color: #fff;
-}
-
-.tb-cta-texte {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-}
-
-.tb-cta-titre {
-  font-size: 14.5px;
-  font-weight: 700;
-  color: var(--color-font-important-light);
-}
-
-.tb-cta-desc {
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--color-base-600);
-}
-
-.tb-cta-bouton {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex-shrink: 0;
-  padding: 9px 16px;
-  border-radius: 9px;
-  background-color: var(--color-primary-600);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.tb-cta-bouton:hover {
-  background-color: var(--color-primary-800);
-  color: #fff;
-}
-
-/* --- La ligne « Decouvrir plus de modules » -------------------------------- */
-
-.tb-decouvrir {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 16px;
-}
-
-.tb-decouvrir-bouton {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 6px 9px;
-  border: none;
-  border-radius: 10px;
-  background: none;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  user-select: none;
-}
-
-.tb-decouvrir-bouton:hover {
-  background-color: var(--tb-line-soft);
-}
-
-.tb-decouvrir-bouton:focus-visible {
-  outline: 2px solid var(--color-primary-600);
-  outline-offset: 2px;
-}
-
-.tb-decouvrir-libelle {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--color-base-600);
-}
-
-.tb-decouvrir-nombre {
-  padding: 2px 8px;
-  border-radius: 20px;
-  background-color: var(--tb-brand-soft);
-  color: var(--tb-brand-txt);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-/* --- L'interrupteur, partage par les cartes et le repli -------------------- */
+/* --- L'interrupteur des cartes ---------------------------------------------- */
 
 .tb-interrupteur {
   position: relative;
@@ -1036,7 +928,7 @@ html {
   padding: 2px 9px;
   border-radius: 20px;
   background-color: var(--tb-line-soft);
-  color: var(--color-base-400);
+  color: var(--color-base-600);
   font-size: 11px;
   font-weight: 600;
 }
@@ -1044,7 +936,7 @@ html {
 .tb-domaine-sous-titre {
   margin-bottom: 11px;
   font-size: 12px;
-  color: var(--color-base-400);
+  color: var(--color-base-600);
 }
 
 .tb-domaine-grille {
@@ -1128,15 +1020,19 @@ html {
   color: var(--color-font-important-light);
 }
 
+/* Grise, mais lisible. Ne pas descendre sous base-600 pour un texte :
+   base-400 sur le papier donne un contraste de 2,6:1, base-500 de 4,2:1.
+   Le seuil WCAG AA est 4,5:1 pour un texte de cette taille.
+   / Greyed but readable: base-600 is the lightest grey that passes AA here. */
 .tb-carte-off .tb-carte-nom {
-  color: var(--color-base-400);
+  color: var(--color-base-600);
 }
 
 .tb-carte-desc {
   margin-top: 1px;
   font-size: 11.5px;
   line-height: 1.35;
-  color: var(--color-base-400);
+  color: var(--color-base-600);
 }
 
 .tb-carte-etat {
@@ -1210,7 +1106,10 @@ html.dark .tb-beta-texte {
   font-weight: 600;
   white-space: nowrap;
   color: #fff;
-  background-color: color-mix(in oklab, var(--color-primary-600) 80%, transparent);
+  /* Fond plein en primary-700 : le texte blanc atteint 4,8:1 (WCAG AA).
+     Un vert plus clair ou transparent descend sous 4,5:1.
+     / Solid primary-700: white text reaches 4.8:1 (AA). */
+  background-color: var(--color-primary-700);
 }
 
 .tb-carte-ouvrir:hover {
@@ -1237,7 +1136,7 @@ html.dark .tb-beta-texte {
   margin-top: 8px;
   font-size: 11.5px;
   line-height: 1.35;
-  color: var(--color-base-400);
+  color: var(--color-base-600);
 }
 
 html.dark .tb-carte-ouvrir {
@@ -1294,88 +1193,6 @@ html.dark .tb-carte-ouvrir:hover {
   color: var(--color-base-400);
 }
 
-/* --- Le domaine sans aucun module actif ------------------------------------ */
-
-/* La cellule « aucun module » est une cellule de la grille : elle fait donc
-   exactement la largeur d'une carte, et le bloc ne saute pas au clic.
-   / A grid cell, so exactly one card wide: the block never jumps. */
-.tb-domaine-aucun {
-  display: none;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 14px 16px;
-  border: 1px dashed var(--tb-line);
-  border-radius: 11px;
-  background-color: var(--tb-paper);
-  font-size: 13px;
-  color: var(--color-base-400);
-}
-
-.tb-domaines:not(.tb-montre-eteints) .tb-domaine-vide .tb-domaine-aucun {
-  display: flex;
-}
-
-.tb-domaine-aucun-lien {
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--tb-brand-txt);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-/* --- Le repli des modules eteints ------------------------------------------ */
-
-/* Les cartes eteintes restent TOUJOURS dans le DOM : on ne fait que les
-   masquer. C'est ce qui garde a la grille le meme nombre de colonnes et la
-   meme largeur de carte, ouvert comme ferme.
-   / Off cards always stay in the DOM; hiding them keeps the grid identical. */
-.tb-domaines:not(.tb-montre-eteints) .tb-carte-off {
-  display: none;
-}
-
-/* L'apparition en cascade des cartes eteintes.
-
-   Point qui n'est pas evident : une animation CSS SE DECLENCHE quand un
-   element passe de `display: none` a affiche. On garde donc le masquage
-   ci-dessus tel quel — la grille ne saute pas, la gouttiere de defilement est
-   deja reservee — et on se contente d'animer l'etat revele.
-   / A CSS animation does fire when an element goes from display:none to shown.
-
-   Et surtout : AUCUNE animation au chargement, gratuitement. Au chargement les
-   cartes eteintes sont en `display: none`, donc rien ne part. C'est le piege
-   de la revision 10 (le rail qui s'animait a chaque navigation), regle ici par
-   construction plutot que par une condition.
-   / No animation on page load: hidden cards simply never start one.
-
-   Le decalage vient de --tb-delai, pose sur chaque carte par le gabarit
-   depuis une valeur calculee en Python. Le repli 0ms couvre le cas ou la
-   variable manquerait. / The stagger comes from --tb-delai, set server-side.
-
-   La SORTIE n'est pas animee, et c'est un choix : il faudrait un etat
-   intermediaire et une temporisation dans Alpine pour retarder le retrait du
-   flux. On ferme un repli, on ne le regarde pas.
-   / The exit is deliberately not animated. */
-@keyframes tb-carte-entre {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.975);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.tb-domaines.tb-montre-eteints .tb-carte-off {
-  animation: tb-carte-entre 0.38s cubic-bezier(0.22, 0.9, 0.3, 1) both;
-  animation-delay: var(--tb-delai, 0ms);
-}
-
 /* --- La page d'un domaine --------------------------------------------------- */
 
 .tb-entete-domaine {
@@ -1401,7 +1218,7 @@ html.dark .tb-carte-ouvrir:hover {
   margin-top: 4px;
   max-width: 640px;
   font-size: 13.5px;
-  color: var(--color-base-400);
+  color: var(--color-base-600);
 }
 
 .tb-entete-eyebrow {
@@ -1460,11 +1277,6 @@ html.dark .tb-carte-ouvrir:hover {
 
 /* --- Mode sombre ------------------------------------------------------------ */
 
-html.dark .tb-cta {
-  background: linear-gradient(90deg, rgb(29 158 117 / 0.12), transparent);
-  border-color: var(--color-base-800);
-}
-
 html.dark .tb-carte {
   background-color: var(--color-base-900);
   border-color: var(--color-base-800);
@@ -1481,18 +1293,8 @@ html.dark .tb-carte-icone {
 
 html.dark .tb-carte-off .tb-carte-icone,
 html.dark .tb-etiquette,
-html.dark .tb-domaine-compteur,
-html.dark .tb-decouvrir-nombre {
+html.dark .tb-domaine-compteur {
   background-color: rgb(255 255 255 / 0.08);
-}
-
-html.dark .tb-domaine-aucun {
-  background-color: rgb(255 255 255 / 0.02);
-  border-color: var(--color-base-800);
-}
-
-html.dark .tb-decouvrir-bouton:hover {
-  background-color: rgb(255 255 255 / 0.05);
 }
 
 html.dark .tb-interrupteur {
@@ -1512,13 +1314,5 @@ html.dark .tb-interrupteur-on {
   .tb-sousmenu,
   .tb-sousmenu > ol {
     transition-duration: 0.001s;
-  }
-
-  /* Les cartes apparaissent d'un coup, sans cascade ni delai. On coupe
-     l'animation ET le delai : garder le delai ferait attendre l'utilisateur
-     devant des cartes vides. / Cut both the animation and the delay. */
-  .tb-domaines.tb-montre-eteints .tb-carte-off {
-    animation: none;
-    animation-delay: 0ms;
   }
 }

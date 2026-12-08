@@ -13,6 +13,7 @@ change la taille, pas ce fichier.
 Recoit `carte`, deja entierement decidee par dashboard.py :
   name, description, testid, icone
   lien_du_module ....... adresse de la page du module, ou vide si elle n'existe pas
+  eteinte .............. vrai si le module est eteint : la carte est alors grisee
   montre_interrupteur .. faux pour un module a venir, pour une caisse en V1, et pour
                          un module V2 eteint d'un lieu legacy retenu sur l'ancien Fedow
   moteur_legacy ........ vrai pour un module V2 d'un lieu legacy retenu sur l'ancien
@@ -37,13 +38,12 @@ FLUX DU CLIC SUR L'INTERRUPTEUR :
 / Toggle opens a confirmation modal; confirming reloads the page.
 {% endcomment %}
 
-{# --tb-delai : le decalage d'entree de cette carte dans la cascade, quand on  #}
-{# ouvre « Decouvrir plus de modules ». Il est CALCULE EN PYTHON               #}
-{# (_grouper_les_cartes_par_domaine) et remis a zero a chaque domaine.         #}
-{# Une carte allumee porte 0 : elle est visible en permanence, elle n'entre    #}
-{# jamais. / Entrance delay, computed in Python, reset per domain.             #}
-<div class="tb-carte {% if carte.lien_du_module %}tb-carte-on{% else %}tb-carte-off{% endif %}{% if carte.type == 'coming_soon' %} tb-carte-bientot{% endif %}"
-     style="--tb-delai: {{ carte.delai_ms|default:0 }}ms"
+{# Deux classes independantes :                                              #}
+{#   tb-carte-on  : la carte mene a la page du module (survol vert) ;         #}
+{#   tb-carte-off : le module est eteint (carte grisee).                      #}
+{# Une caisse en V1 n'a ni l'une ni l'autre : elle tourne, mais n'a pas de    #}
+{# page d'admin V2. / on = has a module page; off = module switched off.      #}
+<div class="tb-carte{% if carte.lien_du_module %} tb-carte-on{% endif %}{% if carte.eteinte %} tb-carte-off{% endif %}{% if carte.type == 'coming_soon' %} tb-carte-bientot{% endif %}"
      data-testid="{{ carte.testid }}">
 
     {# Le corps de la carte : cliquable seulement si le module a une page. #}

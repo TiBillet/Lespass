@@ -51,7 +51,10 @@ COMPOSE = [
 # (rythme_fixe_avec_alea, benchmark/locust/locustfile.py). Les mesures 2026-12-01-1530 et
 # 2026-12-01-1542 ont deja cet alea, mais sont notees « 1 ».
 # / Version 2: +/-20% jitter on sale terminal pacing.
-VERSION_DES_SCENARIOS = "2"
+# Version 3 (2026-12-08) : S5 suit le Pi de CHANTIER-07/08 (card_removed toujours apres
+# pour_end), et chaque tireuse ouvre le WebSocket de son ecran (ligne « tireuse ecran »).
+# / Version 3: S5 follows the new Pi (card_removed always) and opens each tap screen.
+VERSION_DES_SCENARIOS = "3"
 
 # Conteneurs de la pile Lespass (ceux qui partagent le cpuset du gabarit).
 # / Lespass stack containers (sharing the template's cpuset).
@@ -616,6 +619,14 @@ def construire_les_scenarios(
             ("POST", "tireuse pour_end"),
             "S5 tireuses — pour_end",
             "POST event pour_end (debit)",
+            "tireuse",
+            SEUIL_CAISSE_P95_MS,
+            None,
+        ),
+        (
+            ("ECRAN", "tireuse ecran (pour_update)"),
+            "S5 tireuses — ecran (WebSocket)",
+            "envoi du pour_update → message sur l'ecran du kiosk",
             "tireuse",
             SEUIL_CAISSE_P95_MS,
             None,

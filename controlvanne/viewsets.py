@@ -1072,16 +1072,34 @@ class TireuseViewSet(viewsets.ViewSet):
 
         # Traiter selon le type d'événement / Process by event type
         if event_type == "pour_update":
+            # Mise à jour SEULEMENT si la session est encore ouverte, dans la même
+            # requête SQL. Le Pi abandonne un pour_update au bout de 1 s : le serveur
+            # peut le traiter en retard, après le pour_end qui a clos et facturé la
+            # session. Un save() réécrirait alors le volume d'une session close avec
+            # un volume plus petit, et pousserait un écran « Tirage en cours » après
+            # l'écran de fin.
+            # / Update ONLY if the session is still open, in one SQL query: a late
+            # pour_update must not rewrite a closed session nor push a stale screen.
+            nombre_de_sessions_mises_a_jour = RfidSession.objects.filter(
+                pk=session.pk, ended_at__isnull=True
+            ).update(
+                volume_end_ml=volume_ml,
+                volume_delta_ml=volume_ml,
+                dernier_volume_ml=volume_ml,
+            )
+            if nombre_de_sessions_mises_a_jour == 0:
+                logger.info(
+                    f"Event pour_update ignoré : session {session.pk} déjà fermée "
+                    f"(pour_update arrivé en retard, uid={uid})"
+                )
+                return Response(
+                    {"status": "ok", "message": "Session already closed."}
+                )
+            # La session en mémoire sert au message de l'écran ci-dessous
+            # / The in-memory session feeds the screen message below
             session.volume_end_ml = volume_ml
             session.volume_delta_ml = volume_ml
             session.dernier_volume_ml = volume_ml
-            session.save(
-                update_fields=[
-                    "volume_end_ml",
-                    "volume_delta_ml",
-                    "dernier_volume_ml",
-                ]
-            )
 
         elif event_type == "pour_start":
             session.volume_start_ml = volume_ml

@@ -7,9 +7,19 @@ LOCALISATION : controlvanne/Pi/controllers/tibeer_controller.py
 Machine a etats :
 1. Attente badge → rfid.read_uid()
 2. Nouvelle carte → client.authorize(uid) → ouvrir vanne si autorise
-3. Service en cours → client.send_event("pour_update") chaque seconde
-4. Volume max atteint → fermer vanne, client.send_event("pour_end")
-5. Carte retiree → fermer vanne, client.send_event("pour_end") puis "card_removed"
+3. Service en cours → "pour_update" depose chaque seconde
+4. Volume max atteint → fermer vanne, deposer "pour_end"
+5. Carte retiree → fermer vanne, deposer "pour_end" puis "card_removed"
+
+DEUX FILS (TECH_DOC/SESSIONS/CONTROLVANNE/CHANTIER-08-boucle-locale-et-fil-reseau.md) :
+- cette boucle lit la carte et pilote la vanne. Elle n'attend JAMAIS l'envoi d'un
+  evenement : elle le DEPOSE dans l'envoyeur (network/envoyeur_d_evenements.py),
+  qui l'envoie au serveur depuis son propre fil, dans l'ordre ;
+- seule attente reseau restante : authorize, vanne fermee (on ne peut pas
+  ouvrir sans la reponse).
+/ Two threads: this loop reads the card and drives the valve, never waiting for
+event sending (the sender thread does it, in order). Only authorize is awaited,
+valve closed.
 """
 
 import time
@@ -20,6 +30,7 @@ import time
 # sans Raspberry Pi (voir tests/pytest/test_controlvanne_pi_controleur.py).
 # / Hardware and client are NOT imported here: main.py builds them and passes
 # them to the constructor. Importing them would load pigpio and mfrc522.
+from network.envoyeur_d_evenements import EnvoyeurDEvenements
 from utils.logger import logger
 from utils.exceptions import BackendError
 
@@ -27,10 +38,10 @@ from utils.exceptions import BackendError
 # considerer comme retiree. Sans carte, un tour dure environ 0,22 s (deux demandes
 # au lecteur ~116 ms + pause de 100 ms) : la vanne se coupe donc environ 0,6 s
 # apres le retrait.
-# On compte des TOURS et pas des secondes : pendant un appel au serveur, la boucle
-# ne lit pas la carte. Avec un delai en secondes, un appel reseau lent ferait
-# croire au retrait (et couperait la vanne en plein service). Un tour compte
-# seulement quand le lecteur a vraiment ete interroge.
+# On compte des TOURS et pas des secondes : pendant authorize (seul appel
+# reseau que la boucle attend), le lecteur n'est pas interroge. Avec un delai en
+# secondes, un authorize lent ferait croire au retrait. Un tour compte seulement
+# quand le lecteur a vraiment ete interroge.
 # La double lecture du RC522 (hardware/rfid_reader.py) lit une carte posee a
 # chaque tour : 3 tours rates de suite veulent dire que la carte est partie.
 # / Number of loop turns in a row WITHOUT reading the card before it counts as
@@ -50,6 +61,20 @@ UPDATE_INTERVAL_S = 1.0
 # 2.5 s => at most ~21 tries/min, below the server cap of 30 authorize/min.
 AUTHORIZE_RETRY_DELAY_S = 2.5
 
+# A l'arret, temps maximal laisse aux derniers evenements (pour_end,
+# card_removed) pour partir. Au-dela, on quitte : le serveur clot la session
+# orpheline au badge suivant, avec le dernier volume recu. A garder sous le
+# delai d'arret de systemd (90 s par defaut).
+# / On stop, max time for the last events to leave (keep under systemd's 90 s).
+DELAI_MAX_ATTENTE_A_L_ARRET_S = 10.0
+
+# Avant authorize, la boucle attend que les evenements deja deposes soient
+# partis (sinon un pour_end en retard pourrait tomber sur la nouvelle session).
+# Elle attend sans fin, mais ecrit une alerte dans le journal a chaque tranche
+# de ce delai : une tireuse bloquee se voit dans la supervision.
+# / Before authorize, wait for queued events; log a warning every N seconds.
+DELAI_ENTRE_DEUX_ALERTES_D_ATTENTE_S = 5.0
+
 
 class TibeerController:
     """
@@ -57,11 +82,17 @@ class TibeerController:
     / Main loop: RFID read + valve control + server communication.
     """
 
-    def __init__(self, rfid, valve, flow_meter, client):
+    def __init__(self, rfid, valve, flow_meter, client, envoyeur=None):
         self.rfid = rfid
         self.valve = valve
         self.flow_meter = flow_meter
         self.client = client
+        # Envoie les evenements au serveur depuis un fil a part. Les tests en
+        # passent un faux, synchrone. / Sends events from its own thread.
+        self.envoyeur = envoyeur if envoyeur is not None else EnvoyeurDEvenements(client)
+        # cleanup() est appele deux fois a l'arret (fin de run(), puis main.py) :
+        # le nettoyage ne se fait qu'une fois. / cleanup() runs only once.
+        self.nettoyage_fait = False
 
         # Etat du systeme / System state
         self.current_uid = None
@@ -84,11 +115,12 @@ class TibeerController:
         self.authorize_a_refaire = False
 
     def run(self):
-        """Boucle principale : un tour environ toutes les 0,16 s
-        (lecture de la carte ~60 ms + pause de 100 ms), plus la durée des appels
-        au serveur quand il y en a.
-        / Main loop: one turn about every 0.16 s, plus server call time."""
+        """Boucle principale : un tour environ toutes les 0,16 s carte posée
+        (lecture ~60 ms + pause de 100 ms), ~0,22 s sans carte. Aucun envoi
+        d'événement ne la ralentit (envoyeur dans son propre fil).
+        / Main loop: one turn about every 0.16-0.22 s; event sending never slows it."""
         logger.info("Controleur demarre. En attente de badge...")
+        self.envoyeur.demarrer()
 
         try:
             while self.running:
@@ -143,6 +175,19 @@ class TibeerController:
         """Badge detecte → demande autorisation au serveur.
         / Badge detected → request authorization from server."""
         self.authorize_a_refaire = False
+
+        # INDISPENSABLE : attendre que les evenements deja deposes soient partis
+        # AVANT authorize. Sinon un pour_end ou un pour_update en retard de la
+        # session precedente pourrait arriver apres ce authorize, tomber sur la
+        # NOUVELLE session de la meme carte et la facturer avec l'ancien volume.
+        # La vanne est fermee pendant cette attente. Pas de delai maximal : l'ordre
+        # passe avant tout. Une alerte part dans le journal a chaque tranche.
+        # / MUST wait for queued events BEFORE authorize (ordering = correct bill).
+        while not self.envoyeur.attendre_que_tout_soit_parti(
+            delai_max_s=DELAI_ENTRE_DEUX_ALERTES_D_ATTENTE_S
+        ):
+            logger.warning("Evenements encore en attente d'envoi : authorize retarde.")
+
         try:
             auth = self.client.authorize(uid)
         except BackendError as e:
@@ -209,15 +254,10 @@ class TibeerController:
                 f"Solde {solde}cts. Max {self.allowed_ml:.0f}ml. Vanne ouverte."
             )
 
-            # Informer le serveur (pour le push WebSocket vers le kiosk).
-            # Une erreur réseau ici ne doit pas arrêter le service : pour_start ne
-            # sert qu'à l'écran, la vanne est déjà ouverte et le volume se mesure.
-            # / Notify server (kiosk WebSocket push). A network error must not stop
-            # the pour: pour_start only feeds the screen.
-            try:
-                self.client.send_event("pour_start", uid, 0)
-            except BackendError as e:
-                logger.warning(f"pour_start echoue (on continue): {e}")
+            # Informer le serveur (pour l'ecran). Depose, pas attendu : la vanne
+            # est ouverte, la boucle doit continuer a surveiller carte et plafond.
+            # / Notify the server (screen). Dropped, not awaited.
+            self.envoyeur.envoyer("pour_start", uid, 0)
             self.last_update_ts = time.time()
 
         else:
@@ -228,16 +268,14 @@ class TibeerController:
             self.session_id = None
 
     def _fermer_si_plafond_atteint(self):
-        """Ferme la vanne et envoie pour_end si le volume autorisé est atteint.
-        / Closes the valve and sends pour_end if the allowed volume is reached.
+        """Ferme la vanne et dépose pour_end si le volume autorisé est atteint.
+        / Closes the valve and drops pour_end if the allowed volume is reached.
 
         Appelée à chaque tour de boucle pendant un service (voir run()).
-        La vanne est fermée AVANT l'appel au serveur : une erreur réseau sur
-        pour_end ne doit ni laisser couler la bière, ni arrêter le programme.
-        Sans pour_end, le serveur clôt la session au retrait de la carte
-        (card_removed) ou au badge suivant, avec le dernier volume reçu.
-        / Called on every loop turn while serving. The valve closes BEFORE the
-        server call: a network error on pour_end must not crash the program.
+        La vanne est fermée AVANT de déposer pour_end. Si pour_end se perd, le
+        serveur clôt la session au retrait de la carte (card_removed) ou au badge
+        suivant, avec le dernier volume reçu.
+        / Called on every loop turn while serving. Valve closed BEFORE pour_end.
         """
         served_ml = (self.flow_meter.volume_l() * 1000.0) - self.session_start_vol
         plafond_atteint = self.allowed_ml > 0 and served_ml >= self.allowed_ml
@@ -247,28 +285,24 @@ class TibeerController:
         logger.warning(f"Volume max atteint ({self.allowed_ml:.0f}ml). Fermeture vanne.")
         self.valve.close()
         self.is_serving = False
-        try:
-            self.client.send_event("pour_end", self.current_uid, served_ml)
-        except BackendError as e:
-            logger.error(f"pour_end au plafond echoue: {e}")
+        self.envoyeur.envoyer("pour_end", self.current_uid, served_ml)
 
     def _handle_pouring_loop(self, now):
-        """Pendant le service : envoie le volume au serveur, au plus une fois par seconde.
-        Le plafond, lui, est contrôlé à chaque tour par _fermer_si_plafond_atteint().
-        / During service: sends the volume to the server, at most once per second.
-        The cap is checked on every turn by _fermer_si_plafond_atteint()."""
+        """Pendant le service : dépose le volume pour le serveur, au plus une fois par
+        seconde. Le plafond, lui, est contrôlé à chaque tour par _fermer_si_plafond_atteint().
+        / During service: drops the volume for the server, at most once per second."""
         if (now - self.last_update_ts) < UPDATE_INTERVAL_S:
             return
 
+        # Envoyeur occupé (réseau lent) : on saute ce tour, sans toucher à
+        # last_update_ts. Le pour_update partira au premier tour où l'envoyeur est
+        # libre, avec le volume du moment. Les mises à jour ne s'empilent jamais.
+        # / Sender busy: skip this turn (last_update_ts untouched); never pile up.
+        if not self.envoyeur.est_libre():
+            return
+
         served_ml = (self.flow_meter.volume_l() * 1000.0) - self.session_start_vol
-
-        # Envoyer pour_update (non bloquant en cas d'erreur)
-        # / Send pour_update (non-blocking on error)
-        try:
-            self.client.send_event("pour_update", self.current_uid, served_ml)
-        except BackendError as e:
-            logger.warning(f"pour_update echoue (on continue): {e}")
-
+        self.envoyeur.envoyer("pour_update", self.current_uid, served_ml)
         self.last_update_ts = now
 
     def _handle_card_removal(self):
@@ -282,10 +316,7 @@ class TibeerController:
         # / Send card_removed in all cases: with or without session.
         # Without session (refused card): lets the kiosk go back to "Waiting".
         if self.current_uid is not None:
-            try:
-                self.client.send_event("card_removed", self.current_uid, 0)
-            except BackendError:
-                pass
+            self.envoyeur.envoyer("card_removed", self.current_uid, 0)
 
         self.current_uid = None
         self.session_id = None
@@ -294,35 +325,36 @@ class TibeerController:
         self.tours_sans_carte = 0
 
     def _end_session_actions(self):
-        """Ferme la vanne et envoie le bilan final.
-        / Closes the valve and sends the final report."""
+        """Ferme la vanne et dépose le bilan final (pour_end).
+        Le montant facturé est journalisé par l'envoyeur, à la réponse du serveur.
+        / Closes the valve and drops the final report (pour_end)."""
         self.valve.close()
         logger.info("Vanne fermee (fin session).")
 
         if self.current_uid:
             served_ml = (self.flow_meter.volume_l() * 1000.0) - self.session_start_vol
             logger.info(f"Volume final: {served_ml:.1f} ml")
-
-            try:
-                result = self.client.send_event("pour_end", self.current_uid, served_ml)
-                if result:
-                    montant = result.get("montant_centimes", 0)
-                    tx_id = result.get("transaction_id", "?")
-                    logger.info(f"Facture: {montant}cts, transaction #{tx_id}")
-            except BackendError as e:
-                logger.error(f"pour_end echoue: {e}")
+            self.envoyeur.envoyer("pour_end", self.current_uid, served_ml)
 
         self.is_serving = False
 
     def cleanup(self):
-        """Arret propre : clore la session en cours cote serveur, puis fermer la vanne.
-        Sans cela, un arret (systemctl stop, reboot) pendant un service laisse la
-        session « en cours » sur le serveur : jamais facturee, et le kiosk reste
-        fige sur la derniere carte.
-        / Clean shutdown: end the current session server-side, then close the valve.
-        Otherwise a stop/reboot during a pour leaves the session open on the server:
-        never billed, and the kiosk stays stuck on the last card."""
+        """Arret propre : fermer la vanne D'ABORD, deposer la cloture de la session
+        (pour_end, card_removed), puis laisser aux evenements au plus
+        DELAI_MAX_ATTENTE_A_L_ARRET_S pour partir.
+        Sans cloture, un arret (systemctl stop, reboot) pendant un service laisse
+        la session « en cours » sur le serveur, et le kiosk fige sur la carte.
+        Appele deux fois a l'arret (fin de run(), puis main.py) : une seule fois utile.
+        / Clean shutdown: valve closed FIRST, session closing dropped, then at most
+        DELAI_MAX_ATTENTE_A_L_ARRET_S for events to leave. Runs only once."""
+        if self.nettoyage_fait:
+            return
+        self.nettoyage_fait = True
         logger.info("Nettoyage des ressources...")
+        try:
+            self.valve.close()
+        except Exception:
+            pass
         if self.current_uid is not None:
             try:
                 logger.info(f"Session en cours (badge {self.current_uid}) : cloture avant arret.")
@@ -330,11 +362,19 @@ class TibeerController:
             except Exception as e:
                 logger.error(f"Cloture de session a l'arret echouee: {e}")
         try:
-            # ferme la vanne, puis pi.stop()
-            self.valve.cleanup()      
-        except Exception:
-            pass
-        try:
-            self.flow_meter.cleanup()  # cb.cancel(), puis pi.stop()
-        except Exception:
-            pass
+            if not self.envoyeur.attendre_que_tout_soit_parti(
+                delai_max_s=DELAI_MAX_ATTENTE_A_L_ARRET_S
+            ):
+                logger.warning("Arret : des evenements n'ont pas pu partir (reseau).")
+        finally:
+            # Meme si un second signal interrompt l'attente : liberer le materiel.
+            # / Even if a second signal interrupts the wait: release the hardware.
+            try:
+                # ferme la vanne, puis pi.stop()
+                self.valve.cleanup()
+            except Exception:
+                pass
+            try:
+                self.flow_meter.cleanup()  # cb.cancel(), puis pi.stop()
+            except Exception:
+                pass

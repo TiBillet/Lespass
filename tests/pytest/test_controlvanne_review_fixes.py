@@ -408,3 +408,73 @@ class TestI4DernierVolumeALaFermeture:
                 f"dernier_volume_ml={session.dernier_volume_ml} : le kiosk "
                 f"affichera 0 cl pour un tirage de 250 ml"
             )
+
+
+# ─────────────────────────────────────────────────────────────────────
+# pour_update en retard : ne réécrit pas une session déjà close
+# / Late pour_update: does not rewrite an already closed session
+# ─────────────────────────────────────────────────────────────────────
+
+
+class TestPourUpdateEnRetard:
+    def test_pour_update_traite_apres_la_cloture_ne_touche_pas_la_session(
+        self, tenant, rf_api_key, rf_tireuse, rf_carte_avec_solde
+    ):
+        """
+        Course réelle : le Pi abandonne un pour_update au bout de 1 s, le serveur le
+        lit encore ouvert, puis pour_end clôt la session (250 ml) avant l'écriture.
+        Le pour_update (100 ml) ne doit ni réécrire les volumes, ni pousser l'écran.
+        / Late pour_update read the session open, pour_end closed it meanwhile.
+
+        La course est rendue certaine : la lecture de la session par la vue est
+        enveloppée, et la session est close juste après cette lecture.
+        / The race is made certain: the session is closed right after the view reads it.
+        """
+        from django.db.models.query import QuerySet
+        from django.utils import timezone
+
+        session = _ouvrir_session(tenant, rf_tireuse, rf_carte_avec_solde)
+        first_d_origine = QuerySet.first
+        deja_fermee = {"oui": False}
+
+        def first_puis_cloture_concurrente(queryset):
+            resultat = first_d_origine(queryset)
+            lecture_de_notre_session = (
+                getattr(resultat, "pk", None) == session.pk
+                and resultat.ended_at is None
+            )
+            if lecture_de_notre_session and not deja_fermee["oui"]:
+                deja_fermee["oui"] = True
+                type(resultat).objects.filter(pk=session.pk).update(
+                    ended_at=timezone.now(),
+                    volume_end_ml=Decimal("250.00"),
+                    volume_delta_ml=Decimal("250.00"),
+                    dernier_volume_ml=Decimal("250.00"),
+                )
+            return resultat
+
+        client_http = DjangoClient(HTTP_HOST="lespass.tibillet.localhost")
+        with mock.patch.object(QuerySet, "first", first_puis_cloture_concurrente), \
+                mock.patch("controlvanne.viewsets._push_ws_kiosk", return_value=0.0) as envoi_a_l_ecran:
+            reponse = client_http.post(
+                "/controlvanne/api/tireuse/event/",
+                data=json.dumps(
+                    {
+                        "tireuse_uuid": str(rf_tireuse.uuid),
+                        "uid": rf_carte_avec_solde.tag_id,
+                        "event_type": "pour_update",
+                        "volume_ml": "100.00",
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Api-Key {rf_api_key}",
+            )
+
+        assert deja_fermee["oui"], "la vue n'a pas lu la session : course non jouée"
+        assert reponse.status_code == 200
+        envoi_a_l_ecran.assert_not_called()
+        with schema_context(tenant.schema_name):
+            session.refresh_from_db()
+        assert session.volume_delta_ml == Decimal("250.00")
+        assert session.volume_end_ml == Decimal("250.00")
+        assert session.dernier_volume_ml == Decimal("250.00")

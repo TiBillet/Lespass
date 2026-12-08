@@ -2629,12 +2629,6 @@ MODULE_FIELDS = {
 }
 
 
-# Ecart entre l'entree de deux cartes eteintes successives, en millisecondes.
-# Valeur de la maquette (TEMP-tibillet-admin-main/script.js) : 40 ms.
-# / Stagger between two successive off-card entrances; the mockup's value.
-PAS_DE_LA_CASCADE_MS = 40
-
-
 def _grouper_les_cartes_par_domaine(cartes):
     """
     Range les cartes de module sous leur domaine, pour le tableau de bord.
@@ -2648,6 +2642,11 @@ def _grouper_les_cartes_par_domaine(cartes):
     Une carte sans domaine connu est rangee dans le dernier groupe plutot que
     d'etre jetee : mieux vaut une carte mal rangee qu'une carte disparue.
     / A card with no known domain lands in the last group rather than vanishing.
+
+    Toutes les cartes sont affichees, allumees ou non. Dans chaque domaine, les
+    modules allumes passent en tete, les modules eteints suivent, grises.
+    / Every card is shown. In each domain, lit modules come first, then the
+    off ones, greyed out.
 
     :param cartes: liste de cartes (dicts avec au moins "domaine" et "active")
     :return: liste de groupes, dans l'ordre de DOMAINES
@@ -2669,29 +2668,17 @@ def _grouper_les_cartes_par_domaine(cartes):
 
         domaine = DOMAINES[cle]
 
-        # Delai d'entree de chaque carte ETEINTE, pour l'apparition en cascade
-        # quand on ouvre « Decouvrir plus de modules ».
-        #
-        # Le calcul est fait ICI, en Python, et pas en JavaScript comme la
-        # maquette : nos cartes sont rendues cote serveur et leur ordre est
-        # deja connu. La maquette avait besoin de JS parce qu'elle construit
-        # son DOM a l'execution.
-        # / Computed here rather than in JS: our cards are server-rendered and
-        #   their order is already known.
-        #
-        # Le compteur repart de ZERO a chaque domaine, comme la maquette : les
-        # domaines demarrent en parallele. Sinon la derniere carte du dernier
-        # domaine attendrait pres d'une seconde avant d'apparaitre.
-        # / Reset per domain, as in the mockup: domains start in parallel.
-        rang = 0
+        # Chaque carte sait si elle est eteinte : le gabarit la grise alors.
+        # / Each card knows whether it is off: the template greys it out.
         for carte in cartes_du_domaine:
-            if carte.get("active"):
-                # Une carte allumee est visible en permanence : elle n'entre
-                # jamais, donc aucun delai. / Always visible: never animates.
-                carte["delai_ms"] = 0
-                continue
-            carte["delai_ms"] = rang * PAS_DE_LA_CASCADE_MS
-            rang += 1
+            carte["eteinte"] = not _la_carte_est_allumee(carte)
+
+        # Les modules allumes d'abord, les eteints ensuite.
+        # Le tri de Python est STABLE : dans chaque moitie, les cartes gardent
+        # l'ordre de MODULE_FIELDS.
+        # / Lit modules first. Python's sort is stable: each half keeps the
+        #   MODULE_FIELDS order.
+        cartes_du_domaine.sort(key=lambda carte: carte["eteinte"])
 
         groupes.append(
             {
@@ -2727,8 +2714,7 @@ def _compter_les_cartes_reelles(cartes):
     / Excludes "coming soon" cards, which announce a module rather than being one.
 
     Les cartes fermees par le verrou de moteur (lieu legacy) COMPTENT : le module existe,
-    le domaine affiche donc 0 / N, pas 0 / 0. Seule la pastille « Decouvrir » les ecarte
-    (`_compter_les_cartes_eteintes`).
+    le domaine affiche donc 0 / N, pas 0 / 0.
     / Cards closed by the engine lock DO count: the module exists (0 / N, not 0 / 0).
 
     :param cartes: liste de cartes
@@ -2742,6 +2728,26 @@ def _compter_les_cartes_reelles(cartes):
     return nombre
 
 
+def _la_carte_est_allumee(carte):
+    """
+    Dit si le module d'une carte est allume.
+    / Tells whether a card's module is switched on.
+
+    LOCALISATION : Administration/admin/dashboard.py
+
+    La carte POS ne porte pas de booleen "active" mais un "state" a trois
+    valeurs : elle est allumee des que la V1 ou la V2 tourne.
+    Une carte « bientot disponible » n'a pas de "active" : elle est eteinte.
+    / The POS card has a three-valued "state" instead of a boolean.
+
+    :param carte: une carte de module (dict)
+    :return: True si le module est allume
+    """
+    if carte.get("type") == "pos":
+        return carte.get("state") in ("v1_active", "v2_active")
+    return bool(carte.get("active"))
+
+
 def _compter_les_cartes_actives(cartes):
     """
     Compte les cartes allumees d'un groupe.
@@ -2749,52 +2755,14 @@ def _compter_les_cartes_actives(cartes):
 
     LOCALISATION : Administration/admin/dashboard.py
 
-    La carte POS ne porte pas de booleen "active" mais un "state" a trois
-    valeurs : elle compte comme allumee des que la V1 ou la V2 tourne.
-    / The POS card has a three-valued "state" instead of a boolean.
-
     :param cartes: liste de cartes
     :return: nombre de cartes allumees (int)
     """
     nombre = 0
     for carte in cartes:
-        if carte.get("type") == "pos":
-            if carte.get("state") in ("v1_active", "v2_active"):
-                nombre += 1
-        elif carte.get("active"):
+        if _la_carte_est_allumee(carte):
             nombre += 1
     return nombre
-
-
-def _compter_les_cartes_eteintes(groupes):
-    """
-    Compte les modules eteints, tous domaines confondus.
-    / Counts the switched-off modules across all domains.
-
-    Sert la pastille de « Decouvrir plus de modules » : elle annonce combien
-    de modules restent a decouvrir.
-    / Feeds the "discover more modules" pill.
-
-    Une carte fermee par le verrou de moteur (lieu legacy) et eteinte n'est pas « a
-    decouvrir » : le lieu ne peut pas l'allumer, la compter promettrait un interrupteur
-    qui n'existe pas. Une carte fermee mais restee allumee en base n'est pas eteinte :
-    elle n'est deja pas comptee.
-    / A card closed by the engine lock and off is not "to discover": not counted.
-
-    :param groupes: liste de groupes de domaine
-    :return: nombre de cartes eteintes (int)
-    """
-    nombre_de_cartes_eteintes = 0
-    for groupe in groupes:
-        nombre_de_cartes_fermees_et_eteintes = 0
-        for carte in groupe["cartes"]:
-            if carte.get("moteur_legacy") and not carte.get("allume"):
-                nombre_de_cartes_fermees_et_eteintes += 1
-
-        nombre_de_cartes_eteintes += (
-            groupe["total"] - groupe["actifs"] - nombre_de_cartes_fermees_et_eteintes
-        )
-    return nombre_de_cartes_eteintes
 
 
 def _build_modules_context(configuration):
@@ -2902,11 +2870,14 @@ def _build_modules_context(configuration):
             lieu_retenu_sur_l_ancien_fedow
             and nom_du_champ in MODULES_V2_FERMES_AUX_LIEUX_LEGACY
         )
-        # Un module V2 d'un lieu encore legacy n'a aucun lien d'ouverture
-        # (« Open kiosk ») : le module V2 refuse un lieu legacy.
-        # / A V2 module of a still-legacy venue has no "open" link.
+        # Pas de lien d'ouverture (« Ouvrir le kiosque ») dans deux cas :
+        # - le module est eteint : il n'y a rien a ouvrir ;
+        # - c'est un module V2 d'un lieu encore legacy : le module V2 refuse ce lieu.
+        # / No "open" link when the module is off, or for a V2 module of a
+        #   still-legacy venue.
         lien_d_ouverture_ferme = (
-            lieu_encore_legacy and nom_du_champ in MODULES_V2_FERMES_AUX_LIEUX_LEGACY
+            not module_allume
+            or (lieu_encore_legacy and nom_du_champ in MODULES_V2_FERMES_AUX_LIEUX_LEGACY)
         )
         if lien_d_ouverture_ferme:
             lien_externe = None
@@ -3293,14 +3264,6 @@ def dashboard_callback(request, context):
             #   networks are outgoing communication, so they live in the
             #   Network domain ("lerezo").
             "groupes_de_domaines": groupes_de_domaines,
-            # Combien de modules restent eteints : c'est la pastille de la ligne
-            # « Decouvrir plus de modules ».
-            # / How many modules are still off: the "discover more" pill.
-            "modules_eteints": _compter_les_cartes_eteintes(groupes_de_domaines),
-            # Adresse de contact du bouton « Proposer une idee ». La meme que
-            # celle du bouton « Contacter l'equipe » de admin/service.html.
-            # / Contact address for the "suggest an idea" button.
-            "lien_contact": "mailto:contact@tibillet.re",
         }
     )
 
