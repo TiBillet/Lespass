@@ -23,9 +23,20 @@ import time
 from utils.logger import logger
 from utils.exceptions import BackendError
 
-# Anti-rebond : delai avant de considerer que la carte est partie (secondes)
-# / Anti-bounce: delay before considering the card is gone (seconds)
-CARD_GRACE_PERIOD_S = 3.0
+# Nombre de tours de boucle SANS lecture de la carte, a la suite, avant de la
+# considerer comme retiree. Sans carte, un tour dure environ 0,22 s (deux demandes
+# au lecteur ~116 ms + pause de 100 ms) : la vanne se coupe donc environ 0,6 s
+# apres le retrait.
+# On compte des TOURS et pas des secondes : pendant un appel au serveur, la boucle
+# ne lit pas la carte. Avec un delai en secondes, un appel reseau lent ferait
+# croire au retrait (et couperait la vanne en plein service). Un tour compte
+# seulement quand le lecteur a vraiment ete interroge.
+# La double lecture du RC522 (hardware/rfid_reader.py) lit une carte posee a
+# chaque tour : 3 tours rates de suite veulent dire que la carte est partie.
+# / Number of loop turns in a row WITHOUT reading the card before it counts as
+# removed (~0.6 s). Turns, not seconds: during a server call the loop does not
+# read the card, so a time-based delay would be fooled by a slow network call.
+NOMBRE_DE_TOURS_SANS_CARTE_AVANT_RETRAIT = 3
 
 # Frequence d'envoi des events pour_update (secondes)
 # / Frequency of pour_update events (seconds)
@@ -54,7 +65,9 @@ class TibeerController:
 
         # Etat du systeme / System state
         self.current_uid = None
-        self.last_seen_ts = 0
+        # Tours de boucle sans lecture de la carte courante, a la suite
+        # / Loop turns in a row without reading the current card
+        self.tours_sans_carte = 0
         self.session_id = None
         self.is_serving = False
         self.session_start_vol = 0.0
@@ -62,15 +75,19 @@ class TibeerController:
         self.last_update_ts = 0
         self.running = True
 
-        # Vrai quand le dernier authorize a échoué sur une erreur réseau.
+        # Vrai quand le dernier authorize a échoué sur une erreur réseau, ou quand
+        # la carte n'a pas été relue juste avant l'ouverture de la vanne.
         # La carte reste la carte courante (current_uid) : son retrait envoie
         # donc bien card_removed. Tant que c'est vrai, la boucle relance authorize.
-        # / True when the last authorize failed on a network error: the loop retries it.
+        # / True after a network error on authorize, or when the card was not re-read
+        # before opening the valve: the loop retries authorize.
         self.authorize_a_refaire = False
 
     def run(self):
-        """Boucle principale — tourne toutes les 100ms.
-        / Main loop — runs every 100ms."""
+        """Boucle principale : un tour environ toutes les 0,16 s
+        (lecture de la carte ~60 ms + pause de 100 ms), plus la durée des appels
+        au serveur quand il y en a.
+        / Main loop: one turn about every 0.16 s, plus server call time."""
         logger.info("Controleur demarre. En attente de badge...")
 
         try:
@@ -82,35 +99,27 @@ class TibeerController:
                 # / Update flow meter every iteration
                 self.flow_meter.update()
 
-                # Plafond contrôlé à CHAQUE tour (toutes les 100 ms), carte présente
-                # ou pendant la période de grâce. Le débordement au-delà du plafond
+                # Plafond contrôlé à CHAQUE tour, carte présente ou pendant les
+                # tours sans lecture avant le retrait. Le débordement au-delà du plafond
                 # n'est pas facturé : c'est une perte pour le lieu.
-                # / Cap checked on EVERY turn, card present or during the grace period.
+                # / Cap checked on EVERY turn, card present or during the missed-read turns.
                 # Overflow beyond the cap is not billed: a loss for the venue.
                 if self.is_serving:
                     self._fermer_si_plafond_atteint()
 
                 if uid:
                     # --- Carte presente ---
-                    self.last_seen_ts = now
+                    self.tours_sans_carte = 0
 
                     if uid != self.current_uid or self.authorize_a_refaire:
-                        # Nouvelle carte, retour après une micro-coupure,
-                        # ou nouvel essai d'un authorize en erreur réseau.
-                        # / New card, return after a micro-dropout, or authorize retry.
+                        # Nouvelle carte, ou nouvel essai d'authorize (erreur réseau,
+                        # ou carte pas relue avant l'ouverture).
+                        # / New card, or authorize retry.
                         logger.info(f"Nouveau badge detecte: {uid}")
                         if self.is_serving:
                             self._end_session_actions()
                         self.current_uid = uid
                         self._handle_new_session(uid)
-
-                        # Remettre le timer a jour apres authorize() + send_event("pour_start") qui
-                        # bloquent plusieurs secondes. Sans ce reset, last_seen_ts date de la
-                        # premiere detection et CARD_GRACE_PERIOD_S expire pendant les appels reseau.
-                        # / Reset timer after the blocking network calls (authorize + pour_start).
-                        # Without this, last_seen_ts is from first detection and CARD_GRACE_PERIOD_S
-                        # expires during the network calls, closing the valve immediately.
-                        self.last_seen_ts = time.time()
                     elif self.is_serving:
                         # Meme carte, service en cours
                         # / Same card, serving
@@ -118,7 +127,8 @@ class TibeerController:
                 else:
                     # --- Pas de carte ---
                     if self.current_uid is not None:
-                        if (now - self.last_seen_ts) > CARD_GRACE_PERIOD_S:
+                        self.tours_sans_carte += 1
+                        if self.tours_sans_carte >= NOMBRE_DE_TOURS_SANS_CARTE_AVANT_RETRAIT:
                             logger.info(f"Badge {self.current_uid} retire.")
                             self._handle_card_removal()
 
@@ -153,6 +163,24 @@ class TibeerController:
 
         if auth.get("authorized") is True:
             # --- Autorise ---
+
+            # Relire la carte AVANT d'ouvrir la vanne. authorize peut durer plusieurs
+            # secondes (reseau) : la carte a pu partir pendant ce temps. Sans cette
+            # relecture, la vanne s'ouvrirait pour une carte absente, et la biere
+            # tiree serait facturee a cette carte.
+            # Carte absente (ou autre carte) : on n'ouvre pas, et on redemande
+            # authorize a la prochaine lecture de cette carte. Si elle est vraiment
+            # partie, la boucle envoie card_removed : le serveur clot la session a
+            # 0 ml, sans facture.
+            # / Re-read the card BEFORE opening: it may have left during authorize.
+            # If absent, do not open and re-authorize on its next read.
+            if self.rfid.read_uid() != uid:
+                logger.warning(f"Badge {uid} absent apres l'autorisation : vanne non ouverte.")
+                self.is_serving = False
+                self.session_id = None
+                self.authorize_a_refaire = True
+                return
+
             self.session_id = auth.get("session_id")
             self.allowed_ml = float(auth.get("allowed_ml", 0))
 
@@ -263,6 +291,7 @@ class TibeerController:
         self.session_id = None
         self.allowed_ml = 0.0
         self.authorize_a_refaire = False
+        self.tours_sans_carte = 0
 
     def _end_session_actions(self):
         """Ferme la vanne et envoie le bilan final.

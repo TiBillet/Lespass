@@ -52,9 +52,11 @@
   // / Interval between pour_update sends (ms) — same as Pi's UPDATE_INTERVAL_S
   var UPDATE_INTERVAL_MS = 1000;
 
-  // Delai avant de considerer la carte retiree (ms) — meme que CARD_GRACE_PERIOD_S du Pi
-  // / Delay before considering card removed (ms) — same as Pi's CARD_GRACE_PERIOD_S
-  var CARD_GRACE_PERIOD_MS = 1000;
+  // Delai avant de considerer la carte retiree (ms). Proche du vrai Pi, qui
+  // declare le retrait apres 3 tours sans lecture (~0,6 s,
+  // NOMBRE_DE_TOURS_SANS_CARTE_AVANT_RETRAIT dans tibeer_controller.py)
+  // / Delay before considering the card removed (ms), close to the real Pi (~0.6 s)
+  var CARD_GRACE_PERIOD_MS = 600;
 
 
   // --- Elements du DOM ---
@@ -439,12 +441,10 @@
     bouton_retirer.disabled = true;
     afficher_message(libelle("libelleRetraitEnCours"), false);
 
-    // Grace period (1 seconde, comme CARD_GRACE_PERIOD_S du Pi)
-    // Sur le vrai Pi, le lecteur RFID fait plusieurs tentatives avant de conclure
-    // que la carte est partie. On simule ce delai.
-    // / Grace period (1 second, like Pi's CARD_GRACE_PERIOD_S)
-    // On the real Pi, the RFID reader makes several attempts before concluding
-    // the card is gone. We simulate this delay.
+    // Delai avant le retrait (CARD_GRACE_PERIOD_MS, ~0,6 s comme le vrai Pi)
+    // Sur le vrai Pi, le lecteur doit rater la carte 3 tours de suite avant de
+    // conclure qu'elle est partie. On simule ce delai.
+    // / Removal delay (~0.6 s like the real Pi): 3 missed reads in a row.
     setTimeout(function () {
       // Si la vanne est encore ouverte (service en cours), fermer et envoyer pour_end
       // / If valve still open (serving), close and send pour_end

@@ -9,6 +9,11 @@
 - D11, D14, D16, D17, D18, D21 : abandonnés après tri (section 8).
 - D13, D15 : reportés (section 8).
 
+**Suite (2026-12-08) :** [CHANTIER-07](./CHANTIER-07-latence-ecran-et-lecteur-nfc.md). La grâce de 3 s
+(`CARD_GRACE_PERIOD_S`) est remplacée par un compteur de tours sans lecture, et la « une lecture sur
+deux » du RC522 est mesurée et corrigée (double lecture). L'option « deux boucles » (section 6) reste
+en réserve.
+
 **Périmètre :** le client Raspberry Pi (`controlvanne/Pi/`) et les vues serveur qu'il appelle
 (`controlvanne/viewsets.py`, `controlvanne/billing.py`, `controlvanne/calibration_views.py`).
 **Méthode :** lecture complète du code, puis deux relectures indépendantes. Chaque défaut porte

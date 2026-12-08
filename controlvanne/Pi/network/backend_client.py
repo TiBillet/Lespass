@@ -192,9 +192,13 @@ class BackendClient:
             "volume_ml": str(round(volume_ml, 2)),
         }
 
-        # Timeout court pour pour_update (non bloquant), plus long pour les autres
-        # / Short timeout for pour_update (non-blocking), longer for others
-        timeout = 1.0 if event_type == "pour_update" else 3.0
+        # Délai court pour pour_update et pour_start : ils ne servent qu'à l'écran,
+        # et la boucle ne surveille ni le plafond ni la carte pendant l'appel.
+        # pour_start part juste après l'ouverture de la vanne.
+        # Délai plus long pour pour_end et card_removed, qui portent la facture.
+        # / Short timeout for screen-only events (the loop is blocked meanwhile);
+        # longer for pour_end and card_removed, which carry the bill.
+        timeout = 1.0 if event_type in ("pour_update", "pour_start") else 3.0
 
         # Durée de chaque appel dans le journal (console, donc journald, donc la
         # supervision). L'heure de la ligne, le chemin /event/ et la durée se

@@ -546,6 +546,8 @@ BOUCLE (toutes les 100ms)
 │   │   └── authorized: false → message (solde insuffisant, carte inconnue...)
 │   │
 │   ├── SI autorise :
+│   │   ├── Relire la carte : absente ou autre carte → ne PAS ouvrir,
+│   │   │   redemander authorize a la prochaine lecture
 │   │   ├── Ouvrir la vanne (GPIO)
 │   │   ├── Stocker allowed_ml (volume max autorise)
 │   │   ├── Envoyer event "pour_start"
@@ -569,7 +571,8 @@ BOUCLE (toutes les 100ms)
 │       └── Envoyer event "pour_update" { volume_ml }
 │           (Django met a jour la session, pousse WebSocket → kiosk affiche volume)
 │
-├── SI carte retiree (absente depuis > 3 secondes, CARD_GRACE_PERIOD_S) :
+├── SI carte retiree (3 tours de suite sans lecture, ~0,6 s,
+│   NOMBRE_DE_TOURS_SANS_CARTE_AVANT_RETRAIT) :
 │   │
 │   ├── SI en mode SERVICE :
 │   │   ├── FERMER LA VANNE
@@ -673,7 +676,7 @@ Le lecteur NFC lit l'identifiant unique (UID, 4 octets) de la carte sans contact
 
 - **ACR122U** (USB PC/SC) — lecteur de bureau. Utilise le protocole PC/SC via `pyscard`. Commande APDU standard `FF CA 00 00 00` (GET UID ISO 14443). Necessite le daemon `pcscd` actif.
 
-La boucle principale appelle `read_uid()` toutes les 100ms. Si une carte est presente, la methode retourne son UID hex. Sinon, `None`. La detection de presence/absence se fait par comparaison avec l'UID precedent + un delai anti-rebond (`CARD_GRACE_PERIOD_S`, 3 secondes par defaut) pour eviter les fausses deconnexions dues aux micro-coupures de lecture. Note : ce timer est reinitialise apres les appels reseau `authorize()` + `pour_start` pour eviter que les ~3 secondes d'appels bloquants ne declenchent une fermeture prematuree de la vanne.
+La boucle principale appelle `read_uid()` toutes les 100ms. Si une carte est presente, la methode retourne son UID hex. Sinon, `None`. La detection de presence/absence se fait par comparaison avec l'UID precedent + un compteur de tours sans lecture (`NOMBRE_DE_TOURS_SANS_CARTE_AVANT_RETRAIT`, 3 par defaut, environ 0,6 s). Le RC522 lit une carte posee a chaque tour grace a la double lecture : sans elle, il la rate une fois sur deux (mesure du 2026-12-08). Le compteur ne bouge pas pendant un appel reseau : un appel lent ne ferme jamais la vanne. Apres un `authorize` accepte, la carte est relue avant d'ouvrir la vanne.
 
 #### Debitmetre — `hardware/flow_meter.py`
 

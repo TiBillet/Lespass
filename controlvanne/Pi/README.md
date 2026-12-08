@@ -251,9 +251,9 @@ journalctl -u tibeer -n 50 | grep "Auth kiosk"
 ```
 Attendre 1 minute avant le boot suivant, ou stabiliser la cause du crash.
 
-**Vanne qui se ferme ~3 secondes après le badge :**
+**Vanne qui se ferme alors que la carte est posée :**
 
-Le délai `CARD_GRACE_PERIOD_S` (défaut : 3s dans `controllers/tibeer_controller.py`) détermine combien de temps sans lecture RFID avant de considérer la carte retirée. Si les appels réseau `authorize()` + `pour_start` durent ~3s, le timer peut expirer pendant ces appels. Le correctif (`last_seen_ts = time.time()` après `_handle_new_session`) est déjà appliqué. Si le problème persiste, vérifier la latence réseau vers le serveur.
+La carte est considérée comme retirée après `NOMBRE_DE_TOURS_SANS_CARTE_AVANT_RETRAIT` tours de boucle sans lecture, à la suite (3 par défaut, environ 0,6 s, dans `controllers/tibeer_controller.py`). On compte des tours et pas des secondes : un appel réseau lent ne peut donc pas faire croire au retrait. Le lecteur RC522 lit la carte à chaque tour grâce à la double lecture (`hardware/rfid_reader.py`). Si la vanne se coupe quand même, mesurer le lecteur : `sudo systemctl stop tibeer`, puis `.venv/bin/python tests/mesure_lecteur_nfc.py 60` (carte posée), puis `sudo systemctl start tibeer`. Le résultat attendu est 100 % de lectures réussies.
 
 **Réinstaller sans re-cloner :**
 ```bash

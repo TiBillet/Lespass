@@ -53,12 +53,15 @@ from utils.exceptions import BackendError  # noqa: E402
 # ──────────────────────────────────────────────────────────────────────
 
 
-class FauxLecteurNFC:
-    """Lecteur NFC sans carte. Les tests appellent le contrôleur directement.
-    / NFC reader with no card. Tests call the controller directly."""
+class FauxLecteurAvecCarte:
+    """Lecteur NFC qui voit toujours la même carte (relecture avant ouverture).
+    / NFC reader that always sees the same card (re-read before opening)."""
+
+    def __init__(self, uid="CARTE01"):
+        self.uid = uid
 
     def read_uid(self):
-        return None
+        return self.uid
 
 
 class FausseVanne:
@@ -212,7 +215,7 @@ class TestFacteurDeCalibrationRecuAuBadge:
         """
         debimetre = FauxDebitmetre(facteur_de_calibration=6.5, impulsions_deja_comptees=390)
         client = FauxClientDuServeur(reponse_autorisee(calibration_factor=7.5))
-        controleur = TibeerController(FauxLecteurNFC(), FausseVanne(), debimetre, client)
+        controleur = TibeerController(FauxLecteurAvecCarte(), FausseVanne(), debimetre, client)
 
         controleur._handle_new_session("CARTE01")
 
@@ -229,7 +232,7 @@ class TestFacteurDeCalibrationRecuAuBadge:
         """
         debimetre = FauxDebitmetre(facteur_de_calibration=6.5)
         client = FauxClientDuServeur(reponse_autorisee())
-        controleur = TibeerController(FauxLecteurNFC(), FausseVanne(), debimetre, client)
+        controleur = TibeerController(FauxLecteurAvecCarte(), FausseVanne(), debimetre, client)
 
         controleur._handle_new_session("CARTE01")
 
@@ -256,7 +259,7 @@ class TestErreurReseauPendantLeService:
         client = FauxClientDuServeur(
             reponse_autorisee(), evenements_en_erreur_reseau=("pour_start",)
         )
-        controleur = TibeerController(FauxLecteurNFC(), vanne, debimetre, client)
+        controleur = TibeerController(FauxLecteurAvecCarte(), vanne, debimetre, client)
 
         controleur._handle_new_session("CARTE01")
 
@@ -323,3 +326,342 @@ class TestPlafondDeVolume:
 
         assert vanne.volume_ml_a_la_premiere_fermeture is not None
         assert vanne.est_ouverte is False
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Lecteur à scénario : retrait de carte, lectures ratées, appels lents
+# / Scripted reader: card removal, missed reads, slow calls
+# ──────────────────────────────────────────────────────────────────────
+
+CARTE = "CARTE01"
+RIEN = None  # lecture ratée ou carte absente / missed read or no card
+
+
+class FausseVanneQuiSeSouvient(FausseVanne):
+    """Retient si la vanne a été ouverte au moins une fois.
+    / Remembers whether the valve was ever opened."""
+
+    def __init__(self, debitmetre=None):
+        super().__init__(debitmetre)
+        self.a_ete_ouverte = False
+
+    def open(self):
+        super().open()
+        self.a_ete_ouverte = True
+
+
+class FauxLecteurAScenario:
+    """
+    Rejoue une liste de lectures : l'UID de la carte (carte lue) ou RIEN.
+    La boucle run() s'arrête après la dernière lecture de la liste.
+
+    À chaque lecture, le lecteur note l'état du contrôleur AVANT que la boucle
+    ne traite cette lecture : vanne ouverte ou non, événements déjà envoyés.
+    Les tests regardent cet historique, et pas l'état final : à l'arrêt,
+    cleanup() clôt la session et enverrait ses propres événements.
+    / Replays a list of reads. Records the controller state at each read, before
+    the loop handles it: tests use this history, not the final state (cleanup()
+    closes the session on stop).
+    """
+
+    def __init__(self, lectures, vanne, client):
+        self.lectures_a_rejouer = list(lectures)
+        self.vanne = vanne
+        self.client = client
+        self.controleur = None
+        self.etat_a_chaque_lecture = []
+
+    def read_uid(self):
+        self.etat_a_chaque_lecture.append(
+            {
+                "vanne_ouverte": self.vanne.est_ouverte,
+                "evenements": [e[0] for e in self.client.evenements_envoyes],
+            }
+        )
+        if not self.lectures_a_rejouer:
+            self.controleur.running = False
+            return RIEN
+        lecture = self.lectures_a_rejouer.pop(0)
+        if not self.lectures_a_rejouer:
+            self.controleur.running = False
+        return lecture
+
+
+class FauxClientQuiCompteLesAuthorize(FauxClientDuServeur):
+    """
+    Compte les authorize. Un pour_update peut avancer la fausse horloge, pour
+    simuler un appel réseau lent qui bloque la boucle.
+    / Counts authorize calls. A pour_update can move the fake clock forward,
+    to simulate a slow network call blocking the loop.
+    """
+
+    def __init__(self, reponse_a_authorize, horloge=None, duree_d_un_pour_update_s=0.0):
+        super().__init__(reponse_a_authorize)
+        self.nombre_d_authorize = 0
+        self.uid_des_authorize = []
+        self.horloge = horloge
+        self.duree_d_un_pour_update_s = duree_d_un_pour_update_s
+
+    def authorize(self, uid):
+        self.nombre_d_authorize += 1
+        self.uid_des_authorize.append(uid)
+        return super().authorize(uid)
+
+    def send_event(self, event_type, uid, volume_ml=0):
+        if event_type == "pour_update" and self.horloge is not None:
+            self.horloge.sleep(self.duree_d_un_pour_update_s)
+        return super().send_event(event_type, uid, volume_ml)
+
+
+def jouer_un_scenario(monkeypatch, lectures, client=None):
+    """
+    Lance la vraie boucle run() avec une fausse horloge et le scénario de lectures.
+    / Runs the real run() loop with a fake clock and the read scenario.
+
+    :return: (lecteur, vanne, client)
+    """
+    horloge = FausseHorloge()
+    monkeypatch.setattr(module_du_controleur, "time", horloge)
+    if client is None:
+        client = FauxClientQuiCompteLesAuthorize(reponse_autorisee())
+    if getattr(client, "horloge", "absente") is None:
+        client.horloge = horloge
+    vanne = FausseVanneQuiSeSouvient()
+    lecteur = FauxLecteurAScenario(lectures, vanne, client)
+    controleur = TibeerController(lecteur, vanne, FauxDebitmetre(6.5), client)
+    lecteur.controleur = controleur
+    controleur.run()
+    return lecteur, vanne, client
+
+
+class TestRetraitDeLaCarte:
+    def test_le_retrait_ferme_la_vanne_puis_envoie_pour_end_et_card_removed(self, monkeypatch):
+        """
+        Carte posée, puis absente longtemps : la vanne se ferme, et le serveur
+        reçoit pour_end puis card_removed, dans cet ordre.
+        / Card present, then absent for long: valve closes, pour_end then card_removed.
+        """
+        lectures = [CARTE] * 3 + [RIEN] * 40
+        lecteur, _vanne, _client = jouer_un_scenario(monkeypatch, lectures)
+
+        etat_final_avant_arret = lecteur.etat_a_chaque_lecture[-1]
+        assert etat_final_avant_arret["vanne_ouverte"] is False
+        evenements = etat_final_avant_arret["evenements"]
+        assert evenements[-2:] == ["pour_end", "card_removed"]
+
+    def test_une_lecture_ratee_sur_deux_ne_ferme_pas_la_vanne(self, monkeypatch):
+        """
+        Une lecture ratée sur deux pendant le service (le RC522 sans double
+        lecture) ne ferme pas la vanne, et authorize n'est appelé qu'une fois.
+        Les deux premières lectures sont le badge et la relecture avant ouverture.
+        / One missed read out of two must not close the valve, nor re-authorize.
+        """
+        lectures = [CARTE, CARTE] + [CARTE, RIEN] * 20
+        lecteur, _vanne, client = jouer_un_scenario(monkeypatch, lectures)
+
+        assert client.nombre_d_authorize == 1
+        assert all(etat["vanne_ouverte"] for etat in lecteur.etat_a_chaque_lecture[3:])
+        assert "card_removed" not in lecteur.etat_a_chaque_lecture[-1]["evenements"]
+
+    def test_le_retrait_est_vu_apres_trois_tours_sans_carte(self, monkeypatch):
+        """
+        Trois tours de suite sans lecture = carte retirée. Au quatrième tour, la
+        vanne est déjà fermée et card_removed est parti. Le temps écoulé ne compte
+        pas : c'est le nombre de lectures ratées qui décide.
+        / Three reads in a row without the card = removed, whatever the elapsed time.
+        """
+        lectures = [CARTE] * 5 + [RIEN] * 4
+        lecteur, _vanne, _client = jouer_un_scenario(monkeypatch, lectures)
+
+        # Au 3e tour sans carte (avant traitement), la vanne est encore ouverte :
+        # deux tours ratés ne suffisent pas / Two missed turns are not enough
+        etat_au_troisieme_tour_sans_carte = lecteur.etat_a_chaque_lecture[-2]
+        assert etat_au_troisieme_tour_sans_carte["vanne_ouverte"] is True
+
+        etat_au_quatrieme_tour_sans_carte = lecteur.etat_a_chaque_lecture[-1]
+        assert etat_au_quatrieme_tour_sans_carte["vanne_ouverte"] is False
+        assert "card_removed" in etat_au_quatrieme_tour_sans_carte["evenements"]
+
+    def test_un_pour_update_lent_ne_fait_pas_croire_au_retrait(self, monkeypatch):
+        """
+        Pendant un appel réseau, la boucle ne lit pas la carte. Un pour_update de
+        3,5 s suivi d'une lecture ratée ne doit pas fermer la vanne : la carte n'a
+        été ratée qu'une fois. Le retrait se compte en tours, pas en secondes.
+        / A slow 3.5 s pour_update followed by one missed read must not close the valve.
+        """
+        client = FauxClientQuiCompteLesAuthorize(
+            reponse_autorisee(), horloge=None, duree_d_un_pour_update_s=3.5
+        )
+        lectures = [CARTE, CARTE] + [CARTE, RIEN] * 30
+        lecteur, _vanne, client = jouer_un_scenario(monkeypatch, lectures, client)
+
+        evenements = lecteur.etat_a_chaque_lecture[-1]["evenements"]
+        assert "pour_update" in evenements
+        assert "card_removed" not in evenements
+        assert client.nombre_d_authorize == 1
+
+    def test_carte_retiree_pendant_authorize_la_vanne_ne_s_ouvre_pas(self, monkeypatch):
+        """
+        La carte part pendant l'appel authorize (réponse lente). Avant d'ouvrir,
+        le contrôleur relit la carte : absente, il n'ouvre pas. card_removed part
+        ensuite, et le serveur clôt la session à 0 ml, sans facture.
+        / Card leaves during authorize: the controller re-reads before opening.
+        """
+        lectures = [CARTE] + [RIEN] * 10
+        lecteur, vanne, _client = jouer_un_scenario(monkeypatch, lectures)
+
+        assert vanne.a_ete_ouverte is False
+        evenements = lecteur.etat_a_chaque_lecture[-1]["evenements"]
+        assert "pour_start" not in evenements
+        assert "card_removed" in evenements
+
+    def test_relecture_ratee_puis_carte_relue_authorize_est_redemande(self, monkeypatch):
+        """
+        La relecture avant ouverture rate (lecture manquée), mais la carte est
+        bien là au tour suivant : authorize est redemandé et la vanne s'ouvre.
+        La tireuse ne reste pas bloquée jusqu'au retrait.
+        / Re-read misses, card read again next turn: authorize again, valve opens.
+        """
+        lectures = [CARTE, RIEN, CARTE, CARTE, CARTE, CARTE]
+        lecteur, vanne, client = jouer_un_scenario(monkeypatch, lectures)
+
+        assert client.nombre_d_authorize == 2
+        assert vanne.a_ete_ouverte is True
+        assert lecteur.etat_a_chaque_lecture[-1]["vanne_ouverte"] is True
+
+    def test_autre_carte_a_la_relecture_la_vanne_ne_s_ouvre_pas_pour_la_premiere(
+        self, monkeypatch
+    ):
+        """
+        Pendant l'authorize de CARTE01, la carte est remplacée par CARTE02. La vanne
+        ne s'ouvre pas pour CARTE01 (CARTE01 paierait la bière de CARTE02). CARTE02
+        obtient ensuite son propre authorize, et c'est pour elle que le service démarre.
+        / Another card at the re-read: no opening for the first card; the second
+        card gets its own authorize.
+        """
+        lectures = ["CARTE01"] + ["CARTE02"] * 6
+        lecteur, _vanne, client = jouer_un_scenario(monkeypatch, lectures)
+
+        assert client.uid_des_authorize == ["CARTE01", "CARTE02"]
+        evenements_pour_start = [e for e in client.evenements_envoyes if e[0] == "pour_start"]
+        assert [e[1] for e in evenements_pour_start] == ["CARTE02"]
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Tests : délai court de pour_start (client réseau)
+# / Short pour_start timeout (network client)
+# ──────────────────────────────────────────────────────────────────────
+
+
+class TestDelaiDePourStart:
+    def test_pour_start_a_le_meme_delai_court_que_pour_update(self, monkeypatch):
+        """
+        pour_start part juste après l'ouverture de la vanne. Il ne sert qu'à
+        l'écran : il ne doit pas bloquer la boucle plus d'1 s.
+        / pour_start only feeds the screen: it must not block the loop over 1 s.
+        """
+        from network.backend_client import BackendClient
+
+        delais_utilises = []
+
+        class FausseReponse:
+            status_code = 200
+
+            def json(self):
+                return {"status": "ok"}
+
+        client = BackendClient()
+        monkeypatch.setattr(
+            client,
+            "_post",
+            lambda url, payload, timeout: delais_utilises.append(timeout) or FausseReponse(),
+        )
+        client.send_event("pour_start", CARTE, 0)
+        client.send_event("pour_update", CARTE, 10)
+
+        assert delais_utilises == [1.0, 1.0]
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Tests : double lecture du RC522
+# / RC522 double read
+# ──────────────────────────────────────────────────────────────────────
+
+
+def lecteur_rc522_sans_materiel(faux_mfrc522):
+    """
+    Construit un RFIDReader RC522 sans SPI : mfrc522 et pyserial n'existent que
+    sur le Pi, on les remplace par des modules vides avant l'import.
+    / Builds an RC522 RFIDReader without SPI: mfrc522 and pyserial are stubbed.
+    """
+    for nom_du_module in ("mfrc522", "serial"):
+        if nom_du_module not in sys.modules:
+            module_vide = types.ModuleType(nom_du_module)
+            module_vide.MFRC522 = object
+            sys.modules[nom_du_module] = module_vide
+    from hardware.rfid_reader import RFIDReader
+
+    lecteur = RFIDReader.__new__(RFIDReader)
+    lecteur.reader_type = "RC522"
+    lecteur.reader = faux_mfrc522
+    lecteur.serial = None
+    lecteur.acr_connection = None
+    return lecteur
+
+
+class FauxRC522QuiAlterne:
+    """
+    Comme le vrai RC522 avec une carte posée : après une lecture réussie, la
+    carte reste « prête » et ne répond pas à la demande suivante ; cette demande
+    ratée la remet « au repos », et la suivante réussit.
+    / Like the real RC522: after a read, the next request fails, then the next succeeds.
+    """
+
+    MI_OK = 0
+    MI_ERR = 2
+    PICC_REQIDL = 0x26
+
+    def __init__(self):
+        self.carte_prete = False
+        self.nombre_de_demandes = 0
+
+    def MFRC522_Request(self, mode):
+        self.nombre_de_demandes += 1
+        if self.carte_prete:
+            self.carte_prete = False
+            return (self.MI_ERR, None)
+        return (self.MI_OK, 0x10)
+
+    def MFRC522_Anticoll(self):
+        self.carte_prete = True
+        return (self.MI_OK, [0x4C, 0xF8, 0xC6, 0x5D, 0x4C ^ 0xF8 ^ 0xC6 ^ 0x5D])
+
+
+class TestDoubleLectureRC522:
+    def test_la_carte_posee_est_lue_a_chaque_tour(self):
+        """
+        Avec la double lecture, chaque appel à read_uid trouve la carte, même si
+        la première demande échoue une fois sur deux.
+        / With the double read, every read_uid call finds the card.
+        """
+        faux_rc522 = FauxRC522QuiAlterne()
+        lecteur = lecteur_rc522_sans_materiel(faux_rc522)
+
+        lectures = [lecteur.read_uid() for _ in range(10)]
+
+        assert lectures == ["4CF8C65D"] * 10
+
+    def test_sans_carte_read_uid_renvoie_rien(self):
+        """Aucune carte : les deux demandes échouent, read_uid renvoie None.
+        / No card: both requests fail, read_uid returns None."""
+
+        class FauxRC522SansCarte(FauxRC522QuiAlterne):
+            def MFRC522_Request(self, mode):
+                self.nombre_de_demandes += 1
+                return (self.MI_ERR, None)
+
+        faux_rc522 = FauxRC522SansCarte()
+        lecteur = lecteur_rc522_sans_materiel(faux_rc522)
+
+        assert lecteur.read_uid() is None
+        assert faux_rc522.nombre_de_demandes == 2
