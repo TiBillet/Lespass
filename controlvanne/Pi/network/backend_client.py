@@ -168,16 +168,32 @@ class BackendClient:
         # / Short timeout for pour_update (non-blocking), longer for others
         timeout = 1.0 if event_type == "pour_update" else 3.0
 
+        # Durée de chaque appel dans le journal (console, donc journald, donc la
+        # supervision). L'heure de la ligne, le chemin /event/ et la durée se
+        # comparent au journal d'accès de Traefik sur le serveur :
+        # - Traefik voit la requête vite, mais le Pi attend → réseau ou réponse lente ;
+        # - Traefik ne voit rien → la requête n'est jamais arrivée.
+        # Le type d'erreur dit où ça a coincé : ConnectTimeout = connexion
+        # impossible ; ReadTimeout = connecté, mais réponse trop lente.
+        # / Each call's duration goes to the log (console → journald → supervision),
+        # to be matched with Traefik's access log. The error type says where it got stuck.
+        debut_de_l_appel = time.monotonic()
         try:
             response = self._post(url, payload, timeout)
-            if response.status_code == 200:
-                return response.json()
-            else:
-                logger.error(f"Event {event_type}: HTTP {response.status_code}")
-                return None
         except Exception as e:
-            logger.error(f"Event {event_type} impossible: {e}")
+            duree_ms = (time.monotonic() - debut_de_l_appel) * 1000
+            logger.error(
+                f"Event {event_type} impossible apres {duree_ms:.0f} ms "
+                f"({type(e).__name__}, delai {timeout} s) : {e}"
+            )
             raise BackendError(f"Erreur reseau event: {e}") from e
+
+        duree_ms = (time.monotonic() - debut_de_l_appel) * 1000
+        if response.status_code == 200:
+            logger.info(f"Event {event_type} : HTTP 200 en {duree_ms:.0f} ms (volume {payload['volume_ml']} ml)")
+            return response.json()
+        logger.error(f"Event {event_type} : HTTP {response.status_code} en {duree_ms:.0f} ms")
+        return None
 
     def auth_kiosk(self):
         """

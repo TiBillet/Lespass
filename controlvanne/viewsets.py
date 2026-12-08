@@ -17,6 +17,7 @@ Conformité djc : ViewSet (pas ModelViewSet), serializers DRF, pas de @csrf_exem
 """
 
 import logging
+import time
 from decimal import Decimal
 
 from django.db import connection
@@ -76,8 +77,33 @@ def _push_ws_kiosk(tireuse, payload):
 
     :param tireuse: TireuseBec — la tireuse concernée
     :param payload: dict — données à envoyer au kiosk (format ws_payloads)
+    :return: float — durée de l'envoi vers Redis, en millisecondes (pour le journal)
     """
+    debut_de_l_envoi = time.monotonic()
     pousser_aux_kiosks(tireuse.uuid, payload, uuid_du_lieu_courant())
+    return (time.monotonic() - debut_de_l_envoi) * 1000
+
+
+def _journaliser_la_duree_de_l_event(event_type, tireuse, debut_du_traitement, duree_envoi_ws_ms):
+    """
+    Écrit dans le journal la durée du traitement d'un événement du Pi.
+    / Logs how long a Pi event took to process.
+
+    LOCALISATION : controlvanne/viewsets.py
+
+    Une ligne par événement : la durée totale de la vue, et la part de l'envoi
+    vers Redis (WebSocket). À comparer avec :
+    - le journal du Pi (« Event pour_update : HTTP 200 en N ms ») ;
+    - le journal d'accès de Traefik (attente dans la file comprise).
+    Si Traefik est lent mais cette ligne rapide, la requête a attendu un worker.
+    / One line per event: total view time and Redis send time, to compare with
+    the Pi log and Traefik's access log.
+    """
+    duree_totale_ms = (time.monotonic() - debut_du_traitement) * 1000
+    logger.info(
+        f"Event {event_type} tireuse={tireuse.nom_tireuse} traite en {duree_totale_ms:.0f} ms "
+        f"(dont envoi WebSocket {duree_envoi_ws_ms:.0f} ms)"
+    )
 
 def _push_refus(tireuse, message, solde_centimes=None):
     """
@@ -953,6 +979,11 @@ class TireuseViewSet(viewsets.ViewSet):
         / Updates session + reservoir + WebSocket push.
         At pour_end: billing via fedow_core (Transaction + LigneArticle + Stock).
         """
+        # Durées pour le journal (_journaliser_la_duree_de_l_event)
+        # / Durations for the log
+        debut_du_traitement = time.monotonic()
+        duree_envoi_ws_ms = 0.0
+
         serializer = EventSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -1008,7 +1039,10 @@ class TireuseViewSet(viewsets.ViewSet):
                     f"WS_PUSH card_removed sans session (reset kiosk): uid={uid} "
                     f"maintenance={not tireuse.enabled}"
                 )
-                _push_ws_kiosk(tireuse, reset_payload)
+                duree_envoi_ws_ms = _push_ws_kiosk(tireuse, reset_payload)
+                _journaliser_la_duree_de_l_event(
+                    event_type, tireuse, debut_du_traitement, duree_envoi_ws_ms
+                )
                 return Response({"status": "ok", "message": "No session — kiosk reset."})
             return Response(
                 {"status": "error", "message": "No open session for this card."},
@@ -1084,7 +1118,7 @@ class TireuseViewSet(viewsets.ViewSet):
             solde_de_depart_centimes = cache.get(_cle_de_cache_du_solde(session))
 
         if event_type == "pour_start":
-            _push_ws_kiosk(
+            duree_envoi_ws_ms = _push_ws_kiosk(
                 tireuse,
                 _construire_payload_session(
                     tireuse,
@@ -1110,7 +1144,7 @@ class TireuseViewSet(viewsets.ViewSet):
                 if solde_de_depart_centimes is not None:
                     prix_deja_servi = calculer_montant_centimes(volume_ml, prix_litre)
                     solde_estime_centimes = max(0, solde_de_depart_centimes - prix_deja_servi)
-            _push_ws_kiosk(
+            duree_envoi_ws_ms = _push_ws_kiosk(
                 tireuse,
                 _construire_payload_session(
                     tireuse,
@@ -1162,7 +1196,7 @@ class TireuseViewSet(viewsets.ViewSet):
                 f"volume_ml={payload_fin.get('volume_ml')} "
                 f"uid={uid}"
             )
-            _push_ws_kiosk(tireuse, payload_fin)
+            duree_envoi_ws_ms = _push_ws_kiosk(tireuse, payload_fin)
 
         response_data = {
             "status": "ok",
@@ -1181,6 +1215,9 @@ class TireuseViewSet(viewsets.ViewSet):
             if premiere_transaction_locale is not None:
                 response_data["transaction_id"] = premiere_transaction_locale.id
 
+        _journaliser_la_duree_de_l_event(
+            event_type, tireuse, debut_du_traitement, duree_envoi_ws_ms
+        )
         return Response(response_data)
 
 
