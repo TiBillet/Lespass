@@ -12,8 +12,9 @@ et sort a l'encaissement (laboutik/validation_des_lignes.py).
 
 C'EST LA VENTE ET SES LIGNES QUI DISENT CE QUE LA TABLE DOIT. Une ligne existe parce
 qu'elle a ete envoyee : il n'y a pas d'article « a envoyer ». Une `CommandeSauvegarde`
-est encore ecrite a chaque envoi, pour le partage par articles et les routes
-historiques (CommandeViewSet), jusqu'a la suppression de ce modele.
+est encore ecrite a chaque envoi, pour les ventes en pause et les routes
+historiques (CommandeViewSet), jusqu'a la suppression de ce modele. Les unites payees
+par une part « articles » sont des `PartDesArticles` (BaseBillet/models_vente.py).
 / The sale and its lines say what the table owes. A line exists because it was sent.
 
 Les `Reglement` s'ecrivent au paiement, qui reprend la vente de l'addition
@@ -49,11 +50,11 @@ moyens_paiement, _executer_paiement, _ouvrir_la_vente_de_caisse...).
 """
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Sum
 from django.utils.translation import gettext as _
 
 from BaseBillet.models import LigneArticle, Product, SaleOrigin
-from BaseBillet.models_vente import Reglement, Vente
+from BaseBillet.models_vente import PartDesArticles, Reglement, Vente
 from BaseBillet.services_vente import annuler_vente, ouvrir_vente
 from laboutik.validation_des_lignes import prevenir_les_caisses_du_stock_libere
 from laboutik.models import (
@@ -258,23 +259,12 @@ def produit_demande_une_preparation(produit, point_de_vente):
     return imprimante is not None
 
 
-def _prix_unitaire_fige_en_centimes(article_de_commande):
-    """
-    Le prix unitaire d'un article de commande, garde par `reste_a_payer`.
-    Ne sert plus qu'a reconnaitre les unites payees par une part « articles »
-    (`_articles_dus_de_l_addition`).
-    / The unit price of an order article, kept by `reste_a_payer`.
-    """
-    return article_de_commande.reste_a_payer // article_de_commande.qty
-
-
-
 def commandes_a_payer_de_la_table(table):
     """
     Les commandes de la table qui ne sont pas encore payees.
     / The table's orders not paid yet.
 
-    Les commandes sont encore ecrites a chaque envoi (partage par articles, routes
+    Les commandes sont encore ecrites a chaque envoi (ventes en pause, routes
     historiques). Cette fonction ne sert qu'a les tenir a jour (PAID, CANCEL) : ce que
     la table doit se lit dans sa vente (`vente_de_l_addition_de_la_table`).
     / Orders are still written; this only keeps them up to date.
@@ -309,44 +299,25 @@ def commandes_a_payer_de_la_vente(vente):
     )
 
 
-def articles_a_payer_de_la_vente(vente):
+def unites_payees_par_ligne(vente):
     """
-    Les articles encore dus d'une addition, par sa vente.
-    / The articles still owed on a bill, by its sale.
-
-    :param vente: `Vente` de l'addition
-    :return: QuerySet d'`ArticleCommandeSauvegarde` (produit et tarif joints)
-    """
-    return ArticleCommandeSauvegarde.objects.filter(
-        commande__vente=vente,
-        commande__statut__in=STATUTS_DES_COMMANDES_A_PAYER,
-        statut__in=STATUTS_DES_ARTICLES_A_PAYER,
-    ).select_related("product", "price")
-
-
-def articles_payes_par_des_parts(vente):
-    """
-    Les articles d'une addition deja payes par une part « articles ».
-    / The bill's articles already paid by an "articles" part.
+    Les unites de chaque ligne deja payees par une part « articles ».
+    / Each line's units already paid by an "articles" part.
 
     LOCALISATION : laboutik/services_table.py
 
-    Une part « articles » deplace les unites choisies dans une commande PAID de la
-    meme vente, la vente restant EN_ATTENTE (services_addition_partagee.py). Ces
-    articles gardent leur prix fige dans `reste_a_payer`.
-    / A part moves the chosen units into a PAID order of the same pending sale.
-
-    :param vente: `Vente` EN_ATTENTE de l'addition
-    :return: QuerySet d'`ArticleCommandeSauvegarde`
+    :param vente: `Vente` de l'addition
+    :return: dict {uuid de la ligne: unites payees (int)}
     """
-    return (
-        ArticleCommandeSauvegarde.objects.filter(
-            commande__vente=vente,
-            commande__statut=CommandeSauvegarde.PAID,
-        )
-        .exclude(statut=ArticleCommandeSauvegarde.ANNULE)
-        .select_related("product", "price")
+    unites_par_ligne = {}
+    sommes_par_ligne = (
+        PartDesArticles.objects.filter(ligne__vente=vente)
+        .values("ligne_id")
+        .annotate(unites_payees=Sum("quantite"))
     )
+    for somme in sommes_par_ligne:
+        unites_par_ligne[somme["ligne_id"]] = somme["unites_payees"]
+    return unites_par_ligne
 
 
 def montants_du_partage_de_la_vente(vente):
@@ -356,31 +327,31 @@ def montants_du_partage_de_la_vente(vente):
 
     LOCALISATION : laboutik/services_table.py
 
-    - total = articles encore dus + articles deja payes par une part « articles » ;
+    - total = somme des totaux catalogue des lignes de l'addition (lignes O) ;
     - deja paye = somme des reglements deja poses sur la vente (une part = un reglement) ;
     - reste = total - deja paye.
     Sans partage, deja paye vaut 0 et le reste vaut le total.
-    A ne lire que sur une vente EN_ATTENTE : une fois encaissee, les articles passent a 0.
+    A ne lire que sur une vente EN_ATTENTE : une fois encaissee, ses lignes sont V.
     / Without sharing, already-paid is 0. Only meaningful on a pending sale.
 
     :param vente: `Vente` EN_ATTENTE de l'addition
     :return: dict (total_centimes, deja_paye_centimes, reste_centimes)
     """
-    total_en_centimes = 0
-    for article_encore_du in articles_a_payer_de_la_vente(vente):
-        total_en_centimes += article_encore_du.reste_a_payer
-    for article_paye in articles_payes_par_des_parts(vente):
-        total_en_centimes += article_paye.reste_a_payer
-
-    deja_paye_en_centimes = 0
-    for reglement in Reglement.objects.filter(vente=vente):
-        deja_paye_en_centimes += reglement.montant
-
+    total_en_centimes = (
+        LigneArticle.objects.filter(vente=vente, status=LigneArticle.CREATED)
+        .aggregate(total=Sum("total_catalogue"))["total"]
+        or 0
+    )
+    deja_paye_en_centimes = (
+        Reglement.objects.filter(vente=vente).aggregate(total=Sum("montant"))["total"]
+        or 0
+    )
     return {
         "total_centimes": total_en_centimes,
         "deja_paye_centimes": deja_paye_en_centimes,
         "reste_centimes": total_en_centimes - deja_paye_en_centimes,
     }
+
 
 
 def vente_de_l_addition_de_la_table(table):
@@ -551,12 +522,11 @@ def _articles_dus_de_l_addition(vente):
 
     LOCALISATION : laboutik/services_table.py
 
-    Les lignes de la vente, regroupees par tarif, prix unitaire et preparation, MOINS
-    les unites deja payees par une part « articles ». Ces parts vivent encore dans les
-    commandes PAID de la vente (`articles_payes_par_des_parts`) : les lignes, elles,
-    ne sont jamais coupees.
-    / The sale's lines grouped by price, unit price and preparation, minus the units
-    already paid by an "articles" part.
+    Les lignes de la vente, regroupees par tarif, prix unitaire et preparation. Pour
+    chaque ligne, on compte ses unites MOINS celles deja payees par une part
+    « articles » (`PartDesArticles`). La ligne, elle, n'est jamais coupee.
+    / The sale's lines grouped by price, unit price and preparation; each line counts
+    its units minus those already paid by a part.
 
     :param vente: `Vente` EN_ATTENTE, ou None
     :return: liste de dicts (produit, tarif, prix_unitaire_centimes, quantite,
@@ -565,8 +535,14 @@ def _articles_dus_de_l_addition(vente):
     if vente is None:
         return []
 
+    unites_payees = unites_payees_par_ligne(vente)
     articles_par_cle = {}
     for ligne in lignes_de_l_addition(vente):
+        # Une addition refuse les tarifs au poids : la quantite est entiere.
+        # / A bill refuses weighed prices: the quantity is a whole number.
+        unites_dues = int(ligne.qty) - unites_payees.get(ligne.uuid, 0)
+        if unites_dues <= 0:
+            continue
         tarif = ligne.pricesold.price
         demande_une_preparation = bool(ligne.demande_une_preparation)
         cle_de_l_article = (tarif.pk, ligne.amount, demande_une_preparation)
@@ -580,38 +556,13 @@ def _articles_dus_de_l_addition(vente):
                 "demande_une_preparation": demande_une_preparation,
             }
             articles_par_cle[cle_de_l_article] = article
-        # Une addition refuse les tarifs au poids : la quantite est entiere.
-        # / A bill refuses weighed prices: the quantity is a whole number.
-        article["quantite"] += int(ligne.qty)
-
-    unites_payees_par_tarif_et_prix = {}
-    for article_paye in articles_payes_par_des_parts(vente):
-        cle_du_tarif_et_du_prix = (
-            article_paye.price_id,
-            _prix_unitaire_fige_en_centimes(article_paye),
-        )
-        unites_deja_comptees = unites_payees_par_tarif_et_prix.get(
-            cle_du_tarif_et_du_prix, 0
-        )
-        unites_payees_par_tarif_et_prix[cle_du_tarif_et_du_prix] = (
-            unites_deja_comptees + article_paye.qty
-        )
+        article["quantite"] += unites_dues
 
     articles_dus = []
     for article in articles_par_cle.values():
-        cle_du_tarif_et_du_prix = (
-            article["tarif"].pk,
-            article["prix_unitaire_centimes"],
-        )
-        unites_payees = unites_payees_par_tarif_et_prix.get(cle_du_tarif_et_du_prix, 0)
-        unites_a_retirer = min(unites_payees, article["quantite"])
-        article["quantite"] -= unites_a_retirer
-        unites_payees_par_tarif_et_prix[cle_du_tarif_et_du_prix] = (
-            unites_payees - unites_a_retirer
-        )
-        if article["quantite"] > 0:
-            articles_dus.append(article)
+        articles_dus.append(article)
     return articles_dus
+
 
 
 

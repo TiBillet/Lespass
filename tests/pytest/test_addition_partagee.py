@@ -44,15 +44,17 @@ from BaseBillet.models import (
     Price,
     Product,
 )
-from BaseBillet.models_vente import Reglement, Vente
+from BaseBillet.models_vente import PartDesArticles, Reglement, Vente
 from BaseBillet.services_vente import EgaliteDeVenteRompue
 from laboutik.models import (
-    ArticleCommandeSauvegarde,
     CommandeSauvegarde,
     PointDeVente,
     Table,
 )
-from laboutik.services_addition_partagee import cle_d_article
+from laboutik.services_addition_partagee import (
+    articles_du_partage_de_la_vente,
+    cle_d_article,
+)
 from laboutik.services_table import (
     resume_de_l_addition,
     vente_de_l_addition_de_la_table,
@@ -301,29 +303,34 @@ class TestAdditionPartagee(FastTenantTestCase):
         # montre plus le burger paye. / The banner hides the paid burger.
         self.assertEqual(resume_de_l_addition(self.table)["total_centimes"], 2000)
 
-    def test_part_par_articles_deplace_les_unites_dans_une_commande_payee(self):
-        """Le burger paye part dans une commande PAID de la meme vente.
-        / The paid burger moves into a PAID order of the same sale."""
+    def test_part_par_articles_note_ses_unites_sans_couper_la_ligne(self):
+        """Le burger paye est note par une PartDesArticles (1 unite, sur la ligne des
+        2 burgers). La ligne garde ses 2 burgers : elle n'est jamais coupee. Il reste
+        1 burger a payer sur l'ecran de partage.
+        / The paid burger is recorded by a PartDesArticles; the line keeps its 2 units."""
         self._table_a_34_euros()
+        cle_de_la_part = uuid_module.uuid4()
 
         self._payer_une_part(
-            "articles", "carte_bancaire", 3400, quantites={self.cle_du_burger: 1}
+            "articles",
+            "carte_bancaire",
+            3400,
+            quantites={self.cle_du_burger: 1},
+            cle=cle_de_la_part,
         )
 
         vente = self._vente_de_la_table()
-        commande_payee = CommandeSauvegarde.objects.get(
-            vente=vente, statut=CommandeSauvegarde.PAID
-        )
-        article_paye = ArticleCommandeSauvegarde.objects.get(commande=commande_payee)
-        self.assertEqual(article_paye.product, self.burger)
-        self.assertEqual(article_paye.qty, 1)
-        burgers_encore_dus = ArticleCommandeSauvegarde.objects.get(
-            commande__vente=vente,
-            commande__statut=CommandeSauvegarde.OPEN,
-            product=self.burger,
-        )
-        self.assertEqual(burgers_encore_dus.qty, 1)
-        self.assertEqual(burgers_encore_dus.reste_a_payer, 1400)
+        part = PartDesArticles.objects.get(reglement_id=cle_de_la_part)
+        self.assertEqual(part.quantite, 1)
+        self.assertEqual(part.ligne.vente_id, vente.pk)
+        self.assertEqual(part.ligne.pricesold.price, self.prix_du_burger)
+        self.assertEqual(part.ligne.qty, 2)
+        groupe_du_burger = None
+        for groupe in articles_du_partage_de_la_vente(vente):
+            if groupe["cle"] == self.cle_du_burger:
+                groupe_du_burger = groupe
+        self.assertEqual(groupe_du_burger["quantite_restante"], 1)
+        self.assertEqual(groupe_du_burger["quantite_payee"], 1)
 
     def test_part_par_montant_n_ecrit_qu_un_reglement(self):
         """10 € en especes : un reglement, aucune ligne.
@@ -501,22 +508,17 @@ class TestAdditionPartagee(FastTenantTestCase):
         self.assertEqual(ligne.total_catalogue, 2800)
 
     def test_part_par_articles_liste_ses_articles(self):
-        """La commande PAID d'une part porte l'uuid de son reglement : la page liste
-        les articles payes par la part.
-        / The part's PAID order carries its payment uuid: the page lists its items."""
+        """La page liste les articles payes par chaque part (ses PartDesArticles).
+        / The page lists the items paid by each part."""
         self._table_a_34_euros()
-        cle_de_la_part = uuid_module.uuid4()
 
         reponse = self._payer_une_part(
             "articles",
             "carte_bancaire",
             3400,
             quantites={self.cle_du_burger: 1},
-            cle=cle_de_la_part,
         )
 
-        commande_payee = CommandeSauvegarde.objects.get(uuid=cle_de_la_part)
-        self.assertEqual(commande_payee.statut, CommandeSauvegarde.PAID)
         self.assertIn("1 × Burger test partage", reponse.content.decode())
 
     def _premiere_part_au_comptoir(self):

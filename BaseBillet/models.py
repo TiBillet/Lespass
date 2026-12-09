@@ -5709,4 +5709,4 @@ class ProductFormField(models.Model):
 # du fichier : `models_vente` importe `SaleOrigin` et `PaymentMethod` d'ici, qui doivent
 # déjà être définis. Le nom importé n'est utilisé nulle part ici : ne pas le supprimer.
 # / Registers Vente and Reglement with Django. Must stay at the very end of this file.
-from BaseBillet.models_vente import Reglement, Vente  # noqa: E402, F401
+from BaseBillet.models_vente import PartDesArticles, Reglement, Vente  # noqa: E402, F401

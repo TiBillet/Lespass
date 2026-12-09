@@ -1,5 +1,5 @@
 """
-Modèles de la vente : `Vente` et `Reglement`.
+Modèles de la vente : `Vente`, `Reglement` et `PartDesArticles`.
 / Sale models: `Vente` (sale) and `Reglement` (payment).
 
 LOCALISATION : BaseBillet/models_vente.py
@@ -415,3 +415,54 @@ class Reglement(models.Model):
                     f"peut plus être modifié."
                 )
         super().save(*args, **kwargs)
+
+
+class PartDesArticles(models.Model):
+    """
+    Les unités d'un article payées par une part « articles » d'une addition partagée.
+    / The units of an item paid by an "articles" part of a shared bill.
+
+    LOCALISATION : BaseBillet/models_vente.py
+
+    Une part « articles » est un `Reglement` de la vente encore EN_ATTENTE. Elle paie
+    des unités choisies : une `PartDesArticles` par ligne touchée, avec le nombre
+    d'unités prises sur cette ligne. La ligne n'est jamais coupée.
+    Unités encore dues d'une ligne = `qty` − Σ `quantite` de ses parts.
+    / One row per touched line, with the number of units taken. The line is never split.
+
+    Hors empreinte : c'est un détail du service (qui a payé quoi), pas une donnée
+    comptable. Les égalités de la vente portent sur ses lignes et ses règlements.
+    / Outside the fingerprint: a service detail, not accounting data.
+
+    - `reglement` en CASCADE : la part n'existe pas sans son règlement ;
+    - `ligne` en PROTECT : une ligne payée par une part ne s'efface pas.
+
+    Écrit par / Written by : laboutik/services_addition_partagee.py
+    (`enregistrer_les_unites_payees`).
+    """
+
+    uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    reglement = models.ForeignKey(
+        Reglement,
+        on_delete=models.CASCADE,
+        related_name="parts_des_articles",
+        verbose_name=_("Règlement"),
+    )
+    ligne = models.ForeignKey(
+        "BaseBillet.LigneArticle",
+        on_delete=models.PROTECT,
+        related_name="parts_des_articles",
+        verbose_name=_("Article"),
+    )
+    quantite = models.PositiveIntegerField(verbose_name=_("Quantité"))
+
+    class Meta:
+        verbose_name = _("Part des articles")
+        verbose_name_plural = _("Parts des articles")
+        constraints = [
+            # Une part prend au moins une unité. / A part takes at least one unit.
+            models.CheckConstraint(
+                check=Q(quantite__gt=0),
+                name="part_des_articles_quantite_positive",
+            ),
+        ]

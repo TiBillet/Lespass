@@ -13,15 +13,16 @@ TROIS FACONS DE FAIRE UNE PART :
 - « montant » : on tape un montant ;
 - « reste » : tout ce qui reste.
 
-AUCUN MODELE DEDIE. Tout tient dans les modeles existants :
+CE QUI EST ECRIT :
 - une part = un `Reglement` de la vente. Son uuid est la cle d'idempotence de la part ;
 - les `LigneArticle` de l'addition sont deja dans la vente : elles sont ecrites a la
   commande (« Ajouter et envoyer », ou 1re part d'une addition du comptoir). Une part
-  n'en ecrit aucune ;
-- une part « articles » deplace ses unites dans une `CommandeSauvegarde` PAID de la
-  meme vente, dont l'uuid est celui du reglement (prix fige garde dans `reste_a_payer`) ;
+  n'en ecrit aucune, et n'en coupe aucune ;
+- une part « articles » note les unites qu'elle paie : une `PartDesArticles`
+  (BaseBillet/models_vente.py) par ligne touchee. Unites encore dues d'une ligne =
+  `qty` − Σ de ses parts ;
 - une part « montant » n'ecrit qu'un reglement ;
-- l'addition du service direct est une `CommandeSauvegarde` sans table.
+- l'addition du service direct est une `Vente` EN_ATTENTE sans table.
 
 UN PARTAGE COMMENCE PEUT ATTENDRE. On quitte la page de partage avec « Reprendre plus
 tard », table ou comptoir. Une table se reprend depuis son bandeau. Une addition du
@@ -30,7 +31,7 @@ comptoir attend dans l'encadre « ventes en attente » de l'ecran Ventes
 se supprime pas (de l'argent est encaisse) et bloque la cloture tant qu'elle n'est
 pas terminee (`une_addition_est_en_cours_de_partage`).
 
-Ce module ne contient que des regles et des ecritures de commandes. Les reglements
+Ce module contient les regles et les ecritures des parts « articles ». Les reglements
 et l'encaissement sont ecrits par la vue (laboutik/views.py, PartageViewSet), qui
 reutilise les briques des paiements.
 
@@ -39,16 +40,15 @@ Appele par / Called by : laboutik/views.py (PartageViewSet, point_de_vente, clot
 
 from django.utils.translation import gettext as _
 
-from BaseBillet.models_vente import Vente
+from BaseBillet.models import LigneArticle, SaleOrigin
+from BaseBillet.models_vente import PartDesArticles, Vente
 from laboutik.models import ArticleCommandeSauvegarde, CommandeSauvegarde
 from laboutik.services_table import (
     STATUTS_DES_ARTICLES_A_PAYER,
-    _prix_unitaire_fige_en_centimes,
     ajouter_le_panier_a_la_table,
-    articles_a_payer_de_la_vente,
-    articles_payes_par_des_parts,
     commandes_a_payer_de_la_vente,
     montants_du_partage_de_la_vente,
+    unites_payees_par_ligne,
 )
 
 # Les moyens d'une part. Pas de cashless : la carte serait debitee sur une vente
@@ -72,7 +72,7 @@ class PartRefusee(ValueError):
 
 def cle_d_article(uuid_du_tarif, prix_unitaire_en_centimes):
     """
-    La cle d'un groupe d'articles : un tarif a un prix fige.
+    La cle d'un groupe d'articles : un tarif a un prix unitaire (celui de la ligne).
     Meme regroupement que l'addition de table (services_table.articles_panier_de_l_addition).
     / A group key: one price at one frozen unit price.
 
@@ -112,6 +112,40 @@ def _groupes_tries(groupes_par_cle):
     return groupes
 
 
+def _lignes_encore_dues_de_la_vente(vente, verrouiller=False):
+    """
+    Les lignes de l'addition, chacune avec ses unites encore dues.
+    / The bill's lines, each with its units still owed.
+
+    :param vente: `Vente` EN_ATTENTE de l'addition
+    :param verrouiller: True = lignes verrouillees (select_for_update), dans la
+        transaction d'une part
+    :return: liste de tuples (ligne, unites_dues, unites_payees), dans l'ordre d'ecriture
+    """
+    lignes = LigneArticle.objects.filter(vente=vente, status=LigneArticle.CREATED)
+    if verrouiller:
+        # of=("self",) : on verrouille les lignes seules, pas les produits joints.
+        # / Lock the lines only, not the joined products.
+        lignes = lignes.select_for_update(of=("self",))
+    # list() : les lignes sont lues (et verrouillees) AVANT de compter leurs parts.
+    # / Lines are read (and locked) BEFORE counting their parts.
+    lignes = list(
+        lignes.select_related(
+            "pricesold__productsold__product", "pricesold__price"
+        ).order_by("datetime", "uuid")
+    )
+
+    unites_payees_par_uuid = unites_payees_par_ligne(vente)
+    lignes_avec_leurs_unites = []
+    for ligne in lignes:
+        # Une addition refuse les tarifs au poids : la quantite est entiere.
+        # / A bill refuses weighed prices: the quantity is a whole number.
+        unites_payees = unites_payees_par_uuid.get(ligne.uuid, 0)
+        unites_dues = int(ligne.qty) - unites_payees
+        lignes_avec_leurs_unites.append((ligne, unites_dues, unites_payees))
+    return lignes_avec_leurs_unites
+
+
 def articles_du_partage_de_la_vente(vente):
     """
     Les articles d'une addition enregistree, groupes pour l'ecran de partage.
@@ -119,33 +153,27 @@ def articles_du_partage_de_la_vente(vente):
 
     LOCALISATION : laboutik/services_addition_partagee.py
 
-    Un groupe = un tarif a un prix fige. Il dit combien d'unites restent a payer et
-    combien sont deja payees par une part « articles ».
+    Un groupe = un tarif a un prix unitaire. Il dit combien d'unites restent a payer
+    et combien sont deja payees par une part « articles » (`PartDesArticles`).
 
     :param vente: `Vente` EN_ATTENTE de l'addition
     :return: liste de dicts (cle, nom, nom_du_tarif, prix_unitaire_centimes,
              quantite_restante, quantite_payee)
     """
     groupes_par_cle = {}
-    for article_encore_du in articles_a_payer_de_la_vente(vente):
+    for ligne, unites_dues, unites_payees in _lignes_encore_dues_de_la_vente(vente):
+        produit = ligne.pricesold.productsold.product
+        tarif = ligne.pricesold.price
         _ajouter_au_groupe(
-            groupes_par_cle,
-            article_encore_du.product,
-            article_encore_du.price,
-            _prix_unitaire_fige_en_centimes(article_encore_du),
-            article_encore_du.qty,
+            groupes_par_cle, produit, tarif, ligne.amount, unites_dues,
             "quantite_restante",
         )
-    for article_paye in articles_payes_par_des_parts(vente):
         _ajouter_au_groupe(
-            groupes_par_cle,
-            article_paye.product,
-            article_paye.price,
-            _prix_unitaire_fige_en_centimes(article_paye),
-            article_paye.qty,
+            groupes_par_cle, produit, tarif, ligne.amount, unites_payees,
             "quantite_payee",
         )
     return _groupes_tries(groupes_par_cle)
+
 
 
 def articles_du_partage_du_panier(articles_panier):
@@ -209,8 +237,8 @@ def ouvrir_l_addition_du_panier(point_de_vente, articles_panier, operateur):
 
     LOCALISATION : laboutik/services_addition_partagee.py
 
-    Une `Vente` EN_ATTENTE et une `CommandeSauvegarde` sans table, comme l'addition
-    d'une table (services_table.ajouter_le_panier_a_la_table). A appeler DANS la
+    Une `Vente` EN_ATTENTE sans table (et sa `CommandeSauvegarde`, encore ecrite), comme
+    l'addition d'une table (services_table.ajouter_le_panier_a_la_table). A appeler DANS la
     transaction de la 1re part : si la part echoue, l'addition n'existe pas.
     L'appelant ecrit ensuite les lignes de la commande dans la vente
     (views.py:_ecrire_les_lignes_de_la_commande), comme « Ajouter et envoyer ».
@@ -222,98 +250,54 @@ def ouvrir_l_addition_du_panier(point_de_vente, articles_panier, operateur):
     )
 
 
-def scinder_les_unites_choisies(
-    vente, quantites_par_cle, operateur, uuid_de_la_commande_payee
-):
+def enregistrer_les_unites_payees(vente, quantites_par_cle, reglement):
     """
-    Deplace les unites payees par une part dans une commande PAID de la vente.
-    / Moves the units paid by a part into a PAID order of the sale.
+    Note les unites payees par une part « articles » : des `PartDesArticles`.
+    / Records the units paid by an "articles" part.
 
     LOCALISATION : laboutik/services_addition_partagee.py
 
-    A appeler DANS la transaction de la part. Une ligne d'article dont on prend
-    toutes les unites change de commande. Sinon elle est coupee en deux : les unites
-    payees partent dans une nouvelle ligne, avec leur part du prix fige.
-    Les articles payes restent dans la vente : ils comptent dans le total de
-    l'addition (services_table.montants_du_partage_de_la_vente). Leurs lignes de
-    vente existent deja (ecrites a la commande) : rien n'est ecrit ici en compta.
-    La commande PAID prend l'uuid du reglement de la part : on retrouve ainsi les
-    articles payes par chaque part.
+    A appeler DANS la transaction de la part, APRES le reglement (la part le
+    reference), la vente deja verrouillee. Les lignes sont verrouillees a leur tour
+    (ordre des verrous : table, vente, lignes).
+    Pour chaque groupe choisi, on prend les unites sur ses lignes, dans l'ordre
+    d'ecriture : une `PartDesArticles` par ligne touchee. Les lignes ne sont jamais
+    coupees ni modifiees : rien ne change en compta.
+    / Takes the units on the group's lines in write order: one row per touched line.
+    Lines are never split nor changed.
 
     :param vente: `Vente` EN_ATTENTE de l'addition (deja verrouillee)
     :param quantites_par_cle: dict {cle: quantite}, deja verifie
-    :param operateur: l'utilisateur de la caisse, ou None
-    :param uuid_de_la_commande_payee: uuid a donner a la commande PAID (= cle de la part)
+    :param reglement: le `Reglement` de la part
     :raises PartRefusee: si des unites ont disparu entre-temps
     """
-    commande_des_unites_payees = None
+    lignes_avec_leurs_unites = _lignes_encore_dues_de_la_vente(vente, verrouiller=True)
 
     for cle, quantite_choisie in quantites_par_cle.items():
         if quantite_choisie <= 0:
             continue
 
-        # Les lignes de ce groupe, verrouillees, dans un ordre stable
-        # / This group's rows, locked, in a stable order
-        lignes_du_groupe = []
-        lignes_encore_dues = (
-            ArticleCommandeSauvegarde.objects.select_for_update(of=("self",))
-            .filter(
-                commande__vente=vente,
-                commande__statut__in=(
-                    CommandeSauvegarde.OPEN,
-                    CommandeSauvegarde.SERVED,
-                ),
-                statut__in=STATUTS_DES_ARTICLES_A_PAYER,
-            )
-            .select_related("commande", "product", "price")
-            .order_by("pk")
-        )
-        for ligne in lignes_encore_dues:
-            prix_unitaire = _prix_unitaire_fige_en_centimes(ligne)
-            if cle_d_article(ligne.price_id, prix_unitaire) == cle:
-                lignes_du_groupe.append(ligne)
-
         unites_a_prendre = quantite_choisie
-        for ligne in lignes_du_groupe:
+        for ligne, unites_dues, _unites_payees in lignes_avec_leurs_unites:
             if unites_a_prendre == 0:
                 break
-            prix_unitaire = _prix_unitaire_fige_en_centimes(ligne)
-
-            if commande_des_unites_payees is None:
-                commande_des_unites_payees = CommandeSauvegarde.objects.create(
-                    uuid=uuid_de_la_commande_payee,
-                    table=ligne.commande.table,
-                    point_de_vente=ligne.commande.point_de_vente,
-                    statut=CommandeSauvegarde.PAID,
-                    responsable=operateur,
-                    vente=vente,
-                )
-
-            unites_prises = min(ligne.qty, unites_a_prendre)
-            if unites_prises == ligne.qty:
-                ligne.commande = commande_des_unites_payees
-                ligne.save(update_fields=["commande"])
-            else:
-                unites_a_servir_prises = min(unites_prises, ligne.reste_a_servir)
-                ArticleCommandeSauvegarde.objects.create(
-                    commande=commande_des_unites_payees,
-                    product=ligne.product,
-                    price=ligne.price,
-                    qty=unites_prises,
-                    reste_a_payer=prix_unitaire * unites_prises,
-                    reste_a_servir=unites_a_servir_prises,
-                    statut=ligne.statut,
-                )
-                ligne.qty = ligne.qty - unites_prises
-                ligne.reste_a_payer = prix_unitaire * ligne.qty
-                ligne.reste_a_servir = ligne.reste_a_servir - unites_a_servir_prises
-                ligne.save(update_fields=["qty", "reste_a_payer", "reste_a_servir"])
+            if unites_dues <= 0:
+                continue
+            if cle_d_article(ligne.pricesold.price_id, ligne.amount) != cle:
+                continue
+            unites_prises = min(unites_dues, unites_a_prendre)
+            PartDesArticles.objects.create(
+                reglement=reglement,
+                ligne=ligne,
+                quantite=unites_prises,
+            )
             unites_a_prendre = unites_a_prendre - unites_prises
 
         if unites_a_prendre > 0:
             raise PartRefusee(
                 _("Des articles viennent d'être payés sur un autre terminal.")
             )
+
 
 
 def articles_panier_de_la_vente(vente):
@@ -328,18 +312,19 @@ def articles_panier_de_la_vente(vente):
     :return: liste de dicts au format du panier
     """
     articles_par_cle = {}
-    for article_encore_du in articles_a_payer_de_la_vente(vente):
-        prix_unitaire = _prix_unitaire_fige_en_centimes(article_encore_du)
-        cle = cle_d_article(article_encore_du.price_id, prix_unitaire)
+    for ligne, unites_dues, _unites_payees in _lignes_encore_dues_de_la_vente(vente):
+        if unites_dues <= 0:
+            continue
+        cle = cle_d_article(ligne.pricesold.price_id, ligne.amount)
         article_deja_vu = articles_par_cle.get(cle)
         if article_deja_vu is not None:
-            article_deja_vu["quantite"] += article_encore_du.qty
+            article_deja_vu["quantite"] += unites_dues
             continue
         articles_par_cle[cle] = {
-            "product": article_encore_du.product,
-            "price": article_encore_du.price,
-            "quantite": article_encore_du.qty,
-            "prix_centimes": prix_unitaire,
+            "product": ligne.pricesold.productsold.product,
+            "price": ligne.pricesold.price,
+            "quantite": unites_dues,
+            "prix_centimes": ligne.amount,
             "custom_amount_centimes": None,
             "weight_amount": None,
             "est_billet": False,
@@ -352,13 +337,14 @@ def articles_panier_de_la_vente(vente):
     return articles_panier
 
 
+
 def cloturer_l_addition_sans_table(vente):
     """
     Termine l'addition du service direct, une fois sa vente encaissee.
     / Closes a direct-service bill once its sale is settled.
 
-    Meme effet que services_table.cloturer_l_addition, sans table a liberer :
-    commandes PAID, articles SERVI, reste a payer 0.
+    Meme effet que services_table.cloturer_l_addition, sans table a liberer : les
+    commandes (encore ecrites) passent PAID, articles SERVI, reste a payer 0.
 
     :param vente: la `Vente` REGLEE de l'addition
     """
@@ -375,6 +361,31 @@ def cloturer_l_addition_sans_table(vente):
         commande.save(update_fields=["statut"])
 
 
+def ventes_partagees_du_comptoir():
+    """
+    Les additions du service direct dont le partage est commence.
+    / Direct-service bills whose sharing has started.
+
+    Une vente de caisse EN_ATTENTE, sans table, avec au moins une part payee
+    (un reglement). La plus ancienne en premier.
+    / A pending register sale, without a table, with a paid part. Oldest first.
+
+    :return: QuerySet de `Vente`
+    """
+    return (
+        Vente.objects.filter(
+            origine=SaleOrigin.LABOUTIK,
+            nature=Vente.Nature.VENTE,
+            statut=Vente.Statut.EN_ATTENTE,
+            table__isnull=True,
+            reglements__isnull=False,
+        )
+        .select_related("point_de_vente")
+        .distinct()
+        .order_by("datetime_creation")
+    )
+
+
 def additions_partagees_en_cours():
     """
     Les additions du service direct dont le partage est commence, pour l'ecran Ventes.
@@ -382,38 +393,16 @@ def additions_partagees_en_cours():
 
     LOCALISATION : laboutik/services_addition_partagee.py
 
-    Une vente EN_ATTENTE, avec au moins une part payee, dont la commande n'a pas de
-    table. Elle attend dans l'encadre « ventes en attente »
-    (partial/_ventes_en_pause.html) : « Reprendre » rouvre sa page de partage
-    (views.py:point_de_vente, ?partage=<uuid>). De l'argent est deja encaisse : elle ne
-    se supprime pas, elle se termine. La plus ancienne en premier.
-    / A pending sale with a paid part and a table-less order, oldest first.
+    Elles attendent dans l'encadre « ventes en attente » (partial/_ventes_en_pause.html) :
+    « Reprendre » rouvre leur page de partage (views.py:point_de_vente, ?partage=<uuid>).
+    De l'argent est deja encaisse : elles ne se suppriment pas, elles se terminent.
+    / They wait in the "pending sales" box; money is already in, they cannot be deleted.
 
     :return: liste de dicts (vente, heure, point_de_vente, articles, nombre_d_articles,
              total_centimes, deja_paye_centimes, reste_centimes)
     """
-    ventes_partagees = (
-        Vente.objects.filter(
-            statut=Vente.Statut.EN_ATTENTE,
-            commandes_de_table__table__isnull=True,
-            reglements__isnull=False,
-        )
-        .distinct()
-        .order_by("datetime_creation")
-    )
-
     additions = []
-    for vente in ventes_partagees:
-        commande_de_l_addition = (
-            CommandeSauvegarde.objects.filter(vente=vente, table__isnull=True)
-            .select_related("point_de_vente")
-            .order_by("datetime")
-            .first()
-        )
-        point_de_vente = None
-        if commande_de_l_addition is not None:
-            point_de_vente = commande_de_l_addition.point_de_vente
-
+    for vente in ventes_partagees_du_comptoir():
         articles = []
         nombre_d_articles = 0
         for groupe in articles_du_partage_de_la_vente(vente):
@@ -432,7 +421,7 @@ def additions_partagees_en_cours():
             {
                 "vente": vente,
                 "heure": vente.datetime_creation,
-                "point_de_vente": point_de_vente,
+                "point_de_vente": vente.point_de_vente,
                 "articles": articles,
                 "nombre_d_articles": nombre_d_articles,
                 "total_centimes": montants["total_centimes"],
@@ -441,6 +430,7 @@ def additions_partagees_en_cours():
             }
         )
     return additions
+
 
 
 def une_addition_est_en_cours_de_partage():

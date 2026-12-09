@@ -172,10 +172,11 @@ from laboutik.services_addition_partagee import (
     articles_du_partage_du_panier,
     articles_panier_de_la_vente,
     cloturer_l_addition_sans_table,
+    enregistrer_les_unites_payees,
     montant_des_unites_choisies,
     ouvrir_l_addition_du_panier,
-    scinder_les_unites_choisies,
     une_addition_est_en_cours_de_partage,
+    ventes_partagees_du_comptoir,
 )
 from laboutik.services_ventes_en_pause import (
     mettre_le_panier_en_pause,
@@ -3616,8 +3617,9 @@ class CaisseViewSet(viewsets.ViewSet):
 
         # --- Partage commence au comptoir, repris depuis l'ecran Ventes (?partage=) ---
         # « Reprendre » de l'encadre des ventes en attente ouvre la caisse avec l'uuid de
-        # la vente de l'addition. Seulement une vente EN_ATTENTE, sans table, de CE point
-        # de vente : sa page de partage s'ouvre au chargement
+        # la vente de l'addition. Seulement une addition partagee du comptoir
+        # (services_addition_partagee.ventes_partagees_du_comptoir), de CE point de
+        # vente : sa page de partage s'ouvre au chargement
         # (partial/_reprendre_le_partage.html). Sinon rien : la caisse s'ouvre normalement.
         # / Started sharing resumed from the Sales screen: reopen its sharing page.
         uuid_addition_a_reprendre = ""
@@ -3625,13 +3627,8 @@ class CaisseViewSet(viewsets.ViewSet):
         if id_table is None and uuid_du_partage_demande:
             try:
                 addition_a_reprendre = (
-                    Vente.objects.filter(
-                        uuid=uuid_du_partage_demande,
-                        statut=Vente.Statut.EN_ATTENTE,
-                        commandes_de_table__table__isnull=True,
-                        commandes_de_table__point_de_vente=pv,
-                    )
-                    .distinct()
+                    ventes_partagees_du_comptoir()
+                    .filter(uuid=uuid_du_partage_demande, point_de_vente=pv)
                     .first()
                 )
             except (ValueError, DjangoValidationError):
@@ -16057,13 +16054,8 @@ class PartageViewSet(viewsets.ViewSet):
             # / A direct-service bill of THIS point of sale, still pending
             try:
                 resultat["vente"] = (
-                    Vente.objects.filter(
-                        uuid=uuid_addition,
-                        statut=Vente.Statut.EN_ATTENTE,
-                        commandes_de_table__table__isnull=True,
-                        commandes_de_table__point_de_vente=point_de_vente,
-                    )
-                    .distinct()
+                    ventes_partagees_du_comptoir()
+                    .filter(uuid=uuid_addition, point_de_vente=point_de_vente)
                     .first()
                 )
             except (ValueError, DjangoValidationError):
@@ -16158,16 +16150,16 @@ class PartageViewSet(viewsets.ViewSet):
 
         parts = []
         for reglement in Reglement.objects.filter(vente=vente).order_by("datetime"):
-            # Les articles d'une part « articles » sont dans la commande PAID qui
-            # porte l'uuid de son reglement (scinder_les_unites_choisies).
-            # / An "articles" part's items sit in the PAID order named after it.
+            # Les unites payees par une part « articles » : ses PartDesArticles
+            # (enregistrer_les_unites_payees). / The units paid by an "articles" part.
             articles_de_la_part = []
-            articles_payes = ArticleCommandeSauvegarde.objects.filter(
-                commande_id=reglement.uuid,
-            ).select_related("product")
-            for article_paye in articles_payes:
+            unites_payees = reglement.parts_des_articles.select_related(
+                "ligne__pricesold__productsold__product"
+            )
+            for unites_de_la_ligne in unites_payees:
+                nom_du_produit = unites_de_la_ligne.ligne.pricesold.productsold.product.name
                 articles_de_la_part.append(
-                    f"{article_paye.qty} × {article_paye.product.name}"
+                    f"{unites_de_la_ligne.quantite} × {nom_du_produit}"
                 )
             parts.append(
                 {
@@ -16348,8 +16340,8 @@ class PartageViewSet(viewsets.ViewSet):
 
         Envoye par #partage-form (partial/hx_partage_addition.html).
         Une seule fois par cle d'idempotence (_executer_avec_cle_idempotence) :
-        la cle devient l'uuid du reglement (et de la commande PAID d'une part
-        « articles »).
+        la cle devient l'uuid du reglement. Les unites d'une part « articles » sont
+        notees par des PartDesArticles qui pointent ce reglement.
         """
         return _executer_avec_cle_idempotence(request, self._payer_une_part)
 
@@ -16368,8 +16360,8 @@ class PartageViewSet(viewsets.ViewSet):
            b. verrous de la table et de la vente, vente toujours EN_ATTENTE ;
            c. reste relu : il doit valoir le reste annonce par l'ecran ;
            d. montant de la part, entre 1 centime et le reste ;
-           e. part « articles » : les unites passent en commande PAID (uuid = cle) ;
-           f. le reglement (uuid = cle de la part) ;
+           e. le reglement (uuid = cle de la part) ;
+           f. part « articles » : les unites payees sont notees (PartDesArticles) ;
            g. derniere part : encaisser la vente, cloturer l'addition.
         5. Reponse : la page a jour, ou l'ecran de succes (derniere part).
         """
@@ -16490,22 +16482,21 @@ class PartageViewSet(viewsets.ViewSet):
 
                 est_la_derniere_part = montant_de_la_part == reste_en_centimes
 
-                # e. Part « articles » (pas la derniere) : les unites choisies passent
-                # dans une commande PAID dont l'uuid est la cle de la part. Leurs lignes
-                # de vente existent deja (ecrites a la commande).
-                # / "Articles" part: units move to a PAID order named after the part.
-                if facon == FACON_ARTICLES and not est_la_derniere_part:
-                    scinder_les_unites_choisies(
-                        vente, quantites_choisies, operateur, cle_de_la_part
-                    )
-
-                # f. Le reglement de la part / The part's payment
-                ajouter_reglement(
+                # e. Le reglement de la part / The part's payment
+                reglement_de_la_part = ajouter_reglement(
                     vente,
                     moyen=MAPPING_CODES_PAIEMENT[code_du_moyen],
                     montant=montant_de_la_part,
                     uuid=cle_de_la_part,
                 )
+
+                # f. Part « articles » : les unites choisies sont notees (une
+                # PartDesArticles par ligne touchee). Les lignes ne changent pas.
+                # / "Articles" part: the chosen units are recorded; lines unchanged.
+                if facon == FACON_ARTICLES:
+                    enregistrer_les_unites_payees(
+                        vente, quantites_choisies, reglement_de_la_part
+                    )
 
                 # g. Derniere part : la vente est encaissee, l'addition terminee.
                 # / Last part: the sale is settled, the bill closed.
