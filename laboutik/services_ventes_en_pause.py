@@ -4,22 +4,44 @@ Ventes en pause : le panier de la caisse mis de cote, pour plus tard
 
 LOCALISATION : laboutik/services_ventes_en_pause.py
 
-UNE VENTE EN PAUSE = UN PANIER SAUVEGARDE. C'est une `CommandeSauvegarde` au statut
-EN_PAUSE, sans table et sans `Vente`, avec un `ArticleCommandeSauvegarde` par ligne
-du panier (produit, tarif, quantite, montant au moment de la pause).
-Rien n'est ecrit en compta : aucune vente, aucune ligne de vente, aucun reglement,
-aucun mouvement de stock. Supprimer une vente en pause l'efface sans trace.
+UNE VENTE EN PAUSE = UNE VENTE EN ATTENTE, SANS TABLE ET SANS REGLEMENT. C'est une
+`Vente` de caisse EN_ATTENTE, avec une `LigneArticle` O par article du panier, au prix
+du moment de la pause. Les lignes reservent leur stock (laboutik/validation_des_lignes.py) :
+une autre caisse ne peut pas vendre ce qui est mis de cote. Rien n'est encaisse : pas
+de numero, pas d'empreinte, pas de reglement, aucun stock sorti. Les rapports ne lisent
+que les ventes reglees : ils ne la voient pas.
+/ A paused sale = a pending register sale, without table nor payment. Its CREATED lines
+reserve their stock. Nothing is settled.
+
+LA REGLE QUI RECONNAIT UNE PAUSE (`ventes_en_pause_du_lieu`) : une vente de caisse
+(LABOUTIK), de nature VENTE, EN_ATTENTE, sans table, sans reglement, avec au moins une
+ligne. Les autres ventes en attente de la caisse ne la remplissent pas :
+- l'addition d'une table porte sa table (`Vente.table`) ;
+- une addition partagee du comptoir a deja un reglement (sa 1re part est ecrite dans la
+  meme transaction que la vente) ;
+- un paiement ouvre sa vente et l'encaisse dans la meme transaction : apres le commit,
+  elle est reglee ;
+- un vidage de carte est de nature VIDAGE_CARTE.
+/ The deduced rule. Table bills carry their table, shared bills have a payment, a
+payment opens and settles its sale in one transaction, a card emptying is not a VENTE.
 
 CYCLE DE VIE :
-1. Mettre en pause (caisse, sans table) : le panier devient une commande EN_PAUSE.
+1. Mettre en pause (caisse, sans table) : une Vente EN_ATTENTE et ses lignes O
+   (views.py:VentesEnPauseViewSet.mettre_en_pause).
 2. Ecran Ventes : la liste des ventes en pause (`ventes_en_pause`).
 3. Reprendre : la caisse de son point de vente s'ouvre avec ?reprendre=<uuid>. Elle
-   lit la commande sous verrou, remet ses lignes dans le panier, puis la supprime
-   (`reprendre_la_vente_en_pause`). Les lignes y sont modifiables.
-   Les prix sont recalcules a l'encaissement, comme pour tout panier.
-4. Ou supprimer.
+   lit la vente sous verrou, remet ses lignes dans le panier, puis l'efface
+   (`reprendre_la_vente_en_pause`). Le panier est un panier ordinaire : ses lignes y
+   sont modifiables, et ses prix sont recalcules a l'encaissement, qui ecrit une
+   nouvelle vente.
+4. Ou supprimer (`supprimer_la_vente_en_pause`).
 5. Cloture de caisse : elles sont listees avec les tables non encaissees ; une
    cloture forcee les supprime (`supprimer_toutes_les_ventes_en_pause`).
+
+EFFACER UNE PAUSE est permis : elle n'a ni numero, ni empreinte, ni reglement, et son
+stock n'est jamais sorti. Ses lignes puis la vente sont supprimees ; les pastilles de
+stock des caisses remontent.
+/ Deleting a pause is allowed: no number, no fingerprint, no payment, no stock out.
 
 Appele par / Called by : laboutik/views.py (VentesEnPauseViewSet, recap_en_cours,
 point_de_vente, cloturer).
@@ -27,58 +49,69 @@ point_de_vente, cloturer).
 
 from django.db import transaction
 
-from laboutik.models import ArticleCommandeSauvegarde, CommandeSauvegarde
+from BaseBillet.models import LigneArticle, SaleOrigin
+from BaseBillet.models_vente import Vente
+from BaseBillet.services_vente import ouvrir_vente
+from laboutik.validation_des_lignes import prevenir_les_caisses_du_stock_reserve
 
 
-def mettre_le_panier_en_pause(point_de_vente, articles_panier, operateur):
+def ventes_en_pause_du_lieu():
     """
-    Enregistre le panier de la caisse comme une vente en pause.
-    / Saves the POS cart as a paused sale.
+    Les ventes en pause, la plus ancienne en premier : la regle qui les reconnait.
+    / Paused sales, oldest first: the rule that recognises them.
 
     LOCALISATION : laboutik/services_ventes_en_pause.py
 
-    L'appelant a deja verifie le panier : pas vide, et chaque article accepte
-    (services_table.raison_du_refus_d_un_article_de_table). Le montant de chaque
-    ligne est garde dans `reste_a_payer`, pour l'affichage de l'ecran Ventes.
+    Une vente de caisse, de nature VENTE, EN_ATTENTE, sans table, sans reglement, avec
+    au moins une ligne. Voir l'en-tete du module pour les ventes qu'elle ecarte.
 
-    :param point_de_vente: `PointDeVente` de la caisse
-    :param articles_panier: liste de dicts de `_extraire_articles_du_panier`
-    :param operateur: l'utilisateur de la caisse, ou None
-    :return: la `CommandeSauvegarde` EN_PAUSE creee
-    """
-    with transaction.atomic():
-        commande_en_pause = CommandeSauvegarde.objects.create(
-            table=None,
-            vente=None,
-            point_de_vente=point_de_vente,
-            statut=CommandeSauvegarde.EN_PAUSE,
-            responsable=operateur,
-        )
-        for article_du_panier in articles_panier:
-            quantite = int(article_du_panier["quantite"])
-            ArticleCommandeSauvegarde.objects.create(
-                commande=commande_en_pause,
-                product=article_du_panier["product"],
-                price=article_du_panier["price"],
-                qty=quantite,
-                reste_a_payer=article_du_panier["prix_centimes"] * quantite,
-                reste_a_servir=quantite,
-                statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-            )
-    return commande_en_pause
-
-
-def commandes_en_pause():
-    """
-    Les commandes EN_PAUSE, la plus ancienne en premier.
-    / The paused orders, oldest first.
-
-    :return: QuerySet de `CommandeSauvegarde`
+    :return: QuerySet de `Vente`
     """
     return (
-        CommandeSauvegarde.objects.filter(statut=CommandeSauvegarde.EN_PAUSE)
+        Vente.objects.filter(
+            origine=SaleOrigin.LABOUTIK,
+            nature=Vente.Nature.VENTE,
+            statut=Vente.Statut.EN_ATTENTE,
+            table__isnull=True,
+            reglements__isnull=True,
+            articles__isnull=False,
+        )
         .select_related("point_de_vente")
-        .order_by("datetime")
+        .distinct()
+        .order_by("datetime_creation")
+    )
+
+
+def ouvrir_la_vente_en_pause(point_de_vente, operateur):
+    """
+    Ouvre la vente d'une pause : une Vente EN_ATTENTE, sans table.
+    / Opens a pause's sale: a pending sale without a table.
+
+    LOCALISATION : laboutik/services_ventes_en_pause.py
+
+    A appeler DANS la transaction qui ecrit ensuite ses lignes
+    (views.py:VentesEnPauseViewSet.mettre_en_pause) : une vente sans ligne n'est pas
+    une pause.
+
+    :param point_de_vente: `PointDeVente` de la caisse
+    :param operateur: l'utilisateur de la caisse, ou None
+    :return: la `Vente` ouverte
+    """
+    return ouvrir_vente(
+        origine=SaleOrigin.LABOUTIK,
+        nature=Vente.Nature.VENTE,
+        point_de_vente=point_de_vente,
+        operateur=operateur,
+    )
+
+
+def _lignes_de_la_vente(vente):
+    """Les lignes d'une vente en pause, avec produit et tarif, dans l'ordre d'ecriture.
+    / A paused sale's lines, with product and price, in write order."""
+    return (
+        LigneArticle.objects.filter(vente=vente)
+        .select_related("pricesold__productsold__product", "pricesold__price")
+        .order_by("datetime", "uuid")
     )
 
 
@@ -89,33 +122,36 @@ def ventes_en_pause():
 
     LOCALISATION : laboutik/services_ventes_en_pause.py
 
-    Le total est celui du moment de la pause (`reste_a_payer` des lignes). A la
+    Le total est celui du moment de la pause (total catalogue des lignes). A la
     reprise, la caisse recalcule les prix du moment.
     / The total is the one at pause time; prices are recomputed on resume.
 
-    :return: liste de dicts (commande, heure, point_de_vente, nombre_d_articles,
+    :return: liste de dicts (vente, heure, point_de_vente, nombre_d_articles,
              total_centimes, articles : liste de dicts nom, quantite, total_centimes)
     """
     ventes = []
-    for commande in commandes_en_pause().prefetch_related("articles__product"):
+    for vente in ventes_en_pause_du_lieu():
         articles = []
         nombre_d_articles = 0
         total_en_centimes = 0
-        for article in commande.articles.all():
+        for ligne in _lignes_de_la_vente(vente):
+            # Une pause refuse les tarifs au poids : la quantite est entiere.
+            # / A pause refuses weighed prices: the quantity is a whole number.
+            quantite = int(ligne.qty)
             articles.append(
                 {
-                    "nom": article.product.name,
-                    "quantite": article.qty,
-                    "total_centimes": article.reste_a_payer,
+                    "nom": ligne.pricesold.productsold.product.name,
+                    "quantite": quantite,
+                    "total_centimes": ligne.total_catalogue,
                 }
             )
-            nombre_d_articles += article.qty
-            total_en_centimes += article.reste_a_payer
+            nombre_d_articles += quantite
+            total_en_centimes += ligne.total_catalogue
         ventes.append(
             {
-                "commande": commande,
-                "heure": commande.datetime,
-                "point_de_vente": commande.point_de_vente,
+                "vente": vente,
+                "heure": vente.datetime_creation,
+                "point_de_vente": vente.point_de_vente,
                 "nombre_d_articles": nombre_d_articles,
                 "total_centimes": total_en_centimes,
                 "articles": articles,
@@ -124,7 +160,7 @@ def ventes_en_pause():
     return ventes
 
 
-def lignes_pour_reprendre(commande, tarifs_vendables):
+def lignes_pour_reprendre(vente, tarifs_vendables):
     """
     Les lignes d'une vente en pause, pretes a repartir dans le panier de la caisse.
     / A paused sale's lines, ready to go back into the POS cart.
@@ -140,13 +176,15 @@ def lignes_pour_reprendre(commande, tarifs_vendables):
     - le prix du moment (le tarif peut avoir change depuis la pause).
     Un article qui n'est plus vendable sur ce point de vente (produit retire, tarif
     depublie) est ecarte et rendu a part, pour le signaler au caissier.
+    Deux lignes du meme tarif (deux pauses reprises puis remises en pause, par exemple)
+    redonnent une seule ligne du panier, quantites additionnees.
 
-    :param commande: `CommandeSauvegarde` EN_PAUSE
+    :param vente: `Vente` en pause
     :param tarifs_vendables: QuerySet des tarifs que la caisse vend
                              (views.py:_tarifs_vendables_a_la_caisse)
     :return: tuple (lignes : liste de dicts, noms_ecartes : liste de str)
     """
-    point_de_vente = commande.point_de_vente
+    point_de_vente = vente.point_de_vente
     uuids_des_produits_du_point_de_vente = set()
     if point_de_vente is not None:
         for uuid_du_produit in point_de_vente.products.filter(publish=True).values_list(
@@ -154,53 +192,62 @@ def lignes_pour_reprendre(commande, tarifs_vendables):
         ):
             uuids_des_produits_du_point_de_vente.add(uuid_du_produit)
 
-    lignes = []
+    lignes_par_line_id = {}
     noms_ecartes = []
-    for article in commande.articles.select_related("product", "price"):
-        produit = article.product
+    for ligne_de_la_vente in _lignes_de_la_vente(vente):
+        produit = ligne_de_la_vente.pricesold.productsold.product
+        tarif = ligne_de_la_vente.pricesold.price
         tarifs_du_produit = list(tarifs_vendables.filter(product=produit))
         uuids_des_tarifs_du_produit = []
-        for tarif in tarifs_du_produit:
-            uuids_des_tarifs_du_produit.append(tarif.uuid)
+        for tarif_vendable in tarifs_du_produit:
+            uuids_des_tarifs_du_produit.append(tarif_vendable.uuid)
 
         article_encore_vendable = (
             produit.uuid in uuids_des_produits_du_point_de_vente
-            and article.price_id in uuids_des_tarifs_du_produit
+            and tarif.uuid in uuids_des_tarifs_du_produit
         )
         if not article_encore_vendable:
-            noms_ecartes.append(produit.name)
+            if produit.name not in noms_ecartes:
+                noms_ecartes.append(produit.name)
             continue
 
         produit_a_un_seul_tarif = len(tarifs_du_produit) == 1
         if produit_a_un_seul_tarif:
             line_id = str(produit.uuid)
         else:
-            line_id = f"{produit.uuid}--{article.price_id}"
+            line_id = f"{produit.uuid}--{tarif.uuid}"
 
-        lignes.append(
-            {
-                "line_id": line_id,
-                "uuid": str(produit.uuid),
-                "price_uuid": str(article.price_id),
-                "un_seul_tarif": produit_a_un_seul_tarif,
-                "quantite": article.qty,
-                "nom": produit.name,
-                "prix_centimes": int(round(article.price.prix * 100)),
-            }
-        )
+        quantite = int(ligne_de_la_vente.qty)
+        ligne_deja_vue = lignes_par_line_id.get(line_id)
+        if ligne_deja_vue is not None:
+            ligne_deja_vue["quantite"] += quantite
+            continue
+        lignes_par_line_id[line_id] = {
+            "line_id": line_id,
+            "uuid": str(produit.uuid),
+            "price_uuid": str(tarif.uuid),
+            "un_seul_tarif": produit_a_un_seul_tarif,
+            "quantite": quantite,
+            "nom": produit.name,
+            "prix_centimes": int(round(tarif.prix * 100)),
+        }
+
+    lignes = []
+    for ligne in lignes_par_line_id.values():
+        lignes.append(ligne)
     return lignes, noms_ecartes
 
 
-def reprendre_la_vente_en_pause(uuid_de_la_commande, point_de_vente, tarifs_vendables):
+def reprendre_la_vente_en_pause(uuid_de_la_vente, point_de_vente, tarifs_vendables):
     """
     Reprend une vente en pause : lit ses lignes, puis l'efface. Une seule fois.
     / Resumes a paused sale: reads its lines, then deletes it. Only once.
 
     LOCALISATION : laboutik/services_ventes_en_pause.py
 
-    La commande est relue SOUS VERROU (select_for_update), dans la meme transaction
+    La vente est relue SOUS VERROU (select_for_update), dans la meme transaction
     que sa suppression. Deux caisses qui reprennent la meme vente en meme temps :
-    la 2e attend la fin de la 1re, puis ne trouve plus rien (la ligne est effacee).
+    la 2e attend la fin de la 1re, puis ne trouve plus rien (la vente est effacee).
     Sans ce verrou, les deux recevraient les lignes, et le panier pourrait etre
     encaisse deux fois.
     / Re-read UNDER LOCK, in the same transaction as the deletion: a 2nd terminal
@@ -210,40 +257,84 @@ def reprendre_la_vente_en_pause(uuid_de_la_commande, point_de_vente, tarifs_vend
 
     Appele par / Called by : views.py:CaisseViewSet.point_de_vente (?reprendre=<uuid>)
 
-    :param uuid_de_la_commande: uuid de la `CommandeSauvegarde` EN_PAUSE (str)
+    :param uuid_de_la_vente: uuid de la `Vente` en pause (str)
     :param point_de_vente: `PointDeVente` de la caisse
     :param tarifs_vendables: QuerySet des tarifs que la caisse vend
-    :return: tuple (lignes, noms_ecartes), ou None si la vente n'existe plus
+    :return: tuple (lignes, noms_ecartes), ou None si la vente n'est plus en pause
     """
     with transaction.atomic():
-        commande_a_reprendre = (
-            CommandeSauvegarde.objects.select_for_update()
-            .filter(
-                uuid=uuid_de_la_commande,
-                statut=CommandeSauvegarde.EN_PAUSE,
-                point_de_vente=point_de_vente,
-            )
-            .first()
+        vente_a_reprendre = _vente_en_pause_verrouillee(
+            uuid_de_la_vente, point_de_vente=point_de_vente
         )
-        if commande_a_reprendre is None:
+        if vente_a_reprendre is None:
             return None
         lignes_reprises, noms_ecartes = lignes_pour_reprendre(
-            commande_a_reprendre, tarifs_vendables
+            vente_a_reprendre, tarifs_vendables
         )
-        supprimer_la_vente_en_pause(commande_a_reprendre)
+        _effacer_la_vente_en_pause(vente_a_reprendre)
     return lignes_reprises, noms_ecartes
 
 
-def supprimer_la_vente_en_pause(commande):
+def _vente_en_pause_verrouillee(uuid_de_la_vente, point_de_vente=None):
     """
-    Efface une vente en pause et ses articles. Rien d'autre n'existe a defaire.
-    / Deletes a paused sale and its articles. Nothing else to undo.
+    La vente en pause relue sous verrou, ou None si elle n'est plus en pause.
+    / The paused sale re-read under lock, or None if it is no longer paused.
 
-    :param commande: `CommandeSauvegarde` EN_PAUSE
+    La regle est relue APRES le verrou : entre la lecture de l'ecran et ce verrou, la
+    vente a pu etre reprise ou supprimee par une autre caisse.
+    / The rule is re-read after the lock.
+
+    :param uuid_de_la_vente: uuid (str)
+    :param point_de_vente: `PointDeVente`, ou None pour tout point de vente
+    :return: `Vente` verrouillee, ou None
+    """
+    ventes = Vente.objects.select_for_update().filter(uuid=uuid_de_la_vente)
+    if point_de_vente is not None:
+        ventes = ventes.filter(point_de_vente=point_de_vente)
+    vente_verrouillee = ventes.first()
+    if vente_verrouillee is None:
+        return None
+    la_vente_est_toujours_en_pause = ventes_en_pause_du_lieu().filter(
+        pk=vente_verrouillee.pk
+    ).exists()
+    if not la_vente_est_toujours_en_pause:
+        return None
+    return vente_verrouillee
+
+
+def _effacer_la_vente_en_pause(vente):
+    """
+    Efface les lignes puis la vente d'une pause, et previent les caisses.
+    / Deletes a pause's lines then its sale, and tells the terminals.
+
+    A appeler sous le verrou de la vente, la regle de la pause deja verifiee : la vente
+    n'a ni reglement, ni numero, ni stock sorti. Les pastilles de stock remontent
+    apres le commit.
+    / Call under the sale's lock, once the pause rule is checked.
+    """
+    lignes = list(_lignes_de_la_vente(vente))
+    produits_de_la_vente = []
+    for ligne in lignes:
+        produits_de_la_vente.append(ligne.pricesold.productsold.product)
+    LigneArticle.objects.filter(vente=vente).delete()
+    vente.delete()
+    prevenir_les_caisses_du_stock_reserve(produits_de_la_vente)
+
+
+def supprimer_la_vente_en_pause(uuid_de_la_vente):
+    """
+    Efface une vente en pause. Rien d'autre n'existe a defaire.
+    / Deletes a paused sale. Nothing else to undo.
+
+    :param uuid_de_la_vente: uuid de la `Vente` en pause (str)
+    :return: True si elle a ete effacee, False si elle n'etait plus en pause
     """
     with transaction.atomic():
-        commande.articles.all().delete()
-        commande.delete()
+        vente_a_effacer = _vente_en_pause_verrouillee(uuid_de_la_vente)
+        if vente_a_effacer is None:
+            return False
+        _effacer_la_vente_en_pause(vente_a_effacer)
+    return True
 
 
 def supprimer_toutes_les_ventes_en_pause():
@@ -255,7 +346,8 @@ def supprimer_toutes_les_ventes_en_pause():
     """
     nombre_de_ventes_supprimees = 0
     with transaction.atomic():
-        for commande in commandes_en_pause():
-            supprimer_la_vente_en_pause(commande)
-            nombre_de_ventes_supprimees += 1
+        uuids_des_ventes = list(ventes_en_pause_du_lieu().values_list("uuid", flat=True))
+        for uuid_de_la_vente in uuids_des_ventes:
+            if supprimer_la_vente_en_pause(uuid_de_la_vente):
+                nombre_de_ventes_supprimees += 1
     return nombre_de_ventes_supprimees

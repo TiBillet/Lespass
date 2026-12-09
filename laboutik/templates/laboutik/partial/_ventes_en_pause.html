@@ -71,7 +71,7 @@ La racine existe toujours, meme vide : c'est la cible du re-rendu apres suppress
                       class="pause-bt-supprimer"
                       onclick="ventesEnPauseArmerSuppression(this)"
                       hx-post="{% url 'laboutik-pause-supprimer' %}?{{ params_ventes }}"
-                      hx-vals='{"uuid_commande": "{{ vente.commande.uuid }}"}'
+                      hx-vals='{"uuid_vente": "{{ vente.vente.uuid }}"}'
                       hx-trigger="confirme"
                       hx-target="#ventes-en-pause"
                       hx-swap="outerHTML"
@@ -83,7 +83,7 @@ La racine existe toujours, meme vide : c'est la cible du re-rendu apres suppress
               <button type="button"
                       class="pause-bt-reprendre"
                       hx-post="{% url 'laboutik-pause-reprendre' %}?{{ params_ventes }}"
-                      hx-vals='{"uuid_commande": "{{ vente.commande.uuid }}"}'
+                      hx-vals='{"uuid_vente": "{{ vente.vente.uuid }}"}'
                       hx-swap="none"
                       data-loading-disable
                       data-testid="vente-en-pause-{{ forloop.counter }}-reprendre">

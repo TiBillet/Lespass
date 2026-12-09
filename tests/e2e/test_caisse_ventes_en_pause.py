@@ -106,14 +106,14 @@ def sans_vente_en_pause(django_shell, caisse_pause):
     """Efface les ventes en pause de ce point de vente, avant et apres le test.
     / Deletes this POS's paused sales, before and after the test."""
     code_d_effacement = (
-        "from laboutik.models import CommandeSauvegarde\n"
-        "commandes = CommandeSauvegarde.objects.filter(\n"
-        "    statut=CommandeSauvegarde.EN_PAUSE,\n"
+        "from laboutik.services_ventes_en_pause import (\n"
+        "    supprimer_la_vente_en_pause, ventes_en_pause_du_lieu,\n"
+        ")\n"
+        "ventes = ventes_en_pause_du_lieu().filter(\n"
         f"    point_de_vente__uuid='{caisse_pause['pv']}',\n"
         ")\n"
-        "for commande in commandes:\n"
-        "    commande.articles.all().delete()\n"
-        "    commande.delete()\n"
+        "for uuid_de_la_vente in list(ventes.values_list('uuid', flat=True)):\n"
+        "    supprimer_la_vente_en_pause(str(uuid_de_la_vente))\n"
     )
     django_shell(code_d_effacement)
     yield

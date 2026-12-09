@@ -5,8 +5,11 @@ tests/pytest/test_ventes_en_pause.py — Mettre une vente en pause, la reprendre
 LOCALISATION : tests/pytest/test_ventes_en_pause.py
 
 CE QUI EST COUVERT / WHAT IS COVERED :
-- Mettre en pause (VentesEnPauseViewSet.mettre_en_pause) : une CommandeSauvegarde
-  EN_PAUSE, sans table ni vente ; rien en compta, stock intact ; les refus.
+- Mettre en pause (VentesEnPauseViewSet.mettre_en_pause) : une Vente EN_ATTENTE sans
+  table ni reglement, ses lignes O ; rien d'encaisse, stock reserve et pas sorti ;
+  les refus.
+- La regle qui reconnait une pause (ventes_en_pause_du_lieu) : ni un partage commence,
+  ni une addition de table, ni une vente en ligne.
 - L'ecran Ventes : l'encadre « N ventes en attente ».
 - Reprendre : la vente en pause disparait, la caisse remet ses lignes dans le panier.
 - Supprimer.
@@ -45,13 +48,13 @@ from comptabilite.models import ClotureCaisse
 from inventaire.models import Stock
 from django.core.exceptions import PermissionDenied
 
-from laboutik.models import (
-    ArticleCommandeSauvegarde,
-    CommandeSauvegarde,
-    PointDeVente,
-    Table,
+from BaseBillet.models import SaleOrigin
+from BaseBillet.services_vente import ouvrir_vente
+from laboutik.models import PointDeVente, Table
+from laboutik.services_ventes_en_pause import (
+    reprendre_la_vente_en_pause,
+    ventes_en_pause_du_lieu,
 )
-from laboutik.services_ventes_en_pause import reprendre_la_vente_en_pause
 from laboutik.views import _tarifs_vendables_a_la_caisse
 
 
@@ -182,7 +185,7 @@ class TestVentesEnPause(FastTenantTestCase):
     def _une_vente_en_pause(self):
         reponse = self._mettre_en_pause(self._panier_biere_et_burger())
         self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
-        return CommandeSauvegarde.objects.get(statut=CommandeSauvegarde.EN_PAUSE)
+        return ventes_en_pause_du_lieu().get()
 
     def _vendre_au_comptoir(self):
         """Une vente reglee : sans elle, la cloture n'a rien a clore.
@@ -204,34 +207,50 @@ class TestVentesEnPause(FastTenantTestCase):
     #  Mettre en pause / Pause
     # ------------------------------------------------------------------ #
 
-    def test_mettre_en_pause_enregistre_le_panier_sans_vente(self):
-        """Le panier devient une commande EN_PAUSE, sans table ni vente, avec ses
-        articles et leurs montants. / The cart becomes a paused order."""
-        commande = self._une_vente_en_pause()
+    def test_mettre_en_pause_ecrit_une_vente_en_attente_et_ses_lignes(self):
+        """Le panier devient une Vente EN_ATTENTE, sans table, avec une ligne O par
+        article, au prix du moment. / The cart becomes a pending sale with CREATED lines."""
+        vente = self._une_vente_en_pause()
 
-        self.assertIsNone(commande.table)
-        self.assertIsNone(commande.vente)
-        self.assertEqual(commande.point_de_vente, self.comptoir)
-        biere = ArticleCommandeSauvegarde.objects.get(
-            commande=commande, product=self.biere
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
+        self.assertIsNone(vente.table)
+        self.assertEqual(vente.point_de_vente, self.comptoir)
+        biere = LigneArticle.objects.get(
+            vente=vente, pricesold__productsold__product=self.biere
         )
         self.assertEqual(biere.qty, 2)
-        self.assertEqual(biere.reste_a_payer, 700)
-        burger = ArticleCommandeSauvegarde.objects.get(
-            commande=commande, product=self.burger
+        self.assertEqual(biere.total_catalogue, 700)
+        self.assertEqual(biere.status, LigneArticle.CREATED)
+        burger = LigneArticle.objects.get(
+            vente=vente, pricesold__productsold__product=self.burger
         )
-        self.assertEqual(burger.price, self.prix_du_burger_double)
-        self.assertEqual(burger.reste_a_payer, 1600)
+        self.assertEqual(burger.pricesold.price, self.prix_du_burger_double)
+        self.assertEqual(burger.total_catalogue, 1600)
 
-    def test_mettre_en_pause_n_ecrit_rien_en_compta_ni_au_stock(self):
-        """Aucune vente, aucune ligne, le stock ne bouge pas.
-        / No sale, no line, stock unchanged."""
-        self._une_vente_en_pause()
+    def test_mettre_en_pause_n_encaisse_rien_ni_ne_sort_de_stock(self):
+        """Ni reglement, ni ligne validee : le stock reel ne bouge pas.
+        / No payment, no validated line: real stock unchanged."""
+        vente = self._une_vente_en_pause()
 
-        self.assertFalse(Vente.objects.exists())
-        self.assertFalse(LigneArticle.objects.exists())
+        self.assertFalse(vente.reglements.exists())
+        self.assertFalse(LigneArticle.objects.exclude(status=LigneArticle.CREATED).exists())
         self.stock_de_la_biere.refresh_from_db()
         self.assertEqual(self.stock_de_la_biere.quantite, 10)
+
+    def test_une_pause_reserve_son_stock(self):
+        """
+        2 bieres en pause sur 10 : une autre pause de 9 bieres est refusee. La pause
+        supprimee, les 9 passent.
+        / A pause reserves its stock; deleting it frees the stock.
+        """
+        vente = self._une_vente_en_pause()
+
+        refus = self._mettre_en_pause([(str(self.biere.uuid), 9)])
+        self.assertEqual(refus.status_code, 400)
+
+        self.client_http.post("/laboutik/pause/supprimer/", {"uuid_vente": str(vente.uuid)})
+        acceptee = self._mettre_en_pause([(str(self.biere.uuid), 9)])
+        self.assertEqual(acceptee.status_code, 200, acceptee.content.decode()[:500])
 
     def test_mettre_en_pause_vide_le_panier_au_retour(self):
         """Le message de succes vide le panier de la caisse (manageReset).
@@ -244,7 +263,7 @@ class TestVentesEnPause(FastTenantTestCase):
         reponse = self._mettre_en_pause([])
 
         self.assertEqual(reponse.status_code, 400)
-        self.assertFalse(CommandeSauvegarde.objects.exists())
+        self.assertFalse(Vente.objects.exists())
 
     def test_mettre_en_pause_avec_une_table_est_refuse(self):
         """Une table garde deja son addition. / A table already keeps its bill."""
@@ -255,14 +274,14 @@ class TestVentesEnPause(FastTenantTestCase):
         )
 
         self.assertEqual(reponse.status_code, 400)
-        self.assertFalse(CommandeSauvegarde.objects.exists())
+        self.assertFalse(Vente.objects.exists())
 
     def test_mettre_en_pause_un_retour_de_consigne_est_refuse(self):
         """Les memes refus qu'une addition de table. / Same refusals as a table bill."""
         reponse = self._mettre_en_pause([(str(self.consigne.uuid), 1)])
 
         self.assertEqual(reponse.status_code, 400)
-        self.assertFalse(CommandeSauvegarde.objects.exists())
+        self.assertFalse(Vente.objects.exists())
 
     def test_le_bouton_pause_est_dans_le_ticket_sans_table(self):
         """Comptoir : le bouton est la. Table choisie : il n'y est pas.
@@ -315,7 +334,11 @@ class TestVentesEnPause(FastTenantTestCase):
             },
         )
         self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
-        return Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
+        # La vente du partage a un reglement ; une pause n'en a pas.
+        # / The shared sale has a payment; a pause has none.
+        return Vente.objects.filter(
+            statut=Vente.Statut.EN_ATTENTE, reglements__isnull=False
+        ).distinct().get()
 
     def test_l_ecran_ventes_montre_un_partage_commence(self):
         """Un partage commence au comptoir : « Partage commencé », le reste, un lien
@@ -357,13 +380,13 @@ class TestVentesEnPause(FastTenantTestCase):
         commande = self._une_vente_en_pause()
 
         reponse = self.client_http.post(
-            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+            "/laboutik/pause/reprendre/", {"uuid_vente": str(commande.uuid)}
         )
 
         self.assertEqual(reponse.status_code, 204)
         self.assertIn(f"uuid_pv={self.comptoir.uuid}", reponse["HX-Redirect"])
         self.assertIn(f"reprendre={commande.uuid}", reponse["HX-Redirect"])
-        self.assertTrue(CommandeSauvegarde.objects.filter(pk=commande.pk).exists())
+        self.assertTrue(Vente.objects.filter(pk=commande.pk).exists())
 
     def test_la_caisse_remet_les_lignes_et_supprime_la_pause(self):
         """La caisse rend les lignes (la biere en tuile simple, le burger avec son
@@ -371,7 +394,7 @@ class TestVentesEnPause(FastTenantTestCase):
         / The POS renders the lines, then the paused sale is deleted."""
         commande = self._une_vente_en_pause()
         reponse = self.client_http.post(
-            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+            "/laboutik/pause/reprendre/", {"uuid_vente": str(commande.uuid)}
         )
 
         html = self.client_http.get(reponse["HX-Redirect"]).content.decode()
@@ -383,14 +406,14 @@ class TestVentesEnPause(FastTenantTestCase):
             html,
         )
         self.assertIn('data-quantite="2"', html)
-        self.assertFalse(CommandeSauvegarde.objects.exists())
+        self.assertFalse(Vente.objects.exists())
 
     def test_recharger_la_caisse_ne_remet_pas_les_lignes_deux_fois(self):
         """2e chargement de la meme adresse : rien a reprendre, pas d'erreur.
         / Reloading the same URL: nothing to resume, no error."""
         commande = self._une_vente_en_pause()
         reponse = self.client_http.post(
-            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+            "/laboutik/pause/reprendre/", {"uuid_vente": str(commande.uuid)}
         )
         self.client_http.get(reponse["HX-Redirect"])
 
@@ -413,7 +436,7 @@ class TestVentesEnPause(FastTenantTestCase):
         ).content.decode()
 
         self.assertNotIn('data-testid="vente-a-reprendre"', html)
-        self.assertTrue(CommandeSauvegarde.objects.filter(pk=commande.pk).exists())
+        self.assertTrue(Vente.objects.filter(pk=commande.pk).exists())
 
     def test_reprendre_ecarte_un_tarif_qui_n_est_plus_vendu(self):
         """Le tarif double est depublie : le burger est signale, pas remis.
@@ -423,7 +446,7 @@ class TestVentesEnPause(FastTenantTestCase):
         self.prix_du_burger_double.save()
 
         reponse = self.client_http.post(
-            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+            "/laboutik/pause/reprendre/", {"uuid_vente": str(commande.uuid)}
         )
         html = self.client_http.get(reponse["HX-Redirect"]).content.decode()
 
@@ -449,7 +472,7 @@ class TestVentesEnPause(FastTenantTestCase):
         lignes_reprises, _noms_ecartes = premiere_reprise
         self.assertEqual(len(lignes_reprises), 2)
         self.assertIsNone(deuxieme_reprise)
-        self.assertFalse(CommandeSauvegarde.objects.exists())
+        self.assertFalse(Vente.objects.exists())
 
     def test_une_vente_deja_reprise_affiche_un_bandeau(self):
         """
@@ -459,7 +482,7 @@ class TestVentesEnPause(FastTenantTestCase):
         """
         commande = self._une_vente_en_pause()
         reponse = self.client_http.post(
-            "/laboutik/pause/reprendre/", {"uuid_commande": str(commande.uuid)}
+            "/laboutik/pause/reprendre/", {"uuid_vente": str(commande.uuid)}
         )
         self.client_http.get(reponse["HX-Redirect"])
 
@@ -486,26 +509,26 @@ class TestVentesEnPause(FastTenantTestCase):
         ) as validation_de_la_carte:
             reponse = self.client_http.post(
                 "/laboutik/pause/supprimer/?tag_id_cm=CARTE01",
-                {"uuid_commande": str(commande.uuid)},
+                {"uuid_vente": str(commande.uuid)},
             )
 
         self.assertEqual(reponse.status_code, 403)
         validation_de_la_carte.assert_called_once_with(
             "CARTE01", str(self.comptoir.uuid)
         )
-        self.assertTrue(CommandeSauvegarde.objects.filter(pk=commande.pk).exists())
+        self.assertTrue(Vente.objects.filter(pk=commande.pk).exists())
 
     def test_supprimer_efface_la_vente_en_pause(self):
         commande = self._une_vente_en_pause()
 
         reponse = self.client_http.post(
-            "/laboutik/pause/supprimer/", {"uuid_commande": str(commande.uuid)}
+            "/laboutik/pause/supprimer/", {"uuid_vente": str(commande.uuid)}
         )
 
         self.assertEqual(reponse.status_code, 200)
         self.assertIn('id="ventes-en-pause"', reponse.content.decode())
-        self.assertFalse(CommandeSauvegarde.objects.exists())
-        self.assertFalse(ArticleCommandeSauvegarde.objects.exists())
+        self.assertFalse(Vente.objects.exists())
+        self.assertFalse(LigneArticle.objects.exists())
 
     # ------------------------------------------------------------------ #
     #  Cloture / Closure
@@ -524,11 +547,7 @@ class TestVentesEnPause(FastTenantTestCase):
 
         self.assertIn('data-testid="cloture-ventes-en-pause"', reponse.content.decode())
         self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant)
-        self.assertTrue(
-            CommandeSauvegarde.objects.filter(
-                statut=CommandeSauvegarde.EN_PAUSE
-            ).exists()
-        )
+        self.assertTrue(ventes_en_pause_du_lieu().exists())
 
     def test_cloture_forcee_supprime_les_ventes_en_pause(self):
         """« Tout clôturer quand même » : la vente en pause est effacee, le Z est fait.
@@ -543,9 +562,43 @@ class TestVentesEnPause(FastTenantTestCase):
         )
 
         self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
-        self.assertFalse(
-            CommandeSauvegarde.objects.filter(
-                statut=CommandeSauvegarde.EN_PAUSE
-            ).exists()
-        )
+        self.assertFalse(ventes_en_pause_du_lieu().exists())
         self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant + 1)
+
+    # ------------------------------------------------------------------ #
+    #  La regle qui reconnait une pause / The rule that recognises a pause
+    # ------------------------------------------------------------------ #
+
+    def test_un_partage_commence_n_est_pas_une_pause(self):
+        """Une addition partagee du comptoir a deja un reglement : ce n'est pas une
+        pause. / A shared counter bill has a payment: not a pause."""
+        vente_partagee = self._commencer_un_partage_au_comptoir()
+
+        self.assertTrue(vente_partagee.reglements.exists())
+        self.assertFalse(ventes_en_pause_du_lieu().exists())
+
+    def test_l_addition_d_une_table_n_est_pas_une_pause(self):
+        """Une vente en attente avec sa table n'est pas une pause.
+        / A pending sale with its table is not a pause."""
+        reponse = self.client_http.post(
+            "/laboutik/commande/ajouter_a_la_table/",
+            data={
+                "uuid_pv": str(self.salle.uuid),
+                "id_table": str(self.table.uuid),
+                "tag_id_cm": "",
+                f"repid-{self.biere.uuid}": "1",
+            },
+        )
+        vente_de_la_table = Vente.objects.filter(table=self.table).first()
+
+        self.assertIsNotNone(vente_de_la_table, reponse.content.decode()[:500])
+        self.assertFalse(ventes_en_pause_du_lieu().exists())
+
+    def test_une_vente_en_ligne_abandonnee_n_est_pas_une_pause(self):
+        """Un paiement Stripe abandonne laisse une vente EN_ATTENTE d'une autre
+        origine : ce n'est pas une pause.
+        / An abandoned Stripe payment's pending sale has another origin."""
+        vente_en_ligne = ouvrir_vente(origine=SaleOrigin.LESPASS, nature=Vente.Nature.VENTE)
+
+        self.assertEqual(vente_en_ligne.statut, Vente.Statut.EN_ATTENTE)
+        self.assertFalse(ventes_en_pause_du_lieu().exists())

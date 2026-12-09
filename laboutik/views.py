@@ -179,11 +179,12 @@ from laboutik.services_addition_partagee import (
     ventes_partagees_du_comptoir,
 )
 from laboutik.services_ventes_en_pause import (
-    mettre_le_panier_en_pause,
+    ouvrir_la_vente_en_pause,
     reprendre_la_vente_en_pause,
     supprimer_la_vente_en_pause,
     supprimer_toutes_les_ventes_en_pause,
     ventes_en_pause,
+    ventes_en_pause_du_lieu,
 )
 from comptabilite.rapport import (
     CLE_SANS_POINT_DE_VENTE,
@@ -3587,8 +3588,8 @@ class CaisseViewSet(viewsets.ViewSet):
         # --- Vente en pause reprise depuis l'ecran Ventes (?reprendre=<uuid>) ---
         # VentesEnPauseViewSet.reprendre redirige ici sans rien supprimer. La vente en
         # pause est lue ICI, ses lignes preparees pour le panier
-        # (partial/_reprendre_la_vente.html), puis elle est supprimee : elle redevient
-        # un panier ordinaire. Une page GET qui supprime : c'est voulu. La vente reste
+        # (partial/_reprendre_la_vente.html), puis ses lignes et elle sont effacees
+        # (services_ventes_en_pause.py) : elle redevient un panier ordinaire. Une page GET qui supprime : c'est voulu. La vente reste
         # en base tant que la caisse n'est pas servie, et un rechargement de la page ne
         # trouve plus rien (le panier ne se remplit pas deux fois).
         # Seulement une vente en pause de CE point de vente.
@@ -3962,7 +3963,8 @@ class CaisseViewSet(viewsets.ViewSet):
            tables LIBRES. Le stock n'est pas remis : les articles ont ete servis.
            Une addition reglee ou partiellement payee entre-temps sur un autre
            terminal est epargnee (services_table.abandonner_les_additions_ouvertes).
-        2. Ventes en pause effacees (rien n'avait ete vendu).
+        2. Ventes en pause effacees : leurs lignes O et leur vente (rien n'avait ete
+           encaisse, leur stock reserve redevient disponible).
         3. Tables OCCUPEE/SERVIE → LIBRE, sauf celles qui ont une vente EN_ATTENTE
            (`Vente.table`) : une table a pu commander apres les controles de la
            cloture, son addition reste a encaisser.
@@ -9313,12 +9315,42 @@ def _ecrire_les_lignes_de_la_commande(commande, articles_du_panier, point_de_ven
     :param articles_du_panier: liste de dicts au format du panier
     :param point_de_vente: `PointDeVente` de la caisse
     """
+    _ecrire_les_lignes_dans_la_vente(
+        commande.vente, articles_du_panier, point_de_vente, commande.uuid
+    )
+
+
+def _ecrire_les_lignes_dans_la_vente(
+    vente, articles_du_panier, point_de_vente, uuid_de_l_envoi
+):
+    """
+    Ecrit les lignes d'un panier dans une vente EN_ATTENTE, au statut O.
+    / Writes a cart's lines into a PENDING sale, as CREATED.
+
+    LOCALISATION : laboutik/views.py
+
+    Une ligne par article, au prix du panier, au code des lignes d'une commande (la
+    TVA d'une vente, pas de moyen sur la ligne). `uuid_transaction` = `uuid_de_l_envoi` :
+    on retrouve les lignes d'un envoi. Le stock n'est pas sorti, seulement reserve : les
+    pastilles des caisses sont mises a jour apres le commit.
+    / One line per item, CREATED. Stock reserved, badges refreshed after commit.
+
+    A appeler DANS la transaction qui a ouvert ou verrouille la vente.
+
+    Appelee par / Called by : _ecrire_les_lignes_de_la_commande (table, partage),
+    VentesEnPauseViewSet.mettre_en_pause (pause)
+
+    :param vente: `Vente` EN_ATTENTE
+    :param articles_du_panier: liste de dicts au format du panier
+    :param point_de_vente: `PointDeVente` de la caisse
+    :param uuid_de_l_envoi: uuid commun aux lignes de cet envoi
+    """
     _creer_lignes_articles(
         articles_du_panier,
         CODE_DES_LIGNES_D_UNE_COMMANDE_DE_TABLE,
-        uuid_transaction=commande.uuid,
+        uuid_transaction=uuid_de_l_envoi,
         point_de_vente=point_de_vente,
-        vente=commande.vente,
+        vente=vente,
     )
     prevenir_les_caisses_du_stock_reserve(
         [article["product"] for article in articles_du_panier]
@@ -16651,13 +16683,15 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         return reponse
 
     def _vente_en_pause_postee(self, request):
-        """La commande EN_PAUSE du POST (uuid_commande), ou None."""
+        """La vente en pause du POST (uuid_vente), ou None.
+        / The POSTed paused sale (uuid_vente), or None."""
         try:
-            return CommandeSauvegarde.objects.select_related("point_de_vente").get(
-                uuid=request.POST.get("uuid_commande", ""),
-                statut=CommandeSauvegarde.EN_PAUSE,
+            return (
+                ventes_en_pause_du_lieu()
+                .filter(uuid=request.POST.get("uuid_vente", ""))
+                .first()
             )
-        except (CommandeSauvegarde.DoesNotExist, ValueError, DjangoValidationError):
+        except (ValueError, DjangoValidationError):
             return None
 
     @action(detail=False, methods=["post"], url_path="mettre_en_pause", url_name="mettre_en_pause")
@@ -16676,8 +16710,11 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         1. Point de vente et carte primaire.
         2. Refus avant toute ecriture : une table (son addition est deja gardee),
            un panier vide, un article qui ne passe pas par une addition
-           (services_table.raison_du_refus_d_un_article_de_table).
-        3. services_ventes_en_pause.mettre_le_panier_en_pause.
+           (services_table.raison_du_refus_d_un_article_de_table), un stock
+           insuffisant (les lignes vont le reserver).
+        3. Une transaction : la Vente EN_ATTENTE de la pause
+           (services_ventes_en_pause.ouvrir_la_vente_en_pause), puis ses lignes O
+           (_ecrire_les_lignes_dans_la_vente). Le stock est reserve, pas sorti.
         4. Message de succes ; le bouton Retour vide le panier (manageReset).
         """
         uuid_pv = request.POST.get("uuid_pv")
@@ -16709,11 +16746,18 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
                     % {"raison": raison_du_refus},
                 )
 
-        mettre_le_panier_en_pause(
-            point_de_vente,
-            articles_du_panier,
-            _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
-        )
+        erreurs_stock = _valider_stock_panier(articles_du_panier)
+        if erreurs_stock:
+            return self._message(request, _formater_erreurs_stock(erreurs_stock))
+
+        with db_transaction.atomic():
+            vente_en_pause = ouvrir_la_vente_en_pause(
+                point_de_vente,
+                _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+            )
+            _ecrire_les_lignes_dans_la_vente(
+                vente_en_pause, articles_du_panier, point_de_vente, uuid_module.uuid4()
+            )
         reponse = self._message(
             request,
             _("Vente mise en pause. Retrouvez-la dans l'écran Ventes."),
@@ -16735,28 +16779,28 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         Envoye par « Reprendre » de l'encadre des ventes en pause (ecran Ventes).
 
         FLUX :
-        1. La commande EN_PAUSE (uuid_commande), carte primaire sur son point de vente.
+        1. La vente en pause (uuid_vente), carte primaire sur son point de vente.
         2. HX-Redirect vers la caisse de son point de vente, avec ?reprendre=<uuid>.
            Rien n'est supprime ici : c'est point_de_vente() qui lit la vente en pause,
            rend ses lignes (partial/_reprendre_la_vente.html) puis la supprime. Si la
            caisse ne se charge jamais, la vente en pause reste en base.
         Le panier de la caisse est vide a ce moment : l'ecran Ventes a remplace la page.
         """
-        commande = self._vente_en_pause_postee(request)
-        if commande is None:
+        vente_en_pause = self._vente_en_pause_postee(request)
+        if vente_en_pause is None:
             return self._message(request, _("Cette vente en pause n'existe plus."), statut_http=404)
-        if commande.point_de_vente is None:
+        if vente_en_pause.point_de_vente is None:
             return self._message(request, _("Point de vente introuvable"), statut_http=404)
 
         tag_id_cm = request.GET.get("tag_id_cm", "")
-        _valider_carte_primaire_pour_pv(tag_id_cm, str(commande.point_de_vente.uuid))
+        _valider_carte_primaire_pour_pv(tag_id_cm, str(vente_en_pause.point_de_vente.uuid))
 
         parametres_de_la_caisse = urlencode(
             {
-                "uuid_pv": str(commande.point_de_vente.uuid),
+                "uuid_pv": str(vente_en_pause.point_de_vente.uuid),
                 "tag_id_cm": tag_id_cm,
                 "type_app": request.GET.get("type_app", "unknown"),
-                "reprendre": str(commande.uuid),
+                "reprendre": str(vente_en_pause.uuid),
             }
         )
         reponse = HttpResponse(status=204)
@@ -16775,20 +16819,23 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         LOCALISATION : laboutik/views.py
 
         Envoye par « Supprimer » (confirmation en deux temps,
-        partial/_ventes_en_pause.html). Rien n'a ete vendu : rien d'autre a defaire.
+        partial/_ventes_en_pause.html). Rien n'a ete vendu : ses lignes O et sa vente
+        sont effacees, son stock reserve redevient disponible.
 
         Meme controle que reprendre() : la carte primaire doit avoir acces au point
         de vente de la vente en pause (sinon PermissionDenied, 403).
         / Same check as reprendre(): the primary card must access the sale's POS.
         """
-        commande = self._vente_en_pause_postee(request)
-        if commande is not None:
-            if commande.point_de_vente is not None:
+        vente_en_pause = self._vente_en_pause_postee(request)
+        if vente_en_pause is not None:
+            if vente_en_pause.point_de_vente is not None:
                 _valider_carte_primaire_pour_pv(
                     request.GET.get("tag_id_cm", ""),
-                    str(commande.point_de_vente.uuid),
+                    str(vente_en_pause.point_de_vente.uuid),
                 )
-            supprimer_la_vente_en_pause(commande)
+            # Relue sous verrou : une autre caisse a pu la reprendre entre-temps.
+            # / Re-read under lock: another terminal may have resumed it.
+            supprimer_la_vente_en_pause(str(vente_en_pause.uuid))
         params_ventes = _construire_params_ventes(
             request.GET.get("uuid_pv", ""),
             request.GET.get("tag_id_cm", ""),
