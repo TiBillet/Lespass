@@ -106,6 +106,15 @@ class LaboutikConfigurationAdmin(SingletonAdmin):
                 # Voir CHANGELOG/2026-07-22-mode-ecole-desactive.md
             ),
         }),
+        (_("Ouverture de la caisse"), {
+            'fields': (
+                # Décochée : tout le monde ouvre la caisse en posant sa carte NFC
+                # primaire. Cochée : le bouton « Choisir un·e responsable » s'affiche,
+                # sauf pour les responsables « carte NFC uniquement » ou en mode recharge.
+                # / Unchecked: everyone opens with the NFC card.
+                'ouverture_sans_carte',
+            ),
+        }),
         (_("Écran de fin de paiement"), {
             'fields': (
                 # Montre les adhesions actives de la carte apres un paiement cashless.
@@ -1139,6 +1148,11 @@ class ResponsableCaisseAdmin(ModelAdmin):
         'get_nom', 'get_email', 'get_numero_de_carte',
         'edit_mode', 'mode_recharge', 'carte_nfc_obligatoire', 'datetime',
     )
+    # Les cases se cochent depuis la liste. Le formulaire de la liste est un formulaire
+    # simple de Django (get_changelist_form), pas ResponsableCaisseChangeForm : rien
+    # n'est déclaré à l'ancien Fedow (seuls les droits changent, pas la carte).
+    # / Boxes are editable from the list; plain Django form, no old Fedow call.
+    list_editable = ('edit_mode', 'mode_recharge', 'carte_nfc_obligatoire')
     list_filter = ['edit_mode', 'mode_recharge', 'carte_nfc_obligatoire']
     search_fields = ['user__email', 'user__first_name', 'user__last_name']
     filter_horizontal = ('points_de_vente',)

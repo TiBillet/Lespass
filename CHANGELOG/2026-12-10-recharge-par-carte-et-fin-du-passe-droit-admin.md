@@ -32,6 +32,7 @@ manager rules.
 | `laboutik/permissions.py` | Plus d'exception pour l'admin du lieu ; `est_admin_du_lieu` supprimée |
 | `laboutik/templates/laboutik/partial/hx_recap_en_cours.html` | `card.mode_gerant` |
 | `Administration/admin/laboutik.py`, `templates/admin/comptable/changelist_before.html` | Route `charger-le-plan-par-defaut/` dans `CompteComptableAdmin` |
+| `Administration/admin/laboutik.py` (`LaboutikConfigurationAdmin`) | Section « Ouverture de la caisse » : la case « Ouvrir la caisse sans carte » (chantier 01) manquait dans l'admin. Décochée, tout le monde ouvre par badge |
 | `laboutik/management/commands/create_test_pos_data.py` | « Bénévole Avec Carte » sans mode recharge (reste dans la liste) |
 | `tests/pytest/fabriques_responsable_caisse.py` | `ouvrir_la_caisse_pour_ce_compte` |
 | `tests/pytest/test_caisse_responsable_ouverture.py` | Mode recharge hors liste ; admin sans responsable renvoyé |
@@ -84,6 +85,11 @@ la caisse dans leur navigateur : ils doivent avoir une fiche de responsable.
 ### Test 2 — Plus de passe-droit admin
 1. Connecté en admin, sans ouvrir la caisse, aller sur
    `/laboutik/caisse/point_de_vente/?uuid_pv=<uuid>` → retour à l'écran d'ouverture.
+
+### Test 2 bis — Imposer le badge à tout le monde
+1. Admin → Configuration de la caisse → section « Ouverture de la caisse » → décocher
+   « Ouvrir la caisse sans carte ».
+2. Écran d'ouverture : plus de bouton « Choisir un·e responsable ». Seul le badge ouvre.
 
 ### Test 3 — Plan comptable
 1. Admin → Plan comptable → « Charger le plan par défaut » → message « N compte(s)
