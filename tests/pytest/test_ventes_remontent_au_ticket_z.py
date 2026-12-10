@@ -39,6 +39,9 @@ Lancement / Run:
         /DjangoFiles/tests/pytest/test_ventes_remontent_au_ticket_z.py -v
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django vit dans /DjangoFiles a l'interieur du conteneur.
@@ -213,6 +216,9 @@ class TestLesVentesRemontentAuTicketZ(FastTenantTestCase):
 
         self.navigateur = TenantClient(self.tenant)
         self.navigateur.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.navigateur, self.caissier)
 
     # ------------------------------------------------------------------
     # Utilitaires

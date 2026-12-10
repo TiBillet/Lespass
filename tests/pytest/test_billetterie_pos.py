@@ -29,6 +29,9 @@ Lancement / Run:
     make test ARGS="tests/pytest/test_billetterie_pos.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 sys.path.insert(0, "/DjangoFiles")
@@ -185,6 +188,9 @@ class DonneesBilletterieMixin:
         self.admin_user.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.admin_user)
+        # Ouvre la caisse avec cet admin comme responsable, après la création du PV.
+        # / Opens the register with this admin as manager, after the POS exists.
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.admin_user)
 
     def carte_du_client(self):
         """
@@ -875,6 +881,12 @@ class TestBilletGratuit(DonneesBilletterieMixin, FastTenantTestCase):
         from BaseBillet.models import Reservation
 
         id_composite = f"{self.event.uuid}__{self.price_billet.uuid}"
+        from laboutik.models import ResponsableCaisse
+
+        # Le responsable de la caisse n'est PAS en mode gérant : il ne peut pas offrir
+        # un panier payant. L'outil d'ouverture le met en mode gérant par défaut.
+        # / The register manager is NOT in manager mode: cannot gift a paid cart.
+        ResponsableCaisse.objects.filter(user=self.admin_user).update(edit_mode=False)
         nombre_de_reservations_avant = Reservation.objects.filter(
             event=self.event
         ).count()

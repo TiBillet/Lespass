@@ -15,6 +15,8 @@ from django.db.models import Case, IntegerField, Value, When
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.http import require_POST
 from django.utils.html import format_html
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -2193,7 +2195,9 @@ class CompteComptableAdmin(ModelAdmin):
         here: they run when "Check the plan" is clicked."""
         s_assurer_que_le_plan_existe()
         extra_context = extra_context or {}
-        extra_context['charger_plan_url'] = '/laboutik/caisse/charger-plan-comptable/'
+        extra_context['charger_plan_url'] = reverse(
+            "staff_admin:laboutik_comptecomptable_charger_le_plan_par_defaut"
+        )
         return super().changelist_view(request, extra_context)
 
     def get_urls(self):
@@ -2210,6 +2214,13 @@ class CompteComptableAdmin(ModelAdmin):
                 "verifier-le-plan/",
                 self.admin_site.admin_view(self.verifier_le_plan),
                 name="laboutik_comptecomptable_verifier_le_plan",
+            ),
+            path(
+                "charger-le-plan-par-defaut/",
+                self.admin_site.admin_view(
+                    csrf_protect(require_POST(self.charger_le_plan_par_defaut))
+                ),
+                name="laboutik_comptecomptable_charger_le_plan_par_defaut",
             ),
             path(
                 "balance/",
@@ -2312,6 +2323,65 @@ class CompteComptableAdmin(ModelAdmin):
             request,
             "admin/comptable/plan_complet_verdict.html",
             {"manques_du_plan": manques_du_plan},
+        )
+
+    def charger_le_plan_par_defaut(self, request):
+        """
+        POST : ajoute au lieu ce qui manque du plan comptable par défaut. N'efface
+        rien : les comptes existants et les liens des catégories restent.
+        / POST: adds what is missing from the default chart of accounts. Erases nothing.
+
+        Appelée en HTMX par le bandeau « Charger le plan par défaut » de la liste des
+        comptes (`Administration/templates/admin/comptable/changelist_before.html`).
+        Le chargement lui-même : laboutik/plan_comptable.py.
+        / Called through HTMX by the list banner. Loading: laboutik/plan_comptable.py.
+
+        :return: le gabarit `laboutik/partial/hx_messages.html`
+        """
+        if not TenantAdminPermissionWithRequest(request):
+            raise PermissionDenied
+
+        from laboutik.plan_comptable import charger_le_plan_comptable_par_defaut
+
+        nombre_de_comptes_avant = CompteComptable.objects.count()
+
+        try:
+            avertissements = charger_le_plan_comptable_par_defaut()
+        except Exception as e:
+            logger.error(f"Erreur chargement plan comptable : {e}")
+            return render(
+                request,
+                "laboutik/partial/hx_messages.html",
+                {
+                    "msg_type": "warning",
+                    "msg_content": str(e),
+                },
+                status=500,
+            )
+
+        nombre_de_comptes_ajoutes = (
+            CompteComptable.objects.count() - nombre_de_comptes_avant
+        )
+        message = _(
+            "%(nombre)s compte(s) ajouté(s) au plan comptable. Rien n'a été effacé."
+        ) % {
+            "nombre": nombre_de_comptes_ajoutes,
+        }
+
+        # Un avertissement (ex. numéro de TVA déjà pris) est montré au gestionnaire.
+        # / A warning (e.g. VAT number already taken) is shown to the manager.
+        type_du_message = "success"
+        if avertissements:
+            type_du_message = "warning"
+            message = f"{message} {' '.join(avertissements)}"
+
+        return render(
+            request,
+            "laboutik/partial/hx_messages.html",
+            {
+                "msg_type": type_du_message,
+                "msg_content": message,
+            },
         )
 
     def has_add_permission(self, request):

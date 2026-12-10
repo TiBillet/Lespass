@@ -61,6 +61,9 @@ Spécification : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-05-F-rapport-unique.md 
 Lancer / Run : make test ARGS="tests/pytest/test_rapport_unique_comparaison.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django vit dans /DjangoFiles a l'interieur du conteneur.
@@ -204,6 +207,9 @@ class TestRapportUniqueComparaison(FastTenantTestCase):
         caissier.client_admin.add(self.tenant)
         self.navigateur_du_caissier = TenantClient(self.tenant)
         self.navigateur_du_caissier.force_login(caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.navigateur_du_caissier, caissier)
 
         # La période des rapports, large des deux côtés : l'heure de la machine ne
         # change rien au résultat.

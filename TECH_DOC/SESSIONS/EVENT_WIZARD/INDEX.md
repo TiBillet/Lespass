@@ -15,6 +15,7 @@ Périmètre fonctionnel :
 |---|---|---|---|---|
 | 01 | Wizards admin + public + service OTP DRY (MVP) | ✅ Implémenté (2026-05-19) | [SPEC.md](SPEC.md) | [PLAN.md](PLAN.md) |
 | 02 | Login classique, choix de lieu en 2 pages, multi-événements, routage DRF, plafond adresses, toggle mobile | ✅ Implémenté (2026-05-21) — tests pytch différés | [CHANTIER-02-login-place-split-multi-events.md](CHANTIER-02-login-place-split-multi-events.md) | — |
+| 05 | Calendrier des disponibilités dans le formulaire de proposition (blocage des créneaux, date de fin, case « Ne bloque pas l'agenda participatif ») | Spec écrite (2026-12-10), pas codée | [CHANTIER-05-calendrier-des-disponibilites.md](CHANTIER-05-calendrier-des-disponibilites.md) | — |
 
 > ⚠️ Le chantier 02 fait évoluer le MVP : **l'OTP du wizard public est mis de côté**
 > (code conservé) au profit de la connexion classique ; le choix de lieu passe à

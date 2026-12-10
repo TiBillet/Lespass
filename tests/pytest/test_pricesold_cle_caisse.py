@@ -57,6 +57,7 @@ from test_caracterisation_caisse import (
     creer_un_point_de_vente,
     creer_une_carte_nfc_chargee,
 )
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte
 from test_caracterisation_en_ligne import creer_un_administrateur_du_lieu
 
 pytestmark = pytest.mark.django_db
@@ -136,6 +137,9 @@ def test_paiement_nfc_retrouve_la_photo_au_prix_catalogue(lieu):
     point_de_vente = creer_un_point_de_vente([don.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=1000)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_par_la_carte_du_client(
@@ -164,6 +168,9 @@ def test_paiement_cb_retrouve_la_photo_au_prix_catalogue(lieu):
     don = creer_un_don_avec_deux_photos_vendues_en_ligne()
     point_de_vente = creer_un_point_de_vente([don.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_un_panier_compose_a_la_caisse(
@@ -194,6 +201,9 @@ def test_deux_ventes_en_caisse_partagent_la_meme_photo(lieu):
     don = creer_un_don_avec_deux_photos_vendues_en_ligne()
     point_de_vente = creer_un_point_de_vente([don.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     for _numero_de_la_vente in range(2):
         reponse = payer_un_panier_compose_a_la_caisse(

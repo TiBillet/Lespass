@@ -41,6 +41,9 @@ Fedow and Celery are faked. on_commit tasks are run by the capture fixture.
 Lancer / Run : make test ARGS="tests/pytest/test_caisse_effets_adhesion.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -308,6 +311,9 @@ def test_adhesion_caisse_especes_demande_facture_et_recompense(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     # On ne garde que les tâches demandées par la vente.
     # / Keep only the tasks requested by the sale.
     lieu.taches_demandees.clear()
@@ -361,6 +367,9 @@ def test_adhesion_caisse_nfc_demande_facture_et_recompense_une_fois(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_de_l_adherente = creer_la_carte_de_l_adherente_en_deux_monnaies(
         lieu, adherente
     )
@@ -423,6 +432,9 @@ def test_adhesion_caisse_complement_demande_facture_et_recompense(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_de_l_adherente = creer_la_carte_de_l_adherente_avec_10_euros(lieu, adherente)
     lieu.taches_demandees.clear()
 
@@ -496,6 +508,9 @@ def test_adhesion_caisse_seconde_carte_demande_facture_et_recompense(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_de_l_adherente = creer_la_carte_de_l_adherente_avec_10_euros(lieu, adherente)
     seconde_carte = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=5000)
     lieu.taches_demandees.clear()
@@ -576,6 +591,9 @@ def test_adhesion_caisse_renouvelee_echeance_posee_une_fois(
     echeance_avant_le_renouvellement = adhesion_en_cours.deadline
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     lieu.taches_demandees.clear()
 
     with django_capture_on_commit_callbacks(execute=True):
@@ -630,6 +648,9 @@ def test_facture_de_l_adhesion_caisse_part_au_bon_destinataire(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     lieu.taches_demandees.clear()
 
     with django_capture_on_commit_callbacks(execute=True):
@@ -678,6 +699,9 @@ def test_adhesion_caisse_taches_demandees_apres_la_validation(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     lieu.taches_demandees.clear()
 
     # Les actions « après validation » sont capturées, PAS exécutées.

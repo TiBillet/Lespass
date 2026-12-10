@@ -74,7 +74,10 @@ from BaseBillet.models import LigneArticle, Membership, Product
 from BaseBillet.models_vente import Vente
 from Customers.models import Client
 from fabriques_controlvanne import donner_une_carte_primaire_au_lieu
-from fabriques_responsable_caisse import ouvrir_la_caisse_en_session
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
+)
 from fabriques_panier import (
     configuration_modifiee,
     creer_adhesion,
@@ -430,10 +433,13 @@ def solde_du_portefeuille(portefeuille, monnaie):
 def client_du_caissier(lieu):
     """
     Le client HTTP d'un administrateur du lieu connecté, qui demande les écrans en
-    français : sans responsable de caisse, la caisse accepte la session d'un administrateur.
-    / A logged-in venue admin client asking for French screens.
+    français. La caisse est ouverte avec cet administrateur comme responsable : à
+    appeler APRÈS la création des points de vente du test.
+    / A logged-in venue admin client asking for French screens, register opened with
+    that admin as manager: call it AFTER the test creates its points of sale.
     """
     client_http = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_pour_ce_compte(client_http)
     client_http.defaults["HTTP_ACCEPT_LANGUAGE"] = "fr"
     return client_http
 

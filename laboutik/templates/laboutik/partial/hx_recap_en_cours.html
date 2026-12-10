@@ -30,8 +30,8 @@ COMMUNICATION :
 - "Sortie de caisse" → hx-get sortie_de_caisse → #ventes-zone (hx_sortie_de_caisse.html)
 - Historiques → basculerHistorique() → htmx.ajax GET → #detail-contenu
 - "Confirmer la cloture" → hx-post cloturer → #ventes-zone (hx_cloture_rapport.html)
-  Le bouton et sa popup n'existent que si card.peut_cloturer : responsable en
-  mode gerant, ou admin du lieu sans responsable. Sinon : un bouton desactive
+  Le bouton et sa popup n'existent que si card.mode_gerant : responsable en
+  mode gerant. Sinon : un bouton desactive
   « Cloture reservee au mode gerant ». Le serveur refait le controle (cloturer).
 - Zone retour du header : renvoyee en hx-swap-oob (_hdr_retour_zone.html)
 {% endcomment %}
@@ -120,7 +120,7 @@ COMMUNICATION :
             </button>
             {# Cloture : responsable en mode gerant, ou admin du lieu sans responsable #}
             {# / Closure: manager-mode manager, or venue admin without a manager #}
-            {% if card.peut_cloturer %}
+            {% if card.mode_gerant %}
               <button type="button" class="kpi-block kpi-action kpi-action-danger"
                       onclick="document.getElementById('cloture-modal').hidden = false"
                       data-testid="btn-cloture-caisse">
@@ -315,7 +315,7 @@ COMMUNICATION :
         {# ============ POPUP CLOTURE / CLOSURE POPUP ============ #}
         {# Meme condition que le bouton « Clôturer toutes les caisses » #}
         {# / Same condition as the "Close all registers" button #}
-        {% if card.peut_cloturer %}
+        {% if card.mode_gerant %}
         <div class="card-modal" id="cloture-modal" hidden data-testid="cloture-confirmation"
              role="alertdialog" aria-modal="true" aria-labelledby="cloture-modal-texte">
           <div class="card-modal-backdrop" onclick="document.getElementById('cloture-modal').hidden = true"></div>

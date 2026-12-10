@@ -29,6 +29,7 @@ import os
 from django import forms
 from django.contrib import admin, messages
 from django.db import connection, transaction
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
@@ -1099,6 +1100,11 @@ class PublicationDateFilter(admin.SimpleListFilter):
     renommé « Dans le futur » et filtre. « Tous » a sa propre valeur.
     / "In the future" by default, then "Past" and "All", like EventDateFilter.
 
+    « Dans le futur » garde aussi les publications passées qui ne sont pas publiées
+    (en échec, en cours, en retard) : elles demandent une action, et s'affichent en
+    tête de liste (PublicationAdmin.get_queryset).
+    / "In the future" also keeps past unpublished ones: they need an action.
+
     LOCALISATION : Administration/admin/reseaux_sociaux.py
 
     La date comparée est la date prévue de la publication, pas celle de l'événement.
@@ -1122,7 +1128,9 @@ class PublicationDateFilter(admin.SimpleListFilter):
     def queryset(self, request, queryset):
         maintenant = timezone.now()
         if self.value() is None:
-            return queryset.filter(date_prevue__gte=maintenant)
+            return queryset.filter(
+                Q(date_prevue__gte=maintenant) | ~Q(etat=Publication.ETAT_PUBLIEE)
+            )
         if self.value() == "passe":
             return queryset.filter(date_prevue__lt=maintenant)
         return queryset
@@ -1176,8 +1184,37 @@ class PublicationAdmin(ModelAdmin):
     ]
     date_hierarchy = "date_prevue"
     search_fields = ["event__name"]
-    ordering = ["date_prevue"]
     list_select_related = ["event"]
+
+    def get_queryset(self, request):
+        """
+        Chaque publication reçoit `a_traiter` : 0 si elle demande une action (en
+        échec, ou date passée sans être publiée), 1 sinon. Lu par get_ordering().
+        / Each publication gets `a_traiter`: 0 when it needs an action, else 1.
+
+        Pas de super().get_queryset() : il trie avec get_ordering() AVANT
+        l'annotation, et `a_traiter` n'existerait pas encore (FieldError).
+        / No super(): it orders before the annotation exists.
+        """
+        maintenant = timezone.now()
+        publication_a_traiter = Q(etat=Publication.ETAT_ECHEC) | (
+            Q(date_prevue__lt=maintenant) & ~Q(etat=Publication.ETAT_PUBLIEE)
+        )
+        publications_annotees = Publication.objects.annotate(
+            a_traiter=Case(
+                When(publication_a_traiter, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            )
+        )
+        return publications_annotees.order_by(*self.get_ordering(request))
+
+    def get_ordering(self, request):
+        # Celles qui demandent une action en tête, puis les prochaines en premier.
+        # Pas dans `ordering` : l'annotation n'est pas un champ du modèle, le
+        # contrôle de l'admin (admin.E033) la refuserait.
+        # / Publications needing an action first, then the next ones.
+        return ["a_traiter", "date_prevue"]
 
     @display(description=_("Date prévue"), ordering="date_prevue")
     def date_prevue_a_l_heure_du_lieu(self, publication):

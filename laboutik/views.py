@@ -135,6 +135,7 @@ from laboutik.models import (
     ResponsableCaisse,
     carte_primaire_la_plus_ancienne_du_lieu,
     responsable_de_la_carte,
+    responsables_choisissables_dans_la_liste,
     Table,
     CommandeSauvegarde,
     ArticleCommandeSauvegarde,
@@ -178,7 +179,6 @@ from laboutik.reports import MOYENS_HORS_ARGENT
 from laboutik.permissions import (
     ACTIONS_DE_L_ECRAN_D_OUVERTURE,
     HasResponsableCaisseEnSession,
-    est_admin_du_lieu,
 )
 from laboutik.carte_primaire_ancien_fedow import (
     declarer_la_carte_primaire_a_l_ancien_fedow,
@@ -320,7 +320,7 @@ def _construire_state(point_de_vente=None, responsable=None, user=None):
     State is read client-side (JS) via stateJson to drive the interface.
 
     :param point_de_vente: le PV affiche, si on est sur l'interface caisse
-    :param responsable: le ResponsableCaisse de la session, ou None (admin du lieu)
+    :param responsable: le ResponsableCaisse de la session, ou None (écran d'ouverture, pas encore de responsable)
     :param user: l'utilisateur de la requete — sert a trouver l'imprimante du terminal
     """
     config = Configuration.get_solo()
@@ -1419,9 +1419,10 @@ def _le_responsable_peut_recharger(request):
     de vente Cashless ne donne pas ce droit.
     Sans le droit : pas de zone « Recharger » au check carte, pas de tuile de
     recharge sur la grille, et le serveur refuse toute recharge.
-    Sans responsable (admin du lieu) : pas de droit.
+    Un responsable en mode recharge n'ouvre la caisse que par sa carte primaire
+    (laboutik.models.responsables_choisissables_dans_la_liste).
     / The right comes from the manager's "top-up mode" box, read from the database
-    through the session. No manager: no right.
+    through the session. Such a manager opens the register only with the card.
 
     Utilise par / Used by : PaiementViewSet.retour_carte(),
     _extraire_articles_du_panier(), CaisseViewSet.point_de_vente()
@@ -1429,8 +1430,6 @@ def _le_responsable_peut_recharger(request):
     :return: bool
     """
     responsable = responsable_de_la_session(request)
-    if responsable is None:
-        return False
     return responsable.mode_recharge
 
 
@@ -1452,10 +1451,9 @@ def _carte_qui_signe(request):
     :return: CarteCashless ou None
     """
     responsable = responsable_de_la_session(request)
-    if responsable is not None:
-        carte_du_responsable = responsable.carte_primaire()
-        if carte_du_responsable is not None:
-            return carte_du_responsable
+    carte_du_responsable = responsable.carte_primaire()
+    if carte_du_responsable is not None:
+        return carte_du_responsable
 
     return carte_primaire_la_plus_ancienne_du_lieu()
 
@@ -2750,21 +2748,15 @@ def _valider_acces_au_point_de_vente(request, uuid_pv):
     LOCALISATION : laboutik/views.py
 
     Le responsable est lu dans la session (laboutik/session_caisse.py), jamais
-    dans un paramètre envoyé par le navigateur.
-    Sans responsable : seul l'admin du lieu arrive ici (la permission
-    HasResponsableCaisseEnSession refuse un terminal sans responsable). L'admin
-    n'a pas de restriction de point de vente.
-    / The manager comes from the session. Without one, only the venue admin gets
-    here (permission), with no restriction.
+    dans un paramètre envoyé par le navigateur. La permission
+    HasResponsableCaisseEnSession garantit qu'il y en a un.
+    / The manager comes from the session; the permission guarantees there is one.
 
     :param request: la requête
     :param uuid_pv: UUID du point de vente
     :raises PermissionDenied: si le responsable n'a pas accès au PV
     """
     responsable = responsable_de_la_session(request)
-    if responsable is None:
-        return
-
     pv_autorise = responsable.points_de_vente.filter(uuid=uuid_pv).exists()
     if not pv_autorise:
         logger.warning(
@@ -3156,7 +3148,7 @@ def _panier_peut_etre_offert(articles_panier, request):
 
     Oui si le responsable de la caisse est en mode gerant, LU EN BASE via la
     session (ResponsableCaisse.edit_mode), jamais une valeur envoyee par le
-    navigateur. Sans responsable (admin du lieu) : non.
+    navigateur.
     Non, meme en mode gerant, pour :
     - un retour de consigne : c'est un remboursement, pas une vente ;
     - une recharge en euros : offrir creerait de la monnaie locale remboursable ;
@@ -3172,7 +3164,7 @@ def _panier_peut_etre_offert(articles_panier, request):
     :return: bool
     """
     responsable = responsable_de_la_session(request)
-    if responsable is None or not responsable.edit_mode:
+    if not responsable.edit_mode:
         return False
     if _panier_contient_retour_consigne(articles_panier):
         return False
@@ -3487,21 +3479,16 @@ def _operateur_de_la_caisse(request):
     """
     La personne qui encaisse, enregistrée comme opérateur (vente, clôture, sortie
     de caisse, fond de caisse, correction, commande) : le compte du responsable de
-    caisse de la session, sinon l'utilisateur connecté (admin du lieu).
-    / Who collects the money: the session manager's account, else the logged-in user.
+    caisse de la session. La permission HasResponsableCaisseEnSession garantit
+    qu'il y en a un.
+    / Who collects the money: the session manager's account.
 
     LOCALISATION : laboutik/views.py
 
     :param request: la requête
-    :return: TibilletUser ou None
+    :return: TibilletUser
     """
-    responsable = responsable_de_la_session(request)
-    if responsable is not None:
-        return responsable.user
-
-    if request.user.is_authenticated:
-        return request.user
-    return None
+    return responsable_de_la_session(request).user
 
 
 def _panier_melange_recharge_cadeau_et_autres_articles(articles_panier):
@@ -3544,7 +3531,7 @@ def _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(viewset, exc):
 
     Appelée par le `handle_exception` des 4 ViewSets de la caisse (Caisse, Paiement,
     Commande, ArticlePanel). Quand la permission HasResponsableCaisseEnSession
-    refuse (aucun responsable dans la session, et pas un admin du lieu), un 403 JSON
+    refuse (aucun responsable dans la session, admin du lieu compris), un 403 JSON
     ne s'afficherait pas : htmx ne remplace rien sur un 403, le bouton ne ferait
     rien. Cas réel : le déploiement en plein service, ou un responsable supprimé.
     On renvoie donc vers l'écran d'ouverture : HX-Redirect pour une requête htmx,
@@ -3574,8 +3561,6 @@ def _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(viewset, exc):
     if not requete.user or not requete.user.is_authenticated:
         return None
     if responsable_de_la_session(requete) is not None:
-        return None
-    if est_admin_du_lieu(requete.user):
         return None
 
     type_app = requete.GET.get("type_app") or requete.POST.get("type_app") or "unknown"
@@ -3847,13 +3832,8 @@ class CaisseViewSet(viewsets.ViewSet):
         if not LaboutikConfiguration.get_solo().ouverture_sans_carte:
             raise PermissionDenied(_("Ouverture sans carte désactivée"))
 
-        # Un responsable « carte NFC uniquement » n'est pas dans la liste.
-        # / A "NFC card only" manager is not listed.
-        responsables_choisissables = ResponsableCaisse.objects.select_related(
-            "user"
-        ).filter(carte_nfc_obligatoire=False)
         context = {
-            "responsables": responsables_choisissables,
+            "responsables": responsables_choisissables_dans_la_liste(),
             "type_app": request.GET.get("type_app", "unknown"),
         }
         return render(request, "laboutik/partial/hx_liste_responsables.html", context)
@@ -3889,15 +3869,12 @@ class CaisseViewSet(viewsets.ViewSet):
                 },
             )
 
-        # Un responsable « carte NFC uniquement » est introuvable par la liste,
-        # même par un POST forcé.
-        # / A "NFC card only" manager cannot be opened from the list, even by a forced POST.
+        # Même règle que la liste : un responsable que la liste cache (carte NFC
+        # uniquement, mode recharge) est introuvable ici, même par un POST forcé.
+        # / Same rule as the list, even for a forced POST.
         responsable = (
-            ResponsableCaisse.objects.select_related("user")
-            .filter(
-                uuid=serializer.validated_data["responsable_uuid"],
-                carte_nfc_obligatoire=False,
-            )
+            responsables_choisissables_dans_la_liste()
+            .filter(uuid=serializer.validated_data["responsable_uuid"])
             .first()
         )
         if responsable is None:
@@ -3971,11 +3948,9 @@ class CaisseViewSet(viewsets.ViewSet):
         # --- Construire les données articles et catégories ---
         # --- Build article and category data ---
         # Les tuiles de recharge ne s'affichent que pour un responsable en
-        # « mode recharge ». Il est deja charge : pas de requete en plus.
-        # / Top-up tiles only show for a manager in top-up mode.
-        le_responsable_peut_recharger = (
-            responsable is not None and responsable.mode_recharge
-        )
+        # « mode recharge » (même règle que le serveur).
+        # / Top-up tiles only show for a manager in top-up mode (same rule as the server).
+        le_responsable_peut_recharger = _le_responsable_peut_recharger(request)
         articles = _construire_donnees_articles(
             pv,
             events_billetterie=events_billetterie,
@@ -4191,14 +4166,12 @@ class CaisseViewSet(viewsets.ViewSet):
         # au point de vente d'ou il clique. Le mode gerant est LU EN BASE via la
         # session (ResponsableCaisse.edit_mode), jamais une valeur envoyee par le
         # navigateur.
-        # Sans responsable : seul l'admin du lieu arrive ici (permission
-        # HasResponsableCaisseEnSession), il peut cloturer.
         # Le refus est rendu dans #messages (HX-Retarget) : la popup s'affiche
         # par-dessus l'ecran Ventes, qui reste en place.
         # / 2. Only a manager in MANAGER MODE may close (read from the database
-        #   through the session). No manager: only the venue admin gets here.
+        #   through the session).
         responsable = responsable_de_la_session(request)
-        if responsable is not None and not responsable.edit_mode:
+        if not responsable.edit_mode:
             logger.warning(
                 f"Cloture refusee : le responsable {uuid_court(responsable.uuid)} "
                 f"n'est pas en mode gerant."
@@ -4820,71 +4793,6 @@ class CaisseViewSet(viewsets.ViewSet):
     #  Charger le plan comptable par defaut (ajoute ce qui manque)             #
     #  Load the default chart of accounts (adds what is missing)               #
     # ----------------------------------------------------------------------- #
-
-    @action(
-        detail=False,
-        methods=["post"],
-        url_path="charger-plan-comptable",
-        url_name="charger_plan_comptable",
-    )
-    def charger_plan_comptable(self, request):
-        """
-        POST /laboutik/caisse/charger-plan-comptable/
-        Ajoute au lieu ce qui manque du plan comptable par defaut. N'efface rien :
-        les comptes existants et les liens des categories restent.
-        / Adds to the venue what is missing from the default chart of accounts.
-        Erases nothing: existing accounts and category links remain.
-
-        LOCALISATION : laboutik/views.py
-
-        Appele par le bandeau de la liste des comptes de l'admin
-        (Administration/templates/admin/comptable/changelist_before.html).
-        Le chargement lui-meme : laboutik/plan_comptable.py.
-        / Called by the admin accounts list banner. Loading: laboutik/plan_comptable.py.
-        """
-        from laboutik.models import CompteComptable
-        from laboutik.plan_comptable import charger_le_plan_comptable_par_defaut
-
-        nombre_de_comptes_avant = CompteComptable.objects.count()
-
-        try:
-            avertissements = charger_le_plan_comptable_par_defaut()
-        except Exception as e:
-            logger.error(f"Erreur chargement plan comptable : {e}")
-            return render(
-                request,
-                "laboutik/partial/hx_messages.html",
-                {
-                    "msg_type": "warning",
-                    "msg_content": str(e),
-                },
-                status=500,
-            )
-
-        nombre_de_comptes_ajoutes = (
-            CompteComptable.objects.count() - nombre_de_comptes_avant
-        )
-        message = _(
-            "%(nombre)s compte(s) ajouté(s) au plan comptable. Rien n'a été effacé."
-        ) % {
-            "nombre": nombre_de_comptes_ajoutes,
-        }
-
-        # Un avertissement (ex. numero de TVA deja pris) est montre au gestionnaire.
-        # / A warning (e.g. VAT number already taken) is shown to the manager.
-        type_du_message = "success"
-        if avertissements:
-            type_du_message = "warning"
-            message = f"{message} {' '.join(avertissements)}"
-
-        return render(
-            request,
-            "laboutik/partial/hx_messages.html",
-            {
-                "msg_type": type_du_message,
-                "msg_content": message,
-            },
-        )
 
     # ----------------------------------------------------------------------- #
     #  Fond de caisse — lecture et modification du montant initial              #
@@ -6438,23 +6346,14 @@ def _construire_card_dict(responsable):
     / The name comes from V1. It no longer holds any card identifier.
 
     Clés :
-    - name : nom du responsable (vide pour l'admin sans responsable) ;
-    - mode_gerant : la tuile OFFRIR et les actions de gérant ;
-    - peut_cloturer : mode gérant, ou admin du lieu sans responsable (le serveur
-      revérifie dans cloturer()) ;
+    - name : nom du responsable ;
+    - mode_gerant : la tuile OFFRIR, la clôture et les actions de gérant (le
+      serveur revérifie dans cloturer()) ;
     - pvs_list : les points de vente visibles du responsable (menu, logo).
 
-    :param responsable: ResponsableCaisse de la session, ou None
+    :param responsable: ResponsableCaisse de la session
     :return: dict
     """
-    if responsable is None:
-        return {
-            "name": "",
-            "mode_gerant": False,
-            "peut_cloturer": True,
-            "pvs_list": [],
-        }
-
     points_de_vente_visibles = (
         responsable.points_de_vente.filter(hidden=False)
         .order_by("poid_liste")
@@ -6474,7 +6373,6 @@ def _construire_card_dict(responsable):
     return {
         "name": responsable.nom_affiche(),
         "mode_gerant": responsable.edit_mode,
-        "peut_cloturer": responsable.edit_mode,
         "pvs_list": pvs_list,
     }
 
@@ -14816,19 +14714,16 @@ class PaiementViewSet(viewsets.ViewSet):
             return _render_erreur_toast(request, _("PV introuvable."))
 
         # Controle d'acces : le responsable de la caisse doit avoir acces a ce PV.
-        # Sans responsable : seul l'admin du lieu arrive ici (permission), sans
-        # restriction de PV.
         # / Access control: the register manager must have access to this POS.
         responsable = responsable_de_la_session(request)
-        if responsable is not None:
-            le_responsable_a_acces_au_pv = responsable.points_de_vente.filter(
-                pk=pv.pk
-            ).exists()
-            if not le_responsable_a_acces_au_pv:
-                return _render_erreur_toast(
-                    request,
-                    _("Ce responsable de caisse n'a pas accès à ce point de vente."),
-                )
+        le_responsable_a_acces_au_pv = responsable.points_de_vente.filter(
+            pk=pv.pk
+        ).exists()
+        if not le_responsable_a_acces_au_pv:
+            return _render_erreur_toast(
+                request,
+                _("Ce responsable de caisse n'a pas accès à ce point de vente."),
+            )
 
         receiver_wallet = WalletService.get_or_create_wallet_tenant(connection.tenant)
 

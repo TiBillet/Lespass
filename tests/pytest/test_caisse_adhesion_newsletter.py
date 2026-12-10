@@ -38,6 +38,9 @@ Lancer / Run :
 docker exec lespass_django poetry run pytest tests/pytest/test_caisse_adhesion_newsletter.py -q
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -117,6 +120,9 @@ def afficher_le_formulaire(lieu, avec_la_langue=False, panier_a_adhesions="True"
     la langue du lieu, pas forcément le français.
     / Also returns the response language: the venue's, not necessarily French."""
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     reponse = client_du_caissier.get(
         URL_DU_FORMULAIRE, {"panier_a_adhesions": panier_a_adhesions}
     )
@@ -134,6 +140,9 @@ def vendre_avec_le_choix_newsletter(lieu, adherente, adhesion, choix_newsletter)
     """
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     champs = champs_de_l_adherente(adherente)
     if choix_newsletter is not None:
         champs["newsletter_adhesion"] = choix_newsletter
@@ -192,6 +201,9 @@ def identifier_le_client_sans_e_mail(lieu, tag_id=None):
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     champs = {
         "uuid_pv": str(point_de_vente.uuid),
         f"repid-{cle_de_panier(adhesion)}": "1",
@@ -269,6 +281,9 @@ def test_formulaire_en_erreur_garde_la_case_cochee(lieu):
     / Ticked box but invalid e-mail: the form comes back with the error, box still ticked.
     """
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     with reglages_newsletter(cle_brevo="cle-brevo-chiffree"):
         reponse = client_du_caissier.post(
             URL_D_IDENTIFICATION,
@@ -293,6 +308,9 @@ def test_formulaire_en_erreur_sans_adhesion_n_affiche_pas_la_case(lieu):
     / Same input error, ticket-only cart: the form comes back without the box.
     """
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     with reglages_newsletter(cle_brevo="cle-brevo-chiffree"):
         reponse = client_du_caissier.post(
             URL_D_IDENTIFICATION,
@@ -388,6 +406,9 @@ def test_case_cochee_inscrit_aussi_en_paiement_nfc(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_de_l_adherente = creer_la_carte_de_l_adherente_en_deux_monnaies(
         lieu, adherente
     )
@@ -428,6 +449,9 @@ def test_case_cochee_inscrit_aussi_en_paiement_complementaire(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_de_l_adherente = creer_la_carte_de_l_adherente_avec_10_euros(lieu, adherente)
 
     champs_du_complement = {

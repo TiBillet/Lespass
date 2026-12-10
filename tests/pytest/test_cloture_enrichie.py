@@ -44,6 +44,9 @@ Spécification : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-05-F-rapport-unique.md 
 Lancement / Run:
     make test ARGS="tests/pytest/test_cloture_enrichie.py"
 """
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django est dans /DjangoFiles a l'interieur du conteneur.
@@ -163,6 +166,9 @@ class TestClotureEnrichie(FastTenantTestCase):
 
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.admin)
 
     def _vendre_des_bieres(self, quantite, moyen):
         """

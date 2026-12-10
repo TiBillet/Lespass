@@ -53,6 +53,9 @@ Lancement / Run:
     make test ARGS="tests/pytest/test_rapport_temps_reel.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django est dans /DjangoFiles a l'interieur du conteneur.
@@ -190,6 +193,9 @@ class TestServiceEnCours(FastTenantTestCase):
 
         self.client_http = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE='fr')
         self.client_http.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.admin)
 
     # ------------------------------------------------------------------
     # Outils du test

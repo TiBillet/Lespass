@@ -990,11 +990,9 @@ class TestPlanComptableUnique(FastTenantTestCase):
             name="Bières bouton plan unique", compte_comptable=compte_du_bar
         )
 
-        # Les routes de la caisse exigent le module caisse et un admin du lieu.
-        # / Register routes require the register module and a venue admin.
-        configuration = Configuration.get_solo()
-        configuration.module_caisse = True
-        configuration.save()
+        # La route d'admin exige un admin du lieu (pas de caisse ouverte, pas de module
+        # caisse).
+        # / The admin route requires a venue admin (no open register, no register module).
         administrateur, _cree = TibilletUser.objects.get_or_create(
             email="admin-plan-unique@tibillet.localhost",
             defaults={
@@ -1007,7 +1005,9 @@ class TestPlanComptableUnique(FastTenantTestCase):
         navigateur = TenantClient(self.tenant)
         navigateur.force_login(administrateur)
 
-        reponse = navigateur.post("/laboutik/caisse/charger-plan-comptable/")
+        reponse = navigateur.post(
+            reverse("staff_admin:laboutik_comptecomptable_charger_le_plan_par_defaut")
+        )
 
         assert reponse.status_code == 200, reponse.content.decode()[:400]
         compte_du_bar.refresh_from_db()

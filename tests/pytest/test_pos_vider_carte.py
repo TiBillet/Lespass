@@ -271,6 +271,9 @@ def _ouvrir_la_caisse_du_caissier(client, carte_caissier):
 def test_vider_carte_preview_carte_inconnue_toast_erreur(carte_caissier_vc):
     """tag_id inexistant → toast erreur, aucune mutation DB."""
     client, user = _login_as_admin()
+    # La caisse exige un responsable en session, même pour un admin du lieu.
+    # / The register needs a manager in session, even for a venue admin.
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     response = client.post(
         "/laboutik/paiement/vider_carte/preview/",
         data={
@@ -636,12 +639,17 @@ def test_vider_carte_responsable_pas_lie_pv_rejette(
             pv_orphan.delete()
 
 
-def test_vider_carte_imprimer_recu_sans_imprimante_toast_info(pv_cashless_vc):
+def test_vider_carte_imprimer_recu_sans_imprimante_toast_info(
+    pv_cashless_vc, carte_caissier_vc
+):
     """
     PV sans imprimante active → toast 'Pas d'imprimante configuree'.
     L'operation DB n'est pas affectee (deja enregistree avant cet endpoint).
     """
     client, user = _login_as_admin()
+    # Le responsable de la carte du caissier a accès à `pv_cashless_vc`.
+    # / The cashier card's manager has access to `pv_cashless_vc`.
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     response = client.post(
         "/laboutik/paiement/vider_carte/imprimer_recu/",
         data={

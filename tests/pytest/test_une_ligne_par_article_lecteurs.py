@@ -87,6 +87,9 @@ CHANTIER-05-briefs/05-H-1a.md et 05-H-1-ter.md (test 9).
 Lancer / Run : make test ARGS="tests/pytest/test_une_ligne_par_article_lecteurs.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import html
 import uuid as uuid_module
 from decimal import Decimal
@@ -213,10 +216,11 @@ def lieu(tenant, mock_stripe):
 
 def client_francais_de_l_admin_du_lieu(lieu):
     """
-    Un administrateur du lieu, connecté, en français : il ouvre la caisse (sans carte
-    primaire, la caisse accepte la session d'un administrateur) et l'admin. Créé dans
-    le test, dans le lieu (tests/PIEGES.md 13.10).
-    / A logged-in venue admin, in French: register and admin. Created inside the test.
+    Un administrateur du lieu, connecté, en français : il ouvre la caisse (comme
+    responsable, sans carte primaire) et l'admin. Créé dans le test, dans le lieu
+    (tests/PIEGES.md 13.10). À appeler APRÈS la création des points de vente du test.
+    / A logged-in venue admin, in French: register (as manager) and admin. Created
+    inside the test; call it AFTER the test creates its points of sale.
     """
     administrateur = creer_utilisateur(prenom="Admin", nom="Lieu")
     administrateur.client_admin.add(lieu.tenant)
@@ -224,6 +228,7 @@ def client_francais_de_l_admin_du_lieu(lieu):
         HTTP_HOST="lespass.tibillet.localhost", HTTP_ACCEPT_LANGUAGE="fr"
     )
     client.force_login(administrateur)
+    ouvrir_la_caisse_pour_ce_compte(client, administrateur)
     return client
 
 

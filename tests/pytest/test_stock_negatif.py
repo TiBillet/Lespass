@@ -24,6 +24,9 @@ Lancement / Run:
 LOCALISATION : tests/pytest/test_stock_negatif.py
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django est dans /DjangoFiles a l'interieur du conteneur.
@@ -410,6 +413,9 @@ class TestFlowPaiementStock(FastTenantTestCase):
 
         self.c = TenantClient(self.tenant)
         self.c.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.c, self.admin)
 
     def _post_paiement_vrac(self, weight_amount):
         """POST paiement especes pour weight_amount grammes de cacahuetes.

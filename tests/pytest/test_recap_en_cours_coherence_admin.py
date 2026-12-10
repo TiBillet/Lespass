@@ -61,6 +61,9 @@ de l'admin est appelée avec un `render` bouchonné, qui garde son contexte.
 Lancer / Run : make test ARGS="tests/pytest/test_recap_en_cours_coherence_admin.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django est dans /DjangoFiles a l'interieur du conteneur.
@@ -274,6 +277,9 @@ class TestRecapEnCoursCoherentAvecLAdmin(FastTenantTestCase):
         self.administrateur.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE="fr")
         self.client_http.force_login(self.administrateur)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.administrateur)
 
     def _remettre_le_fond_de_caisse_a_zero(self):
         """Le fond de caisse revient au défaut. / Cash float back to default."""

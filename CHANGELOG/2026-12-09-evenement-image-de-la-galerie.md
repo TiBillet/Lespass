@@ -16,7 +16,7 @@ Après `migrate_schemas`, créer les fichiers des nouvelles variations pour les 
 ### Fichiers modifies / Modified files
 | Fichier / File | Changement / Change |
 |---|---|
-| `BaseBillet/models.py` | `Carrousel.img` : 4 variations en plus · `Event.image_de_l_evenement_ou_de_sa_galerie()` · `get_img()` et `get_social_card()` passent par elle · `LigneArticle.img()` aussi · `vider_le_cache_des_images_des_evenements()` + signaux `m2m_changed` (galerie) et `post_save`/`pre_delete` (Carrousel) |
+| `BaseBillet/models.py` | `Carrousel.img` : 4 variations en plus · `Event.image_de_l_evenement_ou_de_sa_galerie()` · `get_img()` et `get_social_card()` passent par elle · `ProductSold.img()` aussi · `vider_le_cache_des_images_des_evenements()` + signaux `m2m_changed` (galerie) et `post_save`/`pre_delete` (Carrousel) |
 | `BaseBillet/migrations/0252_carrousel_variations_comme_event.py` | AlterField des variations (no-op SQL) |
 | `BaseBillet/tasks.py` | E-mail de réservation : image de l'événement ou de sa galerie |
 | `BaseBillet/templates/htmx/components/panier_item.html` | Vignette du panier : image de l'événement ou de sa galerie |

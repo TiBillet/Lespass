@@ -56,8 +56,15 @@ def longueur_pour_le_reseau(texte, reseau):
     / Instagram counts every character. Mastodon counts each web address as 23.
 
     Les mentions « @nom@instance » sont comptées en entier. Mastodon ne compte que
-    « @nom » : notre compte est un peu plus strict, jamais plus large.
-    / Mentions are counted in full: slightly stricter than Mastodon, never looser.
+    « @nom » : pour les mentions, notre compte est un peu plus strict.
+    / Mentions are counted in full: slightly stricter than Mastodon.
+
+    Pour les adresses, notre compte peut être plus large d'un caractère : l'adresse
+    s'arrête au premier blanc, donc une ponctuation collée à la fin (« . », « ) »)
+    compte dans les 23, alors que Mastodon la compte à part. Un texte pile à la
+    limite peut alors être refusé par Mastodon à l'envoi.
+    / For addresses we may be 1 character looser: trailing punctuation falls
+    inside the 23, Mastodon counts it apart.
 
     :param texte: le texte, mentions déjà remplacées (str)
     :param reseau: Publication.RESEAU_INSTAGRAM ou Publication.RESEAU_MASTODON
@@ -263,8 +270,11 @@ def texte_depuis_un_modele(modele, event, limite, mentions, reseau):
     1. Le texte avec la description complète. S'il tient : fini.
     2. Sinon, on retire de la description le nombre de caractères en trop, plus un
        pour « … », et on la coupe au dernier mot entier.
-    3. Le texte avec la description coupée. S'il dépasse encore (description vide et
-       reste trop long), erreurs_de_longueur() le dira.
+    3. On recompte le texte avec la description coupée. S'il dépasse encore, on
+       recoupe la description du nombre de caractères encore en trop. Cela arrive
+       sur Mastodon quand la partie coupée contenait une adresse web : elle ne
+       comptait que pour 23, mais la coupe recule jusqu'avant l'adresse.
+    4. Description vide et texte encore trop long : erreurs_de_longueur() le dira.
 
     :param modele: le modèle de texte (str)
     :param event: l'événement (Event)
@@ -287,14 +297,32 @@ def texte_depuis_un_modele(modele, event, limite, mentions, reseau):
     nombre_de_caracteres_en_trop = longueur_du_texte_complet - limite
     # « - 1 » : la place de « … ». / "- 1": room for "…".
     longueur_gardee = len(description_complete) - nombre_de_caracteres_en_trop - 1
-    description_coupee = couper_au_dernier_mot_entier(
-        description_complete, longueur_gardee
-    )
-    return nettoyer_les_lignes_vides(
-        remplacer_les_variables(
-            modele, event, description_longue_imposee=description_coupee
+
+    # La boucle s'arrête toujours : à chaque tour, la longueur gardée baisse d'au
+    # moins un caractère, jusqu'à une description vide.
+    # / The loop always ends: the kept length drops each turn, down to empty.
+    while True:
+        description_coupee = couper_au_dernier_mot_entier(
+            description_complete, longueur_gardee
         )
-    )
+        texte_avec_la_description_coupee = nettoyer_les_lignes_vides(
+            remplacer_les_variables(
+                modele, event, description_longue_imposee=description_coupee
+            )
+        )
+        nombre_de_caracteres_encore_en_trop = (
+            longueur_pour_le_reseau(
+                remplacer_les_mentions(texte_avec_la_description_coupee, mentions),
+                reseau,
+            )
+            - limite
+        )
+        if nombre_de_caracteres_encore_en_trop <= 0 or not description_coupee:
+            return texte_avec_la_description_coupee
+        longueur_gardee = (
+            min(longueur_gardee, len(description_coupee))
+            - nombre_de_caracteres_encore_en_trop
+        )
 
 
 def textes_depuis_les_modeles(

@@ -18,7 +18,8 @@ RÈGLES MÉTIER TESTÉES
 - Seul un responsable de caisse en mode gérant (dans la session) clôture, même s'il
   n'est pas lié au point de vente (une J couvre tout le lieu). Un responsable sans mode
   gérant reçoit un refus 400 affiché dans #messages ; l'écran Ventes lui montre un
-  bouton désactivé. Sans responsable (session admin du lieu) : pas de restriction.
+  bouton désactivé. Sans responsable en session (même un admin du lieu) : renvoi vers
+  l'écran d'ouverture de la caisse.
 - L'écran du Z montre l'essentiel du rapport stocké dans la J : le chiffre d'affaires,
   les règlements, le tiroir (caisse espèces), la phrase de réconciliation. Ses seuls
   gestes : « Imprimer un duplicata » et « Fermer la caisse ». Son header n'a pas de
@@ -124,6 +125,7 @@ from fabriques_panier import taches_celery_enregistrees  # noqa: E402
 from fabriques_responsable_caisse import (  # noqa: E402
     creer_un_responsable_de_caisse,
     ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
 )
 from fabriques_vente import (  # noqa: E402
     abonner_aux_envois_des_rapports,
@@ -259,6 +261,9 @@ class TestClotureCaisse(FastTenantTestCase):
         # / HTTP client routed to the test venue, admin session, in French.
         self.client_http = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE='fr')
         self.client_http.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.admin)
 
         self.post_data = {'uuid_pv': str(self.point_de_vente.uuid)}
 

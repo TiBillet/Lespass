@@ -128,6 +128,7 @@ from fabriques_panier import (
 from fabriques_responsable_caisse import (
     creer_un_responsable_de_caisse,
     ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
 )
 from fabriques_vente import verifier_egalites
 from fedow_connect.fedow_api import CarteInconnueDeFedow
@@ -434,6 +435,9 @@ def test_vente_especes_trois_jus_une_vente_un_reglement(lieu):
     administrateur_du_lieu = creer_utilisateur(prenom="Admin", nom="Lieu")
     administrateur_du_lieu.client_admin.add(lieu.tenant)
     client_du_caissier = client_connecte(administrateur_du_lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier, administrateur_du_lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -495,6 +499,9 @@ def test_vente_cb_prix_libre(lieu):
     )
     point_de_vente = creer_un_point_de_vente([don.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     cle_de_la_ligne = cle_de_panier(don, numero_de_ligne=1)
     champs_du_panier = {
@@ -539,6 +546,9 @@ def test_offrir_en_mode_gerant_part_offerte_totale(lieu):
     point_de_vente = creer_un_point_de_vente([vin.produit])
     responsable_gerant = creer_un_responsable_en_mode_gerant(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     ouvrir_la_caisse_en_session(client_du_caissier, responsable_gerant)
@@ -601,6 +611,9 @@ def test_recharge_seule_hors_ca_tva_zero(lieu):
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
@@ -668,6 +681,9 @@ def test_biere_et_recharge_meme_panier_une_seule_vente(lieu):
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -742,6 +758,9 @@ def test_recharge_cadeau_offerte_en_totalite(lieu):
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     reponse = client_du_caissier.post(
@@ -818,6 +837,9 @@ def test_recharge_cadeau_melangee_a_d_autres_articles_refusee(lieu, moyen_de_pai
     # / The card can pay the beer: a refusal is not a low balance.
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=2000)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -876,6 +898,9 @@ def test_complement_refuse_le_melange_recharge_cadeau(lieu):
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     nombre_de_transactions_avant = nombre_de_transactions_de_la_carte(carte_du_client)
 
@@ -933,6 +958,9 @@ def test_recharge_cadeau_seule_par_la_route_payer_aucun_reglement_d_argent(lieu)
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
@@ -1037,6 +1065,9 @@ def test_retour_consigne_reprend_prix_et_tva_du_gobelet(lieu):
     point_de_vente = creer_un_point_de_vente([consigne.retour.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     # La tuile du retour porte le prix du gobelet, en remboursement.
@@ -1111,6 +1142,9 @@ def test_retour_consigne_especes_vente_avoir(lieu):
     consigne = creer_un_gobelet_et_son_retour(lieu)
     point_de_vente = creer_un_point_de_vente([consigne.retour.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -1162,6 +1196,9 @@ def test_retour_consigne_sans_consigne_reliee_refuse(lieu):
     )
     point_de_vente = creer_un_point_de_vente([retour_sans_consigne.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -1219,6 +1256,9 @@ def test_retour_consigne_cout_d_achat_du_gobelet_en_negatif(lieu):
     poser_les_prix_d_achat(consigne, prix_achat_du_gobelet=30, prix_achat_du_retour=99)
     point_de_vente = creer_un_point_de_vente([consigne.retour.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -1254,6 +1294,9 @@ def test_retour_consigne_par_carte_cout_d_achat_du_gobelet_en_negatif(lieu):
     point_de_vente = creer_un_point_de_vente([consigne.retour.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -1289,6 +1332,9 @@ def test_retour_consigne_gobelet_sans_prix_d_achat_cout_inconnu(lieu):
     poser_les_prix_d_achat(consigne, prix_achat_du_gobelet=0, prix_achat_du_retour=99)
     point_de_vente = creer_un_point_de_vente([consigne.retour.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -1361,6 +1407,9 @@ def test_tuile_retour_consigne_sans_consigne_reliee_masquee(lieu):
         [biere.produit, retour_sans_consigne.produit]
     )
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     html_de_la_grille = html_de_la_grille_de_la_caisse(
         client_du_caissier, point_de_vente
@@ -1387,6 +1436,9 @@ def test_tuile_retour_consigne_gobelet_sans_tarif_en_euros_masquee(lieu):
         [biere.produit, consigne.retour.produit]
     )
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     html_de_la_grille = html_de_la_grille_de_la_caisse(
         client_du_caissier, point_de_vente
@@ -1415,6 +1467,9 @@ def test_tuile_de_recharge_visible_avec_le_mode_recharge(lieu):
         point_de_vente, mode_recharge=True
     )
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     html_de_la_grille = html_de_la_grille_de_la_caisse(
         client_du_caissier, point_de_vente, responsable=responsable_du_caissier
@@ -1443,6 +1498,9 @@ def test_tuile_de_recharge_masquee_sans_le_mode_recharge(lieu):
         point_de_vente, mode_recharge=False
     )
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     html_de_la_grille = html_de_la_grille_de_la_caisse(
         client_du_caissier, point_de_vente, responsable=responsable_du_caissier
@@ -1473,6 +1531,9 @@ def test_ht_de_la_part_111_centimes_vaut_93(lieu):
     )
     point_de_vente = creer_un_point_de_vente([article_a_111.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -1524,6 +1585,9 @@ def test_vente_au_poids_cout_sur_le_poids_reel(lieu):
     )
     point_de_vente = creer_un_point_de_vente([fromage.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     cle_de_la_ligne = cle_de_panier(fromage, numero_de_ligne=1)
     champs_du_panier = {
@@ -1570,6 +1634,9 @@ def test_rejeu_meme_cle_idempotence_une_seule_vente(lieu):
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champ_de_la_cle = {"cle_idempotence_paiement": cle_d_idempotence}
 
@@ -1687,9 +1754,11 @@ def payer_par_la_carte_du_client(
     / The cashier validates a cart and the customer taps the NFC card: the real route.
 
     `responsable` : le responsable de caisse du caissier, ouvert dans la session du
-    client. Sa carte primaire signe le débit du FED sur l'ancien Fedow. None : la caisse
-    est ouverte par un administrateur du lieu, sans responsable.
-    / The cashier's register manager, opened in the session. None: no manager.
+    client. Sa carte primaire signe le débit du FED sur l'ancien Fedow. None : la session
+    garde le responsable posé à la création du client (l'administrateur du lieu, qui
+    n'a pas de carte primaire).
+    / The cashier's register manager, opened in the session. None: the session keeps the
+    manager set when the client was created (the venue admin, no primary card).
     """
     if responsable is not None:
         ouvrir_la_caisse_en_session(client_du_caissier, responsable)
@@ -1729,6 +1798,9 @@ def test_reglement_fedow_egal_montant_de_la_transaction(lieu):
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=1000)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau_du_lieu(lieu), 300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -1797,6 +1869,9 @@ def test_deux_articles_meme_monnaie_un_seul_reglement_par_monnaie(lieu):
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=1000)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -1844,6 +1919,9 @@ def test_jetons_et_monnaie_locale_sur_un_article_une_ligne(lieu):
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=200)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau_du_lieu(lieu), 300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_par_la_carte_du_client(
@@ -1903,6 +1981,9 @@ def test_jetons_vente_ordinaire_tva_zero(lieu):
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=200)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau_du_lieu(lieu), 300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_par_la_carte_du_client(
@@ -2011,6 +2092,9 @@ def test_vente_en_points_unite_monnaie_tva_zero(lieu):
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_de_points, 600)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(pins)}": "1",
@@ -2212,6 +2296,9 @@ def test_fed_une_transaction_distante_un_seul_reglement(lieu):
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -2285,6 +2372,9 @@ def test_egalite_rompue_apres_debit_legacy_journalisee(lieu, caplog):
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -2370,6 +2460,9 @@ def test_exception_imprevue_apres_debit_legacy_journalisee(lieu, caplog):
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -2443,6 +2536,9 @@ def test_declaration_adherent_refusee_apres_debit_legacy_journalisee(lieu, caplo
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {f"repid-{cle_de_panier(adhesion)}": "1"}
     transaction_en_fed = transaction_fed_du_reseau(500)
@@ -2526,6 +2622,9 @@ def test_ht_111_centimes_vaut_93_par_la_cascade(lieu):
     point_de_vente = creer_un_point_de_vente([article_a_111.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=200)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_par_la_carte_du_client(
@@ -2571,6 +2670,9 @@ def test_vente_au_poids_par_la_cascade_cout_sur_le_poids_reel(lieu):
     point_de_vente = creer_un_point_de_vente([fromage.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=1000)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     cle_de_la_ligne = cle_de_panier(fromage, numero_de_ligne=1)
     champs_du_panier = {
@@ -2619,6 +2721,9 @@ def test_vente_au_poids_payee_avec_deux_monnaies_cout_sur_le_poids_reel(lieu):
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=280)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau_du_lieu(lieu), 420)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     cle_de_la_ligne = cle_de_panier(fromage, numero_de_ligne=1)
     champs_du_panier = {
@@ -2668,6 +2773,9 @@ def test_rejeu_nfc_meme_cle_une_seule_vente(lieu):
     point_de_vente = creer_un_point_de_vente([biere.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=1000)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {f"repid-{cle_de_panier(biere)}": "1"}
 
@@ -2729,6 +2837,9 @@ def test_recharge_cadeau_seule_par_la_route_nfc_meme_vente_avec_identifiant(lieu
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_par_la_carte_du_client(
@@ -2870,6 +2981,9 @@ def test_nfc_trois_jus_500_le_550_cb_une_ligne(lieu):
     administrateur_du_lieu = creer_utilisateur(prenom="Admin", nom="Lieu")
     administrateur_du_lieu.client_admin.add(lieu.tenant)
     client_du_caissier = client_connecte(administrateur_du_lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier, administrateur_du_lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_le_reste_en_especes_ou_en_cb(
@@ -2956,6 +3070,9 @@ def test_jetons_benevoles_puis_cb_part_en_jetons_vendue_hors_tva(lieu):
     monnaie_cadeau = monnaie_cadeau_du_lieu(lieu)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau, 300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_le_reste_en_especes_ou_en_cb(
@@ -3007,6 +3124,9 @@ def test_complement_especes_reglement_egal_au_reste_du_pas_a_la_somme_donnee(lie
     point_de_vente = creer_un_point_de_vente([jus.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=500)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_le_reste_en_especes_ou_en_cb(
@@ -3056,6 +3176,9 @@ def test_complement_fed_partiel_un_reglement_fed_et_un_reglement_especes(lieu):
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -3163,6 +3286,9 @@ def test_complement_reseau_paie_tout_le_reste_aucun_reglement_especes(lieu):
         wallet=carte_du_membre.wallet_ephemere, asset=monnaie_locale
     ).update(value=300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -3258,6 +3384,9 @@ def test_egalite_rompue_apres_debit_legacy_journalisee_complement(lieu, caplog):
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -3342,6 +3471,9 @@ def test_rejeu_complement_meme_cle_une_seule_vente(lieu):
     point_de_vente = creer_un_point_de_vente([jus.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=500)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {f"repid-{cle_de_panier(jus)}": "3"}
 
@@ -3487,6 +3619,9 @@ def test_deuxieme_carte_chaque_reglement_porte_sa_carte(lieu):
     carte_1 = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=500)
     carte_2 = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=600)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_le_reste_avec_une_deuxieme_carte(
@@ -3592,6 +3727,9 @@ def test_deuxieme_carte_fed_un_reglement_par_transaction_avec_sa_carte(lieu):
     carte_2 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -3711,6 +3849,9 @@ def test_deuxieme_carte_puis_especes_reglement_egal_au_reste_du(lieu):
     carte_1 = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=500)
     carte_2 = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {f"repid-{cle_de_panier(jus)}": "3"}
 
@@ -3807,6 +3948,9 @@ def test_egalite_rompue_apres_debit_legacy_journalisee_deuxieme_carte(lieu, capl
     carte_2 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -3910,6 +4054,9 @@ def test_deuxieme_carte_debit_reseau_carte1_echoue_incident_carte2_journalise(
     carte_2 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -4005,6 +4152,9 @@ def test_deuxieme_carte_exception_imprevue_journalise_les_deux_cartes(lieu, capl
     carte_2 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
         f"repid-{cle_de_panier(biere)}": "1",
@@ -4091,6 +4241,9 @@ def test_rejeu_deuxieme_carte_meme_cle_une_seule_vente(lieu):
     carte_1 = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=500)
     carte_2 = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=600)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {f"repid-{cle_de_panier(jus)}": "3"}
 
@@ -4175,6 +4328,9 @@ def test_archive_lne_ligne_offerte_exporte_ses_montants_stockes(lieu):
     point_de_vente = creer_un_point_de_vente([biere.produit])
     responsable_gerant = creer_un_responsable_en_mode_gerant(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     ouvrir_la_caisse_en_session(client_du_caissier, responsable_gerant)
     reponse = payer_a_la_caisse(
@@ -4212,6 +4368,9 @@ def test_archive_lne_part_en_jetons_tva_zero(lieu):
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=400)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau_du_lieu(lieu), 600)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     reponse = payer_par_la_carte_du_client(
         client_du_caissier,
@@ -4239,6 +4398,9 @@ def test_archive_lne_ligne_ordinaire_inchangee(lieu):
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     reponse = payer_a_la_caisse(
         client_du_caissier,
@@ -4384,6 +4546,9 @@ def test_paiement_table_especes_vente_liee_a_la_commande(lieu):
     administrateur_du_lieu = creer_utilisateur(prenom="Admin", nom="Lieu")
     administrateur_du_lieu.client_admin.add(lieu.tenant)
     client_du_caissier = client_connecte(administrateur_du_lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier, administrateur_du_lieu)
 
     reponse = payer_la_commande_de_table(
         client_du_caissier,
@@ -4457,6 +4622,9 @@ def test_paiement_table_cb_vente_liee_a_la_commande(
     point_de_vente = creer_un_point_de_vente([biere.produit])
     table_et_commande = creer_une_table_occupee_avec_sa_commande(biere, quantite=2)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     reponse = payer_la_commande_de_table(
         client_du_caissier,
@@ -4511,6 +4679,9 @@ def test_paiement_table_nfc_vente_liee_a_la_commande(lieu):
     table_et_commande = creer_une_table_occupee_avec_sa_commande(biere, quantite=2)
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=2000)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     reponse = payer_la_commande_de_table(
         client_du_caissier,
@@ -4569,6 +4740,9 @@ def test_paiement_table_nfc_refuse_aucune_vente_commande_ouverte(lieu):
     table_et_commande = creer_une_table_occupee_avec_sa_commande(biere, quantite=2)
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     reponse = payer_la_commande_de_table(
         client_du_caissier,
@@ -4766,6 +4940,9 @@ def test_correction_moyen_nouvelle_vente_correction(lieu):
     administrateur_du_lieu = creer_utilisateur(prenom="Admin", nom="Lieu")
     administrateur_du_lieu.client_admin.add(lieu.tenant)
     client_du_caissier = client_connecte(administrateur_du_lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier, administrateur_du_lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse_du_paiement = payer_a_la_caisse(
@@ -4859,6 +5036,9 @@ def test_correction_du_complement_especes_en_cb(lieu):
     administrateur_du_lieu = creer_utilisateur(prenom="Admin", nom="Lieu")
     administrateur_du_lieu.client_admin.add(lieu.tenant)
     client_du_caissier = client_connecte(administrateur_du_lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier, administrateur_du_lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse_du_paiement = payer_le_reste_en_especes_ou_en_cb(
@@ -4941,6 +5121,9 @@ def test_correction_d_une_ligne_sans_vente_refusee(lieu):
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     produit_vendu = ProductSold.objects.create(product=biere.produit)
     tarif_vendu = PriceSold.objects.create(
         productsold=produit_vendu, price=biere.tarif, prix=Decimal("5.00")
@@ -5005,6 +5188,9 @@ def test_deux_corrections_successives_deux_ventes_correction(lieu):
     administrateur_du_lieu = creer_utilisateur(prenom="Admin", nom="Lieu")
     administrateur_du_lieu.client_admin.add(lieu.tenant)
     client_du_caissier = client_connecte(administrateur_du_lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier, administrateur_du_lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse_du_paiement = payer_a_la_caisse(
@@ -5100,6 +5286,9 @@ def test_correction_de_lignes_de_deux_ventes_ne_touche_que_la_vente_cliquee(lieu
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_de_la_premiere_vente = nouvelle_cle_d_idempotence()
     cle_de_la_seconde_vente = nouvelle_cle_d_idempotence()
     for cle_d_idempotence in (cle_de_la_premiere_vente, cle_de_la_seconde_vente):
@@ -5171,6 +5360,9 @@ def test_correction_de_deux_lignes_montant_egal_a_leur_somme(lieu):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse_du_paiement = payer_un_panier_compose_a_la_caisse(
@@ -5230,6 +5422,9 @@ def test_correction_vente_de_correction_en_echec_rien_n_est_ecrit(lieu):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([jus.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse_du_paiement = payer_a_la_caisse(
@@ -5287,6 +5482,9 @@ def test_correction_de_lignes_au_montant_nul_refusee_rien_n_est_ecrit(lieu):
     )
     point_de_vente = creer_un_point_de_vente([article_gratuit.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     # Le message du refus est lu en français : une traduction anglaise le changerait.
     # / The refusal message is read in French: an English translation would change it.
     client_du_caissier.defaults["HTTP_ACCEPT_LANGUAGE"] = "fr"

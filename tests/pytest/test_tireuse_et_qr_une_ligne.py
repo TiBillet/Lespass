@@ -103,6 +103,9 @@ Q-H13) ; brief CHANTIER-05-briefs/05-H-1-ter.md (tests 5 et 6).
 Lancer / Run : make test ARGS="tests/pytest/test_tireuse_et_qr_une_ligne.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import json
 import logging
 import os
@@ -1107,6 +1110,9 @@ def test_tireuse_affichee_en_litres_au_detail_au_ticket_et_au_z(lieu):
     # L'écran du détail de la vente (caisse activée en mémoire).
     # / The sale detail screen (register module on in memory).
     client_de_l_administrateur = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_administrateur)
     with configuration_modifiee(module_caisse=True, module_monnaie_locale=True):
         reponse = client_de_l_administrateur.get(
             f"{DEBUT_DE_L_URL_DU_DETAIL_D_UNE_VENTE}{vente.uuid}/"
@@ -1550,6 +1556,9 @@ def test_liste_des_ventes_tirage_avec_ecart_un_article(lieu):
     vente_du_tirage, tireuse = servir_un_tirage_avec_un_ecart(lieu)
 
     client_de_l_administrateur = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_administrateur)
     with configuration_modifiee(module_caisse=True, module_monnaie_locale=True):
         reponse = client_de_l_administrateur.get(
             "/laboutik/caisse/liste-ventes/",

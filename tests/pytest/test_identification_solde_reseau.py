@@ -67,6 +67,7 @@ from test_caracterisation_caisse import (
     creer_un_point_de_vente,
     creer_une_carte_nfc_chargee,
 )
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte
 from test_caracterisation_en_ligne import creer_un_administrateur_du_lieu
 
 pytestmark = pytest.mark.django_db
@@ -135,6 +136,9 @@ def test_adhesion_le_solde_affiche_compte_l_argent_du_reseau(lieu):
     adhesion = creer_adhesion(prix="5.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_de_l_adherente = creer_la_carte_de_l_adherente_avec_10_euros(lieu, adherente)
 
     reponse = identifier_le_client_par_sa_carte(
@@ -236,6 +240,9 @@ def test_recharge_carte_anonyme_le_solde_affiche_compte_l_argent_du_reseau(lieu)
     )
     point_de_vente = creer_un_point_de_vente([recharge.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_anonyme = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
 
     reponse = identifier_le_client_par_sa_carte(

@@ -74,6 +74,9 @@ tests 7, 8 et 9).
 Lancer / Run : make test ARGS="tests/pytest/test_menu_ventes.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django vit dans /DjangoFiles a l'interieur du conteneur.
@@ -324,6 +327,9 @@ class TestEcransVentesSurLesVentes(FastTenantTestCase):
         # / The register answers in French, like the expected labels.
         self.client_du_caissier = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE="fr")
         self.client_du_caissier.force_login(self.administrateur_du_lieu)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_du_caissier, self.administrateur_du_lieu)
 
     # ------------------------------------------------------------------
     # Outils du test : les ventes

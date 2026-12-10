@@ -54,6 +54,9 @@ L'assistant `etat_metier()` vient du premier fichier de caractérisation,
 Lancer / Run : make test ARGS="tests/pytest/test_caracterisation_caisse.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import uuid
 from decimal import Decimal
 from types import SimpleNamespace
@@ -275,6 +278,9 @@ def test_vente_caisse_adhesion_facture_et_recompense_sans_envoi_laboutik(
     adhesion = creer_adhesion(prix="20.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     champs_de_l_adherente = {
         "email_adhesion": adherente.email,
         "prenom_adhesion": "Ada",
@@ -349,6 +355,9 @@ def test_rejeu_meme_cle_caisse_rien_en_double(lieu, django_capture_on_commit_cal
     biere = creer_une_biere_vendue_a_la_caisse(prix="5.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     champ_de_la_cle_d_idempotence = {"cle_idempotence_paiement": str(uuid.uuid4())}
     # On ne garde que les tâches demandées par les deux envois.
     # / Keep only the tasks requested by the two submits.
@@ -439,6 +448,9 @@ def test_paiement_table_nfc_libere_la_table(lieu, django_capture_on_commit_callb
     biere = creer_une_biere_vendue_a_la_caisse(prix="5.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=2000)
 
     # ÉTAT DE DÉPART : la table 12 est occupée par une commande ouverte.
@@ -561,6 +573,10 @@ class TestClotureDeCaisseT11(FastTenantTestCase):
         biere = creer_une_biere_vendue_a_la_caisse(prix="5.00")
         point_de_vente = creer_un_point_de_vente([biere.produit])
         client_du_caissier = self.client_du_caissier
+        # Ouvre la caisse avec l'admin connecté comme responsable, APRÈS la création du
+        # point de vente.
+        # / Opens the register with the logged-in admin as manager, after the POS exists.
+        ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
         # La clôture refuse de clôturer une caisse sans vente (tests/PIEGES.md 9.61) :
         # on vend d'abord une bière en espèces.

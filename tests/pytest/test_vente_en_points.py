@@ -96,6 +96,7 @@ from fabriques_ecran import (  # noqa: E402
 from fabriques_responsable_caisse import (  # noqa: E402
     creer_un_responsable_de_caisse,
     ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
 )
 from fedow_core.services import AssetService, WalletService  # noqa: E402
 from laboutik.session_caisse import ouvrir_la_session_de_caisse  # noqa: E402
@@ -273,6 +274,9 @@ class TestVenteEnPoints(FastTenantTestCase):
         self.admin_du_lieu.client_admin.add(self.tenant)
         self.navigateur = TenantClient(self.tenant)
         self.navigateur.force_login(self.admin_du_lieu)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.navigateur, self.admin_du_lieu)
 
     # ------------------------------------------------------------------
     # Utilitaires
@@ -507,6 +511,9 @@ class TestVenteEnPoints(FastTenantTestCase):
         ligne_en_points = self._vendre_un_pins_en_points()
         navigateur = TenantClient(self.tenant)
         navigateur.force_login(self.admin_du_lieu)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(navigateur, self.admin_du_lieu)
 
         reponse = navigateur.post(
             "/laboutik/paiement/corriger_moyen_paiement/",

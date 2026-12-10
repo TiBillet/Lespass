@@ -24,6 +24,9 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_rapports_cheque.py -v
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django est dans /DjangoFiles a l'interieur du conteneur.
@@ -150,6 +153,9 @@ class TestRapportsCheque(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.caissier)
 
     # ------------------------------------------------------------------ #
     #  Helpers

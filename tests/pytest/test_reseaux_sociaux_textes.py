@@ -290,6 +290,27 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         # / The cut wastes little room: under 10 characters.
         assert len(texte_envoye) > LIMITE_INSTAGRAM - 10
 
+    def test_une_description_finissant_par_une_adresse_est_coupee_pour_tenir_sur_mastodon(self):
+        """
+        Description Mastodon qui finit par une longue adresse web : l'adresse ne
+        compte que pour 23, mais la coupe recule jusqu'avant elle. Le texte coupé
+        doit quand même tenir dans la limite.
+        / A description ending with a long address: the cut text still fits.
+        """
+        evenement = self.creer_un_evenement("TEST_textes description avec adresse")
+        adresse_longue = "https://lieu.example/event/" + "a" * 200
+        evenement.long_description = (
+            "<p>" + "musique " * 50 + "Billets : " + adresse_longue + "</p>"
+        )
+        modele = "{nom}\n\n{description_longue}\n\nInfos et billets : lien dans la bio."
+
+        texte = texte_depuis_un_modele(
+            modele, evenement, 300, "", Publication.RESEAU_MASTODON
+        )
+
+        assert longueur_pour_le_reseau(texte, Publication.RESEAU_MASTODON) <= 300
+        assert texte.endswith("Infos et billets : lien dans la bio.")
+
     def test_la_coupe_ne_coupe_jamais_un_mot(self):
         """
         La coupe recule au dernier mot entier et retire la ponctuation de fin.

@@ -889,8 +889,13 @@ class TestAdminReseauxSociaux(FastTenantTestCase):
             )
         connection.set_tenant(self.tenant)
 
+        # « Tous » : par défaut, la liste cache les publications passées déjà publiées.
+        # / "All": by default the list hides past published ones.
         client = self._client_d_un_admin_du_lieu()
-        reponse = client.get(reverse("staff_admin:reseaux_sociaux_publication_changelist"))
+        reponse = client.get(
+            reverse("staff_admin:reseaux_sociaux_publication_changelist")
+            + "?date_publication=tous"
+        )
 
         assert reponse.status_code == 200
         page = reponse.content.decode()

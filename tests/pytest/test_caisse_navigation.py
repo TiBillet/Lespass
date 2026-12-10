@@ -9,6 +9,9 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_caisse_navigation.py -v --api-key dummy
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import os
 import sys
 
@@ -268,13 +271,38 @@ class TestPointDeVenteVue:
     """Tests de la vue point_de_vente() (GET).
     / Tests for the point_de_vente() view (GET)."""
 
+    @pytest.fixture(autouse=True)
+    def _responsable_de_caisse_du_compte_admin(self, admin_user):
+        """
+        Ce fichier n'a ni `django_db` ni rollback : tout s'ecrit pour de vrai dans le
+        lieu. Le ResponsableCaisse cree pour ouvrir la caisse est donc supprime a la
+        fin du test, s'il n'existait pas avant.
+        / No rollback in this file: the ResponsableCaisse created to open the register
+        is deleted at the end of the test, if it did not exist before.
+        """
+        from laboutik.models import ResponsableCaisse
+
+        with schema_context(TENANT_SCHEMA):
+            le_responsable_existait_deja = ResponsableCaisse.objects.filter(
+                user=admin_user
+            ).exists()
+        yield
+        if not le_responsable_existait_deja:
+            with schema_context(TENANT_SCHEMA):
+                ResponsableCaisse.objects.filter(user=admin_user).delete()
+
     def _make_client(self, admin_user, tenant):
-        """Cree un client DRF authentifie comme admin du tenant.
-        / Creates a DRF client authenticated as tenant admin."""
+        """Cree un client DRF authentifie comme admin du tenant, caisse ouverte.
+        La session du client est la sienne : rien a nettoyer cote session.
+        / Creates a DRF client authenticated as tenant admin, register opened.
+        The client's session is its own: nothing to clean on the session side."""
         from rest_framework.test import APIClient
         client = APIClient()
         client.force_authenticate(user=admin_user)
         client.defaults['SERVER_NAME'] = f'{TENANT_SCHEMA}.tibillet.localhost'
+        # Le responsable doit pouvoir ouvrir tous les PV existant a cet instant.
+        # / The manager must open all POS existing right now.
+        ouvrir_la_caisse_pour_ce_compte(client, admin_user)
         return client
 
     def test_point_de_vente_charge_vrais_produits(self, admin_user, tenant, premier_pv, tag_id_carte_primaire):

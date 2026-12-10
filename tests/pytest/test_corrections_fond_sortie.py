@@ -22,6 +22,9 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_corrections_fond_sortie.py -v
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 sys.path.insert(0, '/DjangoFiles')
@@ -139,6 +142,9 @@ class TestCorrectionsFondSortie(FastTenantTestCase):
         # Client HTTP avec session admin / HTTP client with admin session
         self.c = TenantClient(self.tenant)
         self.c.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.c, self.admin)
 
     # ----------------------------------------------------------------------- #
     #  Helpers : une vente reglee, une cloture journaliere                     #

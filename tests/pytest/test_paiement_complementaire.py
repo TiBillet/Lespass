@@ -49,6 +49,7 @@ from laboutik.models import PointDeVente
 from fabriques_responsable_caisse import (
     creer_un_responsable_de_caisse,
     ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
 )
 
 
@@ -155,8 +156,9 @@ class TestPaiementComplementaire(FastTenantTestCase):
         Token.objects.create(wallet=self.wallet1, asset=self.asset_tlf, value=600)
         Token.objects.create(wallet=self.wallet2, asset=self.asset_tlf, value=800)
 
-        # Caissier : admin du tenant, session navigateur (sans responsable de caisse).
-        # / Cashier: tenant admin, browser session (no register manager).
+        # Caissier : admin du tenant, session navigateur, caisse ouverte avec lui comme
+        # responsable (ci-dessous, après la création du point de vente).
+        # / Cashier: tenant admin, browser session, register opened with him as manager.
         self.admin, _ = TibilletUser.objects.get_or_create(
             email='admin-complement@tibillet.localhost',
             defaults={
@@ -168,6 +170,9 @@ class TestPaiementComplementaire(FastTenantTestCase):
         self.admin.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.admin)
 
     def _creer_carte_avec_wallet(self, tag_id, prefixe_email):
         """Crée un user + wallet local + CarteCashless liée.

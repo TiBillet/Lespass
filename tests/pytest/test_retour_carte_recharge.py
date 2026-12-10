@@ -42,8 +42,11 @@ from Customers.models import Client
 from QrcodeCashless.models import CarteCashless, Detail
 from fedow_core.models import Asset, Token, Transaction
 from fedow_core.services import WalletService
-from fabriques_responsable_caisse import ouvrir_la_caisse_en_session
-from laboutik.models import responsable_de_la_carte
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
+)
+from laboutik.models import ResponsableCaisse, responsable_de_la_carte
 
 # Prefixe pour reconnaitre les donnees de ce fichier (base de dev, sans rollback)
 # / Prefix to recognise this file's data (dev DB, no rollback)
@@ -280,7 +283,7 @@ def carte_client(tenant_lespass):
         wallet_client.delete()
 
 
-def _client_connecte_admin(tenant_lespass):
+def _client_connecte_admin(tenant_lespass, mode_recharge=False, ouvrir_la_caisse=True):
     """
     Client HTTP connecte en admin du tenant (meme pattern que test_pos_vider_carte).
     / HTTP client logged in as tenant admin (same pattern as test_pos_vider_carte).
@@ -302,7 +305,32 @@ def _client_connecte_admin(tenant_lespass):
         utilisateur.espece = TibilletUser.TYPE_HUM
         utilisateur.save(update_fields=["is_active", "espece"])
     client_http.force_login(utilisateur)
+    if ouvrir_la_caisse:
+        # La caisse exige un responsable en session, même pour un admin du lieu : l'admin
+        # l'est ici, avec tous les points de vente créés AVANT cet appel (les fixtures).
+        # `mode_recharge=True` pour les écrans de recharge.
+        # / The register needs a manager in session, even for a venue admin: the admin
+        # is it here, with every POS created BEFORE this call (the fixtures).
+        with tenant_context(tenant_lespass):
+            ouvrir_la_caisse_pour_ce_compte(
+                client_http, utilisateur, mode_recharge=mode_recharge
+            )
     return client_http
+
+
+@pytest.fixture(autouse=True)
+def _supprimer_le_responsable_de_caisse_de_l_admin_de_test(tenant_lespass):
+    """
+    La base de dev n'a pas de rollback : le responsable de caisse créé pour l'admin de
+    test est supprimé à la fin de chaque test, pour ne pas rester dans la vraie liste.
+    / The dev DB has no rollback: the manager created for the test admin is deleted at
+    the end of each test.
+    """
+    yield
+    with tenant_context(tenant_lespass):
+        ResponsableCaisse.objects.filter(
+            user__email="rc_test-admin@tibillet.localhost"
+        ).delete()
 
 
 def _ouvrir_la_caisse_du_caissier(client_http, carte_caissier):
@@ -422,7 +450,7 @@ def test_retour_carte_avec_pv_cashless_mais_sans_mode_recharge_masque_la_recharg
     assert 'data-testid="recharge-produit-1"' not in contenu
 
 
-def test_retour_carte_sans_responsable_masque_la_recharge(
+def test_retour_carte_sans_responsable_renvoie_vers_l_ecran_d_ouverture(
     tenant_lespass,
     point_de_vente,
     carte_caissier_en_mode_recharge,
@@ -430,18 +458,20 @@ def test_retour_carte_sans_responsable_masque_la_recharge(
     produits_de_recharge,
 ):
     """
-    Aucun responsable de caisse dans la session (acces admin) : pas de recharge.
-    / No register manager in the session (admin access): no top-up.
+    Aucun responsable de caisse dans la session, même pour un admin du lieu : la caisse
+    renvoie vers l'écran d'ouverture (302), sans aucune zone de recharge.
+    / No register manager in the session, even for a venue admin: redirect to the
+    opening screen (302), no top-up zone.
     """
-    client_http = _client_connecte_admin(tenant_lespass)
+    client_http = _client_connecte_admin(tenant_lespass, ouvrir_la_caisse=False)
     reponse = client_http.post(
         URL_RETOUR_CARTE,
         {"tag_id": carte_client.tag_id, "uuid_pv": str(point_de_vente.uuid)},
     )
-    contenu = reponse.content.decode()
 
-    assert reponse.status_code == 200
-    assert 'data-testid="recharge-produit-1"' not in contenu
+    assert reponse.status_code == 302
+    assert "/laboutik/caisse/" in reponse["Location"]
+    assert 'data-testid="recharge-produit-1"' not in reponse.content.decode()
 
 
 def test_retour_carte_inconnue_propose_de_scanner_une_autre_carte(tenant_lespass):
@@ -495,7 +525,7 @@ def test_retour_carte_inconnue_masque_les_autres_actions(tenant_lespass):
 def test_recharge_etape_combien_affiche_les_tarifs_du_produit(
     tenant_lespass, point_de_vente, carte_client, produits_de_recharge
 ):
-    client_http = _client_connecte_admin(tenant_lespass)
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
     reponse = client_http.get(
         URL_RECHARGE_CARTE,
         {
@@ -517,7 +547,7 @@ def test_recharge_tarif_fixe_affiche_la_confirmation_et_les_especes(
 ):
     produit_local = produits_de_recharge["produit_local"]
     tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
-    client_http = _client_connecte_admin(tenant_lespass)
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
     reponse = client_http.get(
         URL_RECHARGE_CARTE,
         {
@@ -542,7 +572,7 @@ def test_recharge_montant_libre_invalide_affiche_une_erreur(
 ):
     produit_local = produits_de_recharge["produit_local"]
     tarif_libre = _tarif(produit_local, libre=True)
-    client_http = _client_connecte_admin(tenant_lespass)
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
     reponse = client_http.get(
         URL_RECHARGE_CARTE,
         {
@@ -565,7 +595,7 @@ def test_recharge_montant_libre_avec_virgule_donne_des_centimes(
 ):
     produit_local = produits_de_recharge["produit_local"]
     tarif_libre = _tarif(produit_local, libre=True)
-    client_http = _client_connecte_admin(tenant_lespass)
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
     reponse = client_http.get(
         URL_RECHARGE_CARTE,
         {
@@ -638,7 +668,7 @@ def test_recharge_tuiles_payantes_ouvrent_la_popup_de_confirmation(
     """
     produit_local = produits_de_recharge["produit_local"]
     tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
-    client_http = _client_connecte_admin(tenant_lespass)
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
     reponse = client_http.get(
         URL_RECHARGE_CARTE,
         {
@@ -668,7 +698,7 @@ def test_confirmer_en_mode_recharge_soumet_le_formulaire_de_recharge(
     confirmer?recharge=1 : le bouton Valider soumet #card-recharge-form.
     / confirmer?recharge=1: Validate submits #card-recharge-form.
     """
-    client_http = _client_connecte_admin(tenant_lespass)
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
     reponse = client_http.get(
         "/laboutik/paiement/confirmer/",
         {"method": "espece", "total": "5.00", "recharge": "1"},
@@ -844,7 +874,7 @@ def test_recharge_montant_libre_affiche_le_pave_numerique(
     """
     produit_local = produits_de_recharge["produit_local"]
     tarif_libre = _tarif(produit_local, libre=True)
-    client_http = _client_connecte_admin(tenant_lespass)
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
     reponse = client_http.get(
         URL_RECHARGE_CARTE,
         {

@@ -1401,10 +1401,11 @@ class Command(BaseCommand):
                 self.stdout.write(f"  Carte primaire existante : {tag_id_cm}")
 
             # --- Les autres cas d'ouverture de la caisse ---
-            # Le caissier de démo ci-dessus ouvre par sa carte ET par la liste.
+            # Le caissier de démo ci-dessus est en mode recharge : il ouvre seulement
+            # par sa carte (laboutik.models.responsables_choisissables_dans_la_liste).
             # Les responsables suivants couvrent les autres cas :
             # 1. « Gérante Carte Seule » : carte NFC uniquement, absente de la liste ;
-            # 2. « Bénévole Avec Carte » : carte ET liste, recharge, deux PV ;
+            # 2. « Bénévole Avec Carte » : carte ET liste, sans recharge, deux PV ;
             # 3. « Bénévole Sans Carte » : liste seulement, aucun droit, un PV ;
             # 4. une ancienne carte primaire SANS compte : la caisse affiche
             #    « Carte primaire mais non liée à un responsable ».
@@ -1429,7 +1430,7 @@ class Command(BaseCommand):
                     "prenom": "Bénévole",
                     "nom": "Avec Carte",
                     "edit_mode": False,
-                    "mode_recharge": True,
+                    "mode_recharge": False,
                     "carte_nfc_obligatoire": False,
                     "points_de_vente": [pdv_bar, pdv_cashless],
                 },

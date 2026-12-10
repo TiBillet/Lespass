@@ -23,6 +23,9 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_popups_paiement_v2.py -v
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import re
 
 import pytest
@@ -35,6 +38,7 @@ from AuthBillet.models import TibilletUser, Wallet
 from Customers.models import Client
 from fedow_core.models import Asset, Token, Transaction
 from fedow_core.services import WalletService
+from laboutik.models import ResponsableCaisse
 
 PREFIXE = "[popup_v2_test]"
 URL_CONFIRMER = "/laboutik/paiement/confirmer/"
@@ -64,7 +68,28 @@ def _client_connecte_admin(tenant_lespass):
         utilisateur.espece = TibilletUser.TYPE_HUM
         utilisateur.save(update_fields=["is_active", "espece"])
     client_http.force_login(utilisateur)
+    # La caisse exige un responsable en session, même pour un admin du lieu.
+    # ResponsableCaisse est une table du lieu : on l'écrit dans son schéma.
+    # / The register needs a manager in session, even for a venue admin.
+    with tenant_context(tenant_lespass):
+        ouvrir_la_caisse_pour_ce_compte(client_http, utilisateur)
     return client_http
+
+
+@pytest.fixture(autouse=True)
+def _supprimer_le_responsable_de_caisse_du_compte_de_test(tenant_lespass):
+    """
+    Ce fichier n'a pas de rollback : le responsable de caisse créé pour le compte de
+    test est supprimé à la fin de chaque test, pour ne pas apparaître dans la vraie
+    liste des responsables du lieu.
+    / No rollback in this file: the manager created for the test account is deleted at
+    the end of each test.
+    """
+    yield
+    with tenant_context(tenant_lespass):
+        ResponsableCaisse.objects.filter(
+            user__email="popup_v2_test-admin@tibillet.localhost"
+        ).delete()
 
 
 # ---------------------------------------------------------------------------

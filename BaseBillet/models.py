@@ -3364,21 +3364,20 @@ def vider_le_cache_quand_la_galerie_d_un_evenement_change(sender, instance, acti
 
     reverse=False : la modification part de l'événement (event.carrousel.add(...)),
     `instance` est l'événement.
-    reverse=True : elle part de l'image (carrousel.events.add(...)), `pk_set`
-    contient les uuid des événements touchés.
-    / reverse=False: instance is the event. reverse=True: pk_set holds the event uuids.
+    reverse=True (la modification part de l'image) n'est pas traité : aucun code ne
+    modifie la galerie depuis l'image (CarrouselAdmin n'affiche pas `events`).
+    / reverse=False: instance is the event. reverse=True is not handled: nothing
+    edits the gallery from the image side.
+
+    La liste de l'agenda est aussi en cache, avec l'image de chaque événement :
+    on réécrit son jeton de version, comme Event.save().
+    / The agenda list is cached with each event image: rewrite its version token.
     """
-    if action not in ("post_add", "post_remove", "post_clear"):
+    if action not in ("post_add", "post_remove", "post_clear") or reverse:
         return
 
-    if reverse:
-        # pk_set vaut None pour un clear() lancé depuis l'image : aucun événement à vider.
-        # / pk_set is None for a clear() from the image side.
-        uuids_des_evenements_touches = pk_set or []
-    else:
-        uuids_des_evenements_touches = [instance.pk]
-
-    vider_le_cache_des_images_des_evenements(uuids_des_evenements_touches)
+    vider_le_cache_des_images_des_evenements([instance.pk])
+    cache.set(f'event_list_version_{connection.tenant.uuid}', uuid4().hex, None)
 
 
 @receiver(post_save, sender=Carrousel)
@@ -3394,9 +3393,16 @@ def vider_le_cache_quand_une_image_de_galerie_change(sender, instance, **kwargs)
     pre_delete et non post_delete : après la suppression, le lien vers les
     événements n'existe plus, et on ne saurait plus quels caches vider.
     / pre_delete, not post_delete: after deletion the link to the events is gone.
+
+    La liste de l'agenda est aussi en cache, avec l'image de chaque événement :
+    on réécrit son jeton de version, comme Event.save().
+    / The agenda list is cached with each event image: rewrite its version token.
     """
     uuids_des_evenements_de_cette_image = list(instance.events.values_list("pk", flat=True))
+    if not uuids_des_evenements_de_cette_image:
+        return
     vider_le_cache_des_images_des_evenements(uuids_des_evenements_de_cette_image)
+    cache.set(f'event_list_version_{connection.tenant.uuid}', uuid4().hex, None)
 
 
 class EvenementDuPass(models.Model):

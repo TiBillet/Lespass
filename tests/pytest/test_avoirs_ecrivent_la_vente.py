@@ -196,6 +196,9 @@ briefs CHANTIER-05-briefs/05-D-3a.md, 05-D-3b.md, 05-D-3c-1.md, 05-D-3c-2.md,
 Lancer / Run : make test ARGS="tests/pytest/test_avoirs_ecrivent_la_vente.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import logging
 import uuid
 from contextlib import contextmanager
@@ -2632,6 +2635,15 @@ def vendre_des_billets_en_especes_a_la_caisse(lieu, acheteur, billetterie, quant
         hidden=True,
     )
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Le caissier est un admin du lieu : il ouvre la caisse comme responsable, APRÈS la
+    # création du point de vente. Son compte est relu depuis la session du client.
+    # / The cashier is a venue admin: opens the register as manager, after the POS exists.
+    from AuthBillet.models import TibilletUser
+
+    compte_du_caissier = TibilletUser.objects.get(
+        pk=client_du_caissier.session["_auth_user_id"]
+    )
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier, compte_du_caissier)
     prix_du_billet_en_centimes = int(round(billetterie.tarif.prix * 100))
     cle_de_la_tuile_billet = (
         f"repid-{billetterie.evenement.uuid}__{billetterie.tarif.uuid}"

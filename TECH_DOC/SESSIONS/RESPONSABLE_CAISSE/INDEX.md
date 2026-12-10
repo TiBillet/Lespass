@@ -9,7 +9,8 @@ le responsable de caisse, sa carte primaire, et la session d'ouverture.
 
 | # | Chantier | Statut | Fichier |
 |---|---|---|---|
-| 01 | Ouverture sans carte NFC, responsable de caisse, fin du tag dans les URL | 🚧 En cours (2026-12-09) | [CHANTIER-01-ouverture-sans-carte.md](CHANTIER-01-ouverture-sans-carte.md) |
+| 01 | Ouverture sans carte NFC, responsable de caisse, fin du tag dans les URL | ✅ Commité (a413b48a) | [CHANTIER-01-ouverture-sans-carte.md](CHANTIER-01-ouverture-sans-carte.md) |
+| 02 | Recharge seulement après un badge, fin du passe-droit admin | 🚧 Codé (2026-12-10), non commité | [CHANTIER-02-recharge-par-carte-et-fin-du-passe-droit-admin.md](CHANTIER-02-recharge-par-carte-et-fin-du-passe-droit-admin.md) |
 
 ## Avis juridique (2026-12-09, recherche en ligne, agent Opus)
 

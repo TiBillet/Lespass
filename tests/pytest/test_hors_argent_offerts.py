@@ -76,6 +76,7 @@ from fabriques_ecran import euros  # noqa: E402
 from fabriques_responsable_caisse import (  # noqa: E402
     creer_un_responsable_de_caisse,
     ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
 )
 
 PRIX_VIN_CENTIMES = 500
@@ -193,6 +194,9 @@ class TestLignesHorsArgent(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.navigateur = TenantClient(self.tenant)
         self.navigateur.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.navigateur, self.caissier)
 
     # ------------------------------------------------------------------
     # Utilitaires

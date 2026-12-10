@@ -1,9 +1,9 @@
 {% load i18n unfold %}
 {# Bandeau pour charger le plan comptable par defaut (un seul plan, 6 chiffres).     #}
-{# Le bouton envoie un POST HTMX vers le ViewSet charger-plan-comptable              #}
-{# (laboutik/views.py) : il AJOUTE ce qui manque, il n'efface rien.                  #}
+{# Le bouton envoie un POST HTMX vers CompteComptableAdmin.charger_le_plan_par_defaut #}
+{# (Administration/admin/laboutik.py) : il AJOUTE ce qui manque, il n'efface rien.   #}
 {# / Banner to load the default chart of accounts. The button sends an HTMX POST to  #}
-{# the charger-plan-comptable ViewSet action: it ADDS what is missing, erases nothing. #}
+{# CompteComptableAdmin.charger_le_plan_par_defaut: it ADDS what is missing only.     #}
 {# En tete : le composant « Plan complet ? ». En bas : une phrase d'aide par nature   #}
 {# de compte (la liste est regroupee par nature, CompteComptableAdmin.ordering).      #}
 {# / On top: "Complete plan?". Below: one help sentence per account nature.           #}

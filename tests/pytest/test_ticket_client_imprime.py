@@ -50,6 +50,9 @@ Lancement / Run:
     make test ARGS="tests/pytest/test_ticket_client_imprime.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django vit dans /DjangoFiles a l'interieur du conteneur.
@@ -276,6 +279,9 @@ class TestTicketClientImprime(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.navigateur = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE="fr")
         self.navigateur.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.navigateur, self.caissier)
 
     # ------------------------------------------------------------------
     # Utilitaires : les ventes par la route de paiement

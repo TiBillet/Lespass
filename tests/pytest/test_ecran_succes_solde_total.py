@@ -72,12 +72,26 @@ from test_caracterisation_caisse import (
     creer_un_point_de_vente,
     creer_une_carte_nfc_chargee,
 )
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte
 from test_caracterisation_en_ligne import creer_un_administrateur_du_lieu
 
 pytestmark = pytest.mark.django_db
 
 PRIX_DU_CAFE_EN_EUROS = "3.10"
 PRIX_DU_CAFE_EN_CENTIMES = 310
+
+
+def client_de_l_admin_avec_la_caisse_ouverte(lieu):
+    """
+    Un admin du lieu connecté, la caisse ouverte à son nom : sans responsable en
+    session, tout compte est renvoyé vers l'écran d'ouverture. À appeler après la
+    création des points de vente du test.
+    / A logged-in venue admin with the register open in their name.
+    """
+    client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
+    return client_de_l_admin
+
 
 
 @pytest.fixture(autouse=True)
@@ -114,7 +128,7 @@ def comptoir(lieu):
     return SimpleNamespace(
         cafe=cafe,
         point_de_vente=point_de_vente,
-        client_du_caissier=creer_un_administrateur_du_lieu(lieu),
+        client_du_caissier=client_de_l_admin_avec_la_caisse_ouverte(lieu),
         responsable_du_caissier=un_responsable_de_caisse_du_caissier(point_de_vente),
     )
 
@@ -442,6 +456,9 @@ def test_carte_anonyme_qui_prend_une_adhesion_garde_le_bon_total(lieu):
     adhesion = creer_adhesion(prix="5.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=1000)
     adherente = creer_utilisateur(prenom="Ada", nom="Lovelace")
     adherente.wallet = Wallet.objects.create(
@@ -495,6 +512,9 @@ def test_carte_anonyme_qui_prend_une_adhesion_compte_le_fed_de_l_adherente(lieu)
     adhesion = creer_adhesion(prix="5.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     carte = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=100)
     adherente = creer_utilisateur(prenom="Ada", nom="Lovelace")

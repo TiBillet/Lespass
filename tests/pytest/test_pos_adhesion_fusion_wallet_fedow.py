@@ -65,6 +65,7 @@ from fedow_core.services import AssetService
 from fabriques_responsable_caisse import (
     creer_un_responsable_de_caisse,
     ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
 )
 from laboutik.models import PointDeVente
 
@@ -252,6 +253,9 @@ class TestPosAdhesionFusionWalletFedow(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.caissier)
 
         # L'email du membre identifie au comptoir. Il n'existe pas encore en base :
         # c'est le cas nominal, celui d'un nouvel adherent.

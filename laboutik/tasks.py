@@ -20,6 +20,7 @@ import logging
 import smtplib
 
 from django.utils.translation import activate
+from django.utils.translation import gettext as _
 
 from TiBillet.celery import app
 
@@ -66,7 +67,7 @@ def envoyer_l_invitation_au_responsable_de_caisse(email_du_responsable, url_de_c
 
     mail = CeleryMailerClass(
         email_du_responsable,
-        f"{nom_du_lieu} : vous êtes responsable de caisse",
+        _("%(nom_du_lieu)s : vous êtes responsable de caisse") % {"nom_du_lieu": nom_du_lieu},
         template="emails/invitation_responsable_caisse.html",
         context={
             "organisation": nom_du_lieu,

@@ -187,6 +187,43 @@ def test_une_ancienne_carte_primaire_sans_responsable_demande_d_en_creer_un(
 
 
 # --------------------------------------------------------------------------
+# L'écran d'ouverture n'est pas public
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "methode, url_de_l_ecran_d_ouverture",
+    [
+        ("get", URL_DE_L_ECRAN_D_OUVERTURE),
+        ("get", URL_DE_LA_LISTE),
+        ("post", URL_DU_BADGE),
+        ("post", URL_DE_L_OUVERTURE_PAR_LA_LISTE),
+    ],
+)
+@pytest.mark.parametrize("profil", ["anonyme", "utilisateur_non_admin"])
+def test_l_ecran_d_ouverture_est_refuse_a_un_anonyme_et_a_un_utilisateur_non_admin(
+    lieu, profil, methode, url_de_l_ecran_d_ouverture
+):
+    """Seuls un terminal appairé, un admin du lieu ou une clé API passent
+    (HasLaBoutikTerminalAccess). Un visiteur anonyme ou un client connecté du lieu
+    reçoit un 403 sur les 4 routes de l'écran d'ouverture, et aucune caisse n'est
+    ouverte dans sa session.
+    / Only a paired terminal, a venue admin or an API key get in: an anonymous
+    visitor or a logged-in customer gets 403 on the 4 opening-screen routes."""
+    responsable = creer_un_responsable_de_caisse()
+    if profil == "anonyme":
+        client_du_visiteur = client_connecte()
+    else:
+        client_du_visiteur = client_connecte(creer_utilisateur(prenom="Client", nom="Du Lieu"))
+
+    donnees = {"tag_id": responsable.carte_primaire().tag_id, "responsable_uuid": str(responsable.uuid)}
+    reponse = getattr(client_du_visiteur, methode)(url_de_l_ecran_d_ouverture, donnees)
+
+    assert reponse.status_code == 403
+    assert CLE_SESSION_RESPONSABLE not in client_du_visiteur.session
+
+
+# --------------------------------------------------------------------------
 # Ouverture par la liste
 # --------------------------------------------------------------------------
 
@@ -228,6 +265,26 @@ def test_un_responsable_carte_nfc_uniquement_n_ouvre_pas_par_la_liste(lieu):
     responsable = creer_un_responsable_de_caisse(points_de_vente=[point_de_vente])
     responsable.carte_nfc_obligatoire = True
     responsable.save(update_fields=["carte_nfc_obligatoire"])
+    client_du_terminal = creer_un_terminal_connecte(lieu)
+
+    reponse_de_la_liste = client_du_terminal.get(URL_DE_LA_LISTE)
+    reponse_du_post_force = client_du_terminal.post(
+        URL_DE_L_OUVERTURE_PAR_LA_LISTE, {"responsable_uuid": str(responsable.uuid)}
+    )
+
+    assert f"caisse-btn-responsable-{responsable.uuid}" not in reponse_de_la_liste.content.decode()
+    assert "HX-Redirect" not in reponse_du_post_force.headers
+    assert CLE_SESSION_RESPONSABLE not in client_du_terminal.session
+
+
+def test_un_responsable_en_mode_recharge_n_ouvre_pas_par_la_liste(lieu):
+    """Mode recharge : la recharge crée de l'argent, elle exige la carte posée.
+    Absent de la liste, et un POST forcé n'ouvre pas la caisse.
+    / Top-up mode: not listed, and a forced POST does not open the register."""
+    point_de_vente = creer_un_point_de_vente_visible()
+    responsable = creer_un_responsable_de_caisse(
+        points_de_vente=[point_de_vente], mode_recharge=True
+    )
     client_du_terminal = creer_un_terminal_connecte(lieu)
 
     reponse_de_la_liste = client_du_terminal.get(URL_DE_LA_LISTE)
@@ -310,6 +367,31 @@ def test_un_terminal_sans_responsable_ne_peut_pas_preparer_un_paiement(lieu):
     )
 
     assert reponse.headers.get("HX-Redirect", "").startswith(URL_DE_L_ECRAN_D_OUVERTURE)
+
+
+def test_un_admin_du_lieu_sans_responsable_est_renvoye_vers_l_ouverture(lieu):
+    """Un admin du lieu n'a pas de passe-droit : sans responsable dans sa session, il
+    est renvoyé vers l'écran d'ouverture, comme un terminal.
+    / A venue admin without a manager in session is sent to the opening screen."""
+    point_de_vente = creer_un_point_de_vente_visible()
+    admin_du_lieu = creer_utilisateur(prenom="Admin", nom="Du Lieu")
+    admin_du_lieu.client_admin.add(lieu.tenant)
+    client_de_l_admin = client_connecte(admin_du_lieu)
+
+    reponse_du_point_de_vente = client_de_l_admin.get(
+        URL_DU_POINT_DE_VENTE, {"uuid_pv": str(point_de_vente.uuid)}
+    )
+    reponse_du_paiement = client_de_l_admin.post(
+        URL_DES_MOYENS_DE_PAIEMENT,
+        {"uuid_pv": str(point_de_vente.uuid)},
+        HTTP_HX_REQUEST="true",
+    )
+
+    assert reponse_du_point_de_vente.status_code == 302
+    assert reponse_du_point_de_vente["Location"].startswith(URL_DE_L_ECRAN_D_OUVERTURE)
+    assert reponse_du_paiement.headers.get("HX-Redirect", "").startswith(
+        URL_DE_L_ECRAN_D_OUVERTURE
+    )
 
 
 def test_un_responsable_n_ouvre_pas_un_point_de_vente_qui_n_est_pas_le_sien(lieu):

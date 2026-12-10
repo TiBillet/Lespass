@@ -9,15 +9,14 @@ vérifie le terminal ou l'admin du lieu. Celle-ci vérifie QUI encaisse.
 
 Elle laisse passer :
 - les actions de l'écran d'ouverture (on n'a pas encore de responsable) ;
-- le superuser et l'admin du lieu, même sans responsable : l'admin ouvre la
-  caisse dans son navigateur pour dépanner ;
 - une session qui porte un responsable qui existe encore.
-Un terminal sans responsable est donc refusé partout ailleurs : il ne peut ni
-choisir un point de vente caché, ni clôturer.
-/ Lets through: opening-screen actions, superuser and venue admin, and a session
-  holding an existing manager. A terminal without a manager is refused.
+Tout le reste est refusé, admin du lieu compris : un admin ouvre la caisse comme
+tout le monde (badge, ou liste). Les vues de caisse peuvent donc compter sur un
+responsable en session.
+/ Lets through: opening-screen actions and a session holding an existing manager.
+  Everything else is refused, venue admin included.
 
-Spec : TECH_DOC/SESSIONS/RESPONSABLE_CAISSE/CHANTIER-01-ouverture-sans-carte.md (§7.1)
+Spec : TECH_DOC/SESSIONS/RESPONSABLE_CAISSE/CHANTIER-02-recharge-par-carte-et-fin-du-passe-droit-admin.md (§3.2)
 """
 
 from rest_framework import permissions
@@ -34,25 +33,12 @@ ACTIONS_DE_L_ECRAN_D_OUVERTURE = (
 )
 
 
-def est_admin_du_lieu(user):
-    """
-    Superuser, ou admin du lieu courant. Jamais `is_staff` (partagé par tous les lieux).
-    / Superuser or admin of the current venue. Never is_staff.
-    """
-    if not user or not user.is_authenticated:
-        return False
-    return user.is_superuser or user.is_current_tenant_admin()
-
-
 class HasResponsableCaisseEnSession(permissions.BasePermission):
     message = "Caisse non ouverte : choisissez un responsable de caisse."
 
     def has_permission(self, request, view):
         action_de_la_vue = getattr(view, "action", None)
         if action_de_la_vue in ACTIONS_DE_L_ECRAN_D_OUVERTURE:
-            return True
-
-        if est_admin_du_lieu(request.user):
             return True
 
         return responsable_de_la_session(request) is not None

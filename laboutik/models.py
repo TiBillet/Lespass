@@ -1121,7 +1121,8 @@ class ResponsableCaisse(models.Model):
         verbose_name=_("Mode recharge"),
         help_text=_(
             "Autorise ce responsable à recharger les cartes cashless, depuis le check "
-            "carte et depuis les tuiles de recharge."
+            "carte et depuis les tuiles de recharge. Un responsable en mode recharge "
+            "ouvre la caisse seulement avec sa carte NFC primaire."
         ),
     )
     # Coché : ce responsable n'apparaît pas dans la liste de l'écran d'ouverture.
@@ -1184,6 +1185,30 @@ def responsable_de_la_carte(carte):
     if carte is None or carte.user_id is None:
         return None
     return ResponsableCaisse.objects.filter(user_id=carte.user_id).first()
+
+
+def responsables_choisissables_dans_la_liste():
+    """
+    Les responsables qu'on peut choisir sur l'écran d'ouverture, sans poser de carte.
+    / The managers that can be picked on the opening screen, without a card.
+
+    LOCALISATION : laboutik/models.py
+
+    Sont exclus :
+    - « Ouverture par carte NFC uniquement » (carte_nfc_obligatoire) ;
+    - « Mode recharge » : la recharge crée de l'argent sur une carte, elle exige la
+      carte primaire posée à l'ouverture.
+    Lue par la liste ET par l'ouverture par la liste (laboutik/views.py) : les deux
+    doivent dire la même chose, sinon un POST forcé ouvrirait ce que la liste cache.
+    / Excludes "NFC card only" and "top-up mode". Read by the list AND the opening:
+      they must agree, or a forced POST would open what the list hides.
+
+    :return: QuerySet de ResponsableCaisse
+    """
+    return ResponsableCaisse.objects.select_related("user").filter(
+        carte_nfc_obligatoire=False,
+        mode_recharge=False,
+    )
 
 
 def carte_primaire_la_plus_ancienne_du_lieu():

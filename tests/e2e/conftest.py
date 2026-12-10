@@ -1228,22 +1228,27 @@ def ensure_pos_data():
 
 def ouvrir_la_caisse_comme_caissier_de_demo(page):
     """
-    Ouvre la caisse par la vraie interface, sans carte : écran d'ouverture,
-    « Choisir un·e responsable », puis « Caissier Démo » (responsable de démo créé par
-    create_test_pos_data : mode gérant, mode recharge, 7 points de vente, carte
-    primaire DEMO_TAGID_CM). Le responsable est rangé dans la session du navigateur :
-    les requêtes suivantes encaissent en son nom, sans tag dans l'URL.
+    Ouvre la caisse par la vraie interface, en badgeant la carte du « Caissier Démo »
+    (responsable de démo créé par create_test_pos_data : mode gérant, mode recharge,
+    7 points de vente, carte primaire DEMO_TAGID_CM). En mode recharge, il n'est pas
+    dans la liste : il ouvre seulement par sa carte. Le badge passe par le lecteur
+    simulé du mode démo (saisie du tag, validée par Entrée).
+    Le responsable est rangé dans la session du navigateur : les requêtes suivantes
+    encaissent en son nom, sans tag dans l'URL.
+    Ce chemin appelle le vrai ancien Fedow (vérification de la carte primaire).
     La page doit déjà être connectée (admin du lieu ou terminal).
-    / Opens the register through the real UI as the demo manager. The page must
-    already be logged in.
+    / Opens the register through the real UI by tapping the demo manager's card on
+    the simulated reader. Calls the real old Fedow. The page must be logged in.
 
     LOCALISATION : tests/e2e/conftest.py
     """
+    from django.conf import settings
+
     page.goto("/laboutik/caisse/")
-    page.locator('[data-testid="caisse-btn-choisir-responsable"]').click()
-    page.locator('[data-testid="caisse-liste-responsables"]').get_by_text(
-        "Caissier Démo"
-    ).click()
+    page.locator(".nfc-toggle-simu .touch").click()
+    saisie_du_tag = page.locator("#nfc-simu-manual-input")
+    saisie_du_tag.fill(settings.DEMO_TAGID_CM)
+    saisie_du_tag.press("Enter")
     page.wait_for_url("**/laboutik/caisse/point_de_vente/**", timeout=10_000)
 
 
@@ -1256,11 +1261,10 @@ def pos_page(browser, login_as_admin, django_shell, ensure_pos_data):
     Usage : pos = pos_page(page, "Adhesions")
     Retourne la page Playwright prête sur la caisse.
 
-    La caisse s'ouvre par la vraie interface, sans carte : écran d'ouverture,
-    « Choisir un·e responsable », puis le responsable de démo « Caissier Démo »
-    (create_test_pos_data : mode gérant, mode recharge, les 7 points de vente de
-    démo). Le responsable est rangé dans la session : l'URL ne porte aucun tag.
-    / The register opens through the real UI, without a card, as the demo manager.
+    La caisse s'ouvre par la vraie interface, en badgeant la carte du responsable de
+    démo « Caissier Démo » (ouvrir_la_caisse_comme_caissier_de_demo). Le responsable
+    est rangé dans la session : l'URL ne porte aucun tag.
+    / The register opens through the real UI by tapping the demo manager's card.
     """
 
     def _open_pos(page, pv_name_filter="Bar", comportement=None):
