@@ -58,7 +58,6 @@ de caractérisation, `test_caracterisation_en_ligne.py`.
 Lancer / Run : make test ARGS="tests/pytest/test_caracterisation_annulations.py"
 """
 
-import uuid
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -91,8 +90,12 @@ from fabriques_panier import (
     identifiant_unique,
     taches_celery_enregistrees,
 )
+from fabriques_responsable_caisse import (
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
 from fabriques_reservation import vente_admin_especes
-from laboutik.models import CartePrimaire, PointDeVente
+from laboutik.models import PointDeVente
 from QrcodeCashless.models import CarteCashless
 from test_caracterisation_en_ligne import (
     EN_TETE_HTMX,
@@ -388,46 +391,37 @@ def vendre_un_billet_offert_a_la_caisse(lieu, acheteur, billetterie):
       caché, comme tout point de vente de test (tests/PIEGES.md 9.41) ;
     - le caissier est un administrateur du lieu connecté : la caisse accepte sa session
       (BaseBillet/permissions.py) ;
-    - sa carte primaire est en MODE GÉRANT et ouvre ce point de vente. OFFRIR un panier
-      payant l'exige : le serveur lit le mode gérant en base, à partir du tag envoyé dans
-      `tag_id_cm` (laboutik/views.py, `_panier_peut_etre_offert`).
+    - le responsable de caisse est en MODE GÉRANT et ouvre ce point de vente. OFFRIR un
+      panier payant l'exige : le serveur lit le mode gérant en base, sur le responsable
+      de la session (laboutik/views.py, `_panier_peut_etre_offert`).
     La ligne offerte garde le prix du billet (`amount` = prix), moyen « offert ».
     / STARTING STATE: register switched on in memory, hidden ticketing point of sale,
-    admin cashier, manager-mode primary card sent as `tag_id_cm`. The gifted line keeps
+    admin cashier, a manager-mode register manager opened in the session. The gifted line keeps
     the ticket price.
     """
-    # ÉTAT DE DÉPART : le point de vente et la carte du gérant.
-    # / STARTING STATE: the point of sale and the manager's card.
+    # ÉTAT DE DÉPART : le point de vente et le responsable en mode gérant.
+    # / STARTING STATE: the point of sale and the manager-mode register manager.
     point_de_vente_billetterie = PointDeVente.objects.create(
         name=f"TEST_annulations billetterie {identifiant_unique()}",
         comportement=PointDeVente.BILLETTERIE,
         hidden=True,
     )
 
-    # `tag_id` et `number` font 8 caractères au plus (tests/PIEGES.md 9.31).
-    # / tag_id and number are 8 characters max.
-    identifiant_de_la_carte = identifiant_unique().upper()
-    carte_du_gerant = CarteCashless.objects.create(
-        tag_id=identifiant_de_la_carte,
-        number=identifiant_de_la_carte,
-        uuid=uuid.uuid4(),
-    )
-    carte_primaire_du_gerant = CartePrimaire.objects.create(
-        carte=carte_du_gerant,
+    responsable_gerant = creer_un_responsable_de_caisse(
+        points_de_vente=[point_de_vente_billetterie],
         edit_mode=True,
     )
-    carte_primaire_du_gerant.points_de_vente.add(point_de_vente_billetterie)
 
     # Le formulaire de l'écran : un billet, offert, pour le client identifié par e-mail.
     # / The screen's form: one ticket, gifted, for the buyer identified by email.
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_gerant)
     prix_du_billet_en_centimes = int(round(billetterie.tarif.prix * 100))
     cle_de_la_tuile_billet = (
         f"repid-{billetterie.evenement.uuid}__{billetterie.tarif.uuid}"
     )
     donnees_du_formulaire = {
         "uuid_pv": str(point_de_vente_billetterie.uuid),
-        "tag_id_cm": carte_du_gerant.tag_id,
         "moyen_paiement": "gift",
         "total": str(prix_du_billet_en_centimes),
         "given_sum": "0",

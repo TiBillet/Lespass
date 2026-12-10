@@ -1527,10 +1527,10 @@ def declarer_la_carte_perdue(porteur, numero_carte, declarant):
          utilisable partout, comme avant la demande.
     2. La base Lespass : detache la carte de CE porteur (le filtre porte sur lui :
        on ne peut pas detacher la carte de quelqu'un d'autre).
-    3. Si la carte a ete detachee en local et qu'elle etait une carte primaire de caissier
-       (laboutik.CartePrimaire), on la retire dans TOUS les lieux. Fedow fait de meme de son
-       cote (`primary_places.clear()`) : une carte de caissier perdue ne doit plus ouvrir
-       aucune caisse.
+    3. Une carte primaire est la carte du compte d'un responsable de caisse
+       (laboutik.ResponsableCaisse) : detachee de son porteur, elle n'ouvre plus aucune
+       caisse, sans rien a supprimer. Fedow retire de son cote le lien primaire
+       (`primary_places.clear()`).
     Le detachement local ne bloque jamais : une incoherence locale est journalisee
     (logger.error = alerte Sentry), pas montree a l'usager.
     / Fedow first; a 404 still aligns Lespass; any other refusal changes nothing locally.
@@ -1566,9 +1566,8 @@ def declarer_la_carte_perdue(porteur, numero_carte, declarant):
         return CARTE_REFUSEE_PAR_FEDOW
 
     # --- 2. La base Lespass, lue en premier par la caisse V2 / Lespass database ---
-    carte_detachee_en_local = None
     try:
-        carte_detachee_en_local = CarteService.declarer_perdue(
+        CarteService.declarer_perdue(
             user=porteur, number_printed=numero_carte,
         )
     except CarteIntrouvable:
@@ -1602,12 +1601,6 @@ def declarer_la_carte_perdue(porteur, numero_carte, declarant):
             f"pour {uuid_court(porteur.pk)}, TOUJOURS liee dans Lespass ({erreur_detachement_local}). "
             f"Carte perdue encore depensable en caisse V2."
         )
-
-    # --- 3. La carte primaire de caissier, dans tous les lieux / Cashier card, all venues ---
-    if carte_detachee_en_local is not None:
-        from QrcodeCashless.services import retirer_la_carte_des_cartes_primaires
-
-        retirer_la_carte_des_cartes_primaires(carte_detachee_en_local)
 
     logger.info(
         f"Carte perdue : carte {carte_courte(numero_carte)} de {uuid_court(porteur.pk)}, declaree par "

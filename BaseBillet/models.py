@@ -24,7 +24,7 @@ from django.db.models import JSONField, SET_NULL
 from django.db.models import F, Q
 from django.db.models.query import QuerySet
 from django.db.models.deletion import ProtectedError
-from django.db.models.signals import post_save, pre_delete
+from django.db.models.signals import m2m_changed, post_save, pre_delete
 from django.db.transaction import atomic
 from django.dispatch import receiver
 from django.urls import reverse
@@ -401,11 +401,25 @@ class Carrousel(models.Model):
     # Pas de taille minimale : la galerie V2 affiche une petite image à sa taille
     # naturelle, sur un fond flouté (pages/V2/partials/evenement_galerie.html).
     # / No minimum size: the V2 gallery shows a small image at natural size on a blurred background.
+    #
+    # Les variations thumbnail, crop_hdr, crop et social_card sont INDISPENSABLES :
+    # un événement sans image principale prend la première image de sa galerie
+    # (Event.image_de_l_evenement_ou_de_sa_galerie). Cette image remplace alors
+    # Event.img partout : carte de partage (social_card), newsletter (crop_hdr),
+    # carte du réseau (crop), balise <picture> (thumbnail).
+    # Une image ajoutée avant ces variations n'a pas leurs fichiers : on les crée avec
+    # « manage.py all_tenants_command --no-public rendervariations BaseBillet.Carrousel.img -i ».
+    # / thumbnail, crop_hdr, crop and social_card are REQUIRED: the first gallery
+    # image stands in for Event.img everywhere when the event has no main image.
     img = StdImageField(upload_to='images/',
                         variations={
                             'fhd': (1920, 1920),
                             'hdr': (720, 720),
                             'med': (480, 480),
+                            'thumbnail': (150, 90),
+                            'crop_hdr': (960, 540, True),
+                            'crop': (480, 270, True),
+                            'social_card': (1200, 630, True),
                         },
                         delete_orphans=True,
                         verbose_name=_('Image file'),
@@ -2740,6 +2754,36 @@ class Event(models.Model):
 
     show_time = models.BooleanField(default=True, verbose_name=_("Afficher l'heure de l'évènement"))
 
+    def image_de_l_evenement_ou_de_sa_galerie(self):
+        """
+        Renvoie l'image principale de l'événement.
+        Sans image principale, renvoie la première image de sa galerie (Event.carrousel).
+        Sans image dans la galerie, renvoie None.
+        / Returns the event's main image, else the first gallery image, else None.
+
+        LOCALISATION : BaseBillet/models.py
+
+        Cette méthode ne regarde ni le lieu ni la configuration : c'est le rôle de
+        get_img() et de get_social_card(), qui l'appellent en premier.
+        Elle sert aussi directement aux endroits qui n'affichent une image que si
+        l'événement a la sienne (e-mail de réservation, bloc LISTE du skin classic).
+
+        La « première » image est celle de plus petit poids (`order`), comme dans les
+        publications Mastodon et Instagram (reseaux_sociaux/publication.py).
+        Le champ Carrousel.img a les mêmes variations qu'Event.img (social_card, crop…) :
+        l'image renvoyée s'utilise donc comme Event.img.
+
+        :return: StdImageFieldFile ou None
+        """
+        if self.img:
+            return self.img
+
+        premiere_image_de_la_galerie = self.carrousel.order_by("order", "pk").first()
+        if premiere_image_de_la_galerie:
+            return premiere_image_de_la_galerie.img
+
+        return None
+
     def get_social_card(self):
         # Cache key based on instance ID and method name
         cache_key = f'event_get_social_card_{self.pk}'
@@ -2747,9 +2791,13 @@ class Event(models.Model):
         if cached_result is not None:
             return cached_result
 
+        # Repli : image de l'événement, sinon 1re image de sa galerie, sinon image du
+        # lieu, sinon image de la configuration. Même ordre que get_img().
+        # / Fallback: event image, else first gallery image, else venue, else config.
         result = None
-        if self.img:
-            result = self.img.social_card.url
+        image_de_l_evenement = self.image_de_l_evenement_ou_de_sa_galerie()
+        if image_de_l_evenement:
+            result = image_de_l_evenement.social_card.url
         elif self.postal_address:
             if self.postal_address.img:
                 result = self.postal_address.img.social_card.url
@@ -2771,9 +2819,10 @@ class Event(models.Model):
         if cached_result is not None:
             return cached_result
 
-        # Chaine de repli a TROIS niveaux : l'image de l'evenement, sinon celle du LIEU,
-        # sinon celle de la CONFIGURATION du tenant. Un evenement finit donc toujours par
-        # avoir une image, tant que le tenant en a une.
+        # Chaine de repli : l'image de l'evenement, sinon la PREMIERE IMAGE DE SA GALERIE
+        # (image_de_l_evenement_ou_de_sa_galerie), sinon celle du LIEU, sinon celle de la
+        # CONFIGURATION du tenant. Un evenement finit donc toujours par avoir une image,
+        # tant que le tenant en a une.
         #
         # ATTENTION au piege corrige ici : ecrire `elif self.postal_address:` avec un `if`
         # imbrique rend le `else` (l'image de configuration) INATTEIGNABLE des que
@@ -2783,13 +2832,14 @@ class Event(models.Model):
         # Il faut tester `postal_address ET son image` d'un seul tenant pour que le repli
         # continue jusqu'a la configuration.
         #
-        # / THREE-level fallback: event image, else VENUE image, else tenant CONFIG image.
+        # / Fallback: event image, else first GALLERY image, else VENUE image, else CONFIG.
         # Beware: `elif self.postal_address:` with a nested `if` makes the config branch
         # UNREACHABLE as soon as the event has an address without an image — and save()
         # always assigns one. Test address AND its image together.
         result = None
-        if self.img:
-            result = self.img
+        image_de_l_evenement = self.image_de_l_evenement_ou_de_sa_galerie()
+        if image_de_l_evenement:
+            result = image_de_l_evenement
         elif self.postal_address and self.postal_address.img:
             result = self.postal_address.img
         else:
@@ -3259,9 +3309,7 @@ class Event(models.Model):
         super().save(*args, **kwargs)
 
         # Clear the cache for get_img and get_sticker_img methods
-        cache.delete(f'event_get_img_{self.pk}')
-        cache.delete(f'event_get_sticker_img_{self.pk}')
-        cache.delete(f'event_get_social_card_{self.pk}')
+        vider_le_cache_des_images_des_evenements([self.pk])
 
         # Invalide TOUTES les variantes du cache de la liste des évènements de ce tenant :
         # la page principale ET chaque page filtrée par date.
@@ -3283,6 +3331,72 @@ class Event(models.Model):
         ordering = ('datetime',)
         verbose_name = _('Event')
         verbose_name_plural = _('Events')
+
+
+def vider_le_cache_des_images_des_evenements(uuids_des_evenements):
+    """
+    Efface le cache des images de ces événements (get_img, get_sticker_img,
+    get_social_card). Le prochain appel recalcule l'image.
+    / Clears the image cache of these events; the next call recomputes it.
+
+    LOCALISATION : BaseBillet/models.py
+
+    Appelée par Event.save() et par les signaux de la galerie juste en dessous.
+    / Called by Event.save() and by the gallery signals below.
+
+    :param uuids_des_evenements: liste des clés primaires (uuid) des événements
+    """
+    for uuid_de_l_evenement in uuids_des_evenements:
+        cache.delete(f'event_get_img_{uuid_de_l_evenement}')
+        cache.delete(f'event_get_sticker_img_{uuid_de_l_evenement}')
+        cache.delete(f'event_get_social_card_{uuid_de_l_evenement}')
+
+
+@receiver(m2m_changed, sender=Event.carrousel.through)
+def vider_le_cache_quand_la_galerie_d_un_evenement_change(sender, instance, action, reverse, pk_set, **kwargs):
+    """
+    Une image est ajoutée ou retirée de la galerie d'un événement.
+    Sans image principale, la première image de la galerie sert d'image de
+    l'événement (Event.image_de_l_evenement_ou_de_sa_galerie). Le cache est donc vidé.
+    / A gallery image is added or removed: clear the event image cache.
+
+    LOCALISATION : BaseBillet/models.py
+
+    reverse=False : la modification part de l'événement (event.carrousel.add(...)),
+    `instance` est l'événement.
+    reverse=True : elle part de l'image (carrousel.events.add(...)), `pk_set`
+    contient les uuid des événements touchés.
+    / reverse=False: instance is the event. reverse=True: pk_set holds the event uuids.
+    """
+    if action not in ("post_add", "post_remove", "post_clear"):
+        return
+
+    if reverse:
+        # pk_set vaut None pour un clear() lancé depuis l'image : aucun événement à vider.
+        # / pk_set is None for a clear() from the image side.
+        uuids_des_evenements_touches = pk_set or []
+    else:
+        uuids_des_evenements_touches = [instance.pk]
+
+    vider_le_cache_des_images_des_evenements(uuids_des_evenements_touches)
+
+
+@receiver(post_save, sender=Carrousel)
+@receiver(pre_delete, sender=Carrousel)
+def vider_le_cache_quand_une_image_de_galerie_change(sender, instance, **kwargs):
+    """
+    Une image de galerie est modifiée ou supprimée.
+    Les événements qui l'affichent comme image principale doivent la recalculer.
+    / A gallery image is changed or deleted: clear the cache of its events.
+
+    LOCALISATION : BaseBillet/models.py
+
+    pre_delete et non post_delete : après la suppression, le lien vers les
+    événements n'existe plus, et on ne saurait plus quels caches vider.
+    / pre_delete, not post_delete: after deletion the link to the events is gone.
+    """
+    uuids_des_evenements_de_cette_image = list(instance.events.values_list("pk", flat=True))
+    vider_le_cache_des_images_des_evenements(uuids_des_evenements_de_cette_image)
 
 
 class EvenementDuPass(models.Model):
@@ -3408,8 +3522,11 @@ class ProductSold(models.Model):
         if self.product.img:
             return self.product.img
         elif self.event:
-            if self.event.img:
-                return self.event.img
+            # Image de l'événement, sinon 1re image de sa galerie.
+            # / Event image, else first gallery image.
+            image_de_l_evenement = self.event.image_de_l_evenement_ou_de_sa_galerie()
+            if image_de_l_evenement:
+                return image_de_l_evenement
 
         return Configuration.get_solo().img
 

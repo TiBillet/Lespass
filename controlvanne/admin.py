@@ -119,9 +119,9 @@ class CarteMaintenanceAdmin(ModelAdmin):
     # La colonne « carte » affiche le NUMERO IMPRIME (CarteCashless.__str__), soit
     # l'identifiant lisible a l'oeil sur la carte physique — le meme que celui
     # propose par l'autocompletion du formulaire. JAMAIS le Tag ID : il est secret,
-    # qui le connait peut copier la puce. Meme patron que CartePrimaireAdmin.
+    # qui le connait peut copier la puce.
     # / The "carte" column shows the PRINTED NUMBER (CarteCashless.__str__). NEVER
-    # the Tag ID: it is secret (chip cloning). Same pattern as CartePrimaireAdmin.
+    # the Tag ID: it is secret (chip cloning).
     list_display = ("carte", "produit", "notes")
 
     # On cherche sur les DEUX identifiants : le numero imprime (lu sur la carte) et
@@ -132,10 +132,9 @@ class CarteMaintenanceAdmin(ModelAdmin):
     # le Tag ID lu sur la puce (ou le numero imprime) et les resultats arrivent en
     # direct. La recherche s'appuie sur les search_fields de
     # QrcodeCashless.admin.CarteCashlessAdmin (tag_id, number, user__email).
-    # Meme patron que CartePrimaireAdmin (Administration/admin/laboutik.py).
     # / Search field instead of typing the card's numeric pk. Type the NFC Tag ID
     # (or printed number) and results stream in. Relies on CarteCashlessAdmin's
-    # search_fields. Same pattern as CartePrimaireAdmin.
+    # search_fields.
     autocomplete_fields = ("carte",)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):

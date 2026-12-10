@@ -141,7 +141,7 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
       {# (vider_carte_preview, aucune ecriture en base) avec le choix fait : #}
       {# - cloturer : la carte est reinitialisee (vider_carte=true)        #}
       {# - vider : le client garde sa carte (vider_carte=false)            #}
-      {# tag_id = la carte scannee. tag_id_cm et uuid_pv viennent de       #}
+      {# tag_id = la carte scannee. uuid_pv vient de                       #}
       {# #addition-form. La reponse porte son propre #messages : outerHTML. #}
       {# / The link unfolds two buttons; each opens the refund confirmation #}
       {# with the choice already made.                                     #}
@@ -154,7 +154,7 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
           <button type="button" class="vider-bouton vider-bouton--danger"
                   hx-post="{% url 'laboutik-paiement-vider_carte_preview' %}"
                   hx-vals='{"tag_id": "{{ tag_id|escapejs }}", "action_carte": "cloturer"}'
-                  hx-include="#addition-form [name='tag_id_cm'], #addition-form [name='uuid_pv']"
+                  hx-include="#addition-form [name='uuid_pv']"
                   hx-target="#messages" hx-swap="outerHTML"
                   data-loading-disable
                   data-testid="retour-carte-btn-cloturer">
@@ -164,7 +164,7 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
           <button type="button" class="vider-bouton vider-bouton--principal"
                   hx-post="{% url 'laboutik-paiement-vider_carte_preview' %}"
                   hx-vals='{"tag_id": "{{ tag_id|escapejs }}", "action_carte": "vider"}'
-                  hx-include="#addition-form [name='tag_id_cm'], #addition-form [name='uuid_pv']"
+                  hx-include="#addition-form [name='uuid_pv']"
                   hx-target="#messages" hx-swap="outerHTML"
                   data-loading-disable
                   data-testid="retour-carte-btn-vider">

@@ -278,12 +278,12 @@ function manageKey(event) {
 			addArticle(articleUuid, articlePrice, articleName, articleCurrency)
 		} else {
 			// remboursement carte
-			// Recupere uuid_pv et tag_id_cm depuis #addition-form.
-			// Retrieves uuid_pv and tag_id_cm from #addition-form.
+			// Recupere uuid_pv depuis #addition-form. Le responsable de caisse est
+			// lu dans la session par le serveur.
+			// / Retrieves uuid_pv from #addition-form. The manager comes from the session.
 			const form = document.querySelector('#addition-form')
 			const uuidPv = form.querySelector('input[name="uuid_pv"]').value
-			const tagIdCm = form.querySelector('input[name="tag_id_cm"]').value
-			const params = new URLSearchParams({ uuid_pv: uuidPv, tag_id_cm: tagIdCm })
+			const params = new URLSearchParams({ uuid_pv: uuidPv })
 			htmx.ajax('GET', '/laboutik/paiement/vider_carte/overlay/?' + params.toString(), {
 				target: '#messages',
 				swap: 'innerHTML'

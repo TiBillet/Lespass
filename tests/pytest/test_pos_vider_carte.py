@@ -19,6 +19,8 @@ from QrcodeCashless.models import CarteCashless, Detail
 from fedow_connect.models import FedowConfig
 from fedow_core.models import Asset, Token, Transaction
 from fedow_core.services import WalletService
+from fabriques_responsable_caisse import ouvrir_la_caisse_en_session
+from laboutik.models import ResponsableCaisse, responsable_de_la_carte
 
 
 VC_TEST_PREFIX = "[vc_test]"
@@ -63,12 +65,23 @@ def asset_tlf_vc(tenant_lespass_vc, wallet_lieu_vc):
 
 @pytest.fixture
 def carte_caissier_vc(request, tenant_lespass_vc):
-    """Carte NFC primaire du caissier pour les tests Phase 3.
+    """Carte NFC primaire du caissier pour les tests Phase 3 : la carte du compte d'un
+    responsable de caisse (sans point de vente ; `pv_cashless_vc` lui en donne un).
 
     Resilience : get_or_create pour eviter IntegrityError si run precedent non nettoye.
     / Resilient: get_or_create avoids IntegrityError if a previous run did not clean up.
     """
+    from AuthBillet.models import TibilletUser
+
     with schema_context("lespass"):
+        adresse_du_responsable = f"{VC_TEST_PREFIX.strip('[]')}-responsable@tibillet.localhost"
+        compte_du_responsable, _ = TibilletUser.objects.get_or_create(
+            email=adresse_du_responsable,
+            defaults={
+                "username": adresse_du_responsable,
+                "espece": TibilletUser.TYPE_HUM,
+            },
+        )
         detail, _ = Detail.objects.get_or_create(
             base_url=f"{VC_TEST_PREFIX}_DETAIL",
             origine=tenant_lespass_vc,
@@ -82,6 +95,11 @@ def carte_caissier_vc(request, tenant_lespass_vc):
                 "detail": detail,
             },
         )
+        carte.user = compte_du_responsable
+        carte.save(update_fields=["user"])
+        ResponsableCaisse.objects.get_or_create(
+            user=compte_du_responsable, defaults={"edit_mode": False}
+        )
         yield carte
         # Test marque django_db : le rollback de fin de test efface tout. Un nettoyage a
         # la main echouerait : la vente du vidage, scellee, protege la carte et le PV.
@@ -92,7 +110,9 @@ def carte_caissier_vc(request, tenant_lespass_vc):
         # Nettoyer les Transactions referencing cette carte avant suppression
         # / Clean up Transactions referencing this card before deletion
         Transaction.objects.filter(primary_card=carte).delete()
+        ResponsableCaisse.objects.filter(user=compte_du_responsable).delete()
         carte.delete()
+        compte_du_responsable.delete()
 
 
 @pytest.fixture
@@ -162,8 +182,8 @@ def test_rembourser_en_especes_accepte_primary_card(
 
 def test_vider_carte_serializer_normalise_et_valide():
     """
-    ViderCarteSerializer accepte {tag_id, tag_id_cm, uuid_pv, vider_carte}
-    et normalise tag_id en upper.
+    ViderCarteSerializer accepte {tag_id, uuid_pv, vider_carte} et normalise tag_id en
+    upper. Il ne lit aucun tag de carte primaire : le responsable est dans la session.
     """
     from laboutik.views import ViderCarteSerializer
 
@@ -176,7 +196,7 @@ def test_vider_carte_serializer_normalise_et_valide():
     serializer = ViderCarteSerializer(data=data)
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["tag_id"] == "ABCDEF01"
-    assert serializer.validated_data["tag_id_cm"] == "DEADBEEF"
+    assert "tag_id_cm" not in serializer.validated_data
     assert serializer.validated_data["vider_carte"] is True
 
 
@@ -185,7 +205,6 @@ def test_vider_carte_serializer_vider_carte_defaut_false():
 
     data = {
         "tag_id": "ABCDEF01",
-        "tag_id_cm": "DEADBEEF",
         "uuid_pv": str(uuid_module.uuid4()),
     }
     serializer = ViderCarteSerializer(data=data)
@@ -238,6 +257,17 @@ def _login_as_admin():
     return client, user
 
 
+def _ouvrir_la_caisse_du_caissier(client, carte_caissier):
+    """
+    Ouvre la caisse dans la session du client avec le responsable de caisse du caissier
+    (le compte de sa carte).
+    / Opens the register in the client's session with the cashier's register manager.
+    """
+    with schema_context("lespass"):
+        responsable_du_caissier = responsable_de_la_carte(carte_caissier)
+    ouvrir_la_caisse_en_session(client, responsable_du_caissier)
+
+
 def test_vider_carte_preview_carte_inconnue_toast_erreur(carte_caissier_vc):
     """tag_id inexistant → toast erreur, aucune mutation DB."""
     client, user = _login_as_admin()
@@ -245,7 +275,6 @@ def test_vider_carte_preview_carte_inconnue_toast_erreur(carte_caissier_vc):
         "/laboutik/paiement/vider_carte/preview/",
         data={
             "tag_id": "XYZINCON",
-            "tag_id_cm": carte_caissier_vc.tag_id,
             "uuid_pv": str(uuid_module.uuid4()),
         },
     )
@@ -254,14 +283,15 @@ def test_vider_carte_preview_carte_inconnue_toast_erreur(carte_caissier_vc):
     assert "inconnue" in contenu.lower() or "unknown" in contenu.lower()
 
 
-def test_vider_carte_preview_tag_identique_cm_rejette(carte_caissier_vc):
-    """Protection self-refund : tag_id == tag_id_cm → toast erreur."""
+def test_vider_carte_preview_carte_du_responsable_rejette(carte_caissier_vc):
+    """Protection self-refund : tag_id == carte du responsable de la session → toast
+    erreur."""
     client, user = _login_as_admin()
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     response = client.post(
         "/laboutik/paiement/vider_carte/preview/",
         data={
             "tag_id": carte_caissier_vc.tag_id,
-            "tag_id_cm": carte_caissier_vc.tag_id,
             "uuid_pv": str(uuid_module.uuid4()),
         },
     )
@@ -276,9 +306,9 @@ def _poster_preview(carte_client, carte_caissier, action_carte=None):
     / POST to vider_carte_preview, with or without a choice already made.
     """
     client, user = _login_as_admin()
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier)
     donnees = {
         "tag_id": carte_client.tag_id,
-        "tag_id_cm": carte_caissier.tag_id,
         "uuid_pv": str(uuid_module.uuid4()),
     }
     if action_carte is not None:
@@ -354,8 +384,9 @@ from BaseBillet.models_vente import Vente
 
 @pytest.fixture
 def pv_cashless_vc(request, carte_caissier_vc):
-    """PointDeVente qui autorise carte_caissier_vc et contient le Product VIDER_CARTE."""
-    from laboutik.models import CartePrimaire, PointDeVente
+    """PointDeVente que le responsable de caisse de carte_caissier_vc peut ouvrir, avec
+    le Product VIDER_CARTE."""
+    from laboutik.models import PointDeVente
     from BaseBillet.services_refund import get_or_create_product_remboursement
 
     with schema_context("lespass"):
@@ -363,11 +394,8 @@ def pv_cashless_vc(request, carte_caissier_vc):
             name="VC Test PV",
             defaults={"comportement": "V", "hidden": False},
         )
-        cp, _ = CartePrimaire.objects.get_or_create(
-            carte=carte_caissier_vc,
-            defaults={"edit_mode": False},
-        )
-        cp.points_de_vente.add(pv)
+        responsable = responsable_de_la_carte(carte_caissier_vc)
+        responsable.points_de_vente.add(pv)
         product_vc = get_or_create_product_remboursement()
         pv.products.add(product_vc)
         yield pv
@@ -378,8 +406,7 @@ def pv_cashless_vc(request, carte_caissier_vc):
         if request.node.get_closest_marker("django_db") is not None:
             return
         pv.products.remove(product_vc)
-        cp.points_de_vente.remove(pv)
-        cp.delete()
+        responsable.points_de_vente.remove(pv)
         pv.delete()
 
 
@@ -396,6 +423,7 @@ def test_vider_carte_execute_remboursement_complet(
     primary_card de la Transaction == carte_caissier.
     """
     client, user = _login_as_admin()
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     # Lieu non relie a l'ancien Fedow (simule) : vidage local seul, aucun appel reseau.
     # / Venue not linked to the old Fedow (faked): local emptying only, no network call.
     with patch.object(FedowConfig, "can_fedow", return_value=False):
@@ -403,7 +431,6 @@ def test_vider_carte_execute_remboursement_complet(
             "/laboutik/paiement/vider_carte/",
             data={
                 "tag_id": carte_client_vc_avec_tlf.tag_id,
-                "tag_id_cm": carte_caissier_vc.tag_id,
                 "uuid_pv": str(pv_cashless_vc.uuid),
                 "vider_carte": "false",
             },
@@ -435,6 +462,7 @@ def test_vider_carte_execute_avec_vv(
 ):
     """vider_carte=true → carte.user=None, carte.wallet_ephemere=None."""
     client, user = _login_as_admin()
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     # Lieu non relie a l'ancien Fedow (simule) : vidage local seul, aucun appel reseau.
     # / Venue not linked to the old Fedow (faked): local emptying only, no network call.
     with patch.object(FedowConfig, "can_fedow", return_value=False):
@@ -442,7 +470,6 @@ def test_vider_carte_execute_avec_vv(
             "/laboutik/paiement/vider_carte/",
             data={
                 "tag_id": carte_client_vc_avec_tlf.tag_id,
-                "tag_id_cm": carte_caissier_vc.tag_id,
                 "uuid_pv": str(pv_cashless_vc.uuid),
                 "vider_carte": "true",
             },
@@ -466,6 +493,7 @@ def test_vider_carte_action_cloturer_reinitialise_et_affiche_l_ecran_cloture(
     / action_carte=cloturer resets the card, whatever vider_carte says.
     """
     client, user = _login_as_admin()
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     # Lieu non relie a l'ancien Fedow (simule) : vidage local seul, aucun appel reseau.
     # / Venue not linked to the old Fedow (faked): local emptying only, no network call.
     with patch.object(FedowConfig, "can_fedow", return_value=False):
@@ -473,7 +501,6 @@ def test_vider_carte_action_cloturer_reinitialise_et_affiche_l_ecran_cloture(
             "/laboutik/paiement/vider_carte/",
             data={
                 "tag_id": carte_client_vc_avec_tlf.tag_id,
-                "tag_id_cm": carte_caissier_vc.tag_id,
                 "uuid_pv": str(pv_cashless_vc.uuid),
                 "vider_carte": "false",
                 "action_carte": "cloturer",
@@ -508,6 +535,8 @@ def test_vider_carte_action_vider_garde_la_carte_et_affiche_le_nouveau_solde(
     """
     wallet_avant = carte_client_vc_avec_tlf.wallet_ephemere
     client, user = _login_as_admin()
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     # Lieu non relie a l'ancien Fedow (simule) : vidage local seul, aucun appel reseau.
     # / Venue not linked to the old Fedow (faked): local emptying only, no network call.
     with patch.object(FedowConfig, "can_fedow", return_value=False):
@@ -515,7 +544,6 @@ def test_vider_carte_action_vider_garde_la_carte_et_affiche_le_nouveau_solde(
             "/laboutik/paiement/vider_carte/",
             data={
                 "tag_id": carte_client_vc_avec_tlf.tag_id,
-                "tag_id_cm": carte_caissier_vc.tag_id,
                 "uuid_pv": str(pv_cashless_vc.uuid),
                 "vider_carte": "true",
                 "action_carte": "vider",
@@ -549,6 +577,7 @@ def test_vider_carte_sans_action_garde_l_ecran_habituel(
     / Without action_carte: the usual screen with Print + Done.
     """
     client, user = _login_as_admin()
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     # Lieu non relie a l'ancien Fedow (simule) : vidage local seul, aucun appel reseau.
     # / Venue not linked to the old Fedow (faked): local emptying only, no network call.
     with patch.object(FedowConfig, "can_fedow", return_value=False):
@@ -556,7 +585,6 @@ def test_vider_carte_sans_action_garde_l_ecran_habituel(
             "/laboutik/paiement/vider_carte/",
             data={
                 "tag_id": carte_client_vc_avec_tlf.tag_id,
-                "tag_id_cm": carte_caissier_vc.tag_id,
                 "uuid_pv": str(pv_cashless_vc.uuid),
                 "vider_carte": "false",
             },
@@ -569,14 +597,15 @@ def test_vider_carte_sans_action_garde_l_ecran_habituel(
     assert 'data-testid="vider-carte-btn-retour-caisse"' not in contenu
 
 
-def test_vider_carte_carte_primaire_pas_liee_pv_rejette(
+def test_vider_carte_responsable_pas_lie_pv_rejette(
     carte_client_vc_avec_tlf,
     carte_caissier_vc,
 ):
-    """Si la carte caissier n'est pas dans pv.cartes_primaires → toast erreur."""
+    """Si le responsable de caisse n'a pas ce PV dans pv.responsables → toast erreur."""
     from laboutik.models import PointDeVente
 
     client, user = _login_as_admin()
+    _ouvrir_la_caisse_du_caissier(client, carte_caissier_vc)
     with schema_context("lespass"):
         pv_orphan, _ = PointDeVente.objects.get_or_create(
             name="VC Orphan PV",
@@ -588,18 +617,13 @@ def test_vider_carte_carte_primaire_pas_liee_pv_rejette(
             "/laboutik/paiement/vider_carte/",
             data={
                 "tag_id": carte_client_vc_avec_tlf.tag_id,
-                "tag_id_cm": carte_caissier_vc.tag_id,
                 "uuid_pv": str(pv_orphan.uuid),
                 "vider_carte": "false",
             },
         )
         assert response.status_code == 200
         contenu = response.content.decode()
-        assert (
-            "acces" in contenu.lower()
-            or "access" in contenu.lower()
-            or "primaire" in contenu.lower()
-        )
+        assert "pas accès à ce point de vente" in contenu
         assert (
             Transaction.objects.filter(
                 card=carte_client_vc_avec_tlf,

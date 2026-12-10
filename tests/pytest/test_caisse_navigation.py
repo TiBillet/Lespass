@@ -31,7 +31,7 @@ from AuthBillet.models import TibilletUser
 from BaseBillet.models import Product
 from Customers.models import Client
 from QrcodeCashless.models import CarteCashless
-from laboutik.models import CartePrimaire, PointDeVente
+from laboutik.models import PointDeVente
 from laboutik.serializers import CartePrimaireSerializer
 
 

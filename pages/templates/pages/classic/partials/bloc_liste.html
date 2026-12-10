@@ -47,7 +47,10 @@
         <div class="tb-grille" data-testid="bloc-liste-evenements">
             {% for event in evenements %}
                 <article class="tb-bloc tb-bloc--carte">
-                    {% if event.img %}
+                    {# Image de l'evenement, sinon 1re image de sa galerie (Event.image_de_l_evenement_ou_de_sa_galerie). #}
+                    {# / Event image, else first gallery image. #}
+                    {% with image_de_l_evenement=event.image_de_l_evenement_ou_de_sa_galerie %}
+                    {% if image_de_l_evenement %}
                         {# Variation "hdr" et non "crop_hdr" : les variations #}
                         {# "crop_*" sont recadrees a la generation (960x540 #}
                         {# force), l'affiche d'un evenement y perdrait ses #}
@@ -58,9 +61,10 @@
                         {# event poster's edges. "hdr" resizes without #}
                         {# cropping, and the card shows the whole image. #}
                         <img class="tb-bloc__carte-image"
-                             {% if event.img.hdr.width and event.img.hdr.height %}width="{{ event.img.hdr.width }}" height="{{ event.img.hdr.height }}"{% endif %} src="{{ event.img.hdr.url }}"
+                             {% if image_de_l_evenement.hdr.width and image_de_l_evenement.hdr.height %}width="{{ image_de_l_evenement.hdr.width }}" height="{{ image_de_l_evenement.hdr.height }}"{% endif %} src="{{ image_de_l_evenement.hdr.url }}"
                              alt="{{ event.name }}" loading="lazy">
                     {% endif %}
+                    {% endwith %}
                     <p class="tb-bloc__carte-surtitre">{{ event.datetime|date:"l j F · H\hi" }}</p>
                     <h3 class="tb-bloc__carte-titre">{{ event.name }}</h3>
                     {% if event.short_description %}

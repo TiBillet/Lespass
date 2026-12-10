@@ -285,12 +285,13 @@ def _construire_fiche(event, domaine_du_proprietaire, nom_de_lorganisateur):
     # URLs relatives, et l'event peut appartenir a un voisin.
     #
     # On passe par event.get_img() (et non event.img brut) : c'est ce que fait l'agenda.
-    # La methode retombe sur l'image du LIEU, puis sur celle de la CONFIGURATION du
-    # tenant. Sans elle, un event sans image propre aurait une image sur le site et
-    # AUCUNE dans l'email. La variation crop_hdr existe sur les trois modeles (Event,
-    # PostalAddress, Configuration) : l'URL construite est valide dans les trois cas.
+    # La methode retombe sur la 1re image de la GALERIE de l'event, puis sur l'image du
+    # LIEU, puis sur celle de la CONFIGURATION du tenant. Sans elle, un event sans image
+    # propre aurait une image sur le site et AUCUNE dans l'email. La variation crop_hdr
+    # existe sur les quatre modeles (Event, Carrousel, PostalAddress, Configuration) :
+    # l'URL construite est valide dans les quatre cas.
     # / Use event.get_img() (not raw event.img), like the agenda: it falls back to the
-    # venue's image, then the tenant's config image. crop_hdr exists on all three models.
+    # gallery, the venue, then the tenant's config image. crop_hdr exists on all four.
     image_url = None
     image_a_afficher = event.get_img()
     if image_a_afficher:

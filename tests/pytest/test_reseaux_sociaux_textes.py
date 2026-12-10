@@ -7,7 +7,7 @@ LOCALISATION : tests/pytest/test_reseaux_sociaux_textes.py
 
 Code testé :
 - reseaux_sociaux/textes.py : remplacer_les_variables(), remplacer_les_mentions(),
-  erreurs_de_longueur() ;
+  longueur_pour_le_reseau(), erreurs_de_longueur() ;
 - Administration/admin/reseaux_sociaux.py : PreparationCommunicationInline et son formulaire ;
 - Administration/admin_tenant.py : EventAdmin.get_inlines(), changeform_view(),
   save_related().
@@ -58,6 +58,7 @@ from reseaux_sociaux.textes import (  # noqa: E402
     couper_au_dernier_mot_entier,
     description_longue_en_texte,
     erreurs_de_longueur,
+    longueur_pour_le_reseau,
     remplacer_les_mentions,
     remplacer_les_variables,
     texte_depuis_un_modele,
@@ -254,6 +255,7 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             evenement,
             LIMITE_INSTAGRAM,
             "",
+            Publication.RESEAU_INSTAGRAM,
         )
 
         assert texte == "TEST_textes sans description longue\n\nInfos."
@@ -274,7 +276,9 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         )
         mentions = "artiste_un artiste_deux"
 
-        texte = texte_depuis_un_modele(modele, evenement, LIMITE_INSTAGRAM, mentions)
+        texte = texte_depuis_un_modele(
+            modele, evenement, LIMITE_INSTAGRAM, mentions, Publication.RESEAU_INSTAGRAM
+        )
 
         texte_envoye = remplacer_les_mentions(texte, mentions)
         assert len(texte_envoye) <= LIMITE_INSTAGRAM
@@ -316,7 +320,10 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         texte_mastodon_envoye = remplacer_les_mentions(
             textes["texte_mastodon"], "@artiste@pouet.example"
         )
-        assert len(texte_mastodon_envoye) <= 500
+        assert (
+            longueur_pour_le_reseau(texte_mastodon_envoye, Publication.RESEAU_MASTODON)
+            <= 500
+        )
         assert texte_mastodon_envoye.endswith(evenement.full_url)
         assert "concert…" in texte_mastodon_envoye
 
@@ -339,6 +346,38 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         erreurs = erreurs_de_longueur(textes, "", "artiste_un@pouet.example", 500)
 
         assert len(erreurs) == 1
+
+    def test_mastodon_compte_une_adresse_web_pour_23_caracteres(self):
+        """
+        Mastodon compte toute adresse web pour 23 caractères. Instagram compte
+        chaque caractère.
+        / Mastodon counts a web address as 23 characters; Instagram counts them all.
+        """
+        adresse_longue = "https://lieu.example/event/" + "a" * 200
+        texte = "Concert\n" + adresse_longue
+
+        assert longueur_pour_le_reseau(texte, Publication.RESEAU_MASTODON) == 8 + 23
+        assert longueur_pour_le_reseau(texte, Publication.RESEAU_INSTAGRAM) == len(
+            texte
+        )
+
+    def test_une_longue_adresse_ne_fait_pas_refuser_un_texte_mastodon(self):
+        """
+        Un texte Mastodon de 300 caractères suivi d'une adresse de 227 caractères :
+        527 caractères en tout, mais 324 pour Mastodon. Limite 500 : accepté.
+        / 527 raw characters but 324 for Mastodon: accepted under 500.
+        """
+        adresse_longue = "https://lieu.example/event/" + "a" * 200
+        textes = {
+            "texte_instagram": "",
+            "texte_mastodon": "a" * 300 + "\n" + adresse_longue,
+            "texte_relance_mastodon": "",
+        }
+        assert len(textes["texte_mastodon"]) > 500
+
+        erreurs = erreurs_de_longueur(textes, "", "", 500)
+
+        assert erreurs == {}
 
     # --- L'onglet de la fiche événement ---
 
@@ -363,6 +402,32 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         )
 
         assert formulaire_de_l_onglet.is_valid() is False
+
+    def test_l_erreur_de_longueur_s_affiche_sous_son_champ(self):
+        """
+        L'erreur de longueur est attachée au champ du texte, pas au formulaire
+        entier : le gabarit d'onglet d'Unfold n'affiche pas les erreurs générales.
+        / The length error is attached to the text field, never as a general error.
+        """
+        evenement = self.creer_un_evenement("TEST_textes erreur sous son champ")
+        preparation = PreparationCommunication.objects.create(event=evenement)
+        donnees_postees = {
+            "texte_instagram": "",
+            "texte_mastodon": "a" * 501,
+            "texte_relance_mastodon": "",
+            "mentions_instagram": "",
+            "mentions_mastodon": "",
+            "mode_image_post": preparation.mode_image_post,
+            "mode_image_story": preparation.mode_image_story,
+        }
+
+        formulaire_de_l_onglet = PreparationCommunicationInline.form(
+            data=donnees_postees, instance=preparation
+        )
+
+        assert formulaire_de_l_onglet.is_valid() is False
+        assert "texte_mastodon" in formulaire_de_l_onglet.errors
+        assert list(formulaire_de_l_onglet.non_field_errors()) == []
 
     def test_regenerer_reecrit_les_textes_depuis_le_modele(self):
         """

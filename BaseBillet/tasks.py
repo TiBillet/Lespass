@@ -1794,9 +1794,13 @@ def ticket_celery_mailer(reservation_uuid: str):
     # L'image de l'événement s'affiche dans le mail. Pas d'image : pas de bloc image.
     # Le logo du lieu vient du contexte commun des mails (contexte_commun_des_mails).
     # / The event image is shown; the venue logo comes from the common email context.
+    # Sans image principale, la 1re image de la galerie de l'événement est utilisée.
+    # / Without a main image, the event's first gallery image is used.
     image_url_event = ""
-    if reservation.event and reservation.event.img:
-        image_url_event = f"https://{domain}{reservation.event.img.med.url}"
+    if reservation.event:
+        image_de_l_evenement = reservation.event.image_de_l_evenement_ou_de_sa_galerie()
+        if image_de_l_evenement:
+            image_url_event = f"https://{domain}{image_de_l_evenement.med.url}"
 
     if not reservation.to_mail:
         reservation.status = Reservation.PAID_NOMAIL

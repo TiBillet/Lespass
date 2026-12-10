@@ -60,7 +60,7 @@ def _rendre_le_panier():
     source_compilee = CottonCompiler().process("<c-addition />")
     contexte = {
         "pv": {"id": "PV-TEST", "comportement": "D"},
-        "card": {"tag_id": "CARTE-PRIMAIRE", "name": "Caissier"},
+        "card": {"name": "Caissier"},
         "currency_data": {"symbol": "€"},
         "hostname_client": "",
     }
@@ -163,15 +163,15 @@ def test_nouvelle_vente_oublie_le_contexte_du_panier(caisse):
 
 
 def test_nouvelle_vente_garde_les_champs_permanents(caisse):
-    """Le point de vente et la carte du caissier restent : ils servent a toutes les ventes.
-    / The POS and the cashier's card stay: every sale needs them."""
+    """Le point de vente et le nom du responsable restent : ils servent a toutes les ventes.
+    / The POS and the manager's name stay: every sale needs them."""
     _ranger_le_client(caisse, "alice@exemple.org", "Alice", "Martin", "CARTEALICE")
 
     caisse.evaluate("""() => sendEventOrganizer({
         src: {file: 'test', method: 'nouvelleVente'}, msg: 'resetArticles', data: {}})""")
 
     assert _valeur(caisse, "uuid_pv") == "PV-TEST"
-    assert _valeur(caisse, "tag_id_cm") == "CARTE-PRIMAIRE"
+    assert _valeur(caisse, "responsable") == "Caissier"
 
 
 def test_debut_d_identification_oublie_le_client_precedent(caisse):

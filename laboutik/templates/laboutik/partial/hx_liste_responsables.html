@@ -1,0 +1,47 @@
+{% load i18n %}
+{% comment %}
+LISTE DES RESPONSABLES DE CAISSE — ouverture sans carte
+/ Register managers list — opening without a card
+
+LOCALISATION : laboutik/templates/laboutik/partial/hx_liste_responsables.html
+
+Rendu par CaisseViewSet.liste_responsables() (laboutik/views.py), dans
+#zone-responsables de views/ask_primary_card.html.
+
+FLUX :
+1. Clic sur un nom → POST ouvrir_par_responsable (responsable_uuid, type_app)
+2. Succès → HX-Redirect vers le premier point de vente du responsable
+   Erreur → hx_primary_card_message.html dans .message-nfc
+3. « Retour » recharge l'écran d'ouverture (le lecteur NFC reste actif)
+
+Seul l'uuid du responsable est envoyé : le serveur relit ses droits en base.
+/ Only the manager uuid is sent: the server re-reads the rights.
+{% endcomment %}
+<div class="liste-responsables" role="group"
+     aria-label="{% translate 'Responsables de caisse' %}"
+     data-testid="caisse-liste-responsables">
+  {% for responsable in responsables %}
+    <button type="button"
+            class="card-valider"
+            hx-post="{% url 'laboutik-caisse-ouvrir_par_responsable' %}"
+            hx-vals='{"responsable_uuid": "{{ responsable.uuid }}", "type_app": "{{ type_app|escapejs }}"}'
+            hx-target=".message-nfc"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="caisse-btn-responsable-{{ responsable.uuid }}">
+      {{ responsable.nom_affiche }}
+    </button>
+  {% empty %}
+    <p class="card-wait-erreur" role="alert" data-testid="caisse-aucun-responsable">
+      {% translate "Aucun responsable de caisse. Créez-en un dans l'administration." %}
+    </p>
+  {% endfor %}
+</div>
+{# « Retour » reste hors de la liste qui défile : toujours visible, même avec #}
+{# beaucoup de responsables. / "Back" stays outside the scrolling list.       #}
+<button type="button"
+        class="card-confirm-cancel"
+        onclick="window.location.reload()"
+        data-testid="caisse-btn-retour-carte">
+  {% translate "Retour" %}
+</button>

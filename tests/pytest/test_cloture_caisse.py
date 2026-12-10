@@ -15,10 +15,10 @@ RÈGLES MÉTIER TESTÉES
   occupées ou servies sont libérées.
 - « Rien à clôturer » : sans vente réglée depuis la dernière J (ou sans aucune vente),
   le bouton répond 400 « Aucune vente à clôturer » et ne crée aucune clôture.
-- Seule une carte primaire en mode gérant clôture, même si elle n'est pas liée au
-  point de vente (une J couvre tout le lieu). Une carte sans mode gérant reçoit un
-  refus 400 affiché dans #messages ; l'écran Ventes lui montre un bouton désactivé.
-  Sans carte (session admin) : pas de restriction.
+- Seul un responsable de caisse en mode gérant (dans la session) clôture, même s'il
+  n'est pas lié au point de vente (une J couvre tout le lieu). Un responsable sans mode
+  gérant reçoit un refus 400 affiché dans #messages ; l'écran Ventes lui montre un
+  bouton désactivé. Sans responsable (session admin du lieu) : pas de restriction.
 - L'écran du Z montre l'essentiel du rapport stocké dans la J : le chiffre d'affaires,
   les règlements, le tiroir (caisse espèces), la phrase de réconciliation. Ses seuls
   gestes : « Imprimer un duplicata » et « Fermer la caisse ». Son header n'a pas de
@@ -121,6 +121,10 @@ from BaseBillet.services_vente import (  # noqa: E402
 from comptabilite.models import ClotureCaisse  # noqa: E402
 from fabriques_ecran import SIGNE_MOINS, euros, lire_l_element  # noqa: E402
 from fabriques_panier import taches_celery_enregistrees  # noqa: E402
+from fabriques_responsable_caisse import (  # noqa: E402
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
 from fabriques_vente import (  # noqa: E402
     abonner_aux_envois_des_rapports,
     creer_tarif_vendu,
@@ -128,10 +132,9 @@ from fabriques_vente import (  # noqa: E402
     verifier_egalites,
 )
 from laboutik.models import (  # noqa: E402
-    CartePrimaire, CommandeSauvegarde, LaboutikConfiguration, PointDeVente, Printer,
+    CommandeSauvegarde, LaboutikConfiguration, PointDeVente, Printer,
     Table,
 )
-from QrcodeCashless.models import CarteCashless  # noqa: E402
 from laboutik.models import ClotureCaisse as AncienneClotureCaisse  # noqa: E402
 from laboutik.printing.formatters import formatter_ticket_cloture  # noqa: E402
 from laboutik.views import _calculer_datetime_ouverture_service  # noqa: E402
@@ -444,107 +447,105 @@ class TestClotureCaisse(FastTenantTestCase):
         assert AncienneClotureCaisse.objects.count() == 0
 
     # ------------------------------------------------------------------
-    # Qui peut clôturer : la carte primaire en mode gérant
-    # / Who may close: the primary card in manager mode
+    # Qui peut clôturer : le responsable de caisse en mode gérant
+    # / Who may close: the register manager in manager mode
     # ------------------------------------------------------------------
 
-    def _carte_primaire(self, tag_id, mode_gerant, liee_au_point_de_vente):
+    def _ouvrir_la_caisse_avec_un_responsable(self, mode_gerant, liee_au_point_de_vente):
         """
-        Une carte primaire (carte du caissier), en mode gérant ou non, liée ou non
-        au comptoir du test. Rend son tag NFC.
-        / A primary card, manager mode or not, linked or not to the test counter.
-        Returns its NFC tag.
+        Un responsable de caisse, en mode gérant ou non, lié ou non au comptoir du
+        test, ouvert dans la session du client HTTP.
+        / A register manager, manager mode or not, linked or not to the test counter,
+        opened in the HTTP client's session.
         """
-        carte_du_caissier = CarteCashless.objects.create(tag_id=tag_id, number=tag_id)
-        carte_primaire = CartePrimaire.objects.create(
-            carte=carte_du_caissier, edit_mode=mode_gerant
-        )
+        points_de_vente_du_responsable = []
         if liee_au_point_de_vente:
-            carte_primaire.points_de_vente.add(self.point_de_vente)
-        return tag_id
+            points_de_vente_du_responsable.append(self.point_de_vente)
+        responsable = creer_un_responsable_de_caisse(
+            points_de_vente=points_de_vente_du_responsable,
+            edit_mode=mode_gerant,
+        )
+        ouvrir_la_caisse_en_session(self.client_http, responsable)
+        return responsable
 
-    def _ouvrir_l_ecran_ventes(self, tag_id_de_la_carte):
-        """L'écran « Ventes » de la caisse, ouvert avec une carte primaire.
-        / The register "Sales" screen, opened with a primary card."""
+    def _ouvrir_l_ecran_ventes(self):
+        """L'écran « Ventes » de la caisse, ouvert avec le responsable de la session.
+        / The register "Sales" screen, opened with the session's manager."""
         return self.client_http.get(
             '/laboutik/caisse/recap-en-cours/',
-            {'uuid_pv': str(self.point_de_vente.uuid), 'tag_id_cm': tag_id_de_la_carte},
+            {'uuid_pv': str(self.point_de_vente.uuid)},
         )
 
-    def test_carte_en_mode_gerant_cloture_meme_sans_lien_au_point_de_vente(self):
+    def test_responsable_en_mode_gerant_cloture_meme_sans_lien_au_point_de_vente(self):
         """
-        Une carte en mode gérant, PAS liée au comptoir : elle clôture quand même.
+        Un responsable en mode gérant, PAS lié au comptoir : il clôture quand même.
         La J couvre tout le lieu, le lien au point de vente ne compte pas.
-        / A manager-mode card NOT linked to the counter still closes: the J
+        / A manager-mode manager NOT linked to the counter still closes: the J
         covers the whole venue.
         """
-        tag_du_gerant = self._carte_primaire(
-            "CLGE0001", mode_gerant=True, liee_au_point_de_vente=False
+        self._ouvrir_la_caisse_avec_un_responsable(
+            mode_gerant=True, liee_au_point_de_vente=False
         )
         self._vendre(self.tarif_du_jus, 1, 350, PaymentMethod.CASH)
 
-        reponse = self.client_http.post(
-            URL_DE_LA_CLOTURE, data={**self.post_data, 'tag_id_cm': tag_du_gerant}
-        )
+        reponse = self.client_http.post(URL_DE_LA_CLOTURE, data=self.post_data)
 
         assert reponse.status_code == 200, reponse.content.decode()[:400]
         assert ClotureCaisse.objects.count() == 1
 
-    def test_carte_sans_mode_gerant_ne_cloture_pas_et_le_message_s_affiche(self):
+    def test_responsable_sans_mode_gerant_ne_cloture_pas_et_le_message_s_affiche(self):
         """
-        Une carte SANS mode gérant, pourtant liée au comptoir : refus 400 avec un
+        Un responsable SANS mode gérant, pourtant lié au comptoir : refus 400 avec un
         message, rendu dans #messages (HX-Retarget, sinon htmx n'affiche rien).
         Aucune J n'est créée.
-        / A card WITHOUT manager mode, though linked: 400 with a message rendered
+        / A manager WITHOUT manager mode, though linked: 400 with a message rendered
         in #messages. No J is created.
         """
-        tag_du_caissier = self._carte_primaire(
-            "CLCA0001", mode_gerant=False, liee_au_point_de_vente=True
+        self._ouvrir_la_caisse_avec_un_responsable(
+            mode_gerant=False, liee_au_point_de_vente=True
         )
         self._vendre(self.tarif_du_jus, 1, 350, PaymentMethod.CASH)
 
-        reponse = self.client_http.post(
-            URL_DE_LA_CLOTURE, data={**self.post_data, 'tag_id_cm': tag_du_caissier}
-        )
+        reponse = self.client_http.post(URL_DE_LA_CLOTURE, data=self.post_data)
 
         assert reponse.status_code == 400
         assert reponse["HX-Retarget"] == "#messages"
-        assert "Seule une carte en mode gérant peut clôturer les caisses." in (
+        assert "Seul un responsable en mode gérant peut clôturer les caisses." in (
             reponse.content.decode()
         )
         assert ClotureCaisse.objects.count() == 0
 
-    def test_ecran_ventes_carte_sans_mode_gerant_bouton_de_cloture_desactive(self):
+    def test_ecran_ventes_responsable_sans_mode_gerant_bouton_de_cloture_desactive(self):
         """
-        L'écran « Ventes » avec une carte sans mode gérant : pas de bouton de
+        L'écran « Ventes » avec un responsable sans mode gérant : pas de bouton de
         clôture actif ni de popup, un bouton désactivé « Clôture réservée au mode
         gérant » à la place.
-        / Sales screen with a non-manager card: a disabled button instead.
+        / Sales screen with a non-manager-mode manager: a disabled button instead.
         """
-        tag_du_caissier = self._carte_primaire(
-            "CLCA0002", mode_gerant=False, liee_au_point_de_vente=True
+        self._ouvrir_la_caisse_avec_un_responsable(
+            mode_gerant=False, liee_au_point_de_vente=True
         )
         self._vendre(self.tarif_du_jus, 1, 350, PaymentMethod.CASH)
 
-        contenu = self._ouvrir_l_ecran_ventes(tag_du_caissier).content.decode()
+        contenu = self._ouvrir_l_ecran_ventes().content.decode()
 
         assert 'data-testid="btn-cloture-caisse-reservee-au-gerant"' in contenu
         assert "Clôture réservée au mode gérant" in contenu
         assert 'data-testid="btn-cloture-caisse"' not in contenu
         assert 'data-testid="cloture-confirmation"' not in contenu
 
-    def test_ecran_ventes_carte_en_mode_gerant_bouton_de_cloture_actif(self):
+    def test_ecran_ventes_responsable_en_mode_gerant_bouton_de_cloture_actif(self):
         """
-        L'écran « Ventes » avec une carte en mode gérant : le bouton « Clôturer
+        L'écran « Ventes » avec un responsable en mode gérant : le bouton « Clôturer
         toutes les caisses » et sa popup sont là.
-        / Sales screen with a manager-mode card: the close button and its popup.
+        / Sales screen with a manager-mode manager: the close button and its popup.
         """
-        tag_du_gerant = self._carte_primaire(
-            "CLGE0002", mode_gerant=True, liee_au_point_de_vente=True
+        self._ouvrir_la_caisse_avec_un_responsable(
+            mode_gerant=True, liee_au_point_de_vente=True
         )
         self._vendre(self.tarif_du_jus, 1, 350, PaymentMethod.CASH)
 
-        contenu = self._ouvrir_l_ecran_ventes(tag_du_gerant).content.decode()
+        contenu = self._ouvrir_l_ecran_ventes().content.decode()
 
         assert 'data-testid="btn-cloture-caisse"' in contenu
         assert 'data-testid="cloture-confirmation"' in contenu

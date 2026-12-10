@@ -77,12 +77,11 @@ B. Sans action_carte (tuile « Vider carte » de la caisse). Lecture de haut en 
               data-testid="vider-carte-confirm-form">
           {% csrf_token %}
           <input type="hidden" name="tag_id" value="{{ tag_id }}">
-          <input type="hidden" name="tag_id_cm" value="{{ tag_id_cm }}">
           <input type="hidden" name="uuid_pv" value="{{ uuid_pv }}">
           <input type="hidden" name="action_carte" value="{{ action_carte }}">
 
           {# Annuler : revient a la popup retour carte (hx_card_feedback.html).    #}
-          {# Les champs caches du formulaire (tag_id, tag_id_cm, uuid_pv) sont     #}
+          {# Les champs caches du formulaire (tag_id, uuid_pv) sont                #}
           {# ceux qu'attend retour_carte(). Ce partial n'a pas d'enveloppe          #}
           {# #messages : il remplit l'interieur de celle-ci (innerHTML).           #}
           {# / Cancel: back to the card popup, re-posting the same hidden fields. #}
@@ -151,7 +150,6 @@ B. Sans action_carte (tuile « Vider carte » de la caisse). Lecture de haut en 
               data-testid="vider-carte-confirm-form">
           {% csrf_token %}
           <input type="hidden" name="tag_id" value="{{ tag_id }}">
-          <input type="hidden" name="tag_id_cm" value="{{ tag_id_cm }}">
           <input type="hidden" name="uuid_pv" value="{{ uuid_pv }}">
 
           <button type="submit" name="vider_carte" value="true"

@@ -1217,6 +1217,14 @@ DEMO_TAGID_CLIENT1 = os.environ.get('DEMO_TAGID_CLIENT1', '41726643').strip().up
 DEMO_TAGID_CLIENT2 = os.environ.get('DEMO_TAGID_CLIENT2', '52be6543').strip().upper()
 DEMO_TAGID_CLIENT3 = os.environ.get('DEMO_TAGID_CLIENT3', '33BC1DC3').strip().upper()
 DEMO_TAGID_CLIENT4 = os.environ.get('DEMO_TAGID_CLIENT4', 'E85C2C6E').strip().upper()
+# Cartes primaires de demonstration des responsables de caisse (create_test_pos_data) :
+# - CARTE_SEULE : responsable « ouverture par carte NFC uniquement », absent de la liste ;
+# - BENEVOLE : responsable avec carte, aussi choisissable dans la liste ;
+# - SANS_COMPTE : ancienne carte primaire sans compte (message « non liée à un responsable »).
+# / Demo primary cards of the register managers.
+DEMO_TAGID_CM_CARTE_SEULE = os.environ.get('DEMO_TAGID_CM_CARTE_SEULE', 'CA15E001').strip().upper()
+DEMO_TAGID_CM_BENEVOLE = os.environ.get('DEMO_TAGID_CM_BENEVOLE', 'CA15E002').strip().upper()
+DEMO_TAGID_CM_SANS_COMPTE = os.environ.get('DEMO_TAGID_CM_SANS_COMPTE', 'CA15E003').strip().upper()
 DEMO_EMAIL_CLIENT1 = os.environ.get('DEMO_EMAIL_CLIENT1', 'client1@test.loc')
 DEMO_EMAIL_CLIENT2 = os.environ.get('DEMO_EMAIL_CLIENT2', 'client2@test.loc')
 DEMO_EMAIL_CLIENT3 = os.environ.get('DEMO_EMAIL_CLIENT3', 'client3@test.loc')

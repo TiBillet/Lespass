@@ -581,7 +581,7 @@ def test_tirage_locales_puis_ancien_fedow_une_vente(tenant):
         # Signé par la carte primaire de la tireuse.
         # / Signed by the tap's primary card.
         assert ancien_fedow.cartes_primaires == [
-            carte_primaire_de_la_tireuse().carte.tag_id
+            carte_primaire_de_la_tireuse().tag_id
         ]
         assert montant_demande == 200
         assert vente.articles.get().uuid_transaction == uuid_de_paiement
@@ -782,7 +782,7 @@ def test_carte_anonyme_paie_le_reste_avec_le_fed_de_sa_carte(tenant):
 
     with tenant_context(tenant):
         assert ancien_fedow.cartes_primaires == [
-            carte_primaire_de_la_tireuse().carte.tag_id
+            carte_primaire_de_la_tireuse().tag_id
         ]
         vente = _la_vente_du_tirage(carte)
         assert vente.total_catalogue == 400
@@ -799,13 +799,13 @@ def test_carte_anonyme_paie_le_reste_avec_le_fed_de_sa_carte(tenant):
 @pytest.mark.django_db
 def test_lieu_sans_carte_primaire_la_tireuse_ne_sert_pas(tenant):
     """
-    Le lieu n'a aucune carte primaire : la tireuse refuse le badge, même pour une carte
+    Le lieu n'a aucun responsable de caisse avec une carte : la tireuse refuse le badge, même pour une carte
     qui n'a que des monnaies locales. C'est la carte primaire qui signe les débits de
     l'ancien Fedow.
     / No primary card in the venue: the tap refuses the badge.
     """
     from fedow_core.models import Asset
-    from laboutik.models import CartePrimaire
+    from laboutik.models import ResponsableCaisse
 
     monnaie_locale = _monnaie_du_lieu(tenant, Asset.TLF)
     tireuse, entetes_http = _creer_une_tireuse(tenant, prix_du_litre_en_euros="8.00")
@@ -813,7 +813,7 @@ def test_lieu_sans_carte_primaire_la_tireuse_ne_sert_pas(tenant):
         tenant, [(monnaie_locale, 300)], avec_un_utilisateur=True
     )
     with tenant_context(tenant):
-        CartePrimaire.objects.all().delete()
+        ResponsableCaisse.objects.all().delete()
 
     ancien_fedow = AncienFedowSimule(solde_en_centimes=1000)
     lecture_simulee, debit_simule = simuler_l_ancien_fedow(ancien_fedow)

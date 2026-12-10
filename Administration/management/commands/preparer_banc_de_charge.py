@@ -488,28 +488,46 @@ class Command(BaseCommand):
         self, tag_id, point_de_vente, mode_recharge
     ):
         """
-        CartePrimaire liee a son point de vente, puis declaree a l'ancien Fedow (sans cette
-        declaration, l'ancien Fedow refuse les debits signes par cette carte).
+        Fait de la carte une carte primaire : elle est liee a un compte de banc dedie,
+        ce compte devient responsable de caisse du point de vente, puis la carte est
+        declaree a l'ancien Fedow (sans cette declaration, l'ancien Fedow refuse les
+        debits signes par cette carte).
+        Une carte primaire est la carte du compte d'un responsable de caisse
+        (laboutik.ResponsableCaisse) : un compte par carte.
         `mode_recharge` est obligatoire pour les points de vente de recharge
         (laboutik/views.py, controle de la recharge).
-        / Primary card bound to its point of sale, then declared to the old Fedow.
+        / The card is linked to a dedicated bench account, which becomes a register
+        manager of the POS; then the card is declared to the old Fedow.
         """
+        from AuthBillet.models import TibilletUser
         from laboutik.carte_primaire_ancien_fedow import (
             declarer_la_carte_primaire_a_l_ancien_fedow,
         )
-        from laboutik.models import CartePrimaire
+        from laboutik.models import ResponsableCaisse
         from QrcodeCashless.models import CarteCashless
 
         carte = CarteCashless.objects.get(tag_id=tag_id)
-        carte_primaire, carte_primaire_creee = CartePrimaire.objects.get_or_create(
-            carte=carte,
+        if carte.user is None:
+            email_du_responsable_de_banc = f"caissier-banc-{tag_id.lower()}@bench.local"
+            compte_du_responsable, _compte_cree = TibilletUser.objects.get_or_create(
+                email=email_du_responsable_de_banc,
+                defaults={
+                    "username": email_du_responsable_de_banc,
+                    "espece": TibilletUser.TYPE_HUM,
+                },
+            )
+            carte.user = compte_du_responsable
+            carte.save(update_fields=["user"])
+
+        responsable, responsable_cree = ResponsableCaisse.objects.get_or_create(
+            user=carte.user,
             defaults={"edit_mode": False, "mode_recharge": mode_recharge},
         )
-        if carte_primaire.mode_recharge != mode_recharge:
-            carte_primaire.mode_recharge = mode_recharge
-            carte_primaire.save(update_fields=["mode_recharge"])
-        carte_primaire.points_de_vente.add(point_de_vente)
-        if carte_primaire_creee:
+        if responsable.mode_recharge != mode_recharge:
+            responsable.mode_recharge = mode_recharge
+            responsable.save(update_fields=["mode_recharge"])
+        responsable.points_de_vente.add(point_de_vente)
+        if responsable_cree:
             declarer_la_carte_primaire_a_l_ancien_fedow(carte)
 
     # ------------------------------------------------------------------ tireuses

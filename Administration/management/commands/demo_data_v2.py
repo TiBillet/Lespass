@@ -333,7 +333,7 @@ class Command(BaseCommand):
 
         # 2. Donnees de test du POS LaBoutik (points de vente, produits POS, carte
         # primaire + cartes clientes LOCALES). SANS ce seed, un flush complet ne cree
-        # aucun PointDeVente ni CartePrimaire → la carte primaire est refusee a l'ouverture.
+        # aucun PointDeVente ni ResponsableCaisse → la carte primaire est refusee a l'ouverture.
         # create_test_pos_data cree un Wallet LOCAL pour CLIENT1/CLIENT2 (INCHANGE : les
         # tests pytest mockent Fedow et s'appuient sur ce wallet local).
         # / 2. LaBoutik POS test data. create_test_pos_data creates a LOCAL wallet for
@@ -575,7 +575,8 @@ class Command(BaseCommand):
 
         Deux conditions, toutes deux requises pour une caisse fonctionnelle :
         1. La carte primaire LOCALE (DEMO_TAGID_CM) est valide
-           (CarteCashless + CartePrimaire presentes → create_test_pos_data a tourne).
+           (CarteCashless liee au compte d'un ResponsableCaisse → create_test_pos_data
+           a tourne).
         2. La carte CM est presente DANS Fedow (donc dote d'un wallet → peut porter
            du FED). Verifie uniquement si can_fedow() (Fedow configure).
 
@@ -599,12 +600,12 @@ class Command(BaseCommand):
         with tenant_context(tenant):
             # 1) Carte primaire LOCALE valide ?
             # / Local primary card valid?
-            from laboutik.views import _charger_carte_primaire
-            obj, err = _charger_carte_primaire(tag_cm)
-            if obj is None:
+            from laboutik.views import _trouver_le_responsable_de_la_carte
+            responsable, _carte, err = _trouver_le_responsable_de_la_carte(tag_cm)
+            if responsable is None:
                 erreurs.append(
                     f"carte primaire LOCALE {tag_cm} refusee ({err}) "
-                    f"— create_test_pos_data n'a pas seede PointDeVente/CartePrimaire ?"
+                    f"— create_test_pos_data n'a pas seede PointDeVente/ResponsableCaisse ?"
                 )
 
             # 2) Carte CM presente dans Fedow (avec wallet) ?
@@ -641,11 +642,11 @@ class Command(BaseCommand):
         deleguant a la commande create_test_pos_data, FORCEE dans le schema
         lespass (sinon, lancee depuis public, elle prend le premier tenant non
         public via .first()). Cree : PointDeVente, produits POS, carte primaire
-        de test (CartePrimaire + CarteCashless LOCALE), cartes clientes locales.
+        de test (ResponsableCaisse + CarteCashless LOCALE), cartes clientes locales.
         Idempotent (get_or_create) et non bloquant pour le flush.
         / Seeds LaBoutik POS test data on the 'lespass' tenant via
         create_test_pos_data, forced into the lespass schema. Creates points of
-        sale, POS products, the test primary card (CartePrimaire + LOCAL
+        sale, POS products, the test primary card (ResponsableCaisse + LOCAL
         CarteCashless) and local client cards. Idempotent, non-blocking.
         """
         from Customers.models import Client as TenantClient
@@ -878,6 +879,9 @@ class Command(BaseCommand):
             settings.DEMO_TAGID_CLIENT1,
             settings.DEMO_TAGID_CLIENT2,
             settings.DEMO_TAGID_CLIENT3,
+            settings.DEMO_TAGID_CM_CARTE_SEULE,
+            settings.DEMO_TAGID_CM_BENEVOLE,
+            settings.DEMO_TAGID_CM_SANS_COMPTE,
         ]
         cartes = []
         for tag_id in tags_simulateur:
@@ -895,33 +899,31 @@ class Command(BaseCommand):
                 "number_printed": tag_id,
             })
 
+        # Une création PAR CARTE : l'ancien Fedow refuse tout le lot si une seule
+        # carte existe déjà. Créées une à une, les cartes déjà connues sont refusées
+        # sans bloquer les nouvelles.
+        # / One call PER CARD: the old Fedow refuses the whole batch if one card exists.
+        from fedow_connect.fedow_api import FedowAPI
+
         with tenant_context(tenant):
-            try:
-                from fedow_connect.fedow_api import FedowAPI
-                resultat = FedowAPI().NFCcard.create(cartes)
-                self.stdout.write(self.style.SUCCESS(
-                    f"Cartes NFC simulateur creees dans Fedow : {resultat}"
-                ))
-            except Exception as e:
-                # BRUYANT (pas un simple warning) : si les cartes ne sont pas
-                # creees dans Fedow, elles n'auront pas de wallet -> pas de FED, et
-                # le scan POS les refusera. Cause frequente : extension de
-                # permission S6 ABSENTE sur le Fedow qui tourne (POST /card/ -> 403
-                # alors que la cle de place est valide), ou Fedow injoignable.
-                # On NE plante PAS ici : le smoke check final
-                # (_verifier_caisse_ouvrable_ou_planter) tranche.
-                # / LOUD (not a mere warning): without Fedow cards there is no
-                # wallet -> no FED and the POS rejects the scan. Common cause: the
-                # S6 permission extension missing on the running Fedow (403 on POST
-                # /card/). The final smoke check decides whether to abort.
-                self.stdout.write(self.style.ERROR(
-                    "ECHEC creation des cartes NFC dans Fedow :\n"
-                    f"  {e}\n"
-                    "  -> cartes sans wallet Fedow (pas de FED, scan POS refuse).\n"
-                    "  Verifier : extension de permission S6 active sur le Fedow qui "
-                    "tourne (POST /card/ doit accepter une place Lespass key-only), "
-                    "ou Fedow injoignable."
-                ))
+            for carte in cartes:
+                try:
+                    FedowAPI().NFCcard.create([carte])
+                    self.stdout.write(self.style.SUCCESS(
+                        f"Carte NFC simulateur creee dans Fedow : {carte['first_tag_id']}"
+                    ))
+                except Exception as e:
+                    # Cas courant : la carte existe deja chez Fedow (flush de Lespass
+                    # seul). Sinon, BRUYANT : sans carte chez Fedow, pas de wallet,
+                    # pas de FED, et le scan POS la refuse. Causes frequentes :
+                    # extension de permission S6 ABSENTE sur le Fedow qui tourne
+                    # (POST /card/ -> 403), ou Fedow injoignable. On NE plante PAS :
+                    # le smoke check final (_verifier_caisse_ouvrable_ou_planter) tranche.
+                    # / Usually the card already exists. Otherwise LOUD; never abort here.
+                    self.stdout.write(self.style.WARNING(
+                        f"Carte NFC {carte['first_tag_id']} non creee dans Fedow "
+                        f"(deja connue, ou Fedow refuse) : {e}"
+                    ))
 
     def _aligner_wallets_clients_sur_fedow(self, options):
         """

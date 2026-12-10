@@ -28,7 +28,6 @@ import os
 
 from django import forms
 from django.contrib import admin, messages
-from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
@@ -49,6 +48,7 @@ from unfold.widgets import (
 )
 
 from Administration.admin.base import ModelAdmin, SingletonAdmin
+from Administration.admin.filtres import RangeDateTimeFilterWithTimeZone
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from BaseBillet.models import Configuration
@@ -1092,6 +1092,42 @@ class ConfigurationReseauxSociauxAdmin(SingletonAdmin):
         return False
 
 
+class PublicationDateFilter(admin.SimpleListFilter):
+    """
+    « Dans le futur » par défaut, « Passé », « Tous ». Même mécanisme qu'EventDateFilter
+    (Administration/admin_tenant.py) : le premier choix (aucune valeur dans l'URL) est
+    renommé « Dans le futur » et filtre. « Tous » a sa propre valeur.
+    / "In the future" by default, then "Past" and "All", like EventDateFilter.
+
+    LOCALISATION : Administration/admin/reseaux_sociaux.py
+
+    La date comparée est la date prévue de la publication, pas celle de l'événement.
+    / Compares the publication's planned date, not the event's date.
+    """
+
+    title = _("Date prévue")
+    parameter_name = "date_publication"
+
+    def choices(self, changelist):
+        choix = list(super().choices(changelist))
+        choix[0]["display"] = _("Dans le futur")
+        return choix
+
+    def lookups(self, request, model_admin):
+        return [
+            ("passe", _("Passé")),
+            ("tous", _("Tous")),
+        ]
+
+    def queryset(self, request, queryset):
+        maintenant = timezone.now()
+        if self.value() is None:
+            return queryset.filter(date_prevue__gte=maintenant)
+        if self.value() == "passe":
+            return queryset.filter(date_prevue__lt=maintenant)
+        return queryset
+
+
 @admin.register(Publication, site=staff_admin_site)
 class PublicationAdmin(ModelAdmin):
     """
@@ -1127,19 +1163,36 @@ class PublicationAdmin(ModelAdmin):
         "message_d_erreur",
         "bouton_publier_maintenant",
     ]
-    list_filter = ["etat", "reseau", "format", "moment"]
+    # Mêmes filtres que la liste des événements : futur / passé / tous, puis une plage
+    # de dates. Les prochaines publications s'affichent en premier.
+    # / Same filters as the event list; next publications first.
+    list_filter = [
+        PublicationDateFilter,
+        ("date_prevue", RangeDateTimeFilterWithTimeZone),
+        "etat",
+        "reseau",
+        "format",
+        "moment",
+    ]
+    date_hierarchy = "date_prevue"
     search_fields = ["event__name"]
-    ordering = ["-date_prevue"]
+    ordering = ["date_prevue"]
     list_select_related = ["event"]
 
     @display(description=_("Date prévue"), ordering="date_prevue")
     def date_prevue_a_l_heure_du_lieu(self, publication):
-        """La date prévue, à l'heure du lieu. / The planned date, in the venue's time."""
+        """
+        La date prévue à l'heure du lieu, précédée du jour de la semaine en abrégé
+        (« Lun », « Mar »...), comme la liste des événements.
+        / The planned date in the venue's time, prefixed with the abbreviated weekday.
+        """
         fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
-        return date_format(
-            timezone.localtime(publication.date_prevue, fuseau_du_lieu),
-            "SHORT_DATETIME_FORMAT",
-        )
+        date_prevue_locale = timezone.localtime(publication.date_prevue, fuseau_du_lieu)
+        # Le format "D" de Django est traduit selon la langue active.
+        # / Django's "D" format is translated into the active language.
+        jour_de_la_semaine_abrege = date_format(date_prevue_locale, "D").capitalize()
+        date_et_heure = date_format(date_prevue_locale, "DATETIME_FORMAT")
+        return f"{jour_de_la_semaine_abrege} {date_et_heure}"
 
     @display(description=_("Événement"), ordering="event__name")
     def evenement_annonce(self, publication):
@@ -1524,14 +1577,18 @@ class PreparationCommunicationForm(forms.ModelForm):
 
         # Un champ invalide n'est pas dans cleaned_data : get() avec un texte vide.
         # / An invalid field is missing from cleaned_data.
-        erreurs = erreurs_de_longueur(
+        erreurs_par_champ = erreurs_de_longueur(
             textes_a_verifier,
             cleaned_data.get("mentions_instagram") or "",
             cleaned_data.get("mentions_mastodon") or "",
             configuration_reseaux.mastodon_limite_de_caracteres,
         )
-        if erreurs:
-            raise ValidationError(erreurs)
+        # Chaque erreur va sous son champ, jamais en erreur générale : le gabarit
+        # d'onglet d'Unfold n'affiche pas les erreurs générales. On ne verrait que
+        # « Corrigez l'erreur ci-dessous », sans savoir laquelle.
+        # / Each error goes under its field: Unfold's tab template hides general errors.
+        for nom_du_champ, message_d_erreur in erreurs_par_champ.items():
+            self.add_error(nom_du_champ, message_d_erreur)
         return cleaned_data
 
     def save(self, commit=True):

@@ -81,32 +81,39 @@ de fil d'Ariane. L'onglet du navigateur, lui, doit porter le nom du module.
     {# La liste des admins de l'onglet ouvert : une ligne par page. #}
     {# / The open tab's admin pages: one row each. #}
     {% if pages_de_l_onglet %}
-        {# Chaque ligne porte sa categorie : elle donne sa couleur a la    #}
-        {# pastille, comme dans la maquette ou une ligne de « Configurer »  #}
-        {# est orange et une de « Analyser » bleue. La liste porte aussi la #}
-        {# categorie ouverte (vide pour un module sans onglets).            #}
-        {# / Each row carries its category, which colours its icon tile.    #}
-        <ul class="tb-pagelist"
-            data-categorie="{{ categorie_ouverte }}"
-            aria-live="polite"
-            data-testid="module-page-list">
-            {% for page in pages_de_l_onglet %}
-                <li data-categorie="{{ page.categorie }}">
-                    <a href="{{ page.link }}" data-testid="module-page-row">
-                        <span class="tb-prow-icone" aria-hidden="true">
-                            <span class="material-symbols-outlined">{{ page.icon|default:"list" }}</span>
-                        </span>
-                        <span class="tb-prow-texte">
-                            <span class="tb-prow-nom">{{ page.title }}</span>
-                            {% if page.description %}
-                                <span class="tb-prow-desc">{{ page.description }}</span>
-                            {% endif %}
-                        </span>
-                        <span class="material-symbols-outlined tb-prow-fleche" aria-hidden="true">chevron_right</span>
-                    </a>
-                </li>
+        {# Une carte par categorie : un module sans onglets affiche plusieurs  #}
+        {# cartes, separees par le fond de la page (tibillet-admin.css,        #}
+        {# « .tb-pagelist + .tb-pagelist »). Un onglet n'en affiche qu'une.     #}
+        {# Les pages arrivent deja triees par categorie (page_de_module).      #}
+        {# Chaque ligne porte sa categorie : elle donne sa couleur a la        #}
+        {# pastille (vert « Gérer », orange « Configurer », bleu « Analyser »). #}
+        {# / One card per category, spaced by the page background. Each row    #}
+        {#   carries its category, which colours its icon tile.                 #}
+        {% regroup pages_de_l_onglet by categorie as pages_par_categorie %}
+        <div aria-live="polite" data-testid="module-page-list">
+            {% for groupe_de_pages in pages_par_categorie %}
+                <ul class="tb-pagelist"
+                    data-categorie="{{ groupe_de_pages.grouper }}"
+                    data-testid="module-page-list-{{ groupe_de_pages.grouper }}">
+                    {% for page in groupe_de_pages.list %}
+                        <li data-categorie="{{ page.categorie }}">
+                            <a href="{{ page.link }}" data-testid="module-page-row">
+                                <span class="tb-prow-icone" aria-hidden="true">
+                                    <span class="material-symbols-outlined">{{ page.icon|default:"list" }}</span>
+                                </span>
+                                <span class="tb-prow-texte">
+                                    <span class="tb-prow-nom">{{ page.title }}</span>
+                                    {% if page.description %}
+                                        <span class="tb-prow-desc">{{ page.description }}</span>
+                                    {% endif %}
+                                </span>
+                                <span class="material-symbols-outlined tb-prow-fleche" aria-hidden="true">chevron_right</span>
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
             {% endfor %}
-        </ul>
+        </div>
     {% else %}
         <p class="text-font-subtle-light dark:text-font-subtle-dark text-sm">
             {% translate "Aucune page dans cette catégorie." %}

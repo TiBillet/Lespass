@@ -7,7 +7,7 @@ Le formulaire d'ajout d'une carte de maintenance affichait un champ « Carte NFC
 en saisie brute (raw_id) : l'utilisateur devait taper le pk NUMERIQUE de la carte.
 En regie, on tape naturellement le Tag ID lu sur la puce (« 611377E9 ») : rien
 n'etait reconnu, et la loupe ouvrait le changelist des cartes en popup.
-On attend une autocompletion, comme sur CartePrimaire (laboutik).
+On attend une autocompletion, comme sur ResponsableCaisse (laboutik).
 
 Second defaut, non signale dans l'issue mais plus grave : CarteCashless est en
 SHARED_APPS (schema public, aucune isolation). Sans queryset filtre sur le lieu
@@ -15,7 +15,7 @@ courant, un pk force rattacherait la carte d'un AUTRE lieu.
 
 / WHY (issue #446): the maintenance card add form used a raw_id text input, so the
 user had to type the card's NUMERIC pk. In the field, people type the NFC Tag ID.
-Nothing matched. We expect autocompletion, like CartePrimaire (laboutik).
+Nothing matched. We expect autocompletion, like ResponsableCaisse (laboutik).
 Second flaw: CarteCashless is in SHARED_APPS (public schema, no isolation). Without
 a tenant-filtered queryset, a forged pk would attach another venue's card.
 
@@ -148,7 +148,7 @@ def test_le_champ_carte_propose_une_autocompletion(deux_lieux_avec_chacun_une_ca
     assert isinstance(widget_reel, AutocompleteSelect), (
         f"Le champ « carte » utilise {type(widget_reel).__name__} : l'utilisateur doit "
         f"taper le pk numerique de la carte. Attendu : une autocompletion sur le Tag ID "
-        f"(autocomplete_fields, comme CartePrimaireAdmin)."
+        f"(autocomplete_fields, comme ResponsableCaisseAdmin)."
     )
 
 

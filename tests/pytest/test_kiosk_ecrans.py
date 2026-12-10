@@ -27,11 +27,12 @@ from Customers.models import Client
 from QrcodeCashless.models import CarteCashless
 from kiosk.models import PaymentsIntent, ReglagesBorne
 from kiosk.views import CLE_SESSION_ADMIN_BORNE, DUREE_OUVERTURE_CONFIGURATION_SECONDES
-from laboutik.models import CartePrimaire, Terminal
+from laboutik.models import ResponsableCaisse, Terminal
 
 TAG_ID_CLIENT = "EC000001"
 TAG_ID_PRIMAIRE = "EC000002"
 EMAIL_BORNE = "test-kiosk-ecrans@tibillet.localhost"
+EMAIL_DU_RESPONSABLE = "test-kiosk-ecrans-responsable@tibillet.localhost"
 
 
 def _reponse_fedow(solde_tlf_centimes=1000, solde_fed_centimes=450, est_anonyme=False):
@@ -59,7 +60,8 @@ def tenant():
 
 @pytest.fixture
 def borne(tenant):
-    """Une borne role Kiosque, avec son lecteur et deux cartes (client + primaire).
+    """Une borne role Kiosque, avec son lecteur et deux cartes (client + primaire d'un
+    responsable de caisse).
     Nettoie avant ET apres. / A Kiosk-role device with reader and two cards."""
 
     def _nettoyer():
@@ -68,10 +70,12 @@ def borne(tenant):
                 terminal__name__startswith="TEST_ECRANS_"
             ).delete()
             Terminal.objects.filter(name__startswith="TEST_ECRANS_").delete()
+            ResponsableCaisse.objects.filter(user__email=EMAIL_DU_RESPONSABLE).delete()
             CarteCashless.objects.filter(
                 tag_id__in=[TAG_ID_CLIENT, TAG_ID_PRIMAIRE]
             ).delete()
             TermUser.objects.filter(email=EMAIL_BORNE).delete()
+            TibilletUser.objects.filter(email=EMAIL_DU_RESPONSABLE).delete()
 
     _nettoyer()
     with tenant_context(tenant):
@@ -95,10 +99,19 @@ def borne(tenant):
         )
 
         CarteCashless.objects.create(tag_id=TAG_ID_CLIENT, number=TAG_ID_CLIENT)
-        carte_primaire = CarteCashless.objects.create(
-            tag_id=TAG_ID_PRIMAIRE, number=TAG_ID_PRIMAIRE
+        # La carte primaire est la carte du compte d'un responsable de caisse.
+        # / The primary card is the card of a register manager's account.
+        compte_du_responsable = TibilletUser.objects.create(
+            email=EMAIL_DU_RESPONSABLE,
+            username=EMAIL_DU_RESPONSABLE,
+            espece=TibilletUser.TYPE_HUM,
         )
-        CartePrimaire.objects.create(carte=carte_primaire)
+        CarteCashless.objects.create(
+            tag_id=TAG_ID_PRIMAIRE,
+            number=TAG_ID_PRIMAIRE,
+            user=compte_du_responsable,
+        )
+        ResponsableCaisse.objects.create(user=compte_du_responsable)
 
     yield utilisateur, terminal
     _nettoyer()

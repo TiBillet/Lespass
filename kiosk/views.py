@@ -48,7 +48,7 @@ from Customers.models import lieu_en_moteur_legacy
 from fedow_connect.fedow_api import CarteInconnueDeFedow
 from kiosk.carte import lire_la_carte_pour_la_borne
 from kiosk.models import PaymentsIntent, obtenir_reglages_de_la_borne
-from laboutik.models import Terminal
+from laboutik.models import Terminal, responsable_de_la_carte
 from kiosk.tasks import poll_payment_intent_status
 from kiosk.validators import RecapitulatifSerializer, RefillWisePoseValidator
 from QrcodeCashless.models import CarteCashless
@@ -828,23 +828,22 @@ class KioskViewSet(viewsets.ViewSet):
 
         FLUX :
         1. main.js lit la carte (lecteur NFC) et poste son tag_id ici.
-        2. Si c'est une carte primaire (laboutik.CartePrimaire), on ouvre la
-           configuration pour cette session et on redirige (HX-Redirect).
+        2. Si c'est une carte primaire (la carte d'un responsable de caisse,
+           laboutik.ResponsableCaisse), on ouvre la configuration pour cette
+           session et on redirige (HX-Redirect).
         3. Sinon on renvoie l'etat « erreur » de la modale.
 
         LOCALISATION : kiosk/views.py
         """
         tag_id = str(request.data.get('tag_id') or '').strip().upper()
 
-        # La carte primaire est celle des operateurs de caisse LaBoutik.
-        # related_name 'carte_primaire' : cf. laboutik/models.py, CartePrimaire.
-        # / Primary card = the LaBoutik operators' card.
+        # La carte primaire est la carte du compte d'un responsable de caisse
+        # LaBoutik (laboutik/models.py, ResponsableCaisse).
+        # / Primary card = the card of a LaBoutik register manager's account.
         c_est_une_carte_primaire = False
         if tag_id:
-            c_est_une_carte_primaire = CarteCashless.objects.filter(
-                tag_id=tag_id,
-                carte_primaire__isnull=False,
-            ).exists()
+            carte_posee = CarteCashless.objects.filter(tag_id=tag_id).first()
+            c_est_une_carte_primaire = responsable_de_la_carte(carte_posee) is not None
 
         if not c_est_une_carte_primaire:
             logger.info(f"acces_admin : refus pour la carte {carte_courte(tag_id)}")

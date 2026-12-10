@@ -12,15 +12,20 @@ LaBoutik V1. Seulement si le lieu est relié à l'ancien Fedow.
 / The same primary card serves both Fedow servers: it is declared to the old Fedow when
 created, and withdrawn when deleted, only when the venue is linked.
 
+Une carte primaire est la carte du compte d'un responsable de caisse
+(laboutik.ResponsableCaisse).
+
 APPELS EXPLICITES, JAMAIS PAR UN SIGNAL. Qui appelle :
-- l'admin des cartes primaires (Administration/admin/laboutik.py) : le formulaire
-  d'ajout déclare, la suppression (unitaire ou groupée) retire ;
-- la commande `create_test_pos_data`, quand elle crée la carte primaire du simulateur ;
+- l'admin des responsables de caisse (Administration/admin/laboutik.py) : chaque
+  enregistrement déclare la carte du compte, la suppression (unitaire ou groupée) la
+  retire ;
+- l'ouverture de la caisse par la liste (laboutik/views.py,
+  `_declarer_la_carte_du_responsable_sans_bloquer`) : une carte liée au compte après
+  la création du responsable doit pouvoir signer ;
+- la commande `create_test_pos_data`, quand elle crée le responsable du simulateur ;
 - la commande de rattrapage `declarer_cartes_primaires_ancien_fedow`.
-Une carte primaire écrite par l'ORM (tests, « vider et délier » à la caisse) ne part pas
-vers l'ancien Fedow. Pour « vider et délier », c'est voulu : le VOID de l'ancien Fedow
-retire déjà lui-même le lien primaire, et un appel réseau dans la transaction du vidage
-local l'annulerait s'il échouait, alors que l'ancien Fedow a déjà vidé la carte.
+« Vider et délier » à la caisse n'appelle rien : le VOID de l'ancien Fedow retire déjà
+lui-même le lien primaire, et la carte détachée du compte n'est plus primaire en local.
 / Explicit calls only, never a signal.
 
 Les deux fonctions sont synchrones : l'appelant voit l'échec tout de suite.

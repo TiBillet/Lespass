@@ -70,12 +70,14 @@ from BaseBillet.models import PaymentMethod
 from fabriques_panier import (
     configuration_modifiee,
     creer_utilisateur,
-    identifiant_unique,
     taches_celery_enregistrees,
+)
+from fabriques_responsable_caisse import (
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
 )
 from fedow_connect.fedow_api import CarteInconnueDeFedow, NFCcardFedow
 from fedow_connect.models import FedowConfig
-from laboutik.models import CartePrimaire
 from QrcodeCashless.models import CarteCashless
 from QrcodeCashless.services import trouver_ou_rapatrier_la_carte
 from test_caisse_ecrit_la_vente import (
@@ -388,25 +390,21 @@ def transaction_de_l_ancien_fedow(uuid_de_la_monnaie, montant_en_centimes):
 
 def preparer_la_caisse_et_le_cafe(lieu):
     """
-    Un café à 2 € sur un point de vente, la carte primaire du caissier (autorisée sur
-    ce point de vente) et le caissier connecté, qui demande les écrans en français.
-    / A 2 € coffee at a point of sale, the cashier's primary card, the cashier.
+    Un café à 2 € sur un point de vente, le responsable de caisse du caissier (autorisé
+    sur ce point de vente, caisse ouverte dans la session) et le caissier connecté, qui
+    demande les écrans en français.
+    / A 2 € coffee at a point of sale, the cashier's register manager, the cashier.
     """
     cafe = creer_un_article_de_caisse(
         "cafe", prix_en_euros=PRIX_DU_CAFE_EN_EUROS, taux_tva="10.00"
     )
     point_de_vente = creer_un_point_de_vente([cafe.produit])
-    tag_de_la_carte_primaire = identifiant_unique().upper()[:8]
-    carte_du_caissier = CarteCashless.objects.create(
-        tag_id=tag_de_la_carte_primaire,
-        number=tag_de_la_carte_primaire,
-        uuid=uuid.uuid4(),
+    responsable_du_caissier = creer_un_responsable_de_caisse(
+        points_de_vente=[point_de_vente], edit_mode=False
     )
-    carte_primaire = CartePrimaire.objects.create(
-        carte=carte_du_caissier, edit_mode=False
-    )
-    carte_primaire.points_de_vente.add(point_de_vente)
+    carte_du_caissier = responsable_du_caissier.carte_primaire()
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     client_du_caissier.defaults["HTTP_ACCEPT_LANGUAGE"] = "fr"
     return SimpleNamespace(
         cafe=cafe,
@@ -424,10 +422,7 @@ def payer_le_cafe_avec_la_carte(caisse, tag_id, cle_d_idempotence):
         {f"repid-{cle_de_panier(caisse.cafe)}": "1"},
         moyen_de_paiement="nfc",
         cle_d_idempotence=cle_d_idempotence,
-        autres_champs={
-            "tag_id": tag_id,
-            "tag_id_cm": caisse.carte_du_caissier.tag_id,
-        },
+        autres_champs={"tag_id": tag_id},
     )
 
 
@@ -435,7 +430,7 @@ def check_carte(caisse, tag_id):
     """Le client pose sa carte sur « check carte ». / The customer taps on card check."""
     return caisse.client_du_caissier.post(
         URL_DU_RETOUR_CARTE,
-        {"tag_id": tag_id, "tag_id_cm": caisse.carte_du_caissier.tag_id},
+        {"tag_id": tag_id},
     )
 
 

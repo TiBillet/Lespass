@@ -253,13 +253,13 @@ def fabriquer_le_miroir_de_la_carte(fiche_fedow, fedow_config):
         origin=connection.tenant,
     )
 
-    # Fedow la dit primaire pour ce lieu : on ne crée pas de CartePrimaire (elle
-    # n'aurait aucun point de vente). Le gestionnaire la déclare dans l'admin.
-    # / Fedow says primary for this venue: no CartePrimaire is created.
+    # Fedow la dit primaire pour ce lieu : on ne crée pas de responsable de caisse
+    # (il n'aurait aucun point de vente). Le gestionnaire le crée dans l'admin.
+    # / Fedow says primary for this venue: no register manager is created.
     if fiche_fedow.get("is_primary"):
         logger.info(
             f"Carte {carte_courte(tag_id_propre)} rapatriée : carte primaire chez Fedow, "
-            f"à déclarer dans l'admin des cartes primaires."
+            f"à déclarer dans l'admin des responsables de caisse."
         )
 
     logger.info(
@@ -319,10 +319,12 @@ def relier_la_copie_locale_de_la_carte(fiche_fedow, utilisateur, ip="0.0.0.0"):
             f"Carte {carte_courte(carte_locale.number)} à {uuid_court(utilisateur.pk)} chez Fedow, encore à "
             f"{uuid_court(ancien_porteur.pk)} en local : détachée de cet ancien porteur."
         )
-        carte_detachee = CarteService.declarer_perdue(
+        # Détachée de l'ancien porteur, la carte n'est plus primaire nulle part :
+        # une carte primaire est la carte du compte d'un responsable de caisse.
+        # / Detached from the former holder, the card is no longer primary anywhere.
+        CarteService.declarer_perdue(
             user=ancien_porteur, number_printed=carte_locale.number,
         )
-        retirer_la_carte_des_cartes_primaires(carte_detachee)
         return CarteService.lier_a_user(
             qrcode_uuid=fiche_fedow["qrcode_uuid"], user=utilisateur, ip=ip
         )
@@ -342,49 +344,6 @@ def relier_la_copie_locale_de_la_carte(fiche_fedow, utilisateur, ip="0.0.0.0"):
             f"inconnu : pas de copie locale."
         )
         return None
-
-
-def retirer_la_carte_des_cartes_primaires(carte):
-    """
-    Retire une carte des cartes primaires de caissier, dans tous les lieux.
-    / Removes a card from the cashier primary cards, in every venue.
-
-    LOCALISATION : QrcodeCashless/services.py
-
-    CartePrimaire vit dans le schéma de chaque lieu (app laboutik, TENANT_APPS) : on les
-    parcourt tous. Les emplacements vides du pool (WAITING_CONFIG) n'ont pas forcément
-    leurs tables : on les saute. Un lieu en erreur n'empêche pas de traiter les autres.
-    / CartePrimaire lives in each venue's schema: walk them all, skip the empty pool slots.
-
-    APPELÉE PAR : `BaseBillet/views.py`, `declarer_la_carte_perdue`,
-    `aligner_les_cartes_locales_sur_fedow` (carte détachée chez Fedow) et
-    `relier_la_copie_locale_de_la_carte` (carte passée à une autre personne chez Fedow).
-
-    :param carte: CarteCashless qui ne doit plus ouvrir de caisse
-    """
-    from django_tenants.utils import tenant_context
-    from laboutik.models import CartePrimaire
-
-    lieux_a_parcourir = Client.objects.exclude(schema_name="public").exclude(
-        categorie=Client.WAITING_CONFIG,
-    )
-    for lieu in lieux_a_parcourir:
-        try:
-            with tenant_context(lieu):
-                nombre_supprime, _detail_suppression = CartePrimaire.objects.filter(
-                    carte=carte,
-                ).delete()
-            if nombre_supprime:
-                logger.info(
-                    f"Carte {carte_courte(carte.number)} retirée des cartes primaires de caissier du "
-                    f"lieu {lieu.schema_name}."
-                )
-        except Exception as erreur_carte_primaire:
-            logger.error(
-                f"Impossible de retirer la carte primaire {carte_courte(carte.number)} du lieu "
-                f"{lieu.schema_name} ({erreur_carte_primaire}). Elle ouvre peut-être encore "
-                f"la caisse de ce lieu."
-            )
 
 
 def aligner_les_cartes_locales_sur_fedow(utilisateur, cartes_chez_fedow, ip="0.0.0.0"):
@@ -432,10 +391,11 @@ def aligner_les_cartes_locales_sur_fedow(utilisateur, cartes_chez_fedow, ip="0.0
             qrcode_uuids_lies_en_local.add(str(carte_locale.uuid))
             continue
 
-        carte_detachee = CarteService.declarer_perdue(
+        # Détachée, la carte n'est plus primaire nulle part (carte du compte d'un
+        # responsable de caisse). / Detached: no longer primary anywhere.
+        CarteService.declarer_perdue(
             user=utilisateur, number_printed=carte_locale.number,
         )
-        retirer_la_carte_des_cartes_primaires(carte_detachee)
         logger.warning(
             f"Carte {carte_courte(carte_locale.number)} détachée chez Fedow mais encore liée en local à "
             f"{uuid_court(utilisateur.pk)} : détachée en local."

@@ -1226,6 +1226,27 @@ def ensure_pos_data():
         )
 
 
+def ouvrir_la_caisse_comme_caissier_de_demo(page):
+    """
+    Ouvre la caisse par la vraie interface, sans carte : écran d'ouverture,
+    « Choisir un·e responsable », puis « Caissier Démo » (responsable de démo créé par
+    create_test_pos_data : mode gérant, mode recharge, 7 points de vente, carte
+    primaire DEMO_TAGID_CM). Le responsable est rangé dans la session du navigateur :
+    les requêtes suivantes encaissent en son nom, sans tag dans l'URL.
+    La page doit déjà être connectée (admin du lieu ou terminal).
+    / Opens the register through the real UI as the demo manager. The page must
+    already be logged in.
+
+    LOCALISATION : tests/e2e/conftest.py
+    """
+    page.goto("/laboutik/caisse/")
+    page.locator('[data-testid="caisse-btn-choisir-responsable"]').click()
+    page.locator('[data-testid="caisse-liste-responsables"]').get_by_text(
+        "Caissier Démo"
+    ).click()
+    page.wait_for_url("**/laboutik/caisse/point_de_vente/**", timeout=10_000)
+
+
 @pytest.fixture(scope="function")
 def pos_page(browser, login_as_admin, django_shell, ensure_pos_data):
     """Factory : ouvre la caisse POS pour un point de vente donné.
@@ -1234,8 +1255,13 @@ def pos_page(browser, login_as_admin, django_shell, ensure_pos_data):
     Usage : pos = pos_page(page, "Bar")
     Usage : pos = pos_page(page, "Adhesions")
     Retourne la page Playwright prête sur la caisse.
+
+    La caisse s'ouvre par la vraie interface, sans carte : écran d'ouverture,
+    « Choisir un·e responsable », puis le responsable de démo « Caissier Démo »
+    (create_test_pos_data : mode gérant, mode recharge, les 7 points de vente de
+    démo). Le responsable est rangé dans la session : l'URL ne porte aucun tag.
+    / The register opens through the real UI, without a card, as the demo manager.
     """
-    demo_tag_id = os.environ.get("DEMO_TAGID_CM", "A49E8E2A")
 
     def _open_pos(page, pv_name_filter="Bar", comportement=None):
         # Récupérer l'UUID du PDV / Get POS UUID
@@ -1261,11 +1287,10 @@ def pos_page(browser, login_as_admin, django_shell, ensure_pos_data):
         # Login admin / Admin login
         login_as_admin(page)
 
-        # Naviguer vers la caisse / Navigate to POS
-        page.goto(
-            f"/laboutik/caisse/point_de_vente/"
-            f"?uuid_pv={pv_uuid}&tag_id_cm={demo_tag_id}"
-        )
+        ouvrir_la_caisse_comme_caissier_de_demo(page)
+
+        # Naviguer vers le point de vente demandé / Navigate to the requested POS
+        page.goto(f"/laboutik/caisse/point_de_vente/?uuid_pv={pv_uuid}")
         page.wait_for_load_state("networkidle")
         page.locator("#products").wait_for(state="visible", timeout=10_000)
         return page

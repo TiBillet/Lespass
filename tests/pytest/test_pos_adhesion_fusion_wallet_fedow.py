@@ -62,7 +62,11 @@ from QrcodeCashless.models import CarteCashless
 from fedow_connect.models import FedowConfig
 from fedow_core.models import Asset, Token
 from fedow_core.services import AssetService
-from laboutik.models import CartePrimaire, PointDeVente
+from fabriques_responsable_caisse import (
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
+from laboutik.models import PointDeVente
 
 
 # Solde porte par la carte anonyme, en centimes : 66,00 €.
@@ -825,16 +829,14 @@ class TestPosAdhesionFusionWalletFedow(FastTenantTestCase):
         tarif_dix_euros = produit_recharge.prices.get(prix=Decimal("10.00"))
         self.point_de_vente.products.add(produit_recharge)
 
-        # Le caissier a le droit de recharger : sa carte primaire est en « mode
-        # recharge ». Sans lui, la caisse refuse la recharge.
-        # / The cashier may top up: the primary card is in top-up mode.
-        carte_du_caissier = CarteCashless.objects.create(
-            tag_id="ADHCAIS1", number="ADHCAIS1", uuid=uuid_module.uuid4()
+        # Le caissier a le droit de recharger : son responsable de caisse est en « mode
+        # recharge », ouvert dans la session. Sans lui, la caisse refuse la recharge.
+        # / The cashier may top up: the register manager is in top-up mode, opened in
+        # the session.
+        responsable_du_caissier = creer_un_responsable_de_caisse(
+            points_de_vente=[self.point_de_vente], mode_recharge=True
         )
-        carte_primaire_du_caissier = CartePrimaire.objects.create(
-            carte=carte_du_caissier, mode_recharge=True
-        )
-        carte_primaire_du_caissier.points_de_vente.add(self.point_de_vente)
+        ouvrir_la_caisse_en_session(self.client_http, responsable_du_caissier)
 
         wallet_fedow_du_user = Wallet.objects.create(
             uuid=uuid_module.uuid4(), origin=self.tenant, name="Wallet Fedow recharge"
@@ -851,7 +853,6 @@ class TestPosAdhesionFusionWalletFedow(FastTenantTestCase):
             f"repid-{self.produit_adhesion.uuid}--{self.prix_adhesion.uuid}": "1",
             f"repid-{produit_recharge.uuid}--{tarif_dix_euros.uuid}": "1",
             "tag_id": self.carte_anonyme.tag_id,
-            "tag_id_cm": carte_du_caissier.tag_id,
             "email_adhesion": self.email_adherent,
             "prenom_adhesion": "Alice",
             "nom_adhesion": "Testeuse",

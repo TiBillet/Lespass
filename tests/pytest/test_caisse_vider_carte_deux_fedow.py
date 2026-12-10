@@ -12,7 +12,7 @@ local (`fedow_core`, en base) et sur l'ancien Fedow (serveur distant). Vider la 
 à la caisse les vide TOUS LES DEUX, en un seul geste :
 1. l'ancien Fedow d'abord (`POST card/refund`), hors de la transaction de base ;
    « vider et délier » envoie `VOID`, sinon `REFUND` ; la carte primaire envoyée est
-   celle du caissier, la même que pour le Fedow local ;
+   celle du responsable de caisse de la session, la même que pour le Fedow local ;
 2. l'ancien Fedow échoue : rien n'est fait, la caisse affiche une erreur claire ;
    l'ancien Fedow réussit puis le vidage local échoue : la caisse journalise un
    INCIDENT (montant, carte, uuid des transactions distantes) et affiche une erreur ;
@@ -105,13 +105,16 @@ from fabriques_panier import (
     identifiant_unique,
     taches_celery_enregistrees,
 )
+from fabriques_responsable_caisse import (
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
 from fabriques_vente import verifier_egalites
 from fedow_connect import fedow_api
 from fedow_connect.fedow_api import CarteInconnueDeFedow, NFCcardFedow
 from fedow_connect.models import FedowConfig
 from fedow_core.models import Asset, Token, Transaction
 from fedow_core.services import WalletService
-from laboutik.models import CartePrimaire
 from laboutik.printing.escpos_builder import build_escpos_from_ticket_data
 from laboutik.printing.sunmi_inner import ticket_data_to_json_commands
 from QrcodeCashless.models import CarteCashless
@@ -202,27 +205,22 @@ def lieu(tenant):
 
 def preparer_la_caisse(lieu):
     """
-    Un point de vente, la carte primaire du caissier (autorisée sur ce point de vente)
-    et le client HTTP d'un administrateur du lieu connecté.
-    La vue du vidage exige une carte primaire autorisée sur le point de vente : c'est
-    elle qui signe les remboursements, sur le Fedow local et sur l'ancien Fedow.
-    `tag_id` et `number` font 8 caractères au plus (tests/PIEGES.md 9.31).
-    / A point of sale, the cashier's primary card (allowed on it) and a logged-in venue
-    admin client.
+    Un point de vente, le responsable de caisse du caissier (autorisé sur ce point de
+    vente, caisse ouverte dans la session) et le client HTTP d'un administrateur du lieu
+    connecté.
+    La vue du vidage lit le responsable dans la session : sa carte primaire signe les
+    remboursements, sur le Fedow local et sur l'ancien Fedow.
+    / A point of sale, the cashier's register manager (allowed on it, opened in the
+    session) and a logged-in venue admin client.
     """
     point_de_vente = creer_un_point_de_vente([])
-    identifiant_de_la_carte_primaire = identifiant_unique().upper()
-    carte_du_caissier = CarteCashless.objects.create(
-        tag_id=identifiant_de_la_carte_primaire,
-        number=identifiant_de_la_carte_primaire,
-        uuid=uuid.uuid4(),
-    )
-    carte_primaire = CartePrimaire.objects.create(
-        carte=carte_du_caissier,
+    responsable_du_caissier = creer_un_responsable_de_caisse(
+        points_de_vente=[point_de_vente],
         edit_mode=False,
     )
-    carte_primaire.points_de_vente.add(point_de_vente)
+    carte_du_caissier = responsable_du_caissier.carte_primaire()
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     return SimpleNamespace(
         point_de_vente=point_de_vente,
         carte_du_caissier=carte_du_caissier,
@@ -503,8 +501,8 @@ def vider_la_carte_a_la_caisse(
     caisse, carte_du_client, faux_ancien_fedow, lieu_relie, vider_et_delier=False
 ):
     """
-    Le caissier vide la carte du client : la vraie route de la caisse, avec la carte
-    primaire du caissier. L'ancien Fedow est simulé (`faux_ancien_fedow`), et le lieu
+    Le caissier vide la carte du client : la vraie route de la caisse, avec le
+    responsable de caisse de la session. L'ancien Fedow est simulé (`faux_ancien_fedow`), et le lieu
     est relié ou non à l'ancien Fedow (`FedowConfig.can_fedow`, simulé).
     `vider_et_delier` : la case « vider et délier la carte » de l'écran.
     / The cashier empties the customer card through the real register route.
@@ -518,7 +516,6 @@ def vider_la_carte_a_la_caisse(
         case_vider_et_delier = "false"
     donnees_du_formulaire = {
         "tag_id": carte_du_client.tag_id,
-        "tag_id_cm": caisse.carte_du_caissier.tag_id,
         "uuid_pv": str(caisse.point_de_vente.uuid),
         "vider_carte": case_vider_et_delier,
     }
@@ -2125,7 +2122,6 @@ def apercu_du_vidage(caisse, carte_du_client, faux_ancien_fedow, lieu_relie):
     """
     donnees_du_formulaire = {
         "tag_id": carte_du_client.tag_id,
-        "tag_id_cm": caisse.carte_du_caissier.tag_id,
         "uuid_pv": str(caisse.point_de_vente.uuid),
     }
     with patch.object(FedowConfig, "can_fedow", return_value=lieu_relie):
@@ -3057,7 +3053,6 @@ def vider_la_carte_depuis_la_popup_retour_carte(caisse, carte_du_client, faux_an
     """
     donnees_du_formulaire = {
         "tag_id": carte_du_client.tag_id,
-        "tag_id_cm": caisse.carte_du_caissier.tag_id,
         "uuid_pv": str(caisse.point_de_vente.uuid),
         "vider_carte": "false",
         "action_carte": "vider",

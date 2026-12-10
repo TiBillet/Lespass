@@ -20,13 +20,12 @@ Infos c-read-nfc :
 - submit-url = url à poussée dans hx-post
 - not touch hx-triger="" and hx-post="", they are handled by the script below and nfc.js
 
-hx-include : envoie aussi uuid_pv et tag_id_cm (lus dans #addition-form) a
-retour_carte(). Le serveur en a besoin pour la zone « Recharger » de
-hx_card_feedback.html :
-- uuid_pv : la recharge est enregistree sur le point de vente courant ;
-- tag_id_cm : la zone ne s'affiche que si la carte primaire est en mode recharge.
-/ hx-include also sends uuid_pv (top-up recorded on the current POS) and
-tag_id_cm (zone shown only if the primary card is in top-up mode).
+hx-include : envoie aussi uuid_pv (lu dans #addition-form) a retour_carte().
+La recharge est enregistree sur le point de vente courant. La zone « Recharger »
+ne s'affiche que si le responsable de caisse (lu dans la session par le serveur)
+est en mode recharge.
+/ hx-include also sends uuid_pv (top-up recorded on the current POS). The
+manager's top-up right is read from the session by the server.
 -->
 <c-V2.read-nfc selector="#messages" input-selector="#nfc-tag-id" form-selector="#form-check-nfc" submit-url="{% url 'laboutik-paiement-retour_carte' %}">
 <form id="form-check-nfc"
@@ -35,7 +34,7 @@ tag_id_cm (zone shown only if the primary card is in top-up mode).
       hx-trigger=""
       hx-target="#messages"
       hx-swap="innerHTML"
-      hx-include="#addition-form [name='uuid_pv'], #addition-form [name='tag_id_cm']">
+      hx-include="#addition-form [name='uuid_pv']">
   {% csrf_token %}
   <input id="nfc-tag-id" name="tag_id" />
 </form>

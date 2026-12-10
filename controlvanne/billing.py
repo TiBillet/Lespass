@@ -27,7 +27,7 @@ Dépendances :
   _obtenir_ou_creer_wallet, _taux_tva_de_la_ligne_de_caisse, lire_depensable_fed_frais,
   _debiter_legacy, _verifier_carte_primaire_aupres_de_l_ancien_fedow (ancien Fedow ;
   importés au moment de l'appel)
-- laboutik.models : CartePrimaire
+- laboutik.models : carte_primaire_la_plus_ancienne_du_lieu
 """
 
 import logging
@@ -250,16 +250,17 @@ def carte_primaire_de_la_tireuse():
     LOCALISATION : controlvanne/billing.py
 
     L'ancien Fedow refuse un débit par la carte sans carte primaire du lieu
-    (`POST transaction/`, action SALE). La caisse utilise celle du caissier ; la tireuse
-    n'a pas de caissier, elle prend donc la plus ancienne du lieu, toujours la même.
+    (`POST transaction/`, action SALE). La caisse utilise celle du responsable ; la
+    tireuse n'a pas de responsable, elle prend donc la carte du plus ancien
+    responsable de caisse qui en a une, toujours la même.
     / The old Fedow refuses a card debit without a venue primary card; the tap has no
-    cashier, so it takes the venue's oldest one, always the same.
+    manager, so it takes the oldest manager's card, always the same.
 
-    :return: CartePrimaire ou None
+    :return: CarteCashless ou None
     """
-    from laboutik.models import CartePrimaire
+    from laboutik.models import carte_primaire_la_plus_ancienne_du_lieu
 
-    return CartePrimaire.objects.select_related("carte").order_by("datetime").first()
+    return carte_primaire_la_plus_ancienne_du_lieu()
 
 
 def lire_le_solde_de_l_ancien_fedow(carte):
@@ -273,7 +274,7 @@ def lire_le_solde_de_l_ancien_fedow(carte):
     de la caisse). Ce FED ne compte QUE si la tireuse pourra le débiter après le service,
     donc si sa carte primaire est confirmée par l'ancien Fedow
     (`_verifier_carte_primaire_aupres_de_l_ancien_fedow`, le contrôle de l'ouverture de
-    la caisse : une carte qui n'est plus primaire là-bas est supprimée ici). Sinon, ou si
+    la caisse par badge). Sinon, ou si
     l'ancien Fedow ne répond pas, le FED vaut 0 : la tireuse sert avec les monnaies
     locales seules. Un débit refusé APRÈS le service serait une bière non payée.
     / FED counts ONLY if the tap can debit it after pouring, i.e. if its primary card is
@@ -306,7 +307,7 @@ def lire_le_solde_de_l_ancien_fedow(carte):
     if erreur_de_la_carte_primaire is not None:
         logger.error(
             f"Tireuse : FED de la carte {carte_courte(carte.number)} ignoré, la carte primaire "
-            f"{carte_courte(carte_primaire.carte.number)} n'est pas confirmée par l'ancien Fedow : "
+            f"{carte_courte(carte_primaire.number)} n'est pas confirmée par l'ancien Fedow : "
             f"{erreur_de_la_carte_primaire}"
         )
         return 0
@@ -595,7 +596,7 @@ def facturer_tirage(
                 carte_primaire = carte_primaire_de_la_tireuse()
                 transactions_de_l_ancien_fedow = _debiter_legacy(
                     carte,
-                    carte_primaire.carte.tag_id,
+                    carte_primaire.tag_id,
                     montant_demande_a_l_ancien_fedow,
                     uuid_transaction,
                 )

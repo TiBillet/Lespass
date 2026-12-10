@@ -633,6 +633,13 @@ html.dark .tb-pagelist li[data-categorie="analyser"] .tb-prow-icone {
   border-top: none;
 }
 
+/* Module sans onglets : une carte par categorie (module_page.html). Le fond
+   de la page se voit entre deux cartes.
+   / Module without tabs: one card per category, page background in between. */
+.tb-pagelist + .tb-pagelist {
+  margin-top: 10px;
+}
+
 .tb-pagelist a:hover {
   background-color: var(--tb-line-soft);
 }

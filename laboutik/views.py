@@ -129,9 +129,12 @@ from comptabilite.tasks import (
     demander_l_email_automatique_si_configure,
 )
 from laboutik.models import (
+    CartePrimaire,
     LaboutikConfiguration,
     PointDeVente,
-    CartePrimaire,
+    ResponsableCaisse,
+    carte_primaire_la_plus_ancienne_du_lieu,
+    responsable_de_la_carte,
     Table,
     CommandeSauvegarde,
     ArticleCommandeSauvegarde,
@@ -164,6 +167,7 @@ from laboutik.printing.tasks import imprimer_async
 from laboutik.serializers import (
     ClientIdentificationSerializer,
     CartePrimaireSerializer,
+    OuvertureParResponsableSerializer,
     PanierSerializer,
     CommandeSerializer,
     ArticleCommandeSerializer,
@@ -171,6 +175,19 @@ from laboutik.serializers import (
     RechargeMontantLibreSerializer,
 )
 from laboutik.reports import MOYENS_HORS_ARGENT
+from laboutik.permissions import (
+    ACTIONS_DE_L_ECRAN_D_OUVERTURE,
+    HasResponsableCaisseEnSession,
+    est_admin_du_lieu,
+)
+from laboutik.carte_primaire_ancien_fedow import (
+    declarer_la_carte_primaire_a_l_ancien_fedow,
+)
+from laboutik.session_caisse import (
+    fermer_la_session_de_caisse,
+    ouvrir_la_session_de_caisse,
+    responsable_de_la_session,
+)
 from inventaire.models import Stock, TypeMouvement
 from inventaire.serializers import MouvementRapideSerializer
 from inventaire.services import StockService
@@ -294,7 +311,7 @@ def _lire_version():
     return "?"
 
 
-def _construire_state(point_de_vente=None, carte_primaire_obj=None, user=None):
+def _construire_state(point_de_vente=None, responsable=None, user=None):
     """
     Construit le dictionnaire "state" à chaque requête.
     Builds the "state" dictionary on each request.
@@ -303,7 +320,7 @@ def _construire_state(point_de_vente=None, carte_primaire_obj=None, user=None):
     State is read client-side (JS) via stateJson to drive the interface.
 
     :param point_de_vente: le PV affiche, si on est sur l'interface caisse
-    :param carte_primaire_obj: la carte du responsable de caisse, si elle est posee
+    :param responsable: le ResponsableCaisse de la session, ou None (admin du lieu)
     :param user: l'utilisateur de la requete — sert a trouver l'imprimante du terminal
     """
     config = Configuration.get_solo()
@@ -323,6 +340,9 @@ def _construire_state(point_de_vente=None, carte_primaire_obj=None, user=None):
                 {"tag_id": settings.DEMO_TAGID_CLIENT2, "name": _("Carte client 2")},
                 {"tag_id": settings.DEMO_TAGID_CLIENT3, "name": _("Carte client 3")},
                 {"tag_id": settings.DEMO_TAGID_CLIENT4, "name": _("Carte inconnue")},
+                {"tag_id": settings.DEMO_TAGID_CM_CARTE_SEULE, "name": _("Carte primaire (carte seule)")},
+                {"tag_id": settings.DEMO_TAGID_CM_BENEVOLE, "name": _("Carte primaire bénévole")},
+                {"tag_id": settings.DEMO_TAGID_CM_SANS_COMPTE, "name": _("Carte primaire sans compte")},
             ],
         },
     }
@@ -344,7 +364,7 @@ def _construire_state(point_de_vente=None, carte_primaire_obj=None, user=None):
         # passageModeGerant: allows the cashier to switch to manager mode
         state["passageModeGerant"] = True
         state["mode_gerant"] = (
-            carte_primaire_obj.edit_mode if carte_primaire_obj else False
+            responsable.edit_mode if responsable is not None else False
         )
 
     # --- Le canal d'impression de CE terminal ---
@@ -1262,26 +1282,51 @@ def _construire_donnees_categories(
     return categories
 
 
-def _charger_carte_primaire(tag_id):
+def _trouver_le_responsable_de_la_carte(tag_id):
     """
-    Cherche une carte primaire à partir d'un tag NFC.
-    Retourne (carte_primaire_obj, erreur_str). Si erreur_str n'est pas None, la carte n'a pas été trouvée.
-    / Looks up a primary card from an NFC tag. Returns (primary_card_obj, error_str).
+    Cherche le responsable de caisse à partir d'un tag NFC.
+    / Looks up the cash register manager from an NFC tag.
+
+    LOCALISATION : laboutik/views.py
+
+    La carte primaire n'est pas un objet en base : c'est la carte du compte d'un
+    responsable. On remonte donc tag -> carte -> compte -> responsable.
+    / The primary card is not stored: tag -> card -> account -> manager.
+
+    Lecture locale pure : appelée hors de tout bloc atomic par carte_primaire(),
+    après le rapatriement éventuel de la carte.
+    / Pure local read.
+
+    :param tag_id: tag NFC lu par le lecteur (str)
+    :return: (responsable, carte, erreur_str). erreur_str vaut None si trouvé.
     """
     try:
         carte_cashless = CarteCashless.objects.get(tag_id=tag_id)
     except CarteCashless.DoesNotExist:
-        return None, _("Carte inconnue")
+        return None, None, _("Carte inconnue")
 
-    try:
-        carte_primaire_obj = CartePrimaire.objects.get(carte=carte_cashless)
-    except CartePrimaire.DoesNotExist:
-        return None, _("Carte non primaire")
+    responsable = responsable_de_la_carte(carte_cashless)
+    if responsable is None:
+        # Une ancienne carte primaire sans compte n'a pas été reprise en
+        # responsable par la migration 0006. On le dit à la caisse, pour que
+        # le lieu crée le responsable dans l'administration.
+        # / An old primary card without account was not turned into a manager.
+        # TODO : retirer ce test avec la table CartePrimaire (DeleteModel).
+        # / TODO: remove this check with the CartePrimaire table.
+        carte_etait_une_ancienne_carte_primaire = CartePrimaire.objects.filter(
+            carte=carte_cashless
+        ).exists()
+        if carte_etait_une_ancienne_carte_primaire:
+            return None, carte_cashless, _(
+                "Carte primaire mais non liée à un responsable. "
+                "Merci de créer un responsable dans l'administration."
+            )
+        return None, carte_cashless, _("Carte non primaire")
 
-    return carte_primaire_obj, None
+    return responsable, carte_cashless, None
 
 
-def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
+def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire):
     """
     Demande à l'ancien Fedow si la carte est encore une carte primaire de ce lieu.
     Retourne None si oui, sinon le message d'erreur à afficher.
@@ -1290,26 +1335,26 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
 
     LOCALISATION : laboutik/views.py
 
-    Appelée par CaisseViewSet.carte_primaire(), à l'ouverture de la caisse, une fois la
-    carte primaire trouvée en local. Même comportement que LaBoutik V1
-    (../LaBoutik/webview/views.py) : l'ancien Fedow fait autorité. Il peut retirer une
-    carte primaire sans prévenir la caisse (VOID de la carte, carte perdue).
-    L'ancien Fedow calcule `is_primary` pour le lieu qui signe la requête.
+    Appelée par CaisseViewSet.carte_primaire(), à l'ouverture de la caisse par
+    badge, et par la tireuse (controlvanne/billing.py). L'ancien Fedow fait
+    autorité : il peut retirer une carte primaire sans prévenir la caisse (VOID de
+    la carte, carte perdue). Il calcule `is_primary` pour le lieu qui signe la
+    requête.
 
     FLUX :
-    1. Lieu non relié à l'ancien Fedow : ouverture refusée, rien n'est supprimé.
+    1. Lieu non relié à l'ancien Fedow : refus.
     2. On lit la carte sur l'ancien Fedow (`NFCcard.retrieve`). Serveur injoignable,
-       erreur HTTP, réponse illisible ou carte inconnue : ouverture refusée, rien
-       n'est supprimé.
-    3. `is_primary` faux : la carte primaire locale est supprimée, ouverture refusée.
-       Suppression locale seulement : l'ancien Fedow ne la connaît déjà plus comme
-       carte primaire, on ne lui renvoie rien.
-    4. `is_primary` vrai : None, la caisse s'ouvre.
+       erreur HTTP, réponse illisible ou carte inconnue : refus.
+    3. `is_primary` faux : refus. Rien n'est supprimé en local : la carte primaire
+       n'est pas un objet en base. Un admin la redéclare en enregistrant à nouveau
+       le responsable (Administration/admin/laboutik.py).
+    4. `is_primary` vrai : None.
+    / Unlinked venue, read error or is_primary false: refused, nothing deleted.
 
-    :param carte_primaire_obj: CartePrimaire trouvée en local
+    :param carte_primaire: CarteCashless du responsable
     :return: None si la carte est confirmée, sinon le message d'erreur (str)
     """
-    tag_id_de_la_carte = carte_primaire_obj.carte.tag_id
+    tag_id_de_la_carte = carte_primaire.tag_id
 
     # Garde indispensable : on teste can_fedow() AVANT de créer FedowAPI. Sur un lieu
     # sans place Fedow, sa création lancerait create_place() (un appel réseau).
@@ -1322,10 +1367,10 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
         )
         return _("Ce lieu n'est pas relié à Fedow : prévenez un responsable.")
 
-    # Toute erreur de lecture refuse l'ouverture sans rien supprimer : on ne sait pas
-    # si la carte est encore primaire. Le message est le même pour toutes les causes,
-    # la cause réelle part dans le journal.
-    # / Any read error refuses the opening without deleting anything.
+    # Toute erreur de lecture refuse l'ouverture : on ne sait pas si la carte est
+    # encore primaire. Le message est le même pour toutes les causes, la cause
+    # réelle part dans le journal.
+    # / Any read error refuses the opening.
     message_verification_impossible = _(
         "Impossible de vérifier la carte primaire auprès de Fedow. "
         "Réessayez dans un instant, puis prévenez un responsable si cela recommence."
@@ -1351,48 +1396,114 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
     carte_encore_primaire = fiche_de_la_carte["is_primary"]
     if not carte_encore_primaire:
         logger.warning(
-            f"carte_primaire : la carte {carte_courte(tag_id_de_la_carte)} n'est plus primaire pour "
-            f"ce lieu sur l'ancien Fedow. Carte primaire locale supprimée."
+            f"carte_primaire : la carte {carte_courte(tag_id_de_la_carte)} n'est pas "
+            f"déclarée primaire pour ce lieu sur l'ancien Fedow."
         )
-        carte_primaire_obj.delete()
         return _(
-            "Cette carte n'est plus une carte primaire pour ce lieu. "
-            "Prévenez un responsable."
+            "Cette carte n'est pas déclarée comme carte primaire auprès de Fedow. "
+            "Un admin doit enregistrer à nouveau ce responsable de caisse."
         )
 
     return None
 
 
-def _carte_primaire_peut_recharger(tag_id_carte_primaire):
+def _le_responsable_peut_recharger(request):
     """
-    La carte primaire du caissier a-t-elle le droit de recharger une carte cashless ?
-    / May the cashier's primary card top up a cashless card?
+    Le responsable de la caisse a-t-il le droit de recharger une carte cashless ?
+    / May the register's manager top up a cashless card?
 
     LOCALISATION : laboutik/views.py
 
-    Regle metier : le droit vient de la case « Mode recharge » de la carte
-    primaire (CartePrimaire.mode_recharge), lue EN BASE. Un point de vente
-    Cashless sur la carte ne donne pas ce droit.
+    Règle métier : le droit vient de la case « Mode recharge » du responsable de
+    caisse (ResponsableCaisse.mode_recharge), lue EN BASE via la session. Un point
+    de vente Cashless ne donne pas ce droit.
     Sans le droit : pas de zone « Recharger » au check carte, pas de tuile de
     recharge sur la grille, et le serveur refuse toute recharge.
-    Sans carte primaire, ou carte inconnue : pas de droit.
-    / Business rule: the right comes from the primary card's "top-up mode" box,
-    read from the database. No primary card: no right.
+    Sans responsable (admin du lieu) : pas de droit.
+    / The right comes from the manager's "top-up mode" box, read from the database
+    through the session. No manager: no right.
 
     Utilise par / Used by : PaiementViewSet.retour_carte(),
-    _extraire_articles_du_panier()
+    _extraire_articles_du_panier(), CaisseViewSet.point_de_vente()
 
-    :param tag_id_carte_primaire: tag_id de la carte primaire (str, peut etre vide)
     :return: bool
     """
-    if not tag_id_carte_primaire:
+    responsable = responsable_de_la_session(request)
+    if responsable is None:
         return False
+    return responsable.mode_recharge
 
-    carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_primaire)
-    if erreur is not None:
-        return False
 
-    return carte_primaire_obj.mode_recharge
+def _carte_qui_signe(request):
+    """
+    La carte primaire qui signe les opérations sur l'ancien Fedow, ou None.
+    / The primary card that signs operations on the old Fedow, or None.
+
+    LOCALISATION : laboutik/views.py
+
+    L'ancien Fedow exige une carte primaire du lieu pour débiter du FED
+    (`_debiter_legacy`) ou vider une carte (`_vider_la_carte_sur_l_ancien_fedow`).
+    Dans l'ordre :
+    1. la carte du responsable de la session (c'est la carte badgée, quand on a
+       ouvert par badge : une carte par compte) ;
+    2. sinon la carte primaire la plus ancienne du lieu (même règle que la tireuse).
+    / The session manager's card, else the venue's oldest.
+
+    :return: CarteCashless ou None
+    """
+    responsable = responsable_de_la_session(request)
+    if responsable is not None:
+        carte_du_responsable = responsable.carte_primaire()
+        if carte_du_responsable is not None:
+            return carte_du_responsable
+
+    return carte_primaire_la_plus_ancienne_du_lieu()
+
+
+def _tag_de_la_carte_qui_signe(request):
+    """
+    Le tag de `_carte_qui_signe`, ou "" s'il n'y en a pas : `_debiter_legacy`
+    refuse alors l'opération.
+    / The tag of _carte_qui_signe, or "" (then _debiter_legacy refuses).
+    """
+    carte = _carte_qui_signe(request)
+    if carte is None:
+        return ""
+    return carte.tag_id
+
+
+def _declarer_la_carte_du_responsable_sans_bloquer(responsable):
+    """
+    Déclare la carte du responsable à l'ancien Fedow, sans bloquer l'ouverture.
+    / Declares the manager's card to the old Fedow, without blocking the opening.
+
+    LOCALISATION : laboutik/views.py
+
+    Appelée à l'ouverture PAR LA LISTE. La carte d'un responsable peut avoir été
+    liée APRÈS la création du responsable (ou remplacée après une perte) : elle
+    n'est alors pas déclarée primaire chez l'ancien Fedow, qui refuserait les
+    débits FED et les vidages qu'elle signe. La déclaration est idempotente
+    (réponse 208 si déjà faite).
+    Une erreur ne bloque pas : on ouvre par la liste sans avoir besoin de Fedow.
+    Elle part dans le journal.
+    Le badge, lui, ne déclare rien : une carte posée que Fedow ne confirme pas
+    (carte perdue, VOID) doit être refusée.
+    / Called on opening BY THE LIST. Idempotent. Never blocks. The badge path never
+      declares: an unconfirmed tapped card must be refused.
+
+    :param responsable: ResponsableCaisse
+    """
+    carte_du_responsable = responsable.carte_primaire()
+    if carte_du_responsable is None:
+        return
+    try:
+        declarer_la_carte_primaire_a_l_ancien_fedow(carte_du_responsable)
+    except Exception as erreur_de_l_ancien_fedow:
+        logger.error(
+            f"Ouverture par la liste : carte {carte_courte(carte_du_responsable.number)} "
+            f"du responsable {uuid_court(responsable.uuid)} non déclarée à l'ancien Fedow : "
+            f"{type(erreur_de_l_ancien_fedow).__name__} {erreur_de_l_ancien_fedow}"
+        )
 
 
 def obtenir_wallet_carte_depuis_fedow(carte):
@@ -2335,7 +2446,7 @@ def _ecrire_la_vente_du_vidage(
         origine=SaleOrigin.LABOUTIK,
         nature=Vente.Nature.VIDAGE_CARTE,
         point_de_vente=point_de_vente,
-        operateur=_operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+        operateur=_operateur_de_la_caisse(request),
         client=client_de_la_vente,
         carte=carte_client,
     )
@@ -2631,30 +2742,33 @@ def _render_erreur_toast(request, msg):
     return render(request, "laboutik/partial/hx_messages.html", contexte)
 
 
-def _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv):
+def _valider_acces_au_point_de_vente(request, uuid_pv):
     """
-    Vérifie que la carte primaire a accès au point de vente demandé.
-    Checks that the primary card has access to the requested point of sale.
+    Vérifie que le responsable de la caisse a accès au point de vente demandé.
+    Checks that the register's manager has access to the requested point of sale.
 
     LOCALISATION : laboutik/views.py
 
-    :param tag_id_carte_manager: tag_id de la carte primaire (opérateur)
+    Le responsable est lu dans la session (laboutik/session_caisse.py), jamais
+    dans un paramètre envoyé par le navigateur.
+    Sans responsable : seul l'admin du lieu arrive ici (la permission
+    HasResponsableCaisseEnSession refuse un terminal sans responsable). L'admin
+    n'a pas de restriction de point de vente.
+    / The manager comes from the session. Without one, only the venue admin gets
+    here (permission), with no restriction.
+
+    :param request: la requête
     :param uuid_pv: UUID du point de vente
-    :raises PermissionDenied: si la carte n'a pas accès au PV
+    :raises PermissionDenied: si le responsable n'a pas accès au PV
     """
-    if not tag_id_carte_manager:
-        # Pas de carte primaire (accès admin session) → pas de restriction PV
-        # No primary card (admin session access) → no PV restriction
+    responsable = responsable_de_la_session(request)
+    if responsable is None:
         return
 
-    carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_manager)
-    if erreur is not None:
-        raise PermissionDenied(erreur)
-
-    pv_autorise = carte_primaire_obj.points_de_vente.filter(uuid=uuid_pv).exists()
+    pv_autorise = responsable.points_de_vente.filter(uuid=uuid_pv).exists()
     if not pv_autorise:
         logger.warning(
-            f"Carte primaire {carte_courte(tag_id_carte_manager)} n'a pas accès au PV {uuid_pv}"
+            f"Responsable de caisse {uuid_court(responsable.uuid)} n'a pas accès au PV {uuid_pv}"
         )
         raise PermissionDenied(_("Accès non autorisé à ce point de vente"))
 
@@ -2706,8 +2820,8 @@ def _produits_de_recharge_du_lieu():
     REGLE (decision du 2026-09-18) : la recharge est possible depuis TOUS les
     points de vente, pas seulement ceux qui contiennent le produit (Cashless).
     La vente reste enregistree sur le point de vente ou elle a lieu.
-    MAIS : seul un caissier en « mode recharge » peut recharger (voir
-    _carte_primaire_peut_recharger).
+    MAIS : seul un responsable en « mode recharge » peut recharger (voir
+    _le_responsable_peut_recharger).
     / Top-ups are allowed from EVERY POS, not only those holding the product,
     but only for a cashier in top-up mode.
 
@@ -2776,8 +2890,8 @@ def _construire_contexte_recharge(
 
     :param carte: CarteCashless scannee
     :param point_de_vente: PointDeVente courant, ou None (pas de recharge alors).
-        retour_carte() passe None si la carte primaire n'est pas en mode recharge
-        (voir _carte_primaire_peut_recharger).
+        retour_carte() passe None si le responsable n'est pas en mode recharge
+        (voir _le_responsable_peut_recharger).
     :param uuid_produit_choisi: uuid (str) du produit choisi a l'etape 1
     :param uuid_prix_choisi: uuid (str) du tarif choisi a l'etape 2
     :param montant_libre_saisi: centimes (int) valides par le serializer, ou None
@@ -3033,33 +3147,32 @@ def _currency_data_du_panier(articles_panier):
     }
 
 
-def _panier_peut_etre_offert(articles_panier, tag_id_carte_manager):
+def _panier_peut_etre_offert(articles_panier, request):
     """
     Le panier peut-il etre offert (tuile et paiement OFFRIR) ?
     / Can the cart be gifted (GIFT tile and payment)?
 
     LOCALISATION : laboutik/views.py
 
-    Oui si la carte primaire du caissier est en mode gerant, LU EN BASE
-    (CartePrimaire.edit_mode), jamais une valeur envoyee par le navigateur.
+    Oui si le responsable de la caisse est en mode gerant, LU EN BASE via la
+    session (ResponsableCaisse.edit_mode), jamais une valeur envoyee par le
+    navigateur. Sans responsable (admin du lieu) : non.
     Non, meme en mode gerant, pour :
     - un retour de consigne : c'est un remboursement, pas une vente ;
     - une recharge en euros : offrir creerait de la monnaie locale remboursable ;
     - un panier en points ou en temps : il se paie uniquement par carte NFC.
-    / Yes when the cashier's primary card is in manager mode (read from the
-    database). Never for a deposit return, a euro top-up or a points cart.
+    / Yes when the register's manager is in manager mode (read from the database
+    through the session). Never for a deposit return, a euro top-up or a points cart.
 
     Appelee par / Called by : moyens_paiement(), _rendre_popup_paiement_client_identifie(),
     _executer_paiement() (garde serveur / server guard).
 
     :param articles_panier: liste de dicts de _extraire_articles_du_panier()
-    :param tag_id_carte_manager: tag de la carte primaire (POST « tag_id_cm »)
+    :param request: la requete (le responsable est dans sa session)
     :return: bool
     """
-    if not tag_id_carte_manager:
-        return False
-    carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_manager)
-    if erreur is not None or not carte_primaire_obj.edit_mode:
+    responsable = responsable_de_la_session(request)
+    if responsable is None or not responsable.edit_mode:
         return False
     if _panier_contient_retour_consigne(articles_panier):
         return False
@@ -3370,24 +3483,21 @@ def _somme_encaissee_du_panier_en_centimes(articles_panier):
     return somme_encaissee_en_centimes
 
 
-def _operateur_de_la_caisse(request, tag_id_carte_manager):
+def _operateur_de_la_caisse(request):
     """
-    La personne qui encaisse, pour `Vente.operateur` : le titulaire de la carte
-    primaire présentée s'il est connu, sinon l'utilisateur connecté à la caisse
-    (administrateur du lieu ou terminal).
-    / Who collects the money: the primary card holder if known, else the logged-in user.
+    La personne qui encaisse, enregistrée comme opérateur (vente, clôture, sortie
+    de caisse, fond de caisse, correction, commande) : le compte du responsable de
+    caisse de la session, sinon l'utilisateur connecté (admin du lieu).
+    / Who collects the money: the session manager's account, else the logged-in user.
 
     LOCALISATION : laboutik/views.py
 
-    :param request: la requête de paiement
-    :param tag_id_carte_manager: tag de la carte primaire (POST « tag_id_cm »), ou ""
+    :param request: la requête
     :return: TibilletUser ou None
     """
-    if tag_id_carte_manager:
-        carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_manager)
-        carte_primaire_trouvee = erreur is None
-        if carte_primaire_trouvee and carte_primaire_obj.carte.user is not None:
-            return carte_primaire_obj.carte.user
+    responsable = responsable_de_la_session(request)
+    if responsable is not None:
+        return responsable.user
 
     if request.user.is_authenticated:
         return request.user
@@ -3425,6 +3535,58 @@ def _panier_melange_recharge_cadeau_et_autres_articles(articles_panier):
 #  CaisseViewSet — pages principales                                          #
 # --------------------------------------------------------------------------- #
 
+def _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(viewset, exc):
+    """
+    Caisse pas encore ouverte : renvoie vers l'écran d'ouverture, sinon None.
+    / Register not opened yet: sends back to the opening screen, else None.
+
+    LOCALISATION : laboutik/views.py
+
+    Appelée par le `handle_exception` des 4 ViewSets de la caisse (Caisse, Paiement,
+    Commande, ArticlePanel). Quand la permission HasResponsableCaisseEnSession
+    refuse (aucun responsable dans la session, et pas un admin du lieu), un 403 JSON
+    ne s'afficherait pas : htmx ne remplace rien sur un 403, le bouton ne ferait
+    rien. Cas réel : le déploiement en plein service, ou un responsable supprimé.
+    On renvoie donc vers l'écran d'ouverture : HX-Redirect pour une requête htmx,
+    redirection classique sinon. `type_app` est gardé : sans lui, l'application
+    Android ne charge pas cordova.js, et le lecteur NFC ne marche pas.
+    / htmx swaps nothing on a 403: redirect to the opening screen instead, keeping
+      type_app (needed by the Android app to load cordova.js).
+
+    :param viewset: le ViewSet qui a levé l'exception
+    :param exc: l'exception
+    :return: HttpResponse ou None
+    """
+    acces_refuse = isinstance(
+        exc, (exceptions_drf.PermissionDenied, exceptions_drf.NotAuthenticated)
+    )
+    if not acces_refuse:
+        return None
+    # Les actions de l'écran d'ouverture ne demandent pas de responsable : un refus
+    # y vient du contrôle du terminal. Il garde sa réponse habituelle.
+    # / Opening-screen actions need no manager: a refusal there keeps its response.
+    if viewset.action in ACTIONS_DE_L_ECRAN_D_OUVERTURE:
+        return None
+
+    requete = viewset.request
+    # Pas connecté du tout : ce n'est pas une caisse fermée, c'est un refus (403).
+    # / Not logged in at all: a plain refusal (403).
+    if not requete.user or not requete.user.is_authenticated:
+        return None
+    if responsable_de_la_session(requete) is not None:
+        return None
+    if est_admin_du_lieu(requete.user):
+        return None
+
+    type_app = requete.GET.get("type_app") or requete.POST.get("type_app") or "unknown"
+    url_de_l_ecran_d_ouverture = (
+        f"{reverse('laboutik-caisse-list')}?{urlencode({'type_app': type_app})}"
+    )
+    if requete.htmx:
+        return HttpResponseClientRedirect(url_de_l_ecran_d_ouverture)
+    return HttpResponseRedirect(url_de_l_ecran_d_ouverture)
+
+
 # Liens affichés quand l'accès à la caisse est refusé (voir CaisseViewSet.handle_exception)
 # / Links shown when POS access is denied (see CaisseViewSet.handle_exception)
 URL_DE_TELECHARGEMENT_APPLICATION_ANDROID = "https://nuage.codecommun.coop/s/SdcdkDcWYRPETpf"
@@ -3443,7 +3605,10 @@ class CaisseViewSet(viewsets.ViewSet):
     - point_de_vente()  → interface POS (service direct, tables, kiosk) / POS interface
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
+    # HasResponsableCaisseEnSession : un responsable a ouvert la caisse (laboutik/permissions.py).
+    # / Paired terminal or venue admin, then: a manager opened the register.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
 
     def handle_exception(self, exc):
         """
@@ -3462,6 +3627,12 @@ class CaisseViewSet(viewsets.ViewSet):
         (HTMX, POST, exports) gardent la réponse DRF habituelle.
         / Only `list` is affected. Other POS routes keep the usual DRF response.
         """
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+
         acces_refuse = isinstance(
             exc, (exceptions_drf.PermissionDenied, exceptions_drf.NotAuthenticated)
         )
@@ -3491,9 +3662,15 @@ class CaisseViewSet(viewsets.ViewSet):
     def list(self, request):
         """
         GET /laboutik/caisse/
-        Affiche la page d'attente de la carte primaire (carte du responsable de caisse).
-        Displays the primary card waiting page (cash register manager's card).
+        Écran d'ouverture de la caisse : carte primaire, ou choix dans la liste des
+        responsables (si LaboutikConfiguration.ouverture_sans_carte).
+        / Register opening screen: primary card, or pick in the managers list.
+
+        Arriver sur cet écran FERME la session de caisse : le responsable précédent
+        est oublié. C'est le geste « changer de responsable ».
+        / Reaching this screen CLOSES the register session.
         """
+        fermer_la_session_de_caisse(request)
 
         # pour le chargement des assets de cordova (plugins)
         type_app = request.GET.get("type_app", "unknown")
@@ -3504,8 +3681,55 @@ class CaisseViewSet(viewsets.ViewSet):
             "stateJson": dumps(state),
             "method": request.method,
             "type_app": type_app,
+            "ouverture_sans_carte": LaboutikConfiguration.get_solo().ouverture_sans_carte,
         }
         return render(request, "laboutik/views/ask_primary_card.html", context)
+
+    def _ouvrir_et_rediriger_vers_le_premier_point_de_vente(
+        self, request, responsable, methode_d_ouverture, type_app
+    ):
+        """
+        Pose la session de caisse, puis redirige vers le premier point de vente
+        visible du responsable (tri par poid_liste). Sans point de vente : message.
+        / Opens the register session, then redirects to the manager's first POS.
+
+        LOCALISATION : laboutik/views.py
+
+        Commun aux deux ouvertures : carte_primaire() et ouvrir_par_responsable().
+        Comportement original de LaBoutik : pas de page de choix intermédiaire.
+        L'URL ne porte AUCUN identifiant de carte : le responsable est dans la session.
+        / Shared by both openings. The URL carries no card identifier.
+
+        :param methode_d_ouverture: "carte" ou "liste" (pour le journal)
+        :param type_app: "cordova" / "pi" / "desktop" / "unknown"
+        """
+        premier_point_de_vente = (
+            responsable.points_de_vente.filter(hidden=False)
+            .order_by("poid_liste")
+            .first()
+        )
+        if premier_point_de_vente is None:
+            logger.debug("ouverture de caisse : aucun PV configuré pour ce responsable")
+            return render(
+                request,
+                "laboutik/partial/hx_primary_card_message.html",
+                {
+                    "msg": _("Aucun point de vente configuré"),
+                },
+            )
+
+        ouvrir_la_session_de_caisse(request, responsable)
+
+        logger.info(
+            f"Caisse ouverte : responsable {uuid_court(responsable.uuid)}, "
+            f"méthode {methode_d_ouverture}, compte connecté {uuid_court(request.user.pk)}"
+        )
+
+        parametres_de_l_url = urlencode(
+            {"uuid_pv": premier_point_de_vente.uuid, "type_app": type_app}
+        )
+        url_point_de_vente = reverse("laboutik-caisse-point_de_vente")
+        return HttpResponseClientRedirect(f"{url_point_de_vente}?{parametres_de_l_url}")
 
     @action(
         detail=False,
@@ -3516,17 +3740,18 @@ class CaisseViewSet(viewsets.ViewSet):
     def carte_primaire(self, request):
         """
         POST /laboutik/caisse/carte_primaire/
-        Reçoit le tag NFC scanné, vérifie la carte, et redirige vers le PV.
-        Receives the scanned NFC tag, checks the card, and redirects to POS.
+        Reçoit le tag NFC scanné, trouve le responsable de caisse, et ouvre la caisse.
+        Receives the scanned NFC tag, finds the register manager, opens the register.
 
         - Carte inconnue → "Carte inconnue" / unknown card
-        - Carte non primaire → "Carte non primaire" / not a primary card
+        - Ancienne carte primaire (table CartePrimaire) sans responsable →
+          "Carte primaire mais non liée à un responsable…"
+        - Carte sans compte, ou compte sans responsable → "Carte non primaire"
         - L'ancien Fedow ne confirme pas la carte → ouverture refusée
           (voir _verifier_carte_primaire_aupres_de_l_ancien_fedow)
           / old Fedow does not confirm the card → opening refused
         - 0 PV visible → "Aucun point de vente configuré" / no visible POS configured
-        - 1 PV visible ou plus → redirection vers le premier PV (tri par poid_liste),
-          sans écran de choix / redirect to the first POS (sorted by poid_liste)
+        - Sinon → session posée, redirection vers le premier PV (tri par poid_liste)
         """
         # Valider le tag NFC avec le serializer DRF (règle stack-ccc)
         # Validate the NFC tag with DRF serializer (stack-ccc rule)
@@ -3543,23 +3768,23 @@ class CaisseViewSet(viewsets.ViewSet):
                 },
             )
 
-        tag_id_carte_manager = serializer.validated_data["tag_id"]
-        logger.debug(f"carte_primaire: tag_id reçu = {carte_courte(tag_id_carte_manager)}")
+        tag_id_de_la_carte_posee = serializer.validated_data["tag_id"]
+        logger.debug(f"carte_primaire: tag_id reçu = {carte_courte(tag_id_de_la_carte_posee)}")
 
         # TODO: à faire valider par le "serializer" ?
         # "cordova" / "pi" / "desktop"
         type_app = request.POST.get("type_app", "unknown").strip()
 
         # Une carte inconnue en local est demandée à l'ancien Fedow, puis rapatriée.
-        # C'est fait ICI, hors de tout bloc atomic : _charger_carte_primaire reste une
-        # lecture locale pure, car d'autres appelants l'utilisent DANS des blocs atomic.
+        # C'est fait ICI, hors de tout bloc atomic : _trouver_le_responsable_de_la_carte
+        # reste une lecture locale pure.
         # / A card unknown locally is fetched from the old Fedow, outside any atomic
-        # block: _charger_carte_primaire stays a pure local read.
+        # block: _trouver_le_responsable_de_la_carte stays a pure local read.
         try:
-            trouver_ou_rapatrier_la_carte(tag_id_carte_manager)
+            trouver_ou_rapatrier_la_carte(tag_id_de_la_carte_posee)
         except CarteCashless.DoesNotExist:
-            # _charger_carte_primaire répond « Carte inconnue » juste en dessous.
-            # / _charger_carte_primaire answers "Unknown card" just below.
+            # _trouver_le_responsable_de_la_carte répond « Carte inconnue » juste en dessous.
+            # / _trouver_le_responsable_de_la_carte answers "Unknown card" just below.
             pass
         except (FedowInjoignable, CarteDUnLieuNonMigre) as refus_de_la_carte:
             return render(
@@ -3570,9 +3795,11 @@ class CaisseViewSet(viewsets.ViewSet):
                 },
             )
 
-        # Chercher la carte primaire depuis le tag NFC
-        # Look up the primary card from the NFC tag
-        carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_manager)
+        # Carte -> compte -> responsable de caisse
+        # / Card -> account -> register manager
+        responsable, carte_posee, erreur = _trouver_le_responsable_de_la_carte(
+            tag_id_de_la_carte_posee
+        )
         if erreur is not None:
             logger.debug(f"carte_primaire: {erreur}")
             return render(
@@ -3584,11 +3811,10 @@ class CaisseViewSet(viewsets.ViewSet):
             )
 
         # L'ancien Fedow fait autorité : il confirme que la carte est encore primaire
-        # pour ce lieu. Sinon la caisse ne s'ouvre pas (et la carte primaire locale est
-        # supprimée si l'ancien Fedow l'a retirée).
+        # pour ce lieu. Sinon la caisse ne s'ouvre pas par cette carte.
         # / The old Fedow is authoritative: it confirms the card is still primary here.
         erreur_de_l_ancien_fedow = _verifier_carte_primaire_aupres_de_l_ancien_fedow(
-            carte_primaire_obj
+            carte_posee
         )
         if erreur_de_l_ancien_fedow is not None:
             return render(
@@ -3599,36 +3825,99 @@ class CaisseViewSet(viewsets.ViewSet):
                 },
             )
 
-        # Points de vente accessibles (non masqués) — évalué une seule fois
-        # Accessible points of sale (not hidden) — evaluated once
-        pvs = list(
-            carte_primaire_obj.points_de_vente.filter(hidden=False).order_by(
-                "poid_liste"
-            )
+        return self._ouvrir_et_rediriger_vers_le_premier_point_de_vente(
+            request, responsable, "carte", type_app
         )
-        nombre_de_pvs = len(pvs)
 
-        if nombre_de_pvs == 0:
-            logger.debug("carte_primaire: Aucun PV configuré")
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="liste_responsables",
+        url_name="liste_responsables",
+    )
+    def liste_responsables(self, request):
+        """
+        GET /laboutik/caisse/liste_responsables/
+        Partiel de l'écran d'ouverture : un bouton par responsable de caisse.
+        / Opening screen partial: one button per register manager.
+
+        Refusé si l'ouverture sans carte est décochée dans la configuration.
+        / Refused when opening without a card is disabled.
+        """
+        if not LaboutikConfiguration.get_solo().ouverture_sans_carte:
+            raise PermissionDenied(_("Ouverture sans carte désactivée"))
+
+        # Un responsable « carte NFC uniquement » n'est pas dans la liste.
+        # / A "NFC card only" manager is not listed.
+        responsables_choisissables = ResponsableCaisse.objects.select_related(
+            "user"
+        ).filter(carte_nfc_obligatoire=False)
+        context = {
+            "responsables": responsables_choisissables,
+            "type_app": request.GET.get("type_app", "unknown"),
+        }
+        return render(request, "laboutik/partial/hx_liste_responsables.html", context)
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="ouvrir_par_responsable",
+        url_name="ouvrir_par_responsable",
+    )
+    def ouvrir_par_responsable(self, request):
+        """
+        POST /laboutik/caisse/ouvrir_par_responsable/
+        Ouvre la caisse pour le responsable choisi dans la liste, sans carte.
+        / Opens the register for the manager picked in the list, without a card.
+
+        Le serveur refuse si l'ouverture sans carte est décochée : cacher le bouton
+        ne suffit pas, un POST forcé passerait.
+        Pas d'appel à l'ancien Fedow : aucune carte n'est posée.
+        / Refused when disabled: hiding the button is not enough.
+        """
+        if not LaboutikConfiguration.get_solo().ouverture_sans_carte:
+            raise PermissionDenied(_("Ouverture sans carte désactivée"))
+
+        serializer = OuvertureParResponsableSerializer(data=request.data)
+        if not serializer.is_valid():
+            premiere_erreur = next(iter(serializer.errors.values()))[0]
             return render(
                 request,
                 "laboutik/partial/hx_primary_card_message.html",
                 {
-                    "msg": _("Aucun point de vente configuré"),
+                    "msg": str(premiere_erreur),
                 },
             )
 
-        # Toujours rediriger vers le premier PV de la liste (tri par poid_liste).
-        # Comportement original de LaBoutik : pas de page de choix intermediaire.
-        # Always redirect to the first POS in the list (sorted by poid_liste).
-        pv = pvs[0]
-        url_point_de_vente = reverse("laboutik-caisse-point_de_vente")
-        request.session["client_id"] = 123
-        url_avec_params = (
-            f"{url_point_de_vente}?uuid_pv={pv.uuid}&tag_id_cm={tag_id_carte_manager}&type_app={type_app}"
+        # Un responsable « carte NFC uniquement » est introuvable par la liste,
+        # même par un POST forcé.
+        # / A "NFC card only" manager cannot be opened from the list, even by a forced POST.
+        responsable = (
+            ResponsableCaisse.objects.select_related("user")
+            .filter(
+                uuid=serializer.validated_data["responsable_uuid"],
+                carte_nfc_obligatoire=False,
+            )
+            .first()
         )
-        logger.debug(f"carte_primaire: Redirection vers {url_avec_params}")
-        return HttpResponseClientRedirect(url_avec_params)
+        if responsable is None:
+            return render(
+                request,
+                "laboutik/partial/hx_primary_card_message.html",
+                {
+                    "msg": _("Responsable de caisse introuvable"),
+                },
+            )
+
+        # La carte du responsable doit pouvoir signer les débits FED et les
+        # vidages sur l'ancien Fedow (voir _tag_de_la_carte_qui_signe).
+        # / The manager's card must be able to sign on the old Fedow.
+        _declarer_la_carte_du_responsable_sans_bloquer(responsable)
+
+        type_app = serializer.validated_data["type_app"]
+        return self._ouvrir_et_rediriger_vers_le_premier_point_de_vente(
+            request, responsable, "liste", type_app
+        )
 
     @action(
         detail=False,
@@ -3648,7 +3937,6 @@ class CaisseViewSet(viewsets.ViewSet):
         - Kiosk → interface borne libre-service / self-service kiosk interface
         """
         uuid_pv = request.GET.get("uuid_pv")
-        tag_id_carte_manager = request.GET.get("tag_id_cm")
         type_app = request.GET.get("type_app", "unknown")
 
         # Récupérer l'UUID de table (mode restaurant uniquement)
@@ -3666,22 +3954,13 @@ class CaisseViewSet(viewsets.ViewSet):
         except (PointDeVente.DoesNotExist, ValueError):
             raise Http404(_("Point de vente introuvable"))
 
-        # --- Vérifier que la carte primaire a accès au PV ---
-        # --- Check that the primary card has access to the PV ---
-        _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv)
+        # --- Vérifier que le responsable de la caisse a accès au PV ---
+        # --- Check that the register's manager has access to the PV ---
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
-        # --- Charger la carte primaire (opérateur de caisse) ---
-        # --- Load the primary card (POS operator) ---
-        carte_primaire_obj = None
-        pvs_list = []
-        if tag_id_carte_manager:
-            carte_primaire_obj, _erreur = _charger_carte_primaire(tag_id_carte_manager)
-            if carte_primaire_obj is not None:
-                pvs_list = list(
-                    carte_primaire_obj.points_de_vente.filter(hidden=False)
-                    .order_by("poid_liste")
-                    .values_list("uuid", "name", "poid_liste", "icon")
-                )
+        # --- Le responsable de caisse (opérateur), lu dans la session ---
+        # --- The register manager (operator), read from the session ---
+        responsable = responsable_de_la_session(request)
 
         # --- Pré-charger les events billetterie en 3 requêtes max ---
         # --- Pre-load billetterie events in max 3 queries ---
@@ -3691,16 +3970,16 @@ class CaisseViewSet(viewsets.ViewSet):
 
         # --- Construire les données articles et catégories ---
         # --- Build article and category data ---
-        # Les tuiles de recharge ne s'affichent que pour une carte primaire en
-        # « mode recharge ». La carte est deja chargee : pas de requete en plus.
-        # / Top-up tiles only show for a primary card in top-up mode.
-        la_carte_primaire_peut_recharger = (
-            carte_primaire_obj is not None and carte_primaire_obj.mode_recharge
+        # Les tuiles de recharge ne s'affichent que pour un responsable en
+        # « mode recharge ». Il est deja charge : pas de requete en plus.
+        # / Top-up tiles only show for a manager in top-up mode.
+        le_responsable_peut_recharger = (
+            responsable is not None and responsable.mode_recharge
         )
         articles = _construire_donnees_articles(
             pv,
             events_billetterie=events_billetterie,
-            afficher_les_recharges=la_carte_primaire_peut_recharger,
+            afficher_les_recharges=le_responsable_peut_recharger,
         )
         # Les boutons de categorie viennent des articles affiches.
         # / Category buttons come from the displayed articles.
@@ -3708,9 +3987,9 @@ class CaisseViewSet(viewsets.ViewSet):
             pv, articles, events_billetterie=events_billetterie
         )
 
-        # --- Construire le state (enrichi avec PV + carte primaire) ---
-        # --- Build state (enriched with POS + primary card) ---
-        state = _construire_state(pv, carte_primaire_obj, user=request.user)
+        # --- Construire le state (enrichi avec PV + responsable) ---
+        # --- Build state (enriched with POS + manager) ---
+        state = _construire_state(pv, responsable, user=request.user)
 
         # --- Choisir le template selon le mode du point de vente ---
         # --- Choose the template based on the point of sale mode ---
@@ -3749,28 +4028,9 @@ class CaisseViewSet(viewsets.ViewSet):
             "articles": articles,
         }
 
-        # --- Construire le dict carte au format attendu par les templates ---
-        # --- Build card dict in the format expected by templates ---
-        card_dict = {
-            "tag_id": tag_id_carte_manager or "",
-            "name": str(
-                carte_primaire_obj.carte.number or carte_primaire_obj.carte.tag_id
-            )
-            if carte_primaire_obj
-            else "",
-            "mode_gerant": carte_primaire_obj.edit_mode
-            if carte_primaire_obj
-            else False,
-            "pvs_list": [
-                {
-                    "uuid": str(uuid),
-                    "name": name,
-                    "poid_liste": poid,
-                    "icon": icon or "",
-                }
-                for uuid, name, poid, icon in pvs_list
-            ],
-        }
+        # --- Le dict « card » (responsable) au format attendu par les templates ---
+        # --- The "card" dict (manager) in the format expected by templates ---
+        card_dict = _construire_card_dict(responsable)
 
         # --- Tables (mode restaurant) ---
         # --- Tables (restaurant mode) ---
@@ -3926,49 +4186,39 @@ class CaisseViewSet(viewsets.ViewSet):
 
         uuid_pv = serializer.validated_data["uuid_pv"]
 
-        # --- 2. Seule une carte primaire en MODE GERANT peut cloturer ---
-        # La J couvre tout le lieu : la carte n'a pas besoin d'etre liee au point
-        # de vente d'ou elle clique. Le mode gerant est LU EN BASE
-        # (CartePrimaire.edit_mode), jamais une valeur envoyee par le navigateur.
-        # Sans carte primaire (session admin) : pas de restriction.
+        # --- 2. Seul un responsable en MODE GERANT peut cloturer ---
+        # La J couvre tout le lieu : le responsable n'a pas besoin d'avoir acces
+        # au point de vente d'ou il clique. Le mode gerant est LU EN BASE via la
+        # session (ResponsableCaisse.edit_mode), jamais une valeur envoyee par le
+        # navigateur.
+        # Sans responsable : seul l'admin du lieu arrive ici (permission
+        # HasResponsableCaisseEnSession), il peut cloturer.
         # Le refus est rendu dans #messages (HX-Retarget) : la popup s'affiche
         # par-dessus l'ecran Ventes, qui reste en place.
-        # / 2. Only a primary card in MANAGER MODE may close. The J covers the
-        #   whole venue: no point of sale link needed. Read from the database.
-        #   No card (admin session): no restriction. Refusal rendered in #messages.
-        tag_id_carte_manager = request.POST.get("tag_id_cm", "")
-        if tag_id_carte_manager:
-            carte_primaire_obj, erreur_de_carte = _charger_carte_primaire(
-                tag_id_carte_manager
+        # / 2. Only a manager in MANAGER MODE may close (read from the database
+        #   through the session). No manager: only the venue admin gets here.
+        responsable = responsable_de_la_session(request)
+        if responsable is not None and not responsable.edit_mode:
+            logger.warning(
+                f"Cloture refusee : le responsable {uuid_court(responsable.uuid)} "
+                f"n'est pas en mode gerant."
             )
-            carte_en_mode_gerant = (
-                carte_primaire_obj is not None and carte_primaire_obj.edit_mode
+            context_erreur = {
+                "msg_type": "warning",
+                "msg_content": _(
+                    "Seul un responsable en mode gérant peut clôturer les caisses."
+                ),
+                "selector_bt_retour": "#messages",
+            }
+            reponse_de_refus = render(
+                request,
+                "laboutik/partial/hx_messages.html",
+                context_erreur,
+                status=400,
             )
-            if not carte_en_mode_gerant:
-                logger.warning(
-                    f"Cloture refusee : la carte {carte_courte(tag_id_carte_manager)} "
-                    f"n'est pas une carte primaire en mode gerant."
-                )
-                if erreur_de_carte is not None:
-                    message_de_refus = erreur_de_carte
-                else:
-                    message_de_refus = _(
-                        "Seule une carte en mode gérant peut clôturer les caisses."
-                    )
-                context_erreur = {
-                    "msg_type": "warning",
-                    "msg_content": message_de_refus,
-                    "selector_bt_retour": "#messages",
-                }
-                reponse_de_refus = render(
-                    request,
-                    "laboutik/partial/hx_messages.html",
-                    context_erreur,
-                    status=400,
-                )
-                reponse_de_refus["HX-Retarget"] = "#messages"
-                reponse_de_refus["HX-Reswap"] = "outerHTML"
-                return reponse_de_refus
+            reponse_de_refus["HX-Retarget"] = "#messages"
+            reponse_de_refus["HX-Reswap"] = "outerHTML"
+            return reponse_de_refus
 
         # --- 3. Charger le point de vente ---
         # --- 3. Load the point of sale ---
@@ -3990,7 +4240,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # entourer cet appel d'un `atomic()` : il leverait RuntimeError.
         # / 4. The venue's single J. OUTSIDE any transaction: never wrap this call in
         #   atomic() (durable step inside).
-        operateur = request.user if request.user.is_authenticated else None
+        operateur = _operateur_de_la_caisse(request)
         cloture = creer_la_cloture_journaliere_de_la_caisse(
             responsable=operateur,
             point_de_vente=point_de_vente,
@@ -4136,7 +4386,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # La demande d'impression part au broker (Celery). Un broker en panne ne doit
         # pas donner une erreur 500 : l'erreur est journalisee et la caisse le dit.
         # / The print request goes to the broker; a broken broker gives a message.
-        operateur = request.user if request.user.is_authenticated else None
+        operateur = _operateur_de_la_caisse(request)
         try:
             ticket_z_data = _ticket_z_avec_sa_trace(cloture, operateur)
             imprimer_async.delay(
@@ -4695,7 +4945,7 @@ class CaisseViewSet(viewsets.ViewSet):
             HistoriqueFondDeCaisse.objects.create(
                 ancien_montant=config.fond_de_caisse,
                 nouveau_montant=montant_centimes,
-                operateur=request.user if request.user.is_authenticated else None,
+                operateur=_operateur_de_la_caisse(request),
                 point_de_vente=point_de_vente_pour_historique,
             )
 
@@ -4717,9 +4967,8 @@ class CaisseViewSet(viewsets.ViewSet):
         # Propager les params ventes pour le bouton retour
         # / Propagate sales params for the back button
         uuid_pv = request.GET.get("uuid_pv", request.POST.get("uuid_pv", ""))
-        tag_id_cm = request.GET.get("tag_id_cm", request.POST.get("tag_id_cm", ""))
         type_app = request.GET.get("type_app", request.POST.get("type_app", ""))
-        params_ventes = _construire_params_ventes(uuid_pv, tag_id_cm, type_app)
+        params_ventes = _construire_params_ventes(uuid_pv, type_app)
 
         context = {
             "montant_actuel_euros": f"{montant_actuel_euros:.2f}",
@@ -4751,9 +5000,8 @@ class CaisseViewSet(viewsets.ViewSet):
         # Recuperer le PV depuis le query param (le menu Ventes le passe)
         # / Get PV from query param (Sales menu passes it)
         uuid_pv = request.GET.get("uuid_pv", "")
-        tag_id_cm = request.GET.get("tag_id_cm", "")
         type_app = request.GET.get("type_app", "")
-        params_ventes = _construire_params_ventes(uuid_pv, tag_id_cm, type_app)
+        params_ventes = _construire_params_ventes(uuid_pv, type_app)
 
         # Le tiroir du service en cours : la section « caisse especes » du rapport des
         # ventes unique (la meme que le ticket X et la J), mise en forme par
@@ -4775,10 +5023,9 @@ class CaisseViewSet(viewsets.ViewSet):
 
         context = {
             "uuid_pv": uuid_pv,
-            # tag_id_cm et type_app sont renvoyes en champs caches par le formulaire,
+            # type_app est renvoye en champ cache par le formulaire,
             # pour que creer_sortie_de_caisse puisse reconstruire params_ventes.
-            # / Sent back as hidden fields so creer_sortie_de_caisse can rebuild params_ventes.
-            "tag_id_cm": tag_id_cm,
+            # / Sent back as a hidden field so creer_sortie_de_caisse can rebuild params_ventes.
             "type_app": type_app,
             "coupures": _COUPURES_POUR_TEMPLATE,
             "coupures_paires": _COUPURES_PAIRES_POUR_TEMPLATE,
@@ -4812,16 +5059,13 @@ class CaisseViewSet(viewsets.ViewSet):
         LOCALISATION : laboutik/views.py
         """
         # URL de retour vers le formulaire de sortie de caisse, conservant uuid_pv
-        # et tag_id_cm pour reconstruire le contexte (PV courant + carte manager).
+        # et type_app. Le responsable est dans la session.
         # Calcule en debut de vue pour etre disponible dans tous les renders d'erreur.
-        # / Back URL to the cash withdrawal form, preserving uuid_pv and tag_id_cm.
+        # / Back URL to the cash withdrawal form, preserving uuid_pv and type_app.
         # Computed early to be available in all error renders.
         uuid_pv_brut = request.POST.get("uuid_pv", "")
-        tag_id_cm_brut = request.POST.get("tag_id_cm", "")
         type_app_brut = request.POST.get("type_app", "")
-        params_ventes = _construire_params_ventes(
-            uuid_pv_brut, tag_id_cm_brut, type_app_brut
-        )
+        params_ventes = _construire_params_ventes(uuid_pv_brut, type_app_brut)
         back_url_form = reverse("laboutik-caisse-sortie_de_caisse")
         if params_ventes:
             back_url_form = f"{back_url_form}?{params_ventes}"
@@ -4902,7 +5146,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # / Create the cash withdrawal
         SortieCaisse.objects.create(
             point_de_vente=point_de_vente,
-            operateur=request.user if request.user.is_authenticated else None,
+            operateur=_operateur_de_la_caisse(request),
             montant_total=montant_total_centimes,
             ventilation=ventilation,
             note=note,
@@ -6153,7 +6397,7 @@ def _lignes_du_tiroir_pour_l_ecran(section_du_tiroir):
     return lignes_pour_l_ecran
 
 
-def _construire_params_ventes(uuid_pv, tag_id_cm, type_app):
+def _construire_params_ventes(uuid_pv, type_app):
     """
     Construit la query string a propager dans toutes les URLs des vues Ventes.
     / Builds the query string propagated in every Sales view URL.
@@ -6162,45 +6406,93 @@ def _construire_params_ventes(uuid_pv, tag_id_cm, type_app):
 
     Les onglets Ventes font un hx-push-url avec "?vue=...&{{ params_ventes }}".
     Si un parametre manque ici, il disparait de l'URL du navigateur.
-    C'est pour ca qu'on garde les 3 parametres : uuid_pv, tag_id_cm et type_app.
+    On garde uuid_pv et type_app. Le responsable de caisse n'y est JAMAIS : il
+    est dans la session (laboutik/session_caisse.py).
     Sans uuid_pv, on renvoie une chaine vide (pas de point de vente a propager).
-    / Sales tabs push "?vue=...&{{ params_ventes }}" to the URL.
-    A missing param here disappears from the browser URL.
+    / Sales tabs push "?vue=...&{{ params_ventes }}" to the URL. The manager is
+    never in it: it lives in the session.
 
     :param uuid_pv: UUID du point de vente courant (str, peut etre vide)
-    :param tag_id_cm: tag de la carte primaire (str, peut etre vide)
     :param type_app: type d'application cliente (str, peut etre vide)
-    :return: "uuid_pv=...&tag_id_cm=...&type_app=..." ou ""
+    :return: "uuid_pv=...&type_app=..." ou ""
     """
     if not uuid_pv:
         return ""
 
     parametres_a_propager = {
         "uuid_pv": uuid_pv,
-        "tag_id_cm": tag_id_cm,
         "type_app": type_app,
     }
     return urlencode(parametres_a_propager)
 
 
+def _construire_card_dict(responsable):
+    """
+    Construit le dict « card » des gabarits : le responsable de la caisse.
+    / Builds the templates' "card" dict: the register manager.
+
+    LOCALISATION : laboutik/views.py
+
+    Le nom « card » vient de LaBoutik V1 (la carte primaire). Il ne contient
+    plus aucun identifiant de carte : rien de secret ne part dans le HTML.
+    / The name comes from V1. It no longer holds any card identifier.
+
+    Clés :
+    - name : nom du responsable (vide pour l'admin sans responsable) ;
+    - mode_gerant : la tuile OFFRIR et les actions de gérant ;
+    - peut_cloturer : mode gérant, ou admin du lieu sans responsable (le serveur
+      revérifie dans cloturer()) ;
+    - pvs_list : les points de vente visibles du responsable (menu, logo).
+
+    :param responsable: ResponsableCaisse de la session, ou None
+    :return: dict
+    """
+    if responsable is None:
+        return {
+            "name": "",
+            "mode_gerant": False,
+            "peut_cloturer": True,
+            "pvs_list": [],
+        }
+
+    points_de_vente_visibles = (
+        responsable.points_de_vente.filter(hidden=False)
+        .order_by("poid_liste")
+        .values_list("uuid", "name", "poid_liste", "icon")
+    )
+    pvs_list = []
+    for uuid, name, poid, icon in points_de_vente_visibles:
+        pvs_list.append(
+            {
+                "uuid": str(uuid),
+                "name": name,
+                "poid_liste": poid,
+                "icon": icon or "",
+            }
+        )
+
+    return {
+        "name": responsable.nom_affiche(),
+        "mode_gerant": responsable.edit_mode,
+        "peut_cloturer": responsable.edit_mode,
+        "pvs_list": pvs_list,
+    }
+
+
 def _construire_contexte_ventes(request):
     """
     Construit le contexte commun des vues Ventes (header + params retour).
-    Les params uuid_pv et tag_id_cm sont propages dans les URLs HTMX
+    Les params uuid_pv et type_app sont propages dans les URLs HTMX
     pour que le bouton Retour et les onglets fonctionnent.
     / Builds common context for Sales views (header + return params).
-    uuid_pv and tag_id_cm params are propagated in HTMX URLs
-    so that the Back button and tabs work.
 
     LOCALISATION : laboutik/views.py
     """
     uuid_pv = request.GET.get("uuid_pv", "")
-    tag_id_cm = request.GET.get("tag_id_cm", "")
 
-    # Charger le PV et la carte primaire pour le header
-    # / Load POS and primary card for the header
+    # Charger le PV pour le header, et le responsable depuis la session
+    # / Load POS for the header, and the manager from the session
     pv_dict = {"id": uuid_pv, "name": "", "icon": "", "comportement": "D"}
-    card_dict = {"tag_id": tag_id_cm, "name": "", "mode_gerant": False, "pvs_list": []}
 
     if uuid_pv:
         try:
@@ -6211,32 +6503,12 @@ def _construire_contexte_ventes(request):
         except (PointDeVente.DoesNotExist, ValueError):
             pass
 
-    if tag_id_cm:
-        carte_primaire_obj, _erreur = _charger_carte_primaire(tag_id_cm)
-        if carte_primaire_obj is not None:
-            card_dict["name"] = str(
-                carte_primaire_obj.carte.number or carte_primaire_obj.carte.tag_id
-            )
-            card_dict["mode_gerant"] = carte_primaire_obj.edit_mode
-            pvs_list = list(
-                carte_primaire_obj.points_de_vente.filter(hidden=False)
-                .order_by("poid_liste")
-                .values_list("uuid", "name", "poid_liste", "icon")
-            )
-            card_dict["pvs_list"] = [
-                {
-                    "uuid": str(uuid),
-                    "name": name,
-                    "poid_liste": poid,
-                    "icon": icon or "",
-                }
-                for uuid, name, poid, icon in pvs_list
-            ]
+    card_dict = _construire_card_dict(responsable_de_la_session(request))
 
     # Params a propager dans toutes les URLs HTMX des vues Ventes
     # / Params to propagate in all HTMX URLs of Sales views
     type_app = request.GET.get("type_app", "")
-    params_ventes = _construire_params_ventes(uuid_pv, tag_id_cm, type_app)
+    params_ventes = _construire_params_ventes(uuid_pv, type_app)
 
     # URL de retour vers l'interface POS
     # / Return URL to the POS interface
@@ -6675,7 +6947,7 @@ def _quantite_et_prix_unitaire_de_la_ligne(article):
     return (int(article["quantite"]), int(article["prix_centimes"]))
 
 
-def _extraire_articles_du_panier(donnees_post, point_de_vente):
+def _extraire_articles_du_panier(donnees_post, point_de_vente, recharge_permise=False):
     """
     Extrait les articles du formulaire POST et les charge depuis la DB.
     Extracts articles from the POST form and loads them from DB.
@@ -6693,6 +6965,9 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
 
     :param donnees_post: QueryDict ou dict des données POST
     :param point_de_vente: instance PointDeVente (pour filtrer les produits autorisés)
+    :param recharge_permise: True si le responsable de la caisse est en « mode
+        recharge » (`_le_responsable_peut_recharger(request)`). Sinon, un panier
+        avec une recharge est refusé (ValueError).
     :return: liste de dicts {'product', 'price', 'quantite', 'prix_centimes', 'custom_amount_centimes', 'weight_amount'}
     """
     articles_extraits = PanierSerializer.extraire_articles_du_post(donnees_post)
@@ -6825,17 +7100,15 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
             )
             continue
 
-        # Une recharge n'est acceptee que si la carte primaire du caissier est en
-        # « mode recharge », LU EN BASE. Sans ce controle, un POST force rechargerait
-        # une carte sans le droit : l'ecran cache la recharge, il ne l'interdit pas.
-        # Le controle est dans la boucle : un panier sans recharge ne fait aucune
-        # requete de plus.
-        # / A top-up is accepted only when the cashier's primary card is in top-up
-        #   mode, read from the database.
+        # Une recharge n'est acceptee que si le responsable de la caisse est en
+        # « mode recharge », LU EN BASE par l'appelant (session). Sans ce controle,
+        # un POST force rechargerait une carte sans le droit : l'ecran cache la
+        # recharge, il ne l'interdit pas.
+        # / A top-up is accepted only when the register's manager is in top-up
+        #   mode, read from the database by the caller (session).
         if produit.methode_caisse in METHODES_RECHARGE:
-            tag_id_carte_primaire = donnees_post.get("tag_id_cm", "")
-            if not _carte_primaire_peut_recharger(tag_id_carte_primaire):
-                raise ValueError(_("Cette carte primaire n'a pas le droit de recharger."))
+            if not recharge_permise:
+                raise ValueError(_("Ce responsable de caisse n'a pas le droit de recharger."))
 
         _retirer_les_tarifs_en_points_non_vendables(produit)
 
@@ -7233,9 +7506,7 @@ def _rendre_popup_paiement_client_identifie(
         "moyens_paiement_csv": ",".join(moyens_paiement),
         # Tuile OFFRIR pour le gerant (adhesion, billet offerts).
         # / GIFT tile for the manager (gifted membership, ticket).
-        "mode_gerant": _panier_peut_etre_offert(
-            articles_panier, request.POST.get("tag_id_cm", "")
-        ),
+        "mode_gerant": _panier_peut_etre_offert(articles_panier, request),
         "deposit_is_present": False,
         "comportement": "",
         "panier_a_recharges": panier_a_recharges,
@@ -9305,12 +9576,11 @@ def _ouvrir_la_vente_de_caisse(
     elif carte_client is not None:
         client_de_la_vente = carte_client.user
 
-    tag_id_carte_manager = request.POST.get("tag_id_cm", "")
     return ouvrir_vente(
         origine=SaleOrigin.LABOUTIK,
         nature=nature_de_la_vente,
         point_de_vente=point_de_vente,
-        operateur=_operateur_de_la_caisse(request, tag_id_carte_manager),
+        operateur=_operateur_de_la_caisse(request),
         client=client_de_la_vente,
         carte=carte_client,
         idempotency_key=str(uuid_transaction),
@@ -9371,7 +9641,6 @@ class ViderCarteSerializer(serializers.Serializer):
     """
 
     tag_id = serializers.CharField(max_length=8)
-    tag_id_cm = serializers.CharField(max_length=8)
     uuid_pv = serializers.UUIDField()
     vider_carte = serializers.BooleanField(required=False, default=False)
     # Choix fait dans la popup retour carte (hx_card_feedback.html).
@@ -9385,9 +9654,6 @@ class ViderCarteSerializer(serializers.Serializer):
     )
 
     def validate_tag_id(self, value):
-        return value.strip().upper()
-
-    def validate_tag_id_cm(self, value):
         return value.strip().upper()
 
 
@@ -9413,7 +9679,20 @@ class PaiementViewSet(viewsets.ViewSet):
     - retour_carte()   → affiche le solde de la carte scannée / shows the scanned card balance
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
+    # HasResponsableCaisseEnSession : un responsable a ouvert la caisse (laboutik/permissions.py).
+    # / Paired terminal or venue admin, then: a manager opened the register.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture (voir la fonction).
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
 
     # ----------------------------------------------------------------------- #
     #  Garde stock au clic : texte du refus                                    #
@@ -9562,17 +9841,20 @@ class PaiementViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=404
             )
 
-        # --- Vérifier que la carte primaire a accès au PV ---
-        # --- Check that the primary card has access to the PV ---
-        tag_id_carte_manager = request.POST.get("tag_id_cm", "")
-        _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv)
+        # --- Vérifier que le responsable de la caisse a accès au PV ---
+        # --- Check that the register's manager has access to the PV ---
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
         state = _construire_state(point_de_vente, user=request.user)
 
         # --- Extraire les articles du panier depuis le POST ---
         # --- Extract cart articles from POST ---
         try:
-            articles_panier = _extraire_articles_du_panier(request.POST, point_de_vente)
+            articles_panier = _extraire_articles_du_panier(
+                request.POST,
+                point_de_vente,
+                recharge_permise=_le_responsable_peut_recharger(request),
+            )
         except ValueError as e:
             context_erreur = {
                 "msg_type": "warning",
@@ -9669,9 +9951,9 @@ class PaiementViewSet(viewsets.ViewSet):
         # / Payment methods as CSV for propagation through HTMX templates
         moyens_paiement_csv = ",".join(moyens_paiement_disponibles)
 
-        # Tuile OFFRIR : carte primaire en mode gerant et panier offrable.
-        # / GIFT tile: manager-mode primary card and giftable cart.
-        est_mode_gerant = _panier_peut_etre_offert(articles_panier, tag_id_carte_manager)
+        # Tuile OFFRIR : responsable en mode gerant et panier offrable.
+        # / GIFT tile: manager-mode register manager and giftable cart.
+        est_mode_gerant = _panier_peut_etre_offert(articles_panier, request)
 
         # Le flux de remboursement ne s'affiche que si le panier est ENTIEREMENT
         # composé de retours. Sur un panier mélangé, le total passé en valeur absolue
@@ -9823,10 +10105,9 @@ class PaiementViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=404
             )
 
-        # --- Vérifier que la carte primaire a accès au PV ---
-        # --- Check that the primary card has access to the PV ---
-        tag_id_carte_manager = donnees_paiement.get("tag_id_cm", "")
-        _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv)
+        # --- Vérifier que le responsable de la caisse a accès au PV ---
+        # --- Check that the register's manager has access to the PV ---
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
         state = _construire_state(point_de_vente, user=request.user)
 
@@ -9850,7 +10131,11 @@ class PaiementViewSet(viewsets.ViewSet):
         # --- Extraire les articles du panier depuis la DB ---
         # --- Extract cart articles from DB ---
         try:
-            articles_panier = _extraire_articles_du_panier(request.POST, point_de_vente)
+            articles_panier = _extraire_articles_du_panier(
+                request.POST,
+                point_de_vente,
+                recharge_permise=_le_responsable_peut_recharger(request),
+            )
         except ValueError as e:
             context_erreur = {
                 "action": "initUrlAddition();",
@@ -10077,7 +10362,7 @@ class PaiementViewSet(viewsets.ViewSet):
         # --- Panier offert : gratuit (billet a 0 €) ou OFFRIR du gerant ---
         # Le bouton « Valider » d'un panier gratuit et la tuile OFFRIR envoient
         # moyen_paiement=gift : la vente est enregistree « Offert » (FREE).
-        # Le serveur decide seul : le total recalcule vaut 0, ou la carte primaire
+        # Le serveur decide seul : le total recalcule vaut 0, ou le responsable
         # est en mode gerant (lu en base) et le panier est offrable. Sans cette
         # garde, un POST force offrirait n'importe quel panier.
         # / Gifted cart: free (0 € ticket) or the manager's GIFT. The server alone
@@ -10085,7 +10370,7 @@ class PaiementViewSet(viewsets.ViewSet):
         if moyen_paiement_code == "gift":
             panier_est_gratuit = total_centimes == 0 and len(articles_panier) > 0
             panier_offert_par_le_gerant = _panier_peut_etre_offert(
-                articles_panier, donnees_paiement.get("tag_id_cm", "")
+                articles_panier, request
             )
             if not panier_est_gratuit and not panier_offert_par_le_gerant:
                 context_erreur = {
@@ -10787,9 +11072,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 origine=SaleOrigin.LABOUTIK,
                 nature=Vente.Nature.AVOIR,
                 point_de_vente=point_de_vente,
-                operateur=_operateur_de_la_caisse(
-                    request, request.POST.get("tag_id_cm", "")
-                ),
+                operateur=_operateur_de_la_caisse(request),
                 client=carte_client.user,
                 carte=carte_client,
                 idempotency_key=str(uuid_transaction),
@@ -11359,7 +11642,7 @@ class PaiementViewSet(viewsets.ViewSet):
             try:
                 transactions_legacy = _debiter_legacy(
                     carte_client,
-                    request.POST.get("tag_id_cm", ""),
+                    _tag_de_la_carte_qui_signe(request),
                     montant_legacy,
                     uuid_transaction,
                 )
@@ -11496,9 +11779,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         nature=Vente.Nature.VENTE,
                         unite=unite_de_la_vente,
                         point_de_vente=point_de_vente,
-                        operateur=_operateur_de_la_caisse(
-                            request, request.POST.get("tag_id_cm", "")
-                        ),
+                        operateur=_operateur_de_la_caisse(request),
                         client=client_de_la_vente,
                         carte=carte_client,
                         idempotency_key=str(uuid_transaction),
@@ -12017,7 +12298,9 @@ class PaiementViewSet(viewsets.ViewSet):
             try:
                 point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
                 articles_panier = _extraire_articles_du_panier(
-                    request.POST, point_de_vente
+                    request.POST,
+                    point_de_vente,
+                    recharge_permise=_le_responsable_peut_recharger(request),
                 )
                 total_centimes = _calculer_total_panier_centimes(articles_panier)
                 total_en_euros = total_centimes / 100
@@ -12131,9 +12414,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     origine=SaleOrigin.LABOUTIK,
                     nature=Vente.Nature.VENTE,
                     point_de_vente=point_de_vente,
-                    operateur=_operateur_de_la_caisse(
-                        request, request.POST.get("tag_id_cm", "")
-                    ),
+                    operateur=_operateur_de_la_caisse(request),
                     client=carte.user,
                     carte=carte,
                 )
@@ -12453,7 +12734,11 @@ class PaiementViewSet(viewsets.ViewSet):
             )
 
         try:
-            articles_panier = _extraire_articles_du_panier(request.POST, point_de_vente)
+            articles_panier = _extraire_articles_du_panier(
+                request.POST,
+                point_de_vente,
+                recharge_permise=_le_responsable_peut_recharger(request),
+            )
         except ValueError as e:
             context_erreur = {
                 "action": "initUrlAddition();",
@@ -12773,7 +13058,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 try:
                     transactions_legacy = _debiter_legacy(
                         carte1,
-                        request.POST.get("tag_id_cm", ""),
+                        _tag_de_la_carte_qui_signe(request),
                         montant_legacy,
                         uuid_transaction,
                     )
@@ -12853,9 +13138,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         origine=SaleOrigin.LABOUTIK,
                         nature=Vente.Nature.VENTE,
                         point_de_vente=point_de_vente,
-                        operateur=_operateur_de_la_caisse(
-                            request, request.POST.get("tag_id_cm", "")
-                        ),
+                        operateur=_operateur_de_la_caisse(request),
                         client=client_de_la_vente,
                         carte=carte1,
                         idempotency_key=str(uuid_transaction),
@@ -13379,7 +13662,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 try:
                     transactions_legacy_c2 = _debiter_legacy(
                         carte2,
-                        request.POST.get("tag_id_cm", ""),
+                        _tag_de_la_carte_qui_signe(request),
                         montant_legacy_c2,
                         uuid_transaction,
                     )
@@ -13554,7 +13837,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 try:
                     transactions_legacy_c1 = _debiter_legacy(
                         carte1,
-                        request.POST.get("tag_id_cm", ""),
+                        _tag_de_la_carte_qui_signe(request),
                         montant_legacy_c1,
                         uuid_transaction,
                     )
@@ -13676,9 +13959,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         origine=SaleOrigin.LABOUTIK,
                         nature=Vente.Nature.VENTE,
                         point_de_vente=point_de_vente,
-                        operateur=_operateur_de_la_caisse(
-                            request, request.POST.get("tag_id_cm", "")
-                        ),
+                        operateur=_operateur_de_la_caisse(request),
                         client=client_de_la_vente,
                         carte=carte1,
                         idempotency_key=str(uuid_transaction),
@@ -14182,17 +14463,14 @@ class PaiementViewSet(viewsets.ViewSet):
         couleur_fond = "--success" if email_carte else "--warning"
 
         # 6. Zone « Recharger » : les produits de recharge du point de vente courant.
-        #    uuid_pv et tag_id_cm viennent de #addition-form (hx-include sur
-        #    #form-check-nfc, voir hx_check_card.html).
-        #    La zone ne s'affiche que si la carte primaire est en mode recharge,
+        #    uuid_pv vient de #addition-form (hx-include sur #form-check-nfc, voir
+        #    hx_check_card.html). Le responsable vient de la session.
+        #    La zone ne s'affiche que si le responsable est en mode recharge,
         #    et seulement avec un PV valide.
-        # 6. "Top up" zone: the current POS top-up products. uuid_pv and tag_id_cm
-        #    come from #addition-form. Shown only if the primary card is in
-        #    top-up mode, and only with a valid POS.
-        tag_id_carte_primaire = request.POST.get("tag_id_cm", "").strip().upper()
-        la_recharge_est_permise = _carte_primaire_peut_recharger(
-            tag_id_carte_primaire
-        )
+        # 6. "Top up" zone: the current POS top-up products. uuid_pv comes from
+        #    #addition-form, the manager from the session. Shown only if the
+        #    manager is in top-up mode, and only with a valid POS.
+        la_recharge_est_permise = _le_responsable_peut_recharger(request)
 
         point_de_vente_courant = None
         uuid_pv_recu = request.POST.get("uuid_pv", "").strip()
@@ -14307,17 +14585,15 @@ class PaiementViewSet(viewsets.ViewSet):
         / Renders the NFC scan overlay for card refund.
         """
         uuid_pv = request.GET.get("uuid_pv", "")
-        tag_id_cm = request.GET.get("tag_id_cm", "")
 
         pv = None
         if uuid_pv:
             pv = PointDeVente.objects.filter(uuid=uuid_pv).first()
 
-        # Contexte minimal : pv + card.tag_id via tag_id_cm query param.
-        # / Minimal context: pv + card.tag_id via tag_id_cm query param.
+        # Contexte minimal : le point de vente. Le responsable est dans la session.
+        # / Minimal context: the POS. The manager lives in the session.
         contexte = {
             "pv": pv,
-            "card": {"tag_id": tag_id_cm},
         }
         return render(
             request,
@@ -14354,7 +14630,6 @@ class PaiementViewSet(viewsets.ViewSet):
         from fedow_core.models import Token
 
         tag_id = request.POST.get("tag_id", "").strip().upper()
-        tag_id_cm = request.POST.get("tag_id_cm", "").strip().upper()
         uuid_pv = request.POST.get("uuid_pv", "")
 
         # Choix deja fait dans la popup retour carte (hx_card_feedback.html) :
@@ -14365,8 +14640,9 @@ class PaiementViewSet(viewsets.ViewSet):
         if action_carte not in ("cloturer", "vider"):
             action_carte = ""
 
-        # Protection self-refund.
-        if tag_id and tag_id == tag_id_cm:
+        # Protection self-refund : on ne vide pas la carte qui signe le vidage.
+        # / Self-refund guard: never empty the card that signs the emptying.
+        if tag_id and tag_id == _tag_de_la_carte_qui_signe(request):
             return _render_erreur_toast(
                 request,
                 _("Ne peut pas vider une carte primaire."),
@@ -14458,7 +14734,6 @@ class PaiementViewSet(viewsets.ViewSet):
             "il_y_a_quelque_chose_a_reprendre": il_y_a_quelque_chose_a_reprendre,
             "total_centimes": argent_a_rendre_en_centimes,
             "tag_id": tag_id,
-            "tag_id_cm": tag_id_cm,
             "uuid_pv": uuid_pv,
             "action_carte": action_carte,
         }
@@ -14502,7 +14777,6 @@ class PaiementViewSet(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
 
         tag_id_client = serializer.validated_data["tag_id"]
-        tag_id_cm = serializer.validated_data["tag_id_cm"]
         uuid_pv = serializer.validated_data["uuid_pv"]
         vider_carte_flag = serializer.validated_data["vider_carte"]
         action_carte = serializer.validated_data["action_carte"]
@@ -14515,9 +14789,16 @@ class PaiementViewSet(viewsets.ViewSet):
         elif action_carte == "vider":
             vider_carte_flag = False
 
+        # La carte qui signe le vidage sur l'ancien Fedow (voir _carte_qui_signe).
+        # / The card that signs the emptying on the old Fedow.
+        carte_qui_signe = _carte_qui_signe(request)
+        tag_de_la_carte_qui_signe = ""
+        if carte_qui_signe is not None:
+            tag_de_la_carte_qui_signe = carte_qui_signe.tag_id
+
         # Protection self-refund (meme check qu'en preview).
         # / Self-refund protection (same check as preview).
-        if tag_id_client == tag_id_cm:
+        if tag_id_client == tag_de_la_carte_qui_signe:
             return _render_erreur_toast(
                 request,
                 _("Ne peut pas vider une carte primaire."),
@@ -14530,21 +14811,24 @@ class PaiementViewSet(viewsets.ViewSet):
         except (FedowInjoignable, CarteDUnLieuNonMigre) as refus_de_la_carte:
             return _render_erreur_toast(request, refus_de_la_carte.message_pour_l_ecran)
 
-        carte_primaire_obj, erreur_cp = _charger_carte_primaire(tag_id_cm)
-        if erreur_cp:
-            return _render_erreur_toast(request, erreur_cp)
-
         pv = PointDeVente.objects.filter(uuid=uuid_pv).first()
         if pv is None:
             return _render_erreur_toast(request, _("PV introuvable."))
 
-        # Controle d'acces : la carte primaire doit pouvoir operer sur ce PV.
-        # / Access control: primary card must have access to this POS.
-        if not pv.cartes_primaires.filter(pk=carte_primaire_obj.pk).exists():
-            return _render_erreur_toast(
-                request,
-                _("Cette carte caissier n'a pas acces a ce PV."),
-            )
+        # Controle d'acces : le responsable de la caisse doit avoir acces a ce PV.
+        # Sans responsable : seul l'admin du lieu arrive ici (permission), sans
+        # restriction de PV.
+        # / Access control: the register manager must have access to this POS.
+        responsable = responsable_de_la_session(request)
+        if responsable is not None:
+            le_responsable_a_acces_au_pv = responsable.points_de_vente.filter(
+                pk=pv.pk
+            ).exists()
+            if not le_responsable_a_acces_au_pv:
+                return _render_erreur_toast(
+                    request,
+                    _("Ce responsable de caisse n'a pas accès à ce point de vente."),
+                )
 
         receiver_wallet = WalletService.get_or_create_wallet_tenant(connection.tenant)
 
@@ -14555,7 +14839,7 @@ class PaiementViewSet(viewsets.ViewSet):
         try:
             reponse_de_l_ancien_fedow = _vider_la_carte_sur_l_ancien_fedow(
                 carte_client,
-                carte_primaire_obj.carte.tag_id,
+                tag_de_la_carte_qui_signe,
                 vider_carte_flag,
             )
         except CarteVideeSurLAncienFedowReponseIllisible:
@@ -14632,7 +14916,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     receiver_wallet=receiver_wallet,
                     ip=request.META.get("REMOTE_ADDR", "0.0.0.0"),
                     vider_carte=vider_carte_flag,
-                    primary_card=carte_primaire_obj.carte,
+                    primary_card=carte_qui_signe,
                     ancien_fedow_a_repris_des_jetons=ancien_fedow_a_repris_des_jetons,
                     carte_videe_sur_l_ancien_fedow=carte_videe_sur_l_ancien_fedow,
                 )
@@ -14960,9 +15244,9 @@ class PaiementViewSet(viewsets.ViewSet):
         from laboutik.printing.formatters import formatter_ticket_vente
         from laboutik.printing.tasks import imprimer_async
 
-        # Operateur = user connecte (admin session)
-        # / Operator = logged-in user (admin session)
-        operateur = request.user if request.user.is_authenticated else None
+        # Operateur = le responsable de la caisse (sinon l'admin connecte)
+        # / Operator = the register manager (else the logged-in admin)
+        operateur = _operateur_de_la_caisse(request)
 
         ticket_data = formatter_ticket_vente(vente, operateur)
 
@@ -15192,7 +15476,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 request, _("Ligne d'article introuvable"), status=404
             )
 
-        operateur = request.user if request.user.is_authenticated else None
+        operateur = _operateur_de_la_caisse(request)
 
         # --- Tout se joue sous le verrou de la vente d'origine ---
         # Deux envois du meme formulaire (double clic, deux caisses) passent l'un
@@ -15343,7 +15627,20 @@ class CommandeViewSet(viewsets.ViewSet):
     5. annuler_commande()   → annule la commande / cancels the order
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
+    # HasResponsableCaisseEnSession : un responsable a ouvert la caisse (laboutik/permissions.py).
+    # / Paired terminal or venue admin, then: a manager opened the register.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture (voir la fonction).
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
 
     # ----------------------------------------------------------------------- #
     #  1. Ouvrir une commande                                                  #
@@ -15558,7 +15855,7 @@ class CommandeViewSet(viewsets.ViewSet):
             commande = CommandeSauvegarde.objects.create(
                 table=table_obj,
                 statut=CommandeSauvegarde.OPEN,
-                responsable=request.user if request.user.is_authenticated else None,
+                responsable=_operateur_de_la_caisse(request),
                 commentaire="",
             )
 
@@ -16307,7 +16604,20 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         laboutik/partial/article_panel_stock.html  → vue stock détaillée
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
+    # HasResponsableCaisseEnSession : un responsable a ouvert la caisse (laboutik/permissions.py).
+    # / Paired terminal or venue admin, then: a manager opened the register.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture (voir la fonction).
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
 
     ACTIONS_AUTORISEES = ["reception", "perte", "ajustement"]
 
@@ -16384,7 +16694,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             )
             return render(request, "laboutik/partial/article_panel_stock.html", context)
 
-        utilisateur = request.user if request.user.is_authenticated else None
+        utilisateur = _operateur_de_la_caisse(request)
         motif = serializer.validated_data.get("motif", "")
 
         if action == "ajustement":

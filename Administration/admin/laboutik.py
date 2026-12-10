@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Case, IntegerField, Value, When
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -30,11 +30,14 @@ from Administration.admin.products import ICON_POS, IconPickerWidget
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from QrcodeCashless.models import CarteCashless
-from TiBillet.identifiants_pour_les_logs import carte_courte
+from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
+from AuthBillet.models import TibilletUser
+from AuthBillet.utils import get_or_create_user
+from laboutik.tasks import envoyer_l_invitation_au_responsable_de_caisse
 from BaseBillet.models import Configuration
 from comptabilite.balance import balance_de_la_periode, generer_csv_de_la_balance
 from comptabilite.ventilation import EcritureDesequilibree
-from fedow_connect.fedow_api import CarteInconnueDeFedow
+from fedow_connect.fedow_api import CarteInconnueDeFedow, FedowAPI
 from laboutik.carte_primaire_ancien_fedow import (
     declarer_la_carte_primaire_a_l_ancien_fedow,
     retirer_la_carte_primaire_de_l_ancien_fedow,
@@ -44,7 +47,7 @@ from laboutik.models import (
     Printer,
     Terminal,
     TPEBancaire,
-    PointDeVente, CartePrimaire, CategorieTable, Table,
+    PointDeVente, ResponsableCaisse, CategorieTable, Table,
     CommandeSauvegarde, ArticleCommandeSauvegarde,
     ClotureCaisse,
     ImpressionLog,
@@ -61,7 +64,12 @@ from laboutik.plan_comptable import (
     nom_de_la_monnaie,
     s_assurer_que_le_plan_existe,
 )
-from unfold.widgets import UnfoldAdminRadioSelectWidget, UnfoldAdminSelectWidget
+from unfold.widgets import (
+    UnfoldAdminEmailInputWidget,
+    UnfoldAdminRadioSelectWidget,
+    UnfoldAdminSelectWidget,
+    UnfoldAdminTextInputWidget,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -908,80 +916,165 @@ class TerminalAdmin(ModelAdmin):
         return TenantAdminPermissionWithRequest(request)
 
 
-class CartePrimaireAdminForm(forms.ModelForm):
+def _declarer_la_carte_du_compte_a_l_ancien_fedow(compte):
     """
-    Formulaire de l'admin des cartes primaires : à l'ajout, il déclare la carte à
-    l'ancien Fedow.
-    / Primary-card admin form: on creation, it declares the card to the old Fedow.
+    Déclare la carte du compte comme carte primaire du lieu, sur l'ancien Fedow.
+    Lève une ValidationError lisible si l'ancien Fedow refuse.
+    / Declares the account's card as a venue primary card on the old Fedow.
 
     LOCALISATION : Administration/admin/laboutik.py
 
-    POURQUOI L'APPEL RÉSEAU EST DANS clean() ET PAS DANS save_model() :
+    Appelée par le clean() des deux formulaires du responsable de caisse, À CHAQUE
+    enregistrement : c'est le geste de réparation après un changement de carte
+    (l'ancien Fedow répond 208 si la carte est déjà déclarée). Sans carte, ou lieu
+    non relié à l'ancien Fedow : rien à faire.
+
+    POURQUOI DANS clean() ET PAS DANS save_model() :
     save_model() ne peut pas lever de ValidationError (Django la laisse remonter en
     erreur 500). Une erreur levée depuis clean() s'affiche en tête du formulaire, et
-    rien n'est enregistré en local : jamais une carte primaire acceptée ici et refusée
-    par l'ancien Fedow sans que le gestionnaire le sache.
-    / save_model() cannot raise ValidationError. An error raised from clean() shows at
-    the top of the form, and nothing is saved locally.
+    rien n'est enregistré en local.
+    / Called on EVERY save (repair after a card change). Errors are raised from
+    clean() so they show at the top of the form.
+
+    :param compte: TibilletUser du responsable
+    """
+    carte_du_compte = CarteCashless.objects.filter(user=compte).order_by("pk").first()
+    if carte_du_compte is None:
+        return
+
+    try:
+        declarer_la_carte_primaire_a_l_ancien_fedow(carte_du_compte)
+
+    except CarteInconnueDeFedow:
+        raise ValidationError(
+            _(
+                "La carte %(numero)s de ce compte est inconnue de l'ancien Fedow : "
+                "elle ne peut pas être carte primaire."
+            ),
+            params={"numero": carte_du_compte.number},
+            code="carte_inconnue_de_l_ancien_fedow",
+        )
+
+    except Exception as erreur_de_l_ancien_fedow:
+        logger.error(
+            f"Déclaration de la carte primaire {carte_courte(carte_du_compte.number)} à "
+            f"l'ancien Fedow : {erreur_de_l_ancien_fedow}"
+        )
+        raise ValidationError(
+            _(
+                "L'ancien Fedow a refusé la carte %(numero)s comme carte primaire. "
+                "Rien n'a été enregistré. Détail : %(detail)s"
+            ),
+            params={"numero": carte_du_compte.number, "detail": str(erreur_de_l_ancien_fedow)},
+            code="ancien_fedow_refuse_la_carte_primaire",
+        )
+
+
+class ResponsableCaisseAddForm(forms.ModelForm):
+    """
+    Formulaire d'AJOUT d'un responsable de caisse : on saisit un email.
+    / ADD form of a register manager: an e-mail is typed.
+
+    LOCALISATION : Administration/admin/laboutik.py
+
+    FLUX :
+    1. clean_email : compte trouvé ou créé (get_or_create_user, SANS mail de code).
+       Refus si l'email appartient à un compte non humain (terminal), si l'adresse
+       est en erreur, ou si ce compte est déjà responsable dans ce lieu.
+    2. clean : la carte du compte, s'il en a une, est déclarée à l'ancien Fedow.
+    3. ResponsableCaisseAdmin.save_model : prénom et nom (seulement pour un compte
+       tout neuf), portefeuille Fedow, puis mail d'invitation après le COMMIT.
+    / Account found or created without the code e-mail; card declared; then names,
+    wallet and invitation e-mail in save_model.
     """
 
+    # Champs hors modèle : Unfold ne leur pose pas ses widgets tout seul (il ne
+    # le fait que pour les champs du modèle). Sans widget Unfold, le champ
+    # s'affiche sans bordure ni fond, donc invisible.
+    # / Non-model fields: Unfold widgets must be set by hand, or the input is invisible.
+    email = forms.EmailField(
+        label=_("Email du responsable"),
+        widget=UnfoldAdminEmailInputWidget(),
+        help_text=_(
+            "Le compte est créé s'il n'existe pas. Un mail l'invite à se connecter."
+        ),
+    )
+    prenom = forms.CharField(
+        label=_("Prénom"), max_length=200, required=False,
+        widget=UnfoldAdminTextInputWidget(),
+        help_text=_("Seulement pour un nouveau compte."),
+    )
+    nom = forms.CharField(
+        label=_("Nom"), max_length=200, required=False,
+        widget=UnfoldAdminTextInputWidget(),
+        help_text=_("Seulement pour un nouveau compte."),
+    )
+
     class Meta:
-        model = CartePrimaire
-        fields = ('carte', 'edit_mode', 'mode_recharge', 'points_de_vente')
+        model = ResponsableCaisse
+        fields = ('points_de_vente', 'edit_mode', 'mode_recharge', 'carte_nfc_obligatoire')
+
+    def clean_email(self):
+        email = self.cleaned_data['email'].strip().lower()
+
+        # Un compte non humain (terminal, compte technique) avec cet email :
+        # get_or_create_user tenterait une création et l'unicité lèverait une erreur 500.
+        # / Non-human account with this e-mail: refused (get_or_create_user would crash).
+        un_compte_non_humain_a_cet_email = (
+            TibilletUser.objects.filter(email=email)
+            .exclude(espece=TibilletUser.TYPE_HUM)
+            .exists()
+        )
+        if un_compte_non_humain_a_cet_email:
+            raise ValidationError(_("Cet email appartient à un compte qui n'est pas une personne."))
+
+        self.compte_tout_neuf = not TibilletUser.objects.filter(email=email).exists()
+        compte = get_or_create_user(email, send_mail=False)
+
+        # None : l'adresse est marquée en erreur (mails refusés).
+        # / None: the address is flagged as failing.
+        if compte is None:
+            raise ValidationError(_("Cette adresse email est marquée en erreur : les mails n'y arrivent pas."))
+
+        if ResponsableCaisse.objects.filter(user=compte).exists():
+            raise ValidationError(_("Ce compte est déjà responsable de caisse dans ce lieu."))
+
+        self.compte_du_responsable = compte
+        return email
 
     def clean(self):
         donnees_nettoyees = super().clean()
+        compte = getattr(self, "compte_du_responsable", None)
+        if compte is not None:
+            _declarer_la_carte_du_compte_a_l_ancien_fedow(compte)
+        return donnees_nettoyees
 
-        # Seul l'ajout déclare : en modification, la carte est en lecture seule, et le
-        # mode gérant ou les points de vente ne concernent pas l'ancien Fedow.
-        # / Only creation declares: on change, the card is read-only.
-        carte_primaire_en_creation = self.instance._state.adding
-        if not carte_primaire_en_creation:
-            return donnees_nettoyees
 
-        # Carte absente ou invalide : Django a déjà posé l'erreur du champ.
-        # / Missing or invalid card: Django already posted the field error.
-        carte = donnees_nettoyees.get('carte')
-        if carte is None:
-            return donnees_nettoyees
+class ResponsableCaisseChangeForm(forms.ModelForm):
+    """
+    Formulaire de MODIFICATION d'un responsable de caisse : droits seulement.
+    Chaque enregistrement redéclare sa carte à l'ancien Fedow (réparation).
+    / CHANGE form: rights only. Each save re-declares the card (repair).
 
-        try:
-            declarer_la_carte_primaire_a_l_ancien_fedow(carte)
+    LOCALISATION : Administration/admin/laboutik.py
+    """
 
-        except CarteInconnueDeFedow:
-            raise ValidationError(
-                _(
-                    "La carte %(numero)s est inconnue de l'ancien Fedow : "
-                    "créez-la d'abord dans l'admin des cartes."
-                ),
-                params={"numero": carte.number},
-                code="carte_inconnue_de_l_ancien_fedow",
-            )
+    class Meta:
+        model = ResponsableCaisse
+        fields = ('points_de_vente', 'edit_mode', 'mode_recharge', 'carte_nfc_obligatoire')
 
-        except Exception as erreur_de_l_ancien_fedow:
-            logger.error(
-                f"Déclaration de la carte primaire {carte_courte(carte.number)} à l'ancien Fedow : "
-                f"{erreur_de_l_ancien_fedow}"
-            )
-            raise ValidationError(
-                _(
-                    "L'ancien Fedow a refusé la carte primaire %(numero)s, elle n'a pas "
-                    "été créée. Détail : %(detail)s"
-                ),
-                params={"numero": carte.number, "detail": str(erreur_de_l_ancien_fedow)},
-                code="ancien_fedow_refuse_la_carte_primaire",
-            )
-
+    def clean(self):
+        donnees_nettoyees = super().clean()
+        _declarer_la_carte_du_compte_a_l_ancien_fedow(self.instance.user)
         return donnees_nettoyees
 
 
 def _retirer_la_carte_primaire_et_prevenir_le_gestionnaire(request, carte):
     """
-    Retire la carte de l'ancien Fedow, après sa suppression en local. Un refus ne
-    rétablit pas la carte primaire (elle ne doit plus ouvrir la caisse) : il est
-    affiché au gestionnaire, avec le numéro imprimé et le code de la réponse.
+    Retire la carte de l'ancien Fedow, après la suppression du responsable. Un refus
+    est affiché au gestionnaire, avec le numéro imprimé et le code de la réponse.
     Jamais le tag NFC : il est secret, qui le connaît peut copier la puce.
-    / Withdraws the card from the old Fedow after the local deletion. A refusal is
+    / Withdraws the card from the old Fedow after the manager is deleted. A refusal is
     shown to the manager, with the printed number (never the secret NFC tag).
 
     LOCALISATION : Administration/admin/laboutik.py
@@ -1000,136 +1093,172 @@ def _retirer_la_carte_primaire_et_prevenir_le_gestionnaire(request, carte):
         messages.error(
             request,
             _(
-                "Carte primaire %(numero)s supprimée ici, mais l'ancien Fedow a refusé "
-                "de la retirer. Détail : %(detail)s"
+                "Responsable supprimé ici, mais l'ancien Fedow a refusé de retirer sa "
+                "carte %(numero)s. Détail : %(detail)s"
             ) % {"numero": carte.number, "detail": str(erreur_de_l_ancien_fedow)},
         )
 
 
-@admin.register(CartePrimaire, site=staff_admin_site)
-class CartePrimaireAdmin(ModelAdmin):
-    """Admin pour les cartes primaires (operateurs de caisse).
-    Admin for primary cards (POS operators).
+def _creer_le_portefeuille_sans_bloquer(compte):
+    """
+    Portefeuille Fedow du compte, comme à la connexion (BaseBillet/views.py,
+    connexion_retour, étape 6) : une panne de Fedow ne bloque pas l'admin.
+    / Fedow wallet, like at login: a Fedow outage does not block the admin.
+    """
+    if compte.wallet:
+        return
+    try:
+        FedowAPI().wallet.get_or_create_wallet(compte)
+    except Exception as erreur_fedow:
+        logger.error(
+            f"Responsable de caisse : portefeuille Fedow non créé pour "
+            f"{uuid_court(compte.pk)} : {erreur_fedow}"
+        )
+
+
+@admin.register(ResponsableCaisse, site=staff_admin_site)
+class ResponsableCaisseAdmin(ModelAdmin):
+    """Admin des responsables de caisse : qui ouvre la caisse, avec quels droits.
+    / Register managers admin: who opens the register, with which rights.
+
     LOCALISATION : Administration/admin/laboutik.py
 
-    L'ancien Fedow suit les cartes primaires du lieu : l'ajout les y déclare
-    (CartePrimaireAdminForm), la suppression les en retire (delete_model,
-    delete_queryset). / The old Fedow follows the venue's primary cards."""
+    La carte primaire d'un responsable est la carte NFC de son compte : elle
+    n'est pas choisie ici, elle est affichée (numéro imprimé). L'ancien Fedow suit
+    les cartes primaires du lieu : chaque enregistrement déclare la carte du
+    compte, la suppression la retire.
+    / The primary card is the account's NFC card, shown here, not picked."""
     compressed_fields = True
     warn_unsaved_form = True
-    form = CartePrimaireAdminForm
+    form = ResponsableCaisseChangeForm
+    add_form = ResponsableCaisseAddForm
 
-    list_display = ('carte', 'edit_mode', 'mode_recharge', 'datetime', 'get_user_card')
-    list_filter = ['edit_mode', 'mode_recharge']
-    search_fields = ['carte__tag_id', 'carte__number']
-    filter_horizontal = ('points_de_vente',)
-
-    # Champ de recherche (select2) au lieu d'une liste deroulante de toutes les
-    # cartes. On tape le numero imprime (ou le tag NFC) et les resultats
-    # arrivent en direct. La recherche s'appuie sur les search_fields de
-    # QrcodeCashless.admin.CarteCashlessAdmin (tag_id, number, user__email).
-    # / Search field (select2) instead of a dropdown listing every card. Type the
-    # printed number (or the NFC tag) and results stream in. The search relies on
-    # CarteCashlessAdmin.search_fields.
-    #
-    # Bonus securite : la vue d'autocompletion de Django passe par
-    # CarteCashlessAdmin.get_queryset(), qui filtre deja sur le tenant courant.
-    # / Security bonus: Django's autocomplete view goes through
-    # CarteCashlessAdmin.get_queryset(), already filtered on the current tenant.
-    autocomplete_fields = ('carte',)
-
-    fieldsets = (
-        (None, {
-            'fields': (
-                'carte',
-                'get_user_card',
-                'edit_mode',
-                'mode_recharge',
-                'points_de_vente',
-            ),
-        }),
+    list_display = (
+        'get_nom', 'get_email', 'get_numero_de_carte',
+        'edit_mode', 'mode_recharge', 'carte_nfc_obligatoire', 'datetime',
     )
+    list_filter = ['edit_mode', 'mode_recharge', 'carte_nfc_obligatoire']
+    search_fields = ['user__email', 'user__first_name', 'user__last_name']
+    filter_horizontal = ('points_de_vente',)
+    readonly_fields = ('get_nom', 'get_email', 'get_numero_de_carte')
 
-    readonly_fields = ('get_user_card',)
+    @display(description=_("Nom"))
+    def get_nom(self, responsable):
+        return responsable.nom_affiche()
 
+    @display(description=_("Email"))
+    def get_email(self, responsable):
+        return responsable.user.email
 
-    @display(description=_("Utilisateur.rice associé.e"))
-    def get_user_card(self, carte_primaire):
-        return carte_primaire.associated_user
+    @display(description=_("Carte primaire (numéro imprimé)"))
+    def get_numero_de_carte(self, responsable):
+        carte_du_responsable = responsable.carte_primaire()
+        if carte_du_responsable is None:
+            return _("Aucune carte")
+        return carte_du_responsable.number
 
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        """
-        Restreint les cartes selectionnables a celles du lieu courant.
-        / Restricts selectable cards to the current venue's.
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user')
 
-        INDISPENSABLE meme avec autocomplete_fields : l'autocompletion ne pilote
-        que l'affichage et la recherche. C'est le queryset du champ qui VALIDE la
-        valeur postee. Sans ce filtre, un pk forge pointant vers la carte d'un
-        autre lieu serait accepte — CarteCashless est en SHARED_APPS (schema
-        public), il n'y a aucune isolation automatique.
-        / REQUIRED even with autocomplete_fields: autocompletion only drives
-        display and search. The field's queryset is what VALIDATES the posted
-        value. Without this filter, a forged pk pointing at another venue's card
-        would be accepted — CarteCashless lives in SHARED_APPS (public schema).
-        """
-        if db_field.name == 'carte':
-            kwargs['queryset'] = CarteCashless.objects.filter(
-                detail__origine=connection.tenant,
-            ).select_related('detail')
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+    def get_fieldsets(self, request, obj=None):
+        # Ajout : on saisit l'email. Modification : le compte est affiché, pas modifiable.
+        # / Add: type the e-mail. Change: the account is shown, read-only.
+        if obj is None:
+            return (
+                (None, {
+                    'fields': (
+                        'email', 'prenom', 'nom', 'points_de_vente',
+                        'edit_mode', 'mode_recharge', 'carte_nfc_obligatoire',
+                    ),
+                }),
+            )
+        return (
+            (None, {
+                'fields': (
+                    'get_nom', 'get_email', 'get_numero_de_carte',
+                    'points_de_vente', 'edit_mode', 'mode_recharge',
+                    'carte_nfc_obligatoire',
+                ),
+            }),
+        )
 
     def get_form(self, request, obj=None, **kwargs):
         """
-        Retire le bouton « + » du champ carte : une carte primaire se choisit parmi
-        les cartes NFC qui existent déjà. On ne crée pas de carte NFC depuis ici.
-        / Removes the "+" button on the card field: a primary card is picked among
-        existing NFC cards, never created from here.
-
-        A faire sur le formulaire final, pas dans formfield_for_foreignkey :
-        autocomplete_fields enveloppe le widget APRES formfield_for_foreignkey.
-        En modification, la carte est en lecture seule : le champ est absent.
-        / Must be done on the final form: autocomplete_fields wraps the widget
-        after formfield_for_foreignkey. On change, the card field is read-only.
+        Formulaire d'ajout ou de modification, et liste des points de vente
+        sans ceux des tireuses (une tireuse ne s'ouvre pas avec la caisse).
+        / Add or change form; POS list without the taps.
         """
-        form = super().get_form(request, obj, **kwargs)
-        if 'carte' in form.base_fields:
-            form.base_fields['carte'].widget.can_add_related = False
-
-        # Supprime les points de ventes de type tireuse de la liste, pas besoins de les ouvrir avec une carte primaires.
-        form.base_fields["points_de_vente"].queryset = PointDeVente.objects.exclude(comportement=PointDeVente.TIREUSE)
-        return form
-
-    def get_readonly_fields(self, request, obj=None):
-        """
-        La carte NFC d'une carte primaire existante ne se change pas : seule la
-        création la déclare à l'ancien Fedow. Pour changer de carte, on supprime la
-        carte primaire et on en crée une autre.
-        / The NFC card of an existing primary card cannot change: only creation
-        declares it to the old Fedow. Delete and recreate to change the card.
-        """
-        champs_en_lecture_seule = list(super().get_readonly_fields(request, obj))
-        carte_primaire_existante = obj is not None
-        if carte_primaire_existante:
-            champs_en_lecture_seule.append('carte')
-        return champs_en_lecture_seule
-
-    def delete_model(self, request, obj):
-        # La carte est gardée avant la suppression : on la retire ensuite de
-        # l'ancien Fedow. / The card is kept before deletion, then withdrawn.
-        carte_de_la_carte_primaire = obj.carte
-        super().delete_model(request, obj)
-        _retirer_la_carte_primaire_et_prevenir_le_gestionnaire(
-            request, carte_de_la_carte_primaire
+        defaults = {}
+        if obj is None:
+            defaults['form'] = self.add_form
+        defaults.update(kwargs)
+        form = super().get_form(request, obj, **defaults)
+        champ_points_de_vente = form.base_fields["points_de_vente"]
+        champ_points_de_vente.queryset = PointDeVente.objects.exclude(
+            comportement=PointDeVente.TIREUSE
         )
 
+        # Pas de menu pour créer, modifier ou voir un point de vente depuis ici :
+        # on les gère sur leur propre page d'admin. Le widget est enveloppé par
+        # Django (RelatedFieldWidgetWrapper) : on le règle donc sur le formulaire final.
+        # / No add / change / view menu for POS here: they are managed on their own page.
+        widget_des_points_de_vente = champ_points_de_vente.widget
+        widget_des_points_de_vente.can_add_related = False
+        widget_des_points_de_vente.can_change_related = False
+        widget_des_points_de_vente.can_delete_related = False
+        widget_des_points_de_vente.can_view_related = False
+        return form
+
+    def save_model(self, request, obj, form, change):
+        if change:
+            super().save_model(request, obj, form, change)
+            return
+
+        compte = form.compte_du_responsable
+        obj.user = compte
+
+        # Prénom et nom : seulement pour un compte tout neuf. Un compte existant est
+        # partagé entre les lieux : on ne renomme pas la personne partout.
+        # / Names only for a brand-new account: an existing one is shared by venues.
+        if form.compte_tout_neuf:
+            compte.first_name = form.cleaned_data.get('prenom', '')
+            compte.last_name = form.cleaned_data.get('nom', '')
+            compte.save(update_fields=['first_name', 'last_name'])
+
+        super().save_model(request, obj, form, change)
+
+        _creer_le_portefeuille_sans_bloquer(compte)
+
+        # Le mail part après le COMMIT : le worker Celery doit lire un compte enregistré.
+        # / The e-mail leaves after COMMIT.
+        url_de_connexion_du_lieu = request.build_absolute_uri(reverse("connexion"))
+        email_du_responsable = compte.email
+        transaction.on_commit(
+            lambda: envoyer_l_invitation_au_responsable_de_caisse.delay(
+                email_du_responsable, url_de_connexion_du_lieu
+            )
+        )
+
+    def delete_model(self, request, obj):
+        # La carte est lue avant la suppression : on la retire ensuite de
+        # l'ancien Fedow. / The card is read before deletion, then withdrawn.
+        carte_du_responsable = obj.carte_primaire()
+        super().delete_model(request, obj)
+        if carte_du_responsable is not None:
+            _retirer_la_carte_primaire_et_prevenir_le_gestionnaire(
+                request, carte_du_responsable
+            )
+
     def delete_queryset(self, request, queryset):
-        # Suppression groupée (action « supprimer la sélection ») : chaque carte est
-        # retirée une fois. / Bulk delete: each card is withdrawn once.
-        cartes_des_cartes_primaires = []
-        for carte_primaire in queryset.select_related('carte'):
-            cartes_des_cartes_primaires.append(carte_primaire.carte)
+        # Suppression groupée : chaque carte est retirée une fois.
+        # / Bulk delete: each card is withdrawn once.
+        cartes_des_responsables = []
+        for responsable in queryset.select_related('user'):
+            carte_du_responsable = responsable.carte_primaire()
+            if carte_du_responsable is not None:
+                cartes_des_responsables.append(carte_du_responsable)
         super().delete_queryset(request, queryset)
-        for carte in cartes_des_cartes_primaires:
+        for carte in cartes_des_responsables:
             _retirer_la_carte_primaire_et_prevenir_le_gestionnaire(request, carte)
 
     def has_add_permission(self, request):

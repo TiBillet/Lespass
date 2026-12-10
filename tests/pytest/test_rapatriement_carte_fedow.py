@@ -37,7 +37,7 @@ from AuthBillet.models import Wallet
 from Customers.models import Client
 from fedow_connect.fedow_api import CarteInconnueDeFedow, NFCcardFedow
 from fedow_connect.models import FedowConfig
-from laboutik.models import CartePrimaire
+from laboutik.models import responsable_de_la_carte
 from QrcodeCashless.models import CarteCashless, Detail
 from QrcodeCashless.services import (
     CarteDUnLieuNonMigre,
@@ -636,7 +636,7 @@ def test_23_collision_d_uuid_ne_casse_pas_la_transaction_englobante(lieu, caplog
     )
 
 
-def test_24_carte_primaire_chez_fedow_journalisee_sans_creer_de_carte_primaire(
+def test_24_carte_primaire_chez_fedow_journalisee_sans_creer_de_responsable(
     lieu, caplog
 ):
     tag_id = tag_neuf()
@@ -647,7 +647,9 @@ def test_24_carte_primaire_chez_fedow_journalisee_sans_creer_de_carte_primaire(
         ):
             carte_rapatriee = trouver_ou_rapatrier_la_carte(tag_id)
 
-    assert not CartePrimaire.objects.filter(carte=carte_rapatriee).exists()
+    # Une carte rapatriée n'a pas de compte : elle n'ouvre aucune caisse.
+    # / A repatriated card has no account: it opens no register.
+    assert responsable_de_la_carte(carte_rapatriee) is None
     messages_info = messages_journalises(caplog, logging.INFO)
     assert any("carte primaire chez Fedow" in message for message in messages_info)
 

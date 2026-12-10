@@ -649,7 +649,7 @@ def comptoir_de_l_ancien_fedow(django_shell, ensure_pos_data):
         "import json\n"
         "from decimal import Decimal\n"
         "from BaseBillet.models import Price, Product\n"
-        "from laboutik.models import CartePrimaire, PointDeVente\n"
+        "from laboutik.models import ResponsableCaisse, PointDeVente\n"
         "pv, _cree = PointDeVente.objects.get_or_create(\n"
         f"    name='{NOM_DU_COMPTOIR_DE_L_ANCIEN_FEDOW}',\n"
         "    defaults={'comportement': PointDeVente.DIRECT, 'service_direct': True,\n"
@@ -668,7 +668,7 @@ def comptoir_de_l_ancien_fedow(django_shell, ensure_pos_data):
         "    product=article, name='Verre',\n"
         f"    defaults={{'prix': Decimal('{prix_en_euros}')}})\n"
         "pv.products.add(article)\n"
-        f"primaire = CartePrimaire.objects.filter(carte__tag_id='{TAG_DE_LA_CARTE_PRIMAIRE}').first()\n"
+        f"primaire = ResponsableCaisse.objects.filter(user__cartecashless__tag_id='{TAG_DE_LA_CARTE_PRIMAIRE}').first()\n"
         "if primaire is not None:\n"
         "    primaire.points_de_vente.add(pv)\n"
         "print('COMPTOIR_JSON=' + json.dumps({\n"
@@ -757,7 +757,6 @@ def _payer_l_article_en_nfc(page, pos_page, comptoir, tag_de_la_carte):
         'total': str(MONTANT_DE_LA_VENTE_CENTIMES),
         'given_sum': '0',
         'uuid_pv': comptoir['pv_uuid'],
-        'tag_id_cm': TAG_DE_LA_CARTE_PRIMAIRE,
         'tag_id': tag_de_la_carte,
         'cle_idempotence_paiement': cle_du_paiement,
         f"repid-{comptoir['article_uuid']}--{comptoir['tarif_uuid']}": '1',
@@ -1105,7 +1104,6 @@ def _vider_la_carte_a_la_caisse(page, pos_page, comptoir, tag_de_la_carte):
     pos_page(page, NOM_DU_COMPTOIR_DE_L_ANCIEN_FEDOW)
     donnees_communes = {
         'tag_id': tag_de_la_carte,
-        'tag_id_cm': TAG_DE_LA_CARTE_PRIMAIRE,
         'uuid_pv': comptoir['pv_uuid'],
     }
     reponse_de_l_apercu = _poster(page, CHEMIN_DE_L_APERCU_DU_VIDAGE, donnees_communes)

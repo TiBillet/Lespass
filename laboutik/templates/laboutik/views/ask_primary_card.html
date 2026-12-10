@@ -18,9 +18,15 @@
   FLUX :
   1. nfc.js lit la carte → remplit #nfc-tag-id → soumet #form-nfc
   2. POST carte_primaire() :
-     - carte valide → redirection vers le point de vente
+     - carte d'un responsable de caisse → session posée, redirection vers le
+       point de vente (l'URL ne porte aucun identifiant de carte)
      - erreur → hx_primary_card_message.html remplace le contenu de .message-nfc
   3. hx-on::after-request relance la lecture NFC (initNfc) pour une autre carte
+
+  OUVERTURE SANS CARTE (si LaboutikConfiguration.ouverture_sans_carte) :
+  1. Bouton « Choisir un·e responsable » → GET liste_responsables
+     → hx_liste_responsables.html remplace le contenu de #zone-responsables
+  2. Clic sur un nom → POST ouvrir_par_responsable → session posée, redirection
 
   Infos read-nfc :
     - input-selector = selector css (id unique) d'un input ou nfc enverra le tagId lu
@@ -30,7 +36,7 @@
   -->
   <c-V2.read-nfc id="nfc-container"
                  title='{% translate "Approchez la carte primaire" %}'
-                 hint='{% translate "Carte du caissier ou du responsable" %}'
+                 hint='{% translate "Carte du ou de la responsable de caisse" %}'
                  input-selector="#nfc-tag-id"
                  form-selector="#form-nfc"
                  submit-url="{% url 'laboutik-caisse-carte_primaire' %}">
@@ -59,6 +65,25 @@
           <p class="card-wait-erreur" role="alert">{{ msg }}</p>
         {% endif %}
       </div>
+
+      {# Ouverture sans carte : la liste des responsables arrive ici (HTMX) #}
+      {# / Opening without a card: the managers list lands here (HTMX)     #}
+      {% if ouverture_sans_carte %}
+        <div id="zone-responsables" class="zone-responsables" aria-live="polite"
+             data-testid="caisse-zone-responsables">
+          {# « OU » est dans la zone : la liste des responsables le remplace. #}
+          {# / "OR" sits in the zone: the managers list replaces it.          #}
+          <p class="zone-responsables-ou">{% translate "OU" %}</p>
+          <button type="button"
+                  class="card-confirm-cancel"
+                  hx-get="{% url 'laboutik-caisse-liste_responsables' %}?type_app={{ type_app|urlencode }}"
+                  hx-target="#zone-responsables"
+                  hx-swap="innerHTML"
+                  data-testid="caisse-btn-choisir-responsable">
+            {% translate "Choisir un·e responsable" %}
+          </button>
+        </div>
+      {% endif %}
     </c-slot>
   </c-V2.read-nfc>
   <script type="module" src="{% static 'js/ask_primary_card.js' %}"></script>

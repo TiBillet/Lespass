@@ -169,9 +169,8 @@ ANCIEN_TITRE_DES_LIGNES_DE_CAISSE = (
     "Lignes de caisse (hors ventes en ligne, recharges comprises)"
 )
 
-# Paramètres de test : faux tag de carte primaire et type d'app.
-# / Test params: fake primary card tag and app type.
-TAG_ID_CM_DE_TEST = "A49E8E2A"
+# Paramètre de test : type d'app.
+# / Test param: app type.
 TYPE_APP_DE_TEST = "sunmi"
 
 # Une page de la liste des ventes.
@@ -763,16 +762,17 @@ class TestEcransVentesSurLesVentes(FastTenantTestCase):
 
     def test_recap_boutons_fond_et_sortie_de_caisse_gardent_les_params(self):
         """
-        Le Ticket X passe les 3 paramètres aux boutons Fond de caisse et Sortie de
-        caisse, et au bouton « Historique de commande ».
-        / Ticket X passes the 3 params to the float, withdrawal and order history
-        buttons.
+        Le Ticket X passe les 2 paramètres (point de vente, type d'app) aux boutons Fond
+        de caisse et Sortie de caisse, et au bouton « Historique de commande ». Aucun
+        tag de carte n'est passé : le responsable est dans la session.
+        / Ticket X passes the 2 params to the float, withdrawal and order history
+        buttons. No card tag: the manager is in the session.
         """
         self._vendre_une_pinte_en_especes()
 
         reponse = self.client_du_caissier.get(
             f"{URL_DU_RECAP_EN_COURS}?uuid_pv={self.comptoir.uuid}"
-            f"&tag_id_cm={TAG_ID_CM_DE_TEST}&type_app={TYPE_APP_DE_TEST}"
+            f"&type_app={TYPE_APP_DE_TEST}"
         )
 
         self.assertEqual(reponse.status_code, 200)
@@ -780,45 +780,45 @@ class TestEcransVentesSurLesVentes(FastTenantTestCase):
         # Les params sont échappés dans les attributs (& devient &amp;).
         # / Params are escaped in attributes (& becomes &amp;).
         params_attendus = (
-            f"uuid_pv={self.comptoir.uuid}&amp;tag_id_cm={TAG_ID_CM_DE_TEST}"
-            f"&amp;type_app={TYPE_APP_DE_TEST}"
+            f"uuid_pv={self.comptoir.uuid}&amp;type_app={TYPE_APP_DE_TEST}"
         )
         self.assertIn(f"/laboutik/caisse/fond-de-caisse/?{params_attendus}", contenu)
         self.assertIn(f"/laboutik/caisse/sortie-de-caisse/?{params_attendus}", contenu)
         self.assertIn(f"/laboutik/caisse/liste-ventes/?{params_attendus}", contenu)
+        self.assertNotIn("tag_id_cm", contenu)
 
     def test_fond_de_caisse_bouton_retour_garde_les_params(self):
         """
-        Le bouton Retour du Fond de caisse renvoie vers le Ticket X avec les 3
-        paramètres.
-        / The float Back button goes back to Ticket X with the 3 params.
+        Le bouton Retour du Fond de caisse renvoie vers le Ticket X avec les 2
+        paramètres (point de vente, type d'app).
+        / The float Back button goes back to Ticket X with the 2 params.
         """
         reponse = self.client_du_caissier.get(
             f"/laboutik/caisse/fond-de-caisse/?uuid_pv={self.comptoir.uuid}"
-            f"&tag_id_cm={TAG_ID_CM_DE_TEST}&type_app={TYPE_APP_DE_TEST}"
+            f"&type_app={TYPE_APP_DE_TEST}"
         )
 
         self.assertEqual(reponse.status_code, 200)
         self.assertIn(
             f"/laboutik/caisse/recap-en-cours/?uuid_pv={self.comptoir.uuid}"
-            f"&amp;tag_id_cm={TAG_ID_CM_DE_TEST}&amp;type_app={TYPE_APP_DE_TEST}",
+            f"&amp;type_app={TYPE_APP_DE_TEST}",
             reponse.content.decode(),
         )
 
-    def test_sortie_de_caisse_formulaire_renvoie_tag_et_type_app(self):
+    def test_sortie_de_caisse_formulaire_renvoie_le_type_app(self):
         """
-        Le formulaire de Sortie de caisse renvoie tag_id_cm et type_app en champs
-        cachés.
-        / The withdrawal form sends back tag_id_cm and type_app as hidden fields.
+        Le formulaire de Sortie de caisse renvoie type_app en champ caché, et aucun tag
+        de carte.
+        / The withdrawal form sends back type_app as a hidden field, and no card tag.
         """
         reponse = self.client_du_caissier.get(
             f"/laboutik/caisse/sortie-de-caisse/?uuid_pv={self.comptoir.uuid}"
-            f"&tag_id_cm={TAG_ID_CM_DE_TEST}&type_app={TYPE_APP_DE_TEST}"
+            f"&type_app={TYPE_APP_DE_TEST}"
         )
 
         self.assertEqual(reponse.status_code, 200)
         contenu = reponse.content.decode()
-        self.assertIn(f'name="tag_id_cm" value="{TAG_ID_CM_DE_TEST}"', contenu)
+        self.assertNotIn('name="tag_id_cm"', contenu)
         self.assertIn(f'name="type_app" value="{TYPE_APP_DE_TEST}"', contenu)
 
     # ------------------------------------------------------------------

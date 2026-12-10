@@ -192,6 +192,20 @@ class LaboutikConfiguration(SingletonModel):
         ),
     )
 
+    # Ouverture de la caisse sans carte NFC : un bouton sur l'écran d'ouverture
+    # permet de choisir son nom dans la liste des responsables de caisse.
+    # Décoché : seule la carte NFC d'un responsable ouvre la caisse. Le serveur
+    # refuse aussi l'ouverture par la liste (laboutik/views.py, ouvrir_par_responsable).
+    # / Open the register without an NFC card: pick a name in the managers list.
+    ouverture_sans_carte = models.BooleanField(
+        default=True,
+        verbose_name=_("Ouvrir la caisse sans carte"),
+        help_text=_(
+            "Affiche un bouton pour choisir le responsable dans une liste, à l'ouverture "
+            "de la caisse. Décoché : seule la carte NFC d'un responsable ouvre la caisse."
+        ),
+    )
+
     # Afficher les adhésions au retour d'un paiement
     show_membership_after_payment = models.BooleanField(default=False,verbose_name=_("Afficher les adhésions au retour d'un paiement"), help_text=_("Après un paiement via la caisse (en cashless), affiche les adhésions lié à la carte."))
 
@@ -972,11 +986,22 @@ class PointDeVente(models.Model):
 
 class CartePrimaire(models.Model):
     """
-    Carte NFC d'un operateur de caisse.
-    Le scan de cette carte identifie le caissier et charge ses points de vente.
-    / POS operator NFC card. Scanning identifies the cashier and loads their points of sale.
+    ANCIEN MODELE, PLUS ECRIT PAR LE CODE. A supprimer.
+    / OLD MODEL, no longer written by the code. To delete.
+
+    Seul lecteur : _trouver_le_responsable_de_la_carte (laboutik/views.py). Il
+    affiche à la caisse qu'une ancienne carte primaire n'a pas de responsable.
 
     LOCALISATION : laboutik/models.py
+
+    Remplace par ResponsableCaisse : la carte primaire est maintenant la carte du
+    compte d'un responsable. La migration 0006 a repris ces lignes.
+    TODO : supprimer cette classe et sa table (DeleteModel) au déploiement SUIVANT
+    celui de la migration 0006. Pas dans le même : entre `migrate` et le
+    redémarrage, l'ancien code tourne encore et lit cette table. Les cartes
+    primaires sans compte (non reprises) restent aussi lisibles jusque-là.
+    / TODO: delete this class and table one deployment AFTER migration 0006.
+    Spec : TECH_DOC/SESSIONS/RESPONSABLE_CAISSE/CHANTIER-01-ouverture-sans-carte.md (§4.3)
     """
     uuid = models.UUIDField(
         primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
@@ -1034,6 +1059,152 @@ class CartePrimaire(models.Model):
     class Meta:
         verbose_name = _('Primary card')
         verbose_name_plural = _('Primary cards')
+
+
+# --- Responsable de caisse ---
+# La personne qui a le droit d'ouvrir la caisse, et ses droits.
+# Sa carte primaire n'est pas un objet en base : c'est la carte NFC de son compte.
+# / Cash register manager: who may open the register, and with which rights.
+#   Their primary card is not stored: it is the NFC card of their account.
+
+class ResponsableCaisse(models.Model):
+    """
+    Responsable de caisse : un compte qui peut ouvrir la caisse LaBoutik V2.
+    / Cash register manager: an account that may open the LaBoutik V2 register.
+
+    LOCALISATION : laboutik/models.py
+
+    On ouvre la caisse de deux façons :
+    - en posant sa carte primaire : la carte NFC liée à son compte ;
+    - en choisissant son nom dans une liste, si la configuration le permet
+      (LaboutikConfiguration.ouverture_sans_carte).
+    Les droits (points de vente, mode gérant, mode recharge) sont portés ICI,
+    pas par la carte. Une carte détachée du compte n'ouvre plus rien, sans
+    rien à supprimer.
+    / Two ways to open: tap the account's NFC card, or pick the name in a list.
+      Rights live here, not on the card.
+
+    Spec : TECH_DOC/SESSIONS/RESPONSABLE_CAISSE/CHANTIER-01-ouverture-sans-carte.md
+    """
+    uuid = models.UUIDField(
+        primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
+    )
+    # Le compte du responsable. Obligatoire : c'est lui qui donne la carte primaire
+    # et qui est enregistré comme opérateur des ventes.
+    # / The manager's account. Required: it gives the primary card and is recorded
+    #   as the operator of the sales.
+    user = models.OneToOneField(
+        TibilletUser, on_delete=models.CASCADE,
+        related_name='responsable_caisse',
+        verbose_name=_("Compte"),
+    )
+    # Points de vente que ce responsable peut ouvrir
+    # / Points of sale this manager may open
+    points_de_vente = models.ManyToManyField(
+        PointDeVente, blank=True,
+        related_name='responsables',
+        verbose_name=_("Points de vente"),
+        help_text=_("Points de vente que ce responsable peut ouvrir."),
+    )
+    # Mode gérant : offrir, clôturer, modifier depuis la caisse
+    # / Manager mode: gift, close, edit from the register
+    edit_mode = models.BooleanField(
+        default=False,
+        verbose_name=_("Mode gérant"),
+        help_text=_("Autorise ce responsable à offrir un panier et à clôturer les caisses."),
+    )
+    # Mode recharge : indépendant du mode gérant. Un bénévole peut recharger
+    # sans pouvoir offrir.
+    # / Top-up mode: independent of manager mode.
+    mode_recharge = models.BooleanField(
+        default=False,
+        verbose_name=_("Mode recharge"),
+        help_text=_(
+            "Autorise ce responsable à recharger les cartes cashless, depuis le check "
+            "carte et depuis les tuiles de recharge."
+        ),
+    )
+    # Coché : ce responsable n'apparaît pas dans la liste de l'écran d'ouverture.
+    # Il ouvre la caisse seulement en posant sa carte NFC primaire.
+    # / Checked: hidden from the opening list, opens only with the NFC card.
+    carte_nfc_obligatoire = models.BooleanField(
+        default=False,
+        verbose_name=_("Ouverture par carte NFC uniquement"),
+        help_text=_(
+            "Ce responsable n'apparaît pas dans la liste de l'écran d'ouverture. "
+            "Il ouvre la caisse seulement en posant sa carte NFC primaire."
+        ),
+    )
+    # Sert aussi à trouver le plus ancien responsable (carte qui signe par défaut)
+    # / Also used to find the oldest manager (default signing card)
+    datetime = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name=_("Date de création"),
+    )
+
+    def carte_primaire(self):
+        """
+        La carte primaire du responsable : la carte NFC de son compte, ou None.
+        / The manager's primary card: their account's NFC card, or None.
+
+        Une seule carte par compte est la règle (vérifiée à la liaison de la carte).
+        Si d'anciennes données en ont deux, on prend la première : toutes ouvrent
+        quand même la caisse (on remonte de la carte au compte).
+        / One card per account is the rule; with old data, take the first one.
+        """
+        return CarteCashless.objects.filter(user=self.user).order_by("pk").first()
+
+    def nom_affiche(self):
+        """
+        Nom affiché sur le bouton de la liste d'ouverture : prénom et nom, sinon l'email.
+        / Name shown on the opening list button: first and last name, else the email.
+        """
+        prenom_et_nom = f"{self.user.first_name or ''} {self.user.last_name or ''}".strip()
+        if prenom_et_nom:
+            return prenom_et_nom
+        return self.user.email
+
+    def __str__(self):
+        return self.nom_affiche()
+
+    class Meta:
+        ordering = ('user__first_name', 'user__last_name', 'user__email')
+        verbose_name = _('Responsable de caisse')
+        verbose_name_plural = _('Responsables de caisse')
+
+
+def responsable_de_la_carte(carte):
+    """
+    Le responsable de caisse du compte lié à cette carte, ou None.
+    / The cash register manager of the account linked to this card, or None.
+
+    Une carte sans compte n'est jamais primaire.
+    / A card without an account is never primary.
+    """
+    if carte is None or carte.user_id is None:
+        return None
+    return ResponsableCaisse.objects.filter(user_id=carte.user_id).first()
+
+
+def carte_primaire_la_plus_ancienne_du_lieu():
+    """
+    La carte du plus ancien responsable qui a une carte, ou None.
+    / The card of the oldest manager who has a card, or None.
+
+    Sert de carte « qui signe » sur l'ancien Fedow quand personne d'autre ne peut :
+    la tireuse (pas de caissier), ou une caisse ouverte sans carte par un
+    responsable qui n'en a pas. Toujours la même, tant que la liste ne change pas.
+    / Signing card on the old Fedow when nobody else can: the tap, or a register
+    opened without a card by a manager who has none.
+    """
+    responsables_du_plus_ancien_au_plus_recent = ResponsableCaisse.objects.select_related(
+        "user"
+    ).order_by("datetime")
+    for responsable in responsables_du_plus_ancien_au_plus_recent:
+        carte_du_responsable = responsable.carte_primaire()
+        if carte_du_responsable is not None:
+            return carte_du_responsable
+    return None
 
 
 # --- Tables de restaurant ---

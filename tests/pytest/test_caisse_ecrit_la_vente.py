@@ -48,7 +48,8 @@ Les règlements sont copiés des débits réellement faits, jamais des lignes : 
 par transaction `fedow_core` créée (son montant, son uuid dans `fedow_transaction_uuid`),
 un règlement par transaction de l'ancien Fedow (le FED, monnaie fédérée, serveur distant :
 son uuid dans `reference_externe`). Dans un lieu V2, l'ancien Fedow ne débite que le FED,
-par la carte et la carte primaire du caissier (`tag_id_cm`) : une transaction par carte.
+par la carte et la carte primaire du caissier (le responsable de la session) : une
+transaction par carte.
 Un jeton cadeau dépensé solde la dette du lieu (D8 bis) : la part payée en jetons est une
 vente ordinaire, hors TVA, réglée « jetons » (LG).
 / Payments are copied from the real debits, never from the lines.
@@ -124,6 +125,10 @@ from fabriques_panier import (
     identifiant_unique,
     taches_celery_enregistrees,
 )
+from fabriques_responsable_caisse import (
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
 from fabriques_vente import verifier_egalites
 from fedow_connect.fedow_api import CarteInconnueDeFedow
 from fedow_connect.models import FedowConfig
@@ -133,7 +138,6 @@ from laboutik.archivage import generer_fichiers_archive
 from laboutik.integrity import verifier_chaine_ventes
 from laboutik.models import (
     ArticleCommandeSauvegarde,
-    CartePrimaire,
     CommandeSauvegarde,
     CorrectionPaiement,
     LaboutikConfiguration,
@@ -266,26 +270,16 @@ def monnaie_cadeau_du_lieu(lieu):
     )
 
 
-def creer_une_carte_primaire_en_mode_gerant(point_de_vente):
+def creer_un_responsable_en_mode_gerant(point_de_vente):
     """
-    La carte primaire d'un gérant, en mode gérant, autorisée sur ce point de vente.
-    Le mode gérant est lu EN BASE par la caisse (`CartePrimaire.edit_mode`).
-    / A manager's primary card, in manager mode, allowed on this point of sale.
-
-    `tag_id` et `number` font 8 caractères au plus (tests/PIEGES.md 9.31).
+    Un responsable de caisse en mode gérant, autorisé sur ce point de vente.
+    Le mode gérant est lu EN BASE par la caisse (`ResponsableCaisse.edit_mode`).
+    / A register manager in manager mode, allowed on this point of sale.
     """
-    identifiant_de_la_carte = identifiant_unique().upper()
-    carte_du_gerant = CarteCashless.objects.create(
-        tag_id=identifiant_de_la_carte,
-        number=identifiant_de_la_carte,
-        uuid=uuid.uuid4(),
-    )
-    carte_primaire = CartePrimaire.objects.create(
-        carte=carte_du_gerant,
+    return creer_un_responsable_de_caisse(
+        points_de_vente=[point_de_vente],
         edit_mode=True,
     )
-    carte_primaire.points_de_vente.add(point_de_vente)
-    return carte_du_gerant
 
 
 # --------------------------------------------------------------------------
@@ -324,11 +318,16 @@ def payer_un_panier_compose_a_la_caisse(
     moyen_de_paiement,
     cle_d_idempotence,
     autres_champs=None,
+    responsable=None,
 ):
     """
     Le caissier valide un panier (plusieurs articles, prix libre, poids…) avec un
     moyen de paiement, par la vraie route de paiement de la caisse.
     / The cashier validates a cart with one payment method, through the real route.
+
+    `responsable` : le responsable de caisse ouvert dans la session du client (droit de
+    recharger, par exemple). None : caisse ouverte par un administrateur du lieu.
+    / The register manager opened in the session. None: venue admin, no manager.
 
     `champs_du_panier` : les champs du panier, déjà formés (`repid-…`, `custom-…`,
     `weight-…`), comme addition.js les envoie.
@@ -336,6 +335,8 @@ def payer_un_panier_compose_a_la_caisse(
     `total` n'est pas lu par la caisse (elle recalcule le total depuis la base).
     / Exact payment: no change to give back. The `total` field is not read.
     """
+    if responsable is not None:
+        ouvrir_la_caisse_en_session(client_du_caissier, responsable)
     donnees_du_formulaire = {
         "uuid_pv": str(point_de_vente.uuid),
         "moyen_paiement": moyen_de_paiement,
@@ -419,8 +420,8 @@ def test_vente_especes_trois_jus_une_vente_un_reglement(lieu):
     règlement espèces de 10,50 €. Un article : catalogue 1050, net 1050, HT 875,
     TVA 175. La ligne garde ses champs d'aujourd'hui (prix unitaire, quantité, moyen
     espèces, statut validé, identifiant de paiement).
-    L'opérateur de la vente est l'administrateur connecté à la caisse : le test ne
-    présente pas de carte primaire (`tag_id_cm`).
+    L'opérateur de la vente est l'administrateur connecté à la caisse : le test
+    n'ouvre pas la caisse avec un responsable.
     / 3 juices at 3.50 € (20 % VAT) in cash: one settled, numbered sale; one cash
     payment of 1050; one item 1050 / 875 / 175. The line keeps today's fields. The
     operator is the logged-in venue admin (no primary card here).
@@ -536,10 +537,11 @@ def test_offrir_en_mode_gerant_part_offerte_totale(lieu):
     """
     vin = creer_un_article_de_caisse("vin", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([vin.produit])
-    carte_du_gerant = creer_une_carte_primaire_en_mode_gerant(point_de_vente)
+    responsable_gerant = creer_un_responsable_en_mode_gerant(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_gerant)
     reponse = payer_a_la_caisse(
         client_du_caissier,
         point_de_vente,
@@ -547,7 +549,6 @@ def test_offrir_en_mode_gerant_part_offerte_totale(lieu):
         quantite=2,
         moyen_de_paiement="gift",
         autres_champs={
-            "tag_id_cm": carte_du_gerant.tag_id,
             "cle_idempotence_paiement": cle_d_idempotence,
         },
     )
@@ -595,13 +596,14 @@ def test_recharge_seule_hors_ca_tva_zero(lieu):
     point_de_vente = creer_un_point_de_vente([recharge.produit])
     # Le caissier a le droit de recharger (« mode recharge » de sa carte primaire).
     # / The cashier may top up (primary card in top-up mode).
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     reponse = payer_a_la_caisse(
         client_du_caissier,
         point_de_vente,
@@ -610,7 +612,6 @@ def test_recharge_seule_hors_ca_tva_zero(lieu):
         moyen_de_paiement="espece",
         autres_champs={
             "tag_id": carte_du_client.tag_id,
-            "tag_id_cm": tag_de_la_carte_primaire,
             "cle_idempotence_paiement": cle_d_idempotence,
         },
     )
@@ -662,7 +663,7 @@ def test_biere_et_recharge_meme_panier_une_seule_vente(lieu):
     point_de_vente = creer_un_point_de_vente([biere.produit, recharge.produit])
     # Le caissier a le droit de recharger (« mode recharge » de sa carte primaire).
     # / The cashier may top up (primary card in top-up mode).
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
@@ -681,8 +682,8 @@ def test_biere_et_recharge_meme_panier_une_seule_vente(lieu):
         cle_d_idempotence=cle_d_idempotence,
         autres_champs={
             "tag_id": carte_du_client.tag_id,
-            "tag_id_cm": tag_de_la_carte_primaire,
         },
+        responsable=responsable_du_caissier,
     )
 
     assert reponse.status_code == 200
@@ -736,18 +737,18 @@ def test_recharge_cadeau_offerte_en_totalite(lieu):
     point_de_vente = creer_un_point_de_vente([recharge_cadeau.produit])
     # Le caissier a le droit de recharger (« mode recharge » de sa carte primaire).
     # / The cashier may top up (primary card in top-up mode).
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
 
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     reponse = client_du_caissier.post(
         URL_DE_L_IDENTIFICATION_DU_CLIENT,
         {
             "uuid_pv": str(point_de_vente.uuid),
             "tag_id": carte_du_client.tag_id,
-            "tag_id_cm": tag_de_la_carte_primaire,
             f"repid-{cle_de_panier(recharge_cadeau)}": "1",
         },
     )
@@ -810,7 +811,7 @@ def test_recharge_cadeau_melangee_a_d_autres_articles_refusee(lieu, moyen_de_pai
     point_de_vente = creer_un_point_de_vente([biere.produit, recharge_cadeau.produit])
     # Le caissier a le droit de recharger (« mode recharge » de sa carte primaire).
     # / The cashier may top up (primary card in top-up mode).
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     # La carte porte de quoi payer la bière : un refus n'est donc pas un solde trop bas.
@@ -832,8 +833,8 @@ def test_recharge_cadeau_melangee_a_d_autres_articles_refusee(lieu, moyen_de_pai
         cle_d_idempotence=cle_d_idempotence,
         autres_champs={
             "tag_id": carte_du_client.tag_id,
-            "tag_id_cm": tag_de_la_carte_primaire,
         },
+        responsable=responsable_du_caissier,
     )
 
     assert reponse.status_code == 400
@@ -870,7 +871,7 @@ def test_complement_refuse_le_melange_recharge_cadeau(lieu):
     point_de_vente = creer_un_point_de_vente([biere.produit, recharge_cadeau.produit])
     # Le caissier a le droit de recharger (« mode recharge » de sa carte primaire).
     # / The cashier may top up (primary card in top-up mode).
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=300)
@@ -878,6 +879,7 @@ def test_complement_refuse_le_melange_recharge_cadeau(lieu):
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     nombre_de_transactions_avant = nombre_de_transactions_de_la_carte(carte_du_client)
 
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     reponse = client_du_caissier.post(
         "/laboutik/paiement/payer_complementaire/",
         {
@@ -886,7 +888,6 @@ def test_complement_refuse_le_melange_recharge_cadeau(lieu):
             f"repid-{cle_de_panier(biere)}": "1",
             f"repid-{cle_de_panier(recharge_cadeau)}": "1",
             "tag_id_carte1": carte_du_client.tag_id,
-            "tag_id_cm": tag_de_la_carte_primaire,
             "moyen_complement": "espece",
             "given_sum": "0",
         },
@@ -927,13 +928,14 @@ def test_recharge_cadeau_seule_par_la_route_payer_aucun_reglement_d_argent(lieu)
     point_de_vente = creer_un_point_de_vente([recharge_cadeau.produit])
     # Le caissier a le droit de recharger (« mode recharge » de sa carte primaire).
     # / The cashier may top up (primary card in top-up mode).
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     reponse = payer_a_la_caisse(
         client_du_caissier,
         point_de_vente,
@@ -942,7 +944,6 @@ def test_recharge_cadeau_seule_par_la_route_payer_aucun_reglement_d_argent(lieu)
         moyen_de_paiement="espece",
         autres_champs={
             "tag_id": carte_du_client.tag_id,
-            "tag_id_cm": tag_de_la_carte_primaire,
             "cle_idempotence_paiement": cle_d_idempotence,
         },
     )
@@ -1312,16 +1313,16 @@ def test_retour_consigne_gobelet_sans_prix_d_achat_cout_inconnu(lieu):
 # --------------------------------------------------------------------------
 
 
-def html_de_la_grille_de_la_caisse(client_du_caissier, point_de_vente, tag_id_cm=None):
+def html_de_la_grille_de_la_caisse(client_du_caissier, point_de_vente, responsable=None):
     """
     La page de la caisse d'un point de vente (la grille des tuiles), en texte.
     / The register page of a point of sale (the tile grid), as text.
 
-    :param tag_id_cm: tag de la carte primaire du caissier, ou None (pas de carte)
+    :param responsable: ResponsableCaisse ouvert dans la session du caissier, ou None
     """
+    if responsable is not None:
+        ouvrir_la_caisse_en_session(client_du_caissier, responsable)
     parametres_de_la_page = {"uuid_pv": str(point_de_vente.uuid)}
-    if tag_id_cm is not None:
-        parametres_de_la_page["tag_id_cm"] = tag_id_cm
     reponse_de_la_grille = client_du_caissier.get(
         "/laboutik/caisse/point_de_vente/",
         parametres_de_la_page,
@@ -1410,13 +1411,13 @@ def test_tuile_de_recharge_visible_avec_le_mode_recharge(lieu):
         asset=monnaie_locale_du_lieu(lieu),
     )
     point_de_vente = creer_un_point_de_vente([recharge.produit])
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
 
     html_de_la_grille = html_de_la_grille_de_la_caisse(
-        client_du_caissier, point_de_vente, tag_id_cm=tag_de_la_carte_primaire
+        client_du_caissier, point_de_vente, responsable=responsable_du_caissier
     )
 
     assert la_tuile_du_produit_est_affichee(html_de_la_grille, recharge.produit)
@@ -1438,13 +1439,13 @@ def test_tuile_de_recharge_masquee_sans_le_mode_recharge(lieu):
         asset=monnaie_locale_du_lieu(lieu),
     )
     point_de_vente = creer_un_point_de_vente([biere.produit, recharge.produit])
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=False
     )
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
 
     html_de_la_grille = html_de_la_grille_de_la_caisse(
-        client_du_caissier, point_de_vente, tag_id_cm=tag_de_la_carte_primaire
+        client_du_caissier, point_de_vente, responsable=responsable_du_caissier
     )
 
     assert la_tuile_du_produit_est_affichee(html_de_la_grille, biere.produit)
@@ -1678,21 +1679,21 @@ def payer_par_la_carte_du_client(
     champs_du_panier,
     carte,
     cle_d_idempotence,
-    tag_id_carte_primaire=None,
+    responsable=None,
 ):
     """
     Le caissier valide un panier et le client pose sa carte NFC : la vraie route de
     paiement de la caisse, moyen « nfc ».
     / The cashier validates a cart and the customer taps the NFC card: the real route.
 
-    `tag_id_carte_primaire` : le tag de la carte primaire du caissier, envoyé dans
-    `tag_id_cm` comme le formulaire de la caisse (#addition-form). Il signe le débit
-    du FED sur l'ancien Fedow. None : champ absent.
-    / The cashier's primary card tag, sent as `tag_id_cm`. None: field left out.
+    `responsable` : le responsable de caisse du caissier, ouvert dans la session du
+    client. Sa carte primaire signe le débit du FED sur l'ancien Fedow. None : la caisse
+    est ouverte par un administrateur du lieu, sans responsable.
+    / The cashier's register manager, opened in the session. None: no manager.
     """
+    if responsable is not None:
+        ouvrir_la_caisse_en_session(client_du_caissier, responsable)
     autres_champs = {"tag_id": carte.tag_id}
-    if tag_id_carte_primaire is not None:
-        autres_champs["tag_id_cm"] = tag_id_carte_primaire
     return payer_un_panier_compose_a_la_caisse(
         client_du_caissier,
         point_de_vente,
@@ -2080,32 +2081,24 @@ def creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu):
     return carte
 
 
-def tag_de_la_carte_primaire_du_caissier(point_de_vente, mode_recharge=False):
+def un_responsable_de_caisse_du_caissier(point_de_vente, mode_recharge=False):
     """
-    La carte primaire du caissier, autorisée sur ce point de vente, hors mode gérant.
-    Avec `mode_recharge=True`, le caissier a le droit de recharger une carte.
-    La caisse envoie son tag (`tag_id_cm`) avec chaque paiement : l'ancien Fedow
-    exige une carte primaire du lieu pour débiter le FED d'une carte.
-    / The cashier's primary card, allowed on this point of sale. The register sends
-    its tag (`tag_id_cm`): the old Fedow needs it to debit a card's FED.
+    Le responsable de caisse du caissier, autorisé sur ce point de vente, hors mode
+    gérant. Avec `mode_recharge=True`, il a le droit de recharger une carte.
+    Sa carte (`responsable.carte_primaire()`) signe les débits du FED sur l'ancien Fedow :
+    l'ancien Fedow exige une carte primaire du lieu pour débiter le FED d'une carte.
+    Le test doit ouvrir la caisse avec lui (`ouvrir_la_caisse_en_session`) : le
+    responsable est lu dans la session, jamais dans la requête.
+    / The cashier's register manager, allowed on this point of sale. Its card signs the
+    old Fedow FED debits. The test must open the register with it (session).
 
-    `tag_id` et `number` font 8 caractères au plus (tests/PIEGES.md 9.31).
-
-    :return: str — le tag de la carte primaire
+    :return: ResponsableCaisse
     """
-    tag_de_la_carte_primaire = identifiant_unique().upper()
-    carte_du_caissier = CarteCashless.objects.create(
-        tag_id=tag_de_la_carte_primaire,
-        number=tag_de_la_carte_primaire,
-        uuid=uuid.uuid4(),
-    )
-    carte_primaire = CartePrimaire.objects.create(
-        carte=carte_du_caissier,
+    return creer_un_responsable_de_caisse(
+        points_de_vente=[point_de_vente],
         edit_mode=False,
         mode_recharge=mode_recharge,
     )
-    carte_primaire.points_de_vente.add(point_de_vente)
-    return tag_de_la_carte_primaire
 
 
 def transaction_fed_du_reseau(montant_en_centimes):
@@ -2217,7 +2210,7 @@ def test_fed_une_transaction_distante_un_seul_reglement(lieu):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -2236,7 +2229,7 @@ def test_fed_une_transaction_distante_un_seul_reglement(lieu):
             champs_du_panier,
             carte_du_membre,
             cle_d_idempotence,
-            tag_id_carte_primaire=tag_de_la_carte_primaire,
+            responsable=responsable_du_caissier,
         )
 
     assert reponse.status_code == 200
@@ -2244,7 +2237,7 @@ def test_fed_une_transaction_distante_un_seul_reglement(lieu):
     # Un seul débit, par la carte et la carte primaire du caissier, de ce qui est dû.
     # / One debit, through the card and the cashier's primary card, of what is due.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_du_membre.tag_id: (850, tag_de_la_carte_primaire)
+        carte_du_membre.tag_id: (850, responsable_du_caissier.carte_primaire().tag_id)
     }
     vente = retrouver_la_vente_de_la_cle(cle_d_idempotence)
     assert vente.client_id == carte_du_membre.user_id
@@ -2290,7 +2283,7 @@ def test_egalite_rompue_apres_debit_legacy_journalisee(lieu, caplog):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -2314,14 +2307,14 @@ def test_egalite_rompue_apres_debit_legacy_journalisee(lieu, caplog):
                     champs_du_panier,
                     carte_du_membre,
                     cle_d_idempotence,
-                    tag_id_carte_primaire=tag_de_la_carte_primaire,
+                    responsable=responsable_du_caissier,
                 )
 
     # Le débit de l'ancien Fedow a bien eu lieu : c'est ce qui rend l'incident
     # nécessaire.
     # / The old Fedow debit did happen: that is why the incident is needed.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_du_membre.tag_id: (850, tag_de_la_carte_primaire)
+        carte_du_membre.tag_id: (850, responsable_du_caissier.carte_primaire().tag_id)
     }
 
     # L'écran d'erreur de la caisse, pas une erreur du serveur, pas un succès.
@@ -2375,7 +2368,7 @@ def test_exception_imprevue_apres_debit_legacy_journalisee(lieu, caplog):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -2398,14 +2391,14 @@ def test_exception_imprevue_apres_debit_legacy_journalisee(lieu, caplog):
                         champs_du_panier,
                         carte_du_membre,
                         cle_d_idempotence,
-                        tag_id_carte_primaire=tag_de_la_carte_primaire,
+                        responsable=responsable_du_caissier,
                     )
 
     # Le débit de l'ancien Fedow a bien eu lieu : c'est ce qui rend l'incident
     # nécessaire.
     # / The old Fedow debit did happen: that is why the incident is needed.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_du_membre.tag_id: (850, tag_de_la_carte_primaire)
+        carte_du_membre.tag_id: (850, responsable_du_caissier.carte_primaire().tag_id)
     }
 
     # L'incident est journalisé, avec le montant débité sur l'ancien Fedow, la carte
@@ -2448,7 +2441,7 @@ def test_declaration_adherent_refusee_apres_debit_legacy_journalisee(lieu, caplo
     adhesion = creer_adhesion(prix="5.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {f"repid-{cle_de_panier(adhesion)}": "1"}
@@ -2470,14 +2463,14 @@ def test_declaration_adherent_refusee_apres_debit_legacy_journalisee(lieu, caplo
                     champs_du_panier,
                     carte_du_membre,
                     cle_d_idempotence,
-                    tag_id_carte_primaire=tag_de_la_carte_primaire,
+                    responsable=responsable_du_caissier,
                 )
 
     # Le débit de l'ancien Fedow a bien eu lieu : c'est ce qui rend l'incident
     # nécessaire.
     # / The old Fedow debit did happen: that is why the incident is needed.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_du_membre.tag_id: (500, tag_de_la_carte_primaire)
+        carte_du_membre.tag_id: (500, responsable_du_caissier.carte_primaire().tag_id)
     }
 
     # L'écran d'erreur (rouge, « error ») donne au caissier le montant débité sur la
@@ -2731,7 +2724,7 @@ def test_recharge_cadeau_seule_par_la_route_nfc_meme_vente_avec_identifiant(lieu
     point_de_vente = creer_un_point_de_vente([recharge_cadeau.produit])
     # Le caissier a le droit de recharger (« mode recharge » de sa carte primaire).
     # / The cashier may top up (primary card in top-up mode).
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
@@ -2744,7 +2737,7 @@ def test_recharge_cadeau_seule_par_la_route_nfc_meme_vente_avec_identifiant(lieu
         {f"repid-{cle_de_panier(recharge_cadeau)}": "1"},
         carte_du_client,
         cle_d_idempotence,
-        tag_id_carte_primaire=tag_de_la_carte_primaire,
+        responsable=responsable_du_caissier,
     )
 
     assert reponse.status_code == 200
@@ -2792,7 +2785,7 @@ def payer_le_reste_en_especes_ou_en_cb(
     moyen_du_reste,
     cle_d_idempotence,
     somme_donnee_en_centimes="",
-    tag_id_carte_primaire=None,
+    responsable=None,
 ):
     """
     Le caissier règle le reste du panier que la carte ne couvre pas : la vraie route du
@@ -2802,13 +2795,15 @@ def payer_le_reste_en_especes_ou_en_cb(
     `moyen_du_reste` : "espece" ou "carte_bancaire".
     `somme_donnee_en_centimes` : ce que le client tend en espèces, en centimes, comme
     le pavé des espèces l'envoie ; vide = compte juste.
-    `tag_id_carte_primaire` : le tag de la carte primaire du caissier, envoyé dans
-    `tag_id_cm` (l'écran inclut #addition-form). None : champ absent.
+    `responsable` : le responsable de caisse du caissier, ouvert dans la session du
+    client. None : pas de responsable.
     Le serveur refait lui-même la cascade de la carte : l'écran n'a pas besoin de lui
     renvoyer le détail de la cascade. La clé d'idempotence est celle du paiement.
-    / Empty given sum = exact amount. The primary card tag goes in `tag_id_cm`. The
+    / Empty given sum = exact amount. The manager is opened in the session. The
     server recomputes the card cascade itself.
     """
+    if responsable is not None:
+        ouvrir_la_caisse_en_session(client_du_caissier, responsable)
     donnees_du_formulaire = {
         "uuid_pv": str(point_de_vente.uuid),
         "cle_idempotence_paiement": cle_d_idempotence,
@@ -2816,8 +2811,6 @@ def payer_le_reste_en_especes_ou_en_cb(
         "moyen_complement": moyen_du_reste,
         "given_sum": somme_donnee_en_centimes,
     }
-    if tag_id_carte_primaire is not None:
-        donnees_du_formulaire["tag_id_cm"] = tag_id_carte_primaire
     donnees_du_formulaire.update(champs_du_panier)
     return client_du_caissier.post(
         URL_DU_PAIEMENT_COMPLEMENTAIRE, donnees_du_formulaire
@@ -3061,7 +3054,7 @@ def test_complement_fed_partiel_un_reglement_fed_et_un_reglement_especes(lieu):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -3081,7 +3074,7 @@ def test_complement_fed_partiel_un_reglement_fed_et_un_reglement_especes(lieu):
             carte_du_membre,
             moyen_du_reste="espece",
             cle_d_idempotence=cle_d_idempotence,
-            tag_id_carte_primaire=tag_de_la_carte_primaire,
+            responsable=responsable_du_caissier,
         )
 
     assert reponse.status_code == 200
@@ -3090,7 +3083,7 @@ def test_complement_fed_partiel_un_reglement_fed_et_un_reglement_especes(lieu):
     # / One old Fedow debit, of what the FED can pay, through the card and the
     # cashier's primary card.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_du_membre.tag_id: (700, tag_de_la_carte_primaire)
+        carte_du_membre.tag_id: (700, responsable_du_caissier.carte_primaire().tag_id)
     }
 
     vente = retrouver_la_vente_de_la_cle(cle_d_idempotence)
@@ -3162,7 +3155,7 @@ def test_complement_reseau_paie_tout_le_reste_aucun_reglement_especes(lieu):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     # La carte du membre porte 3,00 € de monnaie locale du lieu.
     # / The member's card holds 3.00 € of the venue's local currency.
     monnaie_locale = monnaie_locale_du_lieu(lieu)
@@ -3190,14 +3183,14 @@ def test_complement_reseau_paie_tout_le_reste_aucun_reglement_especes(lieu):
             carte_du_membre,
             moyen_du_reste="espece",
             cle_d_idempotence=cle_d_idempotence,
-            tag_id_carte_primaire=tag_de_la_carte_primaire,
+            responsable=responsable_du_caissier,
         )
 
     assert reponse.status_code == 200
     # L'ancien Fedow débite tout le reste, et seulement le reste.
     # / The old Fedow debits the whole rest, and only the rest.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_du_membre.tag_id: (550, tag_de_la_carte_primaire)
+        carte_du_membre.tag_id: (550, responsable_du_caissier.carte_primaire().tag_id)
     }
 
     vente = retrouver_la_vente_de_la_cle(cle_d_idempotence)
@@ -3263,7 +3256,7 @@ def test_egalite_rompue_apres_debit_legacy_journalisee_complement(lieu, caplog):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_du_membre = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -3288,14 +3281,14 @@ def test_egalite_rompue_apres_debit_legacy_journalisee_complement(lieu, caplog):
                     carte_du_membre,
                     moyen_du_reste="espece",
                     cle_d_idempotence=cle_d_idempotence,
-                    tag_id_carte_primaire=tag_de_la_carte_primaire,
+                    responsable=responsable_du_caissier,
                 )
 
     # Le débit de l'ancien Fedow a bien eu lieu : c'est ce qui rend l'incident
     # nécessaire.
     # / The old Fedow debit did happen: that is why the incident is needed.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_du_membre.tag_id: (500, tag_de_la_carte_primaire)
+        carte_du_membre.tag_id: (500, responsable_du_caissier.carte_primaire().tag_id)
     }
 
     # L'écran d'erreur de la caisse, pas une erreur du serveur, pas un succès.
@@ -3406,7 +3399,7 @@ def payer_le_reste_avec_une_deuxieme_carte(
     carte_1,
     carte_2,
     cle_d_idempotence,
-    tag_id_carte_primaire=None,
+    responsable=None,
 ):
     """
     Le client pose une deuxième carte pour payer le reste du panier : la vraie route
@@ -3414,12 +3407,14 @@ def payer_le_reste_avec_une_deuxieme_carte(
     l'envoie après la lecture de la carte 2 (`tag_id`).
     / The customer taps a second card to pay the rest, through the real route.
 
-    `tag_id_carte_primaire` : le tag de la carte primaire du caissier, envoyé dans
-    `tag_id_cm` (la lecture de la carte 2 soumet #addition-form). None : champ absent.
+    `responsable` : le responsable de caisse du caissier, ouvert dans la session du
+    client. None : pas de responsable.
     Le serveur refait lui-même la cascade des deux cartes : l'écran n'a pas besoin de
     lui renvoyer le détail de la cascade de la carte 1.
-    / The primary card tag goes in `tag_id_cm`. The server recomputes both cascades.
+    / The manager is opened in the session. The server recomputes both cascades.
     """
+    if responsable is not None:
+        ouvrir_la_caisse_en_session(client_du_caissier, responsable)
     donnees_du_formulaire = {
         "uuid_pv": str(point_de_vente.uuid),
         "cle_idempotence_paiement": cle_d_idempotence,
@@ -3427,8 +3422,6 @@ def payer_le_reste_avec_une_deuxieme_carte(
         "moyen_complement": "nfc",
         "tag_id": carte_2.tag_id,
     }
-    if tag_id_carte_primaire is not None:
-        donnees_du_formulaire["tag_id_cm"] = tag_id_carte_primaire
     donnees_du_formulaire.update(champs_du_panier)
     return client_du_caissier.post(
         URL_DU_PAIEMENT_COMPLEMENTAIRE, donnees_du_formulaire
@@ -3597,7 +3590,7 @@ def test_deuxieme_carte_fed_un_reglement_par_transaction_avec_sa_carte(lieu):
     )
     carte_1 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     carte_2 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -3622,7 +3615,7 @@ def test_deuxieme_carte_fed_un_reglement_par_transaction_avec_sa_carte(lieu):
             carte_1,
             carte_2,
             cle_d_idempotence,
-            tag_id_carte_primaire=tag_de_la_carte_primaire,
+            responsable=responsable_du_caissier,
         )
 
     assert reponse.status_code == 200
@@ -3632,8 +3625,8 @@ def test_deuxieme_carte_fed_un_reglement_par_transaction_avec_sa_carte(lieu):
     # / The old Fedow is debited for both cards, through each card and the cashier's
     # primary card.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_1.tag_id: (600, tag_de_la_carte_primaire),
-        carte_2.tag_id: (450, tag_de_la_carte_primaire),
+        carte_1.tag_id: (600, responsable_du_caissier.carte_primaire().tag_id),
+        carte_2.tag_id: (450, responsable_du_caissier.carte_primaire().tag_id),
     }
 
     vente = retrouver_la_vente_de_la_cle(cle_d_idempotence)
@@ -3812,7 +3805,7 @@ def test_egalite_rompue_apres_debit_legacy_journalisee_deuxieme_carte(lieu, capl
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_1 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     carte_2 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -3841,15 +3834,15 @@ def test_egalite_rompue_apres_debit_legacy_journalisee_deuxieme_carte(lieu, capl
                     carte_1,
                     carte_2,
                     cle_d_idempotence,
-                    tag_id_carte_primaire=tag_de_la_carte_primaire,
+                    responsable=responsable_du_caissier,
                 )
 
     # Les deux débits de l'ancien Fedow ont bien eu lieu : c'est ce qui rend
     # l'incident nécessaire.
     # / Both old Fedow debits did happen: that is why the incident is needed.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_1.tag_id: (300, tag_de_la_carte_primaire),
-        carte_2.tag_id: (550, tag_de_la_carte_primaire),
+        carte_1.tag_id: (300, responsable_du_caissier.carte_primaire().tag_id),
+        carte_2.tag_id: (550, responsable_du_caissier.carte_primaire().tag_id),
     }
 
     # L'écran d'erreur de la caisse, pas une erreur du serveur, pas un succès.
@@ -3915,7 +3908,7 @@ def test_deuxieme_carte_debit_reseau_carte1_echoue_incident_carte2_journalise(
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_1 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     carte_2 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -3943,14 +3936,14 @@ def test_deuxieme_carte_debit_reseau_carte1_echoue_incident_carte2_journalise(
                 carte_1,
                 carte_2,
                 cle_d_idempotence,
-                tag_id_carte_primaire=tag_de_la_carte_primaire,
+                responsable=responsable_du_caissier,
             )
 
     # Les deux débits ont été demandés : la carte 2 (réussi), puis la carte 1 (refusé).
     # / Both debits were asked: card 2 (done), then card 1 (refused).
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_1.tag_id: (300, tag_de_la_carte_primaire),
-        carte_2.tag_id: (550, tag_de_la_carte_primaire),
+        carte_1.tag_id: (300, responsable_du_caissier.carte_primaire().tag_id),
+        carte_2.tag_id: (550, responsable_du_caissier.carte_primaire().tag_id),
     }
 
     # L'écran « rescannez la carte », en 409, comme tout échec de débit de l'ancien
@@ -4010,7 +4003,7 @@ def test_deuxieme_carte_exception_imprevue_journalise_les_deux_cartes(lieu, capl
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     carte_1 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
     carte_2 = creer_une_carte_nfc_d_un_membre_sans_solde_local(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -4038,15 +4031,15 @@ def test_deuxieme_carte_exception_imprevue_journalise_les_deux_cartes(lieu, capl
                         carte_1,
                         carte_2,
                         cle_d_idempotence,
-                        tag_id_carte_primaire=tag_de_la_carte_primaire,
+                        responsable=responsable_du_caissier,
                     )
 
     # Les deux débits de l'ancien Fedow ont bien eu lieu : c'est ce qui rend
     # l'incident nécessaire.
     # / Both old Fedow debits did happen: that is why the incident is needed.
     assert debits_demandes_par_carte(faux_fedow) == {
-        carte_1.tag_id: (300, tag_de_la_carte_primaire),
-        carte_2.tag_id: (550, tag_de_la_carte_primaire),
+        carte_1.tag_id: (300, responsable_du_caissier.carte_primaire().tag_id),
+        carte_2.tag_id: (550, responsable_du_caissier.carte_primaire().tag_id),
     }
 
     # Un seul incident, qui couvre les deux cartes : chaque montant débité sur
@@ -4180,9 +4173,10 @@ def test_archive_lne_ligne_offerte_exporte_ses_montants_stockes(lieu):
     """
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
-    carte_du_gerant = creer_une_carte_primaire_en_mode_gerant(point_de_vente)
+    responsable_gerant = creer_un_responsable_en_mode_gerant(point_de_vente)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
 
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_gerant)
     reponse = payer_a_la_caisse(
         client_du_caissier,
         point_de_vente,
@@ -4190,7 +4184,6 @@ def test_archive_lne_ligne_offerte_exporte_ses_montants_stockes(lieu):
         quantite=1,
         moyen_de_paiement="gift",
         autres_champs={
-            "tag_id_cm": carte_du_gerant.tag_id,
             "cle_idempotence_paiement": nouvelle_cle_d_idempotence(),
         },
     )

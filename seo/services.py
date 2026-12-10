@@ -283,12 +283,26 @@ def get_events_for_tenants(tenant_schemas):
         # semaines) reste sur la carte tant que sa date de fin n'est pas passée.
         # Même règle que l'agenda (EventMVT.federated_events_filter).
         # / Upcoming OR ongoing, same rule as the agenda.
+        # Image : celle de l'evenement, sinon la 1re image de sa galerie (plus petit
+        # `order`), comme Event.image_de_l_evenement_ou_de_sa_galerie(). Carrousel.img a
+        # la variation "crop" lue dans tasks.py : l'URL construite reste valide.
+        # / Image: the event's, else its first gallery image (lowest `order`).
         parts.append(
-            f"SELECT %s AS tenant_id, uuid::text AS uuid, name, slug, short_description, "
-            f"datetime, end_datetime, img, postal_address_id, private "
-            f'FROM "{schema_name}"."BaseBillet_event" '
-            f"WHERE published = true AND archived = false"
-            f"  AND (datetime >= %s OR end_datetime >= %s)"
+            f"SELECT %s AS tenant_id, evenement.uuid::text AS uuid, evenement.name, "
+            f"evenement.slug, evenement.short_description, "
+            f"evenement.datetime, evenement.end_datetime, "
+            f"COALESCE(NULLIF(evenement.img, ''), ("
+            f"  SELECT galerie.img "
+            f'  FROM "{schema_name}"."BaseBillet_carrousel" galerie '
+            f'  JOIN "{schema_name}"."BaseBillet_event_carrousel" lien '
+            f"    ON lien.carrousel_id = galerie.id "
+            f"  WHERE lien.event_id = evenement.uuid "
+            f'  ORDER BY galerie."order", galerie.id LIMIT 1'
+            f")) AS img, "
+            f"evenement.postal_address_id, evenement.private "
+            f'FROM "{schema_name}"."BaseBillet_event" evenement '
+            f"WHERE evenement.published = true AND evenement.archived = false"
+            f"  AND (evenement.datetime >= %s OR evenement.end_datetime >= %s)"
         )
         params.extend([str(tenant_uuid), now, now])
 

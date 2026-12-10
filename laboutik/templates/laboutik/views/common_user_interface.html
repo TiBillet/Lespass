@@ -98,8 +98,8 @@ Structure en 3 colonnes sur desktop :
 		CHAMPS DU FORMULAIRE (input cachés) :
 		- id_table : Identifiant de la table (si mode restaurant)
 		- uuid_pv : UUID du point de vente actuel
-		- responsable : Nom du vendeur (carte primaire)
-		- tag_id_cm : ID de la carte vendeur
+		- responsable : Nom du responsable de caisse (affichage, non lu par le serveur)
+		  Le responsable qui encaisse est lu dans la SESSION par le serveur, jamais ici.
 		- tag_id (nfc-tag-id) : ID de la carte client (pour paiement NFC)
 		- comportement : Mode d'interface du point de vente (D=direct, V=avance)
 		- total (addition-total) : Montant total de la commande en centimes

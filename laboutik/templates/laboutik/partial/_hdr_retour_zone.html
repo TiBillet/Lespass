@@ -47,7 +47,7 @@ Contexte utilise : pv.id, url_retour_pv, params_ventes, card, type_app
   {% else %}
     {# Pas de PV connu : premier PV de la carte primaire / No known POS: first POS of the primary card #}
     <a class="hdr-back"
-       href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}"
+       href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&type_app={{ type_app }}"
        data-nav-spinner
        data-testid="header-btn-retour">
       <span class="hdr-back-chevron" aria-hidden="true"></span>{% translate "Caisse" %}

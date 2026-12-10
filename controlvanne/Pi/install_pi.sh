@@ -19,6 +19,7 @@ TARGET_DIR="$REPO_DIR/controlvanne/Pi"
 
 DEFAULT_REPO="https://github.com/TiBillet/Lespass.git"
 DEFAULT_BRANCH="main"
+DEFAULT_SERVER="https://tibillet.coop/"
 
 echo "=== INSTALLATION TIBEER ==="
 echo ""
@@ -28,11 +29,10 @@ echo ""
 # Elle sera conservée dans le .env (CLAIM_SERVER_URL) et modifiable ensuite.
 # / The TiBillet server ROOT address (not the tenant subdomain).
 # Stored in .env (CLAIM_SERVER_URL), editable afterwards.
-read -p "URL publique TiBillet (ex: https://tibillet.mondomaine.tld) : " SERVER
-while [ -z "$SERVER" ]; do
-    echo "L'URL du serveur ne peut pas être vide."
-    read -p "URL publique TiBillet : " SERVER
-done
+# Réponse vide : on prend le serveur de la coopérative (DEFAULT_SERVER).
+# / Empty answer: use the cooperative's server (DEFAULT_SERVER).
+read -p "URL publique TiBillet [Défaut: ${DEFAULT_SERVER}] (ex: https://tibillet.coop/ ou https://tibillet.mondomaine.tld) : " SERVER
+SERVER="${SERVER:-$DEFAULT_SERVER}"
 SERVER="${SERVER%/}"
 
 read -p "Code PIN à 6 chiffres (affiché dans l'admin) : " PIN_CODE

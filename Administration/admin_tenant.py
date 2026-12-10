@@ -77,8 +77,6 @@ from decimal import Decimal
 from typing import Any, Optional, Dict
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
-from unfold.utils import parse_datetime_str
-from django.core.validators import EMPTY_VALUES
 from django.urls import path, reverse, NoReverseMatch
 
 from django.contrib import admin
@@ -126,6 +124,7 @@ from root_billet.models import RootConfiguration
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
 from Administration.admin.base import ModelAdmin, SingletonAdmin
+from Administration.admin.filtres import RangeDateTimeFilterWithTimeZone
 from unfold.admin import TabularInline
 from unfold.components import register_component, BaseComponent
 from unfold.contrib.filters.admin import (
@@ -135,7 +134,7 @@ from unfold.contrib.filters.admin import (
     # ChoicesDropdownFilter,
     # MultipleRelatedDropdownFilter,
     # RangeDateFilter,
-    RangeDateTimeFilter,
+    # RangeDateTimeFilter,
     # RangeNumericFilter,
     # SingleNumericFilter,
     # TextFilter,
@@ -2403,48 +2402,6 @@ class MembershipAdmin(ExportCsvLisibleParExcelMixin, HelpDisplayMixin, ModelAdmi
 
 
 ### VENTES ###
-
-class RangeDateTimeFilterWithTimeZone(RangeDateTimeFilter):
-    """
-    This just override the 'RangeDateTimeFilter' 'queryset' method to take the timezone into account
-    """
-    def queryset(self, request, queryset):
-        filters = {}
-
-        # Get the timezone from the tenant config
-        config = Configuration.get_solo()
-        new_timezone = config.get_tzinfo()
-
-        date_value_from = self.used_parameters.get(f"{self.parameter_name}_from_0")
-        time_value_from = self.used_parameters.get(f"{self.parameter_name}_from_1")
-
-        date_value_to = self.used_parameters.get(f"{self.parameter_name}_to_0")
-        time_value_to = self.used_parameters.get(f"{self.parameter_name}_to_1")
-
-        if date_value_from not in EMPTY_VALUES and time_value_from not in EMPTY_VALUES:
-            # Add the timezone to the datetime for the filter to work correctly
-            value_from = parse_datetime_str(f"{date_value_from} {time_value_from}").replace(tzinfo=new_timezone)
-
-            filters.update(
-                {
-                    f"{self.parameter_name}__gte": value_from,
-                }
-            )
-
-        if date_value_to not in EMPTY_VALUES and time_value_to not in EMPTY_VALUES:
-            # Add the timezone to the datetime for the filter to work correctly
-            value_to = parse_datetime_str(f"{date_value_to} {time_value_to}").replace(tzinfo=new_timezone)
-
-            filters.update(
-                {
-                    f"{self.parameter_name}__lte": value_to
-                }
-            )
-        try:
-            return queryset.filter(**filters)
-        except (ValueError, ValidationError):
-            return None
-
 
 class EmettreAvoirAvecMoyenForm(forms.Form):
     """

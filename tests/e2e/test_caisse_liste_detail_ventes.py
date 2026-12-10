@@ -45,9 +45,6 @@ pytestmark = [pytest.mark.caisse]
 
 NOM_DU_POINT_DE_VENTE = "Bar"
 
-# La carte primaire du caissier, seedee par `create_test_pos_data`.
-# / The cashier's primary card, seeded by create_test_pos_data.
-TAG_DE_LA_CARTE_PRIMAIRE = "A49E8E2A"
 
 
 def _lire_json_marque(sortie, marqueur):
@@ -143,10 +140,7 @@ def _ouvrir_la_liste_des_ventes(page, login_as_admin, vente):
     """Ouvre la liste des ventes (page complete) du point de vente de la vente.
     / Opens the sales list (full page)."""
     login_as_admin(page)
-    page.goto(
-        f"/laboutik/caisse/liste-ventes/?uuid_pv={vente['uuid_pv']}"
-        f"&tag_id_cm={TAG_DE_LA_CARTE_PRIMAIRE}"
-    )
+    page.goto(f"/laboutik/caisse/liste-ventes/?uuid_pv={vente['uuid_pv']}")
     page.wait_for_load_state("networkidle")
 
 

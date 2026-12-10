@@ -117,6 +117,7 @@ from fabriques_panier import (
     creer_adhesion,
     taches_celery_enregistrees,
 )
+from fabriques_responsable_caisse import ouvrir_la_caisse_en_session
 from fabriques_vente import verifier_egalites
 from inventaire.models import Stock, UniteStock
 from laboutik.models import ArticleCommandeSauvegarde, CommandeSauvegarde
@@ -141,7 +142,7 @@ from test_caisse_ecrit_la_vente import (
     retrouver_la_vente_de_la_cle,
     seul_article_de_la_vente,
     solde_de_la_carte,
-    tag_de_la_carte_primaire_du_caissier,
+    un_responsable_de_caisse_du_caissier,
 )
 from test_caisse_vider_carte_deux_fedow import (
     creer_une_carte_client_sans_solde,
@@ -387,13 +388,14 @@ def recharger_une_carte_en_especes(lieu):
         asset=monnaie_locale_du_lieu(lieu),
     )
     point_de_vente = creer_un_point_de_vente([recharge.produit])
-    # Le caissier a le droit de recharger (« mode recharge » de sa carte primaire).
-    # / The cashier may top up (primary card in top-up mode).
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
+    # Le caissier a le droit de recharger (« mode recharge » de son responsable de caisse).
+    # / The cashier may top up (register manager in top-up mode).
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
         point_de_vente, mode_recharge=True
     )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -404,7 +406,6 @@ def recharger_une_carte_en_especes(lieu):
         moyen_de_paiement="espece",
         autres_champs={
             "tag_id": carte_du_client.tag_id,
-            "tag_id_cm": tag_de_la_carte_primaire,
             "cle_idempotence_paiement": cle_d_idempotence,
         },
     )
@@ -1728,8 +1729,8 @@ def test_ajout_a_une_commande_ouverte_refuse_un_tarif_au_poids(lieu, sorte_de_ta
 
 
 # --------------------------------------------------------------------------
-# 21 bis — Recharge : seule une carte primaire en « mode recharge » recharge
-# / 21 bis — Top-up: only a primary card in top-up mode can top up
+# 21 bis — Recharge : seule une caisse ouverte avec le droit de recharger recharge
+# / 21 bis — Top-up: only a register opened with the top-up right can top up
 # --------------------------------------------------------------------------
 
 
@@ -1747,43 +1748,39 @@ def creer_une_recharge_en_euros(lieu):
 
 def test_recharge_et_adhesion_meme_panier_acceptees(lieu):
     """
-    Une recharge et une adhésion dans le même panier, avec une carte primaire en
-    mode recharge : le panier garde les deux articles.
-    / A top-up and a membership in the same cart, card in top-up mode: both kept.
+    Une recharge et une adhésion dans le même panier, avec le droit de recharger
+    (`recharge_permise=True`) : le panier garde les deux articles.
+    / A top-up and a membership in the same cart, top-up allowed: both kept.
     """
     recharge = creer_une_recharge_en_euros(lieu)
     adhesion = creer_adhesion(prix="5.00")
     point_de_vente = creer_un_point_de_vente([recharge.produit, adhesion.produit])
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
-        point_de_vente, mode_recharge=True
-    )
     donnees_du_panier = QueryDict(mutable=True)
     donnees_du_panier[f"repid-{cle_de_panier(recharge)}"] = "1"
     donnees_du_panier[f"repid-{cle_de_panier(adhesion)}"] = "1"
-    donnees_du_panier["tag_id_cm"] = tag_de_la_carte_primaire
 
-    articles_du_panier = _extraire_articles_du_panier(donnees_du_panier, point_de_vente)
+    articles_du_panier = _extraire_articles_du_panier(
+        donnees_du_panier, point_de_vente, recharge_permise=True
+    )
 
     assert len(articles_du_panier) == 2
 
 
 def test_recharge_sans_mode_recharge_refusee_par_le_panier(lieu):
     """
-    Une recharge dans le panier, avec une carte primaire sans mode recharge : le
-    panier est refusé (ValueError, rendue en message par les vues de paiement).
-    / A top-up with a card without top-up mode: the cart is refused.
+    Une recharge dans le panier, sans le droit de recharger (`recharge_permise=False`) :
+    le panier est refusé (ValueError, rendue en message par les vues de paiement).
+    / A top-up without the top-up right: the cart is refused.
     """
     recharge = creer_une_recharge_en_euros(lieu)
     point_de_vente = creer_un_point_de_vente([recharge.produit])
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(
-        point_de_vente, mode_recharge=False
-    )
     donnees_du_panier = QueryDict(mutable=True)
     donnees_du_panier[f"repid-{cle_de_panier(recharge)}"] = "1"
-    donnees_du_panier["tag_id_cm"] = tag_de_la_carte_primaire
 
     with pytest.raises(ValueError, match="droit de recharger"):
-        _extraire_articles_du_panier(donnees_du_panier, point_de_vente)
+        _extraire_articles_du_panier(
+            donnees_du_panier, point_de_vente, recharge_permise=False
+        )
 
 
 def test_commande_de_table_refuse_une_recharge(lieu):

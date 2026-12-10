@@ -16,7 +16,6 @@ Les tests ne peuvent donc plus partager une clé « nue » entre plusieurs tireu
 / Since audit point 1.4, a tap API key MUST belong to the target tap's terminal.
 """
 
-import uuid
 from unittest import mock
 
 import pytest
@@ -85,26 +84,22 @@ def cle_api_de_la_tireuse(tenant, tireuse):
 
 def donner_une_carte_primaire_au_lieu(lieu):
     """
-    Le lieu a au moins une carte primaire : créée si le schéma n'en a aucune (annulée
-    avec la transaction du test). Sans elle, la tireuse refuse de servir : c'est la
-    carte primaire qui signe ses débits sur l'ancien Fedow (controlvanne/billing.py).
-    / The venue has at least one primary card; without one, the tap refuses to pour.
+    Le lieu a au moins un responsable de caisse avec une carte : créé si le lieu n'en a
+    aucun (annulé avec la transaction du test). Sans elle, la tireuse refuse de servir :
+    c'est la carte du plus ancien responsable qui signe ses débits sur l'ancien Fedow
+    (controlvanne/billing.py).
+    / The venue has at least one register manager with a card; without one, the tap
+    refuses to pour.
 
     :param lieu: Client (tenant)
     """
-    from laboutik.models import CartePrimaire
-    from QrcodeCashless.models import CarteCashless
+    from fabriques_responsable_caisse import creer_un_responsable_de_caisse
+    from laboutik.models import carte_primaire_la_plus_ancienne_du_lieu
 
     with tenant_context(lieu):
-        if CartePrimaire.objects.exists():
+        if carte_primaire_la_plus_ancienne_du_lieu() is not None:
             return
-        tag_de_la_carte_primaire = uuid.uuid4().hex[:8].upper()
-        carte_du_responsable = CarteCashless.objects.create(
-            tag_id=tag_de_la_carte_primaire,
-            number=tag_de_la_carte_primaire,
-            uuid=uuid.uuid4(),
-        )
-        CartePrimaire.objects.create(carte=carte_du_responsable)
+        creer_un_responsable_de_caisse(avec_carte=True)
 
 
 @pytest.fixture

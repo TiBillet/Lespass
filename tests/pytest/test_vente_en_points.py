@@ -50,6 +50,7 @@ import re  # noqa: E402
 import uuid as uuid_module  # noqa: E402
 from datetime import timedelta  # noqa: E402
 from decimal import Decimal  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 from unittest import mock  # noqa: E402
 
 from django.core.management import call_command  # noqa: E402
@@ -92,10 +93,14 @@ from fabriques_ecran import (  # noqa: E402
     texte_sans_espaces_en_trop,
     textes_des_elements,
 )
+from fabriques_responsable_caisse import (  # noqa: E402
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
 from fedow_core.services import AssetService, WalletService  # noqa: E402
+from laboutik.session_caisse import ouvrir_la_session_de_caisse  # noqa: E402
 from laboutik.models import (  # noqa: E402
     ArticleCommandeSauvegarde,
-    CartePrimaire,
     CommandeSauvegarde,
     CompteComptable,
     LaboutikConfiguration,
@@ -317,15 +322,16 @@ class TestVenteEnPoints(FastTenantTestCase):
             configuration_fedow.get_solo.return_value.can_fedow.return_value = False
             return self.navigateur.post("/laboutik/paiement/payer/", data=donnees)
 
-    def _carte_primaire(self, tag_id, mode_gerant):
-        """Une carte primaire (carte du caissier) avec acces au point de vente.
-        / A primary card (cashier card) with access to the point of sale."""
-        carte_du_caissier = CarteCashless.objects.create(tag_id=tag_id, number=tag_id)
-        carte_primaire = CartePrimaire.objects.create(
-            carte=carte_du_caissier, edit_mode=mode_gerant
+    def _ouvrir_la_caisse_avec_un_responsable(self, mode_gerant):
+        """Un responsable de caisse avec acces au point de vente, ouvert dans la session
+        du navigateur.
+        / A register manager with access to the point of sale, opened in the browser
+        session."""
+        responsable = creer_un_responsable_de_caisse(
+            points_de_vente=[self.point_de_vente], edit_mode=mode_gerant
         )
-        carte_primaire.points_de_vente.add(self.point_de_vente)
-        return carte_du_caissier
+        ouvrir_la_caisse_en_session(self.navigateur, responsable)
+        return responsable
 
     def _creer_ligne_de_caisse(self, tarif, moyen, amount, qty, asset=None):
         """Ecrit une ligne de caisse validee, sans passer par la route de paiement.
@@ -709,11 +715,9 @@ class TestVenteEnPoints(FastTenantTestCase):
         elle-meme est testee par
         test_offrir_est_refuse_pour_un_panier_en_points_meme_en_mode_gerant.
         / A "gift" POST on a points cart is refused: NFC card only."""
-        carte_du_gerant = self._carte_primaire("GPT1AAAA", mode_gerant=True)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
 
-        reponse = self._payer(
-            "gift", {self.pins.uuid: 1}, {"tag_id_cm": carte_du_gerant.tag_id}
-        )
+        reponse = self._payer("gift", {self.pins.uuid: 1})
 
         assert reponse.status_code == 400
         assert "uniquement avec la carte du client" in reponse.content.decode()
@@ -722,13 +726,12 @@ class TestVenteEnPoints(FastTenantTestCase):
     def test_un_panier_en_points_ne_propose_que_la_carte_nfc(self):
         """Seul CASHLESS est propose, pas d'OFFRIR meme en mode gerant.
         / Only CASHLESS is offered, no GIFT even in manager mode."""
-        carte_du_gerant = self._carte_primaire("GPT2AAAA", mode_gerant=True)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
 
         reponse = self.navigateur.post(
             "/laboutik/paiement/moyens_paiement/",
             data={
                 "uuid_pv": str(self.point_de_vente.uuid),
-                "tag_id_cm": carte_du_gerant.tag_id,
                 f"repid-{self.pins.uuid}": "1",
             },
         )
@@ -1156,7 +1159,11 @@ class TestVenteEnPoints(FastTenantTestCase):
 
         from laboutik.views import _extraire_articles_du_panier, _panier_peut_etre_offert
 
-        carte_du_gerant = self._carte_primaire("GPT3AAAA", mode_gerant=True)
+        responsable_gerant = self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
+        # Une fausse requete : seule sa session compte (le responsable y est rangé).
+        # / A fake request: only its session matters (the manager is stored in it).
+        requete_du_gerant = SimpleNamespace(session={})
+        ouvrir_la_session_de_caisse(requete_du_gerant, responsable_gerant)
         panier_en_points = QueryDict(mutable=True)
         panier_en_points[f"repid-{self.pins.uuid}"] = "1"
         panier_en_euros = QueryDict(mutable=True)
@@ -1169,8 +1176,8 @@ class TestVenteEnPoints(FastTenantTestCase):
             panier_en_euros, self.point_de_vente
         )
 
-        assert not _panier_peut_etre_offert(articles_en_points, carte_du_gerant.tag_id)
-        assert _panier_peut_etre_offert(articles_en_euros, carte_du_gerant.tag_id)
+        assert not _panier_peut_etre_offert(articles_en_points, requete_du_gerant)
+        assert _panier_peut_etre_offert(articles_en_euros, requete_du_gerant)
 
     def test_payer_en_especes_une_commande_contenant_un_tarif_en_points_est_refuse(self):
         """Meme refus en especes qu'en NFC.

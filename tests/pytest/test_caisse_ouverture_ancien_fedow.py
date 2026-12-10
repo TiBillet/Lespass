@@ -7,14 +7,14 @@ LOCALISATION : tests/pytest/test_caisse_ouverture_ancien_fedow.py
 RÈGLE MÉTIER TESTÉE (la même que LaBoutik V1)
 L'ancien Fedow peut retirer une carte primaire sans prévenir la caisse (VOID de la carte,
 carte déclarée perdue). À chaque ouverture de la caisse (`POST carte_primaire`), une fois
-la carte primaire trouvée en local, la caisse lit la carte sur l'ancien Fedow
+le responsable de la carte trouvé en local, la caisse lit la carte sur l'ancien Fedow
 (`NFCcardFedow.retrieve`). L'ancien Fedow calcule `is_primary` pour le lieu qui signe la
 requête. Donc :
 1. `is_primary` vrai : la caisse s'ouvre comme avant, la carte primaire reste ;
-2. `is_primary` faux : la caisse ne s'ouvre pas. La `CartePrimaire` locale est supprimée
-   (en local seulement : l'ancien Fedow ne la connaît déjà plus comme primaire, aucun
-   `set_primary`). Un avertissement est journalisé. L'écran dit que la carte n'est plus
-   une carte primaire pour ce lieu, et qu'il faut prévenir un responsable ;
+2. `is_primary` faux : la caisse ne s'ouvre pas, et rien n'est supprimé en local (le
+   compte reste responsable de caisse, aucun `set_primary`). Un avertissement est
+   journalisé. L'écran dit que la carte n'est plus une carte primaire pour ce lieu, et
+   qu'il faut prévenir un responsable ;
 3. l'ancien Fedow ne répond pas, répond une erreur, ou répond quelque chose d'illisible :
    la caisse ne s'ouvre pas, rien n'est supprimé, une erreur est journalisée avec sa
    cause. L'écran le dit, avec un message différent du point 2 ;
@@ -27,8 +27,7 @@ requête. Donc :
    n'est supprimé, une erreur est journalisée avec le tag, et le client `FedowAPI` n'est
    jamais créé (sa création lancerait `PlaceFedow.create_place()`, un appel réseau).
 / On each register opening, the old Fedow is asked whether the card is still primary.
-Not primary: the local primary card is deleted (locally only) and the register stays
-closed. Old Fedow unreachable, failing, unreadable or not knowing the card: the register
+Not primary: the register stays closed and nothing is deleted locally. Old Fedow unreachable, failing, unreadable or not knowing the card: the register
 stays closed, nothing is deleted. Venue not linked to the old Fedow: the register stays
 closed, nothing is deleted, `FedowAPI` is never built.
 Les sections des tests plus bas portent les mêmes numéros.
@@ -74,9 +73,10 @@ import requests
 from django_tenants.utils import tenant_context
 
 from fabriques_panier import configuration_modifiee, identifiant_unique
+from fabriques_responsable_caisse import creer_un_responsable_de_caisse
 from fedow_connect.fedow_api import CarteInconnueDeFedow, FedowAPI, NFCcardFedow
 from fedow_connect.models import FedowConfig
-from laboutik.models import CartePrimaire, PointDeVente
+from laboutik.models import PointDeVente, ResponsableCaisse
 from QrcodeCashless.models import CarteCashless
 from test_caracterisation_en_ligne import creer_un_administrateur_du_lieu
 from TiBillet.identifiants_pour_les_logs import carte_courte
@@ -90,7 +90,8 @@ URL_D_OUVERTURE_DE_LA_CAISSE = "/laboutik/caisse/carte_primaire/"
 # Ce que l'écran dit quand l'ancien Fedow a retiré la carte primaire (point 2).
 # / What the screen says when the old Fedow withdrew the primary card (point 2).
 MESSAGE_CARTE_RETIREE = (
-    "Cette carte n'est plus une carte primaire pour ce lieu. Prévenez un responsable."
+    "Cette carte n'est pas déclarée comme carte primaire auprès de Fedow. "
+    "Un admin doit enregistrer à nouveau ce responsable de caisse."
 )
 
 # Début de ce que l'écran dit quand l'ancien Fedow ne peut pas confirmer la carte
@@ -153,8 +154,9 @@ def lieu(tenant):
 
 
 # --------------------------------------------------------------------------
-# Fabriques : la carte primaire du caissier, son point de vente, son client HTTP
-# / Factories: the cashier's primary card, its point of sale, its HTTP client
+# Fabriques : le responsable de caisse, sa carte primaire, son point de vente, son
+# client HTTP
+# / Factories: the register manager, its primary card, its point of sale, its HTTP client
 # --------------------------------------------------------------------------
 
 
@@ -174,10 +176,11 @@ def creer_une_carte_nfc():
 
 def preparer_la_caisse(lieu):
     """
-    Une carte primaire en local, autorisée sur un point de vente visible, et le client
-    HTTP d'un administrateur du lieu connecté, qui demande les écrans en français.
-    / A local primary card allowed on a visible point of sale, and a logged-in venue
-    admin client asking for French screens.
+    Un responsable de caisse avec sa carte primaire, autorisé sur un point de vente
+    visible, et le client HTTP d'un administrateur du lieu connecté, qui demande les
+    écrans en français.
+    / A register manager with its primary card allowed on a visible point of sale, and a
+    logged-in venue admin client asking for French screens.
     """
     point_de_vente = PointDeVente.objects.create(
         name=f"TEST_ouverture_caisse {identifiant_unique()}",
@@ -186,19 +189,18 @@ def preparer_la_caisse(lieu):
         accepte_especes=True,
         hidden=False,
     )
-    carte_du_caissier = creer_une_carte_nfc()
-    carte_primaire = CartePrimaire.objects.create(
-        carte=carte_du_caissier,
+    responsable_de_caisse = creer_un_responsable_de_caisse(
+        points_de_vente=[point_de_vente],
         edit_mode=False,
     )
-    carte_primaire.points_de_vente.add(point_de_vente)
+    carte_du_caissier = responsable_de_caisse.carte_primaire()
 
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     client_du_caissier.defaults["HTTP_ACCEPT_LANGUAGE"] = "fr"
     return SimpleNamespace(
         point_de_vente=point_de_vente,
         carte_du_caissier=carte_du_caissier,
-        carte_primaire=carte_primaire,
+        responsable_de_caisse=responsable_de_caisse,
         client_du_caissier=client_du_caissier,
     )
 
@@ -321,10 +323,16 @@ def message_de_l_ecran(reponse):
     return " ".join(texte.split())
 
 
-def la_carte_primaire_existe_encore(caisse):
-    """La carte primaire du caissier est-elle toujours en base ?
-    / Is the cashier's primary card still in the database?"""
-    return CartePrimaire.objects.filter(pk=caisse.carte_primaire.pk).exists()
+def le_responsable_existe_encore(caisse):
+    """Le responsable de caisse du caissier est-il toujours en base, avec sa carte liée ?
+    / Is the cashier's register manager still in the database, with its card linked?"""
+    responsable_existe = ResponsableCaisse.objects.filter(
+        pk=caisse.responsable_de_caisse.pk
+    ).exists()
+    carte_toujours_liee = CarteCashless.objects.filter(
+        pk=caisse.carte_du_caissier.pk, user=caisse.responsable_de_caisse.user
+    ).exists()
+    return responsable_existe and carte_toujours_liee
 
 
 def messages_journalises(caplog, niveau):
@@ -368,7 +376,7 @@ def test_ouverture_carte_encore_primaire_pour_l_ancien_fedow_s_ouvre_comme_avant
     assert reponse.status_code == 200
     assert la_caisse_s_ouvre(reponse), reponse.content.decode()
     assert str(caisse.point_de_vente.uuid) in reponse["HX-Redirect"]
-    assert la_carte_primaire_existe_encore(caisse)
+    assert le_responsable_existe_encore(caisse)
     assert faux_ancien_fedow.appels_a_set_primary == []
 
 
@@ -378,17 +386,16 @@ def test_ouverture_carte_encore_primaire_pour_l_ancien_fedow_s_ouvre_comme_avant
 # --------------------------------------------------------------------------
 
 
-def test_ouverture_carte_plus_primaire_pour_l_ancien_fedow_la_supprime_en_local(
+def test_ouverture_carte_plus_primaire_pour_l_ancien_fedow_refuse_sans_rien_supprimer(
     lieu, caplog
 ):
     """
     L'ancien Fedow répond `is_primary: false` : pas de redirection, l'écran dit que la
-    carte n'est plus une carte primaire pour ce lieu (prévenir un responsable), la
-    `CartePrimaire` locale n'existe plus, aucun `set_primary` (l'ancien Fedow l'a déjà
-    retirée), un avertissement journalisé qui nomme la carte.
-    La carte NFC elle-même reste : seule la carte primaire est supprimée.
-    / Old Fedow says not primary: register closed, local primary card deleted, no
-    `set_primary`, a warning logged. The NFC card itself stays.
+    carte n'est pas déclarée comme carte primaire auprès de Fedow, rien
+    n'est supprimé en local (le responsable et sa carte restent), aucun `set_primary`,
+    un avertissement journalisé qui nomme la carte.
+    / Old Fedow says not primary: register closed, nothing deleted locally, no
+    `set_primary`, a warning logged.
     """
     caisse = preparer_la_caisse(lieu)
     tag_de_la_carte = caisse.carte_du_caissier.tag_id
@@ -402,8 +409,7 @@ def test_ouverture_carte_plus_primaire_pour_l_ancien_fedow_la_supprime_en_local(
 
     assert message_de_l_ecran(reponse) == MESSAGE_CARTE_RETIREE
 
-    assert not la_carte_primaire_existe_encore(caisse)
-    assert CarteCashless.objects.filter(pk=caisse.carte_du_caissier.pk).exists()
+    assert le_responsable_existe_encore(caisse)
     assert faux_ancien_fedow.appels_a_set_primary == []
 
     avertissements_sur_la_carte = []
@@ -437,7 +443,7 @@ def test_ouverture_ancien_fedow_en_echec_refuse_sans_rien_supprimer(
     """
     L'ancien Fedow ne répond pas, répond une erreur ou une réponse illisible : pas de
     redirection, l'écran dit que la carte n'a pas pu être vérifiée (message différent
-    du point 2), la carte primaire existe toujours, une erreur journalisée qui nomme la
+    du point 2), le responsable existe toujours, une erreur journalisée qui nomme la
     carte et porte la cause réelle.
     / Old Fedow fails: register closed, nothing deleted, an error logged with the cause.
     """
@@ -451,7 +457,7 @@ def test_ouverture_ancien_fedow_en_echec_refuse_sans_rien_supprimer(
     assert reponse.status_code == 200
     assert not la_caisse_s_ouvre(reponse)
     verifier_le_message_de_verification_impossible(reponse)
-    assert la_carte_primaire_existe_encore(caisse)
+    assert le_responsable_existe_encore(caisse)
     assert faux_ancien_fedow.appels_a_set_primary == []
 
     cause_de_l_echec = str(erreur_de_l_ancien_fedow)
@@ -496,7 +502,7 @@ def test_ouverture_carte_inconnue_de_l_ancien_fedow_refuse_sans_rien_supprimer(
     assert reponse.status_code == 200
     assert not la_caisse_s_ouvre(reponse)
     verifier_le_message_de_verification_impossible(reponse)
-    assert la_carte_primaire_existe_encore(caisse)
+    assert le_responsable_existe_encore(caisse)
     assert faux_ancien_fedow.appels_a_set_primary == []
 
     erreurs_sur_la_carte = []
@@ -537,7 +543,7 @@ def test_ouverture_carte_connue_seulement_de_l_ancien_fedow_la_rapatrie(lieu):
     """
     Carte absente de la base mais connue de l'ancien Fedow (chargée par `import_cards`) :
     elle est rapatriée, rattachée au lieu, et l'écran dit « Carte non primaire ». Elle
-    apparaît alors dans l'admin des cartes primaires (filtre `detail__origine`).
+    apparaît alors dans l'admin des cartes (filtre `detail__origine`).
     / Card known only by the old Fedow: fetched, attached to the venue, "not primary".
     """
     caisse = preparer_la_caisse(lieu)
@@ -583,7 +589,7 @@ def test_ouverture_carte_non_primaire_en_local_n_interroge_pas_l_ancien_fedow(li
 def test_ouverture_l_ancien_fedow_recoit_le_tag_de_la_carte_scannee(lieu):
     """
     L'ancien Fedow est interrogé une fois, avec le tag de la carte scannée, et aucun
-    autre. Une deuxième carte primaire existe dans le lieu : elle n'est pas demandée.
+    autre. Un deuxième responsable existe dans le lieu : elle n'est pas demandée.
     / The old Fedow is asked once, with the scanned card's tag only.
     """
     caisse = preparer_la_caisse(lieu)
@@ -607,7 +613,7 @@ def test_ouverture_lieu_non_relie_a_l_ancien_fedow_refuse_sans_rien_supprimer(
 ):
     """
     Lieu non relié à l'ancien Fedow (`can_fedow()` faux) : pas de redirection, l'écran
-    dit que le lieu n'est pas relié à Fedow, la carte primaire existe toujours, une
+    dit que le lieu n'est pas relié à Fedow, le responsable existe toujours, une
     erreur journalisée qui nomme la carte. Le client `FedowAPI` n'est jamais créé (sa
     création lancerait `create_place`, un appel réseau), et la carte n'est pas lue.
     / Unlinked venue: register closed, nothing deleted, an error logged with the tag,
@@ -631,7 +637,7 @@ def test_ouverture_lieu_non_relie_a_l_ancien_fedow_refuse_sans_rien_supprimer(
     assert reponse.status_code == 200
     assert not la_caisse_s_ouvre(reponse)
     assert message_de_l_ecran(reponse) == MESSAGE_LIEU_NON_RELIE
-    assert la_carte_primaire_existe_encore(caisse)
+    assert le_responsable_existe_encore(caisse)
     assert construction_de_fedow_api.call_count == 0
     assert tags_demandes == []
 

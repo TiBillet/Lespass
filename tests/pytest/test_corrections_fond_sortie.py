@@ -581,7 +581,6 @@ class TestCorrectionsFondSortie(FastTenantTestCase):
         """
         response = self.c.post('/laboutik/caisse/creer-sortie-de-caisse/', {
             'uuid_pv': str(self.pv.uuid),
-            'tag_id_cm': 'TAG123',
         })
 
         assert response.status_code == 400
@@ -595,7 +594,7 @@ class TestCorrectionsFondSortie(FastTenantTestCase):
         # / HTMX back button targeting the form with preserved uuid_pv
         assert 'data-testid="alerte-vz-btn-retour"' in contenu
         assert f'uuid_pv={self.pv.uuid}' in contenu
-        assert 'tag_id_cm=TAG123' in contenu
+        assert 'tag_id_cm' not in contenu
         assert 'hx-target="#ventes-zone"' in contenu
 
         # Plus d'usage du vieux partial hx_messages.html dans ce flow

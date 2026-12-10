@@ -131,12 +131,15 @@ from fabriques_ecran import (  # noqa: E402
     texte_sans_espaces_en_trop,
     textes_des_elements,
 )
+from fabriques_responsable_caisse import (  # noqa: E402
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
 from fabriques_vente import creer_tarif_vendu, verifier_egalites  # noqa: E402
 from fedow_connect.models import FedowConfig  # noqa: E402
 from fedow_core.models import Asset  # noqa: E402
 from fedow_public.models import AssetFedowPublic  # noqa: E402
 from laboutik.models import (  # noqa: E402
-    CartePrimaire,
     CompteComptable,
     LaboutikConfiguration,
     MappingMonnaie,
@@ -3410,20 +3413,13 @@ class TestPlanComptableUnique(FastTenantTestCase):
             _un_autre_lieu(), categorie=AssetFedowPublic.TOKEN_LOCAL_NOT_FIAT
         )
 
-        # La caisse : un point de vente, la carte primaire du caissier (autorisée sur
-        # ce point de vente), la carte du client. 8 caractères au plus (PIEGES 9.31).
-        # / The register: a point of sale, the cashier's primary card, the card.
+        # La caisse : un point de vente, le responsable de caisse du caissier (autorisé
+        # sur ce point de vente), la carte du client. 8 caractères au plus (PIEGES 9.31).
+        # / The register: a point of sale, the cashier's register manager, the card.
         point_de_vente = _point_de_vente("Comptoir vidage plan unique")
-        identifiant_de_la_carte_primaire = identifiant_unique().upper()
-        carte_du_caissier = CarteCashless.objects.create(
-            tag_id=identifiant_de_la_carte_primaire,
-            number=identifiant_de_la_carte_primaire,
-            uuid=uuid.uuid4(),
+        responsable_du_caissier = creer_un_responsable_de_caisse(
+            points_de_vente=[point_de_vente], edit_mode=False
         )
-        carte_primaire = CartePrimaire.objects.create(
-            carte=carte_du_caissier, edit_mode=False
-        )
-        carte_primaire.points_de_vente.add(point_de_vente)
         identifiant_de_la_carte_du_client = identifiant_unique().upper()
         carte_du_client = CarteCashless.objects.create(
             tag_id=identifiant_de_la_carte_du_client,
@@ -3456,6 +3452,7 @@ class TestPlanComptableUnique(FastTenantTestCase):
         }
 
         navigateur, _administrateur = _navigateur_d_un_admin_du_lieu(self.tenant)
+        ouvrir_la_caisse_en_session(navigateur, responsable_du_caissier)
         with configuration_modifiee(module_caisse=True, module_monnaie_locale=True):
             with taches_celery_enregistrees():
                 with patch.object(FedowConfig, "can_fedow", return_value=True):
@@ -3466,7 +3463,6 @@ class TestPlanComptableUnique(FastTenantTestCase):
                             "/laboutik/paiement/vider_carte/",
                             {
                                 "tag_id": carte_du_client.tag_id,
-                                "tag_id_cm": carte_du_caissier.tag_id,
                                 "uuid_pv": str(point_de_vente.uuid),
                                 "vider_carte": "false",
                             },

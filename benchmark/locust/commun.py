@@ -273,9 +273,11 @@ class CaisseConnectee:
         )
 
     def donnees_du_panier(self, articles):
+        # Le responsable de caisse est dans la session (cookie), posee par
+        # l'ouverture par carte primaire : rien a envoyer de plus.
+        # / The register manager lives in the session cookie set at opening.
         donnees = {
             "uuid_pv": self.uuid_du_point_de_vente,
-            "tag_id_cm": self.carte_primaire,
             "type_app": "android",
         }
         for article in articles:

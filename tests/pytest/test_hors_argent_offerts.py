@@ -73,6 +73,10 @@ from laboutik.models import (  # noqa: E402
 )
 from laboutik.reports import RapportComptableService  # noqa: E402
 from fabriques_ecran import euros  # noqa: E402
+from fabriques_responsable_caisse import (  # noqa: E402
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
 
 PRIX_VIN_CENTIMES = 500
 
@@ -195,10 +199,11 @@ class TestLignesHorsArgent(FastTenantTestCase):
     # ------------------------------------------------------------------
 
     def _payer(
-        self, moyen, cle_article, quantite, total_centimes, tag_id=None, tag_id_cm=None
+        self, moyen, cle_article, quantite, total_centimes, tag_id=None
     ):
         """Encaisse par la VRAIE route de paiement, reseau federe coupe.
-        `tag_id_cm` : la carte primaire du caissier (obligatoire pour une recharge).
+        Une recharge exige un responsable de caisse avec le droit de recharger, ouvert
+        avant dans la session (`_ouvrir_la_caisse_avec_un_responsable`).
         / Collects through the REAL payment route, federated network off."""
         donnees = {
             "uuid_pv": str(self.point_de_vente.uuid),
@@ -209,8 +214,6 @@ class TestLignesHorsArgent(FastTenantTestCase):
         }
         if tag_id is not None:
             donnees["tag_id"] = tag_id
-        if tag_id_cm is not None:
-            donnees["tag_id_cm"] = tag_id_cm
         with (
             mock.patch("laboutik.views.FedowConfig") as configuration_fedow,
             mock.patch("laboutik.views.FedowAPI"),
@@ -324,8 +327,8 @@ class TestLignesHorsArgent(FastTenantTestCase):
         argent) », lu dans la section « Offerts » du rapport des ventes : 2 vins
         offerts par le gerant (bouton OFFRIR), valeur catalogue 2 x 5,00 € = 10,00 €.
         / The current recap shows the "Offerts" table: 2 gifted wines, 10.00 €."""
-        carte_du_gerant = self._carte_primaire("GER8AAAA", mode_gerant=True)
-        reponse_de_l_offre = self._offrir(carte_du_gerant.tag_id, self.vin.uuid, 2, 1000)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
+        reponse_de_l_offre = self._offrir(self.vin.uuid, 2, 1000)
         assert reponse_de_l_offre.status_code == 200, (
             reponse_de_l_offre.content.decode()[:400]
         )
@@ -350,8 +353,8 @@ class TestLignesHorsArgent(FastTenantTestCase):
         wine only."""
         from laboutik.printing.formatters import formatter_ticket_cloture
 
-        carte_du_gerant = self._carte_primaire("GER9AAAA", mode_gerant=True)
-        reponse_de_l_offre = self._offrir(carte_du_gerant.tag_id, self.vin.uuid, 2, 1000)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
+        reponse_de_l_offre = self._offrir(self.vin.uuid, 2, 1000)
         assert reponse_de_l_offre.status_code == 200, (
             reponse_de_l_offre.content.decode()[:400]
         )
@@ -449,8 +452,8 @@ class TestLignesHorsArgent(FastTenantTestCase):
         """Corriger une recharge cadeau en especes ferait apparaitre de l'argent
         jamais encaisse : refuse.
         / Correcting a gift top-up into cash would create money: refused."""
-        carte_du_caissier = self._carte_primaire(
-            "REC1AAAA", mode_gerant=False, mode_recharge=True
+        self._ouvrir_la_caisse_avec_un_responsable(
+            mode_gerant=False, mode_recharge=True
         )
         self._payer(
             "nfc",
@@ -458,7 +461,6 @@ class TestLignesHorsArgent(FastTenantTestCase):
             1,
             1000,
             tag_id=self.carte.tag_id,
-            tag_id_cm=carte_du_caissier.tag_id,
         )
         ligne_offerte = LigneArticle.objects.get(
             source_offert=LigneArticle.SourceOffert.OFFRIR
@@ -491,34 +493,32 @@ class TestLignesHorsArgent(FastTenantTestCase):
     # Bouton OFFRIR en mode gerant / GIFT button in manager mode
     # ------------------------------------------------------------------
 
-    def _carte_primaire(self, tag_id, mode_gerant, mode_recharge=False):
-        """Une carte primaire (carte du caissier) avec acces au point de vente.
-        `mode_recharge=True` : le caissier a le droit de recharger.
-        / A primary card (cashier card) with access to the point of sale."""
-        from laboutik.models import CartePrimaire
-
-        carte_du_caissier = CarteCashless.objects.create(tag_id=tag_id, number=tag_id)
-        carte_primaire = CartePrimaire.objects.create(
-            carte=carte_du_caissier, edit_mode=mode_gerant, mode_recharge=mode_recharge
+    def _ouvrir_la_caisse_avec_un_responsable(self, mode_gerant, mode_recharge=False):
+        """Un responsable de caisse avec acces au point de vente, ouvert dans la session
+        du navigateur. `mode_recharge=True` : il a le droit de recharger.
+        / A register manager with access to the point of sale, opened in the browser
+        session."""
+        responsable = creer_un_responsable_de_caisse(
+            points_de_vente=[self.point_de_vente],
+            edit_mode=mode_gerant,
+            mode_recharge=mode_recharge,
         )
-        carte_primaire.points_de_vente.add(self.point_de_vente)
-        return carte_du_caissier
+        ouvrir_la_caisse_en_session(self.navigateur, responsable)
+        return responsable
 
-    def _demander_les_moyens_de_paiement(self, tag_id_cm, cle_article, quantite):
+    def _demander_les_moyens_de_paiement(self, cle_article, quantite):
         return self.navigateur.post(
             "/laboutik/paiement/moyens_paiement/",
             data={
                 "uuid_pv": str(self.point_de_vente.uuid),
-                "tag_id_cm": tag_id_cm,
                 f"repid-{cle_article}": str(quantite),
             },
         )
 
-    def _offrir(self, tag_id_cm, cle_article, quantite, total_centimes, tag_id=None):
+    def _offrir(self, cle_article, quantite, total_centimes, tag_id=None):
         donnees = {
             "uuid_pv": str(self.point_de_vente.uuid),
             "moyen_paiement": "gift",
-            "tag_id_cm": tag_id_cm,
             "total": str(total_centimes),
             "given_sum": "0",
             f"repid-{cle_article}": str(quantite),
@@ -527,15 +527,13 @@ class TestLignesHorsArgent(FastTenantTestCase):
             donnees["tag_id"] = tag_id
         return self.navigateur.post("/laboutik/paiement/payer/", data=donnees)
 
-    def test_la_tuile_offrir_apparait_pour_une_carte_en_mode_gerant(self):
-        """Carte primaire en mode gerant : la tuile OFFRIR est proposee, avec le
+    def test_la_tuile_offrir_apparait_pour_un_responsable_en_mode_gerant(self):
+        """Responsable en mode gerant : la tuile OFFRIR est proposee, avec le
         total du panier pour l'ecran de confirmation.
-        / Manager-mode primary card: the GIFT tile is offered, with the total."""
-        carte_du_gerant = self._carte_primaire("GER1AAAA", mode_gerant=True)
+        / Manager-mode register manager: the GIFT tile is offered, with the total."""
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
 
-        reponse = self._demander_les_moyens_de_paiement(
-            carte_du_gerant.tag_id, self.vin.uuid, 2
-        )
+        reponse = self._demander_les_moyens_de_paiement(self.vin.uuid, 2)
 
         contenu = reponse.content.decode()
         assert reponse.status_code == 200, contenu[:400]
@@ -545,13 +543,11 @@ class TestLignesHorsArgent(FastTenantTestCase):
         )
 
     def test_pas_de_tuile_offrir_sans_mode_gerant(self):
-        """Carte primaire sans mode gerant : pas de tuile OFFRIR.
-        / Primary card without manager mode: no GIFT tile."""
-        carte_du_caissier = self._carte_primaire("CAI1AAAA", mode_gerant=False)
+        """Responsable sans mode gerant : pas de tuile OFFRIR.
+        / Register manager without manager mode: no GIFT tile."""
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=False)
 
-        reponse = self._demander_les_moyens_de_paiement(
-            carte_du_caissier.tag_id, self.vin.uuid, 2
-        )
+        reponse = self._demander_les_moyens_de_paiement(self.vin.uuid, 2)
 
         assert reponse.status_code == 200
         assert 'data-testid="paiement-btn-offrir"' not in reponse.content.decode()
@@ -560,9 +556,9 @@ class TestLignesHorsArgent(FastTenantTestCase):
         """2 vins offerts : une ligne entierement offerte (source OFFRIR) au prix du
         vin, quantite 2, sans TVA ; la vente a un reglement « offert » (FREE).
         / 2 wines gifted: one fully offered line, qty 2, no VAT; a FREE payment."""
-        carte_du_gerant = self._carte_primaire("GER2AAAA", mode_gerant=True)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
 
-        reponse = self._offrir(carte_du_gerant.tag_id, self.vin.uuid, 2, 1000)
+        reponse = self._offrir(self.vin.uuid, 2, 1000)
 
         assert reponse.status_code == 200, reponse.content.decode()[:400]
         ligne = LigneArticle.objects.get(source_offert=LigneArticle.SourceOffert.OFFRIR)
@@ -574,9 +570,9 @@ class TestLignesHorsArgent(FastTenantTestCase):
     def test_offrir_est_refuse_sans_mode_gerant(self):
         """Un POST « gift » sur un panier payant, sans mode gerant : refuse.
         / A "gift" POST on a paying cart without manager mode: refused."""
-        carte_du_caissier = self._carte_primaire("CAI2AAAA", mode_gerant=False)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=False)
 
-        reponse = self._offrir(carte_du_caissier.tag_id, self.vin.uuid, 2, 1000)
+        reponse = self._offrir(self.vin.uuid, 2, 1000)
 
         assert reponse.status_code == 400
         assert not LigneArticle.objects.filter(
@@ -586,10 +582,9 @@ class TestLignesHorsArgent(FastTenantTestCase):
     def test_offrir_une_recharge_en_euros_est_refuse(self):
         """Offrir une recharge en euros creerait de la monnaie remboursable : refuse.
         / Gifting a euro top-up would create refundable money: refused."""
-        carte_du_gerant = self._carte_primaire("GER3AAAA", mode_gerant=True)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
 
         reponse = self._offrir(
-            carte_du_gerant.tag_id,
             self._cle_du_tarif(self.recharge_euros, "10"),
             1,
             1000,
@@ -602,7 +597,7 @@ class TestLignesHorsArgent(FastTenantTestCase):
     def test_offrir_un_retour_de_consigne_est_refuse(self):
         """Offrir un retour de consigne n'a pas de sens (un remboursement) : refuse.
         / Gifting a deposit return makes no sense (it is a refund): refused."""
-        carte_du_gerant = self._carte_primaire("GER4AAAA", mode_gerant=True)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
         retour_consigne = Product.objects.create(
             name="Retour gobelet hors argent",
             methode_caisse=Product.RETOUR_CONSIGNE,
@@ -614,7 +609,7 @@ class TestLignesHorsArgent(FastTenantTestCase):
         )
         self.point_de_vente.products.add(retour_consigne)
 
-        reponse = self._offrir(carte_du_gerant.tag_id, retour_consigne.uuid, 1, -100)
+        reponse = self._offrir(retour_consigne.uuid, 1, -100)
 
         assert reponse.status_code == 400
         assert not LigneArticle.objects.exists()
@@ -623,7 +618,7 @@ class TestLignesHorsArgent(FastTenantTestCase):
         """Adhesion : apres l'identification du client, la tuile OFFRIR est proposee
         au gerant.
         / Membership: after client identification, the GIFT tile is offered."""
-        carte_du_gerant = self._carte_primaire("GER5AAAA", mode_gerant=True)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
         adhesion = Product.objects.create(
             name="Adhesion hors argent",
             categorie_article=Product.ADHESION,
@@ -636,7 +631,6 @@ class TestLignesHorsArgent(FastTenantTestCase):
             "/laboutik/paiement/identifier_client/",
             data={
                 "uuid_pv": str(self.point_de_vente.uuid),
-                "tag_id_cm": carte_du_gerant.tag_id,
                 "email_adhesion": "adherent-offert@tibillet.localhost",
                 "prenom_adhesion": "Ada",
                 "nom_adhesion": "Offerte",

@@ -29,7 +29,8 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
    - recharge offerte (RC / TM) : « Offrir » → POST identifier_client()
    Ces deux vues existent deja : elles font la recharge, la compta et
    l'ecran de succes. Les champs envoyes sont dans #card-recharge-form.
-   tag_id_cm (carte primaire) et hostname_client viennent de #addition-form.
+   hostname_client vient de #addition-form. Le responsable de caisse (droit
+   de recharger) est lu dans la session par le serveur.
 {% endcomment %}
 {% url 'laboutik-paiement-recharge_carte' as url_recharge %}
 <div id="card-recharge-zone" class="card-modes" aria-live="polite" data-testid="retour-carte-recharge">
@@ -182,7 +183,7 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
           {# / Paid top-up: submitted to payer() by the confirmation popup's Validate.   #}
           <form id="card-recharge-form" hidden
                 hx-post="{% url 'laboutik-paiement-payer' %}"
-                hx-include="#addition-form [name='tag_id_cm'], #addition-form [name='hostname_client'], #addition-form [name='given_sum']"
+                hx-include="#addition-form [name='hostname_client'], #addition-form [name='given_sum']"
                 hx-target="#messages" hx-swap="outerHTML"
                 hx-sync="this:drop"
                 hx-disabled-elt="#bt-valider-layer2">
@@ -211,7 +212,7 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
                       data-testid="recharge-btn-annuler">{% translate "Annuler" %}</button>
               <button type="button" class="card-valider"
                       hx-post="{% url 'laboutik-paiement-identifier_client' %}"
-                      hx-include="#card-recharge-form, #addition-form [name='tag_id_cm'], #addition-form [name='hostname_client']"
+                      hx-include="#card-recharge-form, #addition-form [name='hostname_client']"
                       hx-target="#messages" hx-swap="outerHTML"
                       data-loading-disable
                       data-testid="recharge-btn-offrir">{% translate "Offrir" %}</button>

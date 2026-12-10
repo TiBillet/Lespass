@@ -5,8 +5,11 @@
     {% if detail.type == 'ticket' %}
         {# --- Billet : image event ou placeholder ticket --- #}
         {# --- Ticket: event image or ticket placeholder --- #}
-        {% if detail.event.img %}
-            <img src="{{ detail.event.img.med.url }}" alt="{{ detail.event.name }}"
+        {# Image de l'événement, sinon 1re image de sa galerie (Event.image_de_l_evenement_ou_de_sa_galerie). #}
+        {# / Event image, else first gallery image. #}
+        {% with image_de_l_evenement=detail.event.image_de_l_evenement_ou_de_sa_galerie %}
+        {% if image_de_l_evenement %}
+            <img src="{{ image_de_l_evenement.med.url }}" alt="{{ detail.event.name }}"
                  class="rounded" style="width: 64px; height: 64px; object-fit: cover;">
         {% else %}
             <div class="rounded bg-secondary bg-opacity-25 d-flex align-items-center justify-content-center"
@@ -14,6 +17,7 @@
                 <i class="bi bi-ticket-perforated fs-4 text-secondary" aria-hidden="true"></i>
             </div>
         {% endif %}
+        {% endwith %}
         <div class="flex-grow-1">
         {# Pass : son nom, son prix total et la liste de ses événements (BaseBillet/context_processors.py). #}
         {# / Pass: name, total price and its events. #}

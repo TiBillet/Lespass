@@ -119,7 +119,7 @@ def carte_provisionnee_dans_fedow(tenant):
             #                          ne la crée PAS chez Fedow. Elle n'y existe que sur
             #                          un Fedow provisionné avant cette règle. Si elle y
             #                          est, c'est la carte sûre pour ce test (pas de
-            #                          CartePrimaire, pas de garnissage, pas de user).
+            #                          responsable de caisse, pas de garnissage, pas de user).
             # On essaie donc CLIENT4 en PREMIER ; les autres ne servent que de filet de
             # secours si l'étape 1 a échoué et que CLIENT4 n'est pas sur ce Fedow.
             # / ISOLATION (anti-flaky): priority order chosen to AVOID collisions with the
@@ -175,7 +175,7 @@ def carte_provisionnee_dans_fedow(tenant):
         # prochaine run), mais on ne SUPPRIME le wallet miroir QUE si la carte locale
         # a été créée par ce test. Si on a réutilisé une carte de démo seedée (filet de
         # secours), son wallet peut être partagé / garni par create_test_pos_data ou
-        # référencé par une CartePrimaire — le supprimer casserait d'autres tests.
+        # référencé par un responsable de caisse — le supprimer casserait d'autres tests.
         # / Always DETACH the ephemeral wallet from the card (neutral state for next run),
         # but only DELETE the mirror wallet if THIS test created the local card. If we
         # reused a seeded demo card (fallback), its wallet may be shared/credited/primary —

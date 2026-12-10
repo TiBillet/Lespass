@@ -577,21 +577,24 @@ def test_mon_compte_apres_un_void_v1_detache_l_ancienne_carte_en_local(
         assert carte_a.user_id is None, "Mon compte n'a pas aligne Lespass sur Fedow."
 
 
-def test_mon_compte_apres_un_void_v1_retire_la_carte_des_cartes_primaires(
+def test_mon_compte_apres_un_void_v1_la_carte_n_ouvre_plus_la_caisse(
     tenant, detail_des_cartes,
 ):
     """
-    Une carte de caissier (laboutik.CartePrimaire) detachee chez Fedow par la caisse V1 :
-    a l'ouverture de /my_account/ par son ancien porteur, elle est retiree des cartes
-    primaires. Une carte perdue ne doit plus ouvrir de caisse.
-    / A cashier card detached on Fedow by the V1 register is removed from the primary
-    cards when its former holder opens /my_account/.
+    La carte d'un responsable de caisse (laboutik.ResponsableCaisse) detachee chez Fedow
+    par la caisse V1 : a l'ouverture de /my_account/ par son ancien porteur, elle est
+    detachee du compte. Une carte sans compte n'est plus primaire : elle n'ouvre plus de
+    caisse.
+    / A register manager's card detached on Fedow by the V1 register is detached from the
+    account when its former holder opens /my_account/: it no longer opens a register.
     """
-    from laboutik.models import CartePrimaire
+    from laboutik.models import ResponsableCaisse, responsable_de_la_carte
 
     utilisateur, carte_a = _carte_liee_et_son_porteur(tenant, detail_des_cartes, "voidcaissier")
     with tenant_context(tenant):
-        CartePrimaire.objects.create(carte=carte_a)
+        ResponsableCaisse.objects.create(user=utilisateur)
+        carte_a.refresh_from_db()
+        assert responsable_de_la_carte(carte_a) is not None
     _perte_declaree_par_un_autre_client_fedow(tenant, utilisateur, carte_a, admin_user=None)
 
     navigateur = DjangoClient(HTTP_HOST=HOTE_DU_LIEU)
@@ -601,7 +604,8 @@ def test_mon_compte_apres_un_void_v1_retire_la_carte_des_cartes_primaires(
     assert reponse.status_code == 200, f"statut inattendu : {reponse.status_code}"
 
     with tenant_context(tenant):
-        assert not CartePrimaire.objects.filter(carte=carte_a).exists(), (
+        carte_a.refresh_from_db()
+        assert responsable_de_la_carte(carte_a) is None, (
             "La carte de caissier detachee chez Fedow ouvre encore la caisse du lieu."
         )
 
@@ -729,22 +733,25 @@ def test_mon_compte_rend_la_carte_au_porteur_de_fedow_sans_toucher_aux_soldes_de
     assert not alertes, f"Alerte de divergence inattendue : {alertes}"
 
 
-def test_mon_compte_retire_des_cartes_primaires_une_carte_reprise_a_un_ancien_porteur(
+def test_mon_compte_une_carte_reprise_a_un_ancien_porteur_n_ouvre_plus_la_caisse(
     tenant, detail_des_cartes,
 ):
     """
-    La carte de caissier d'un ancien porteur, passee a quelqu'un d'autre chez Fedow, ne
-    doit plus ouvrir la caisse quand le nouveau porteur ouvre /my_account/.
-    / A former holder's cashier card, now someone else's on Fedow, stops opening the POS.
+    La carte d'un ancien porteur responsable de caisse, passee a quelqu'un d'autre chez
+    Fedow, ne doit plus ouvrir la caisse quand le nouveau porteur ouvre /my_account/ :
+    la carte suit son nouveau compte, qui n'est pas responsable.
+    / A former holder's (register manager) card, now someone else's on Fedow, stops
+    opening the POS.
     """
-    from laboutik.models import CartePrimaire
+    from laboutik.models import ResponsableCaisse, responsable_de_la_carte
 
     porteur, carte = _carte_liee_et_son_porteur(tenant, detail_des_cartes, "repriscaisse")
     ancien_porteur = _adherent_avec_wallet_fedow(tenant, "anciencaisse")
     with tenant_context(tenant):
         carte.user = ancien_porteur
         carte.save(update_fields=["user"])
-        CartePrimaire.objects.create(carte=carte)
+        ResponsableCaisse.objects.create(user=ancien_porteur)
+        assert responsable_de_la_carte(carte) is not None
 
     navigateur = DjangoClient(HTTP_HOST=HOTE_DU_LIEU)
     navigateur.force_login(porteur)
@@ -753,7 +760,8 @@ def test_mon_compte_retire_des_cartes_primaires_une_carte_reprise_a_un_ancien_po
     assert reponse.status_code == 200, f"statut inattendu : {reponse.status_code}"
 
     with tenant_context(tenant):
-        assert not CartePrimaire.objects.filter(carte=carte).exists(), (
+        carte.refresh_from_db()
+        assert responsable_de_la_carte(carte) is None, (
             "La carte reprise a un ancien porteur ouvre encore la caisse du lieu."
         )
 
@@ -789,15 +797,19 @@ def test_une_carte_primaire_de_caissier_perdue_n_ouvre_plus_la_caisse(
     tenant, detail_des_cartes, navigateur_admin_du_lieu,
 ):
     """
-    Une carte de caissier (laboutik.CartePrimaire) declaree perdue est retiree des cartes
-    primaires : elle ne doit plus ouvrir la caisse du lieu.
-    / A lost cashier card is removed from the primary cards: it no longer opens the POS.
+    La carte d'un responsable de caisse (laboutik.ResponsableCaisse) declaree perdue est
+    detachee de son compte : elle n'est plus primaire, elle ne doit plus ouvrir la caisse
+    du lieu.
+    / A lost register manager card is detached from its account: no longer primary, it no
+    longer opens the POS.
     """
-    from laboutik.models import CartePrimaire
+    from laboutik.models import ResponsableCaisse, responsable_de_la_carte
 
     utilisateur, carte = _carte_liee_et_son_porteur(tenant, detail_des_cartes, "caissier")
     with tenant_context(tenant):
-        CartePrimaire.objects.create(carte=carte)
+        ResponsableCaisse.objects.create(user=utilisateur)
+        carte.refresh_from_db()
+        assert responsable_de_la_carte(carte) is not None
 
     with override_settings(DEBUG=True):
         reponse = navigateur_admin_du_lieu.post(
@@ -807,7 +819,8 @@ def test_une_carte_primaire_de_caissier_perdue_n_ouvre_plus_la_caisse(
     _verifier_la_reponse_du_bouton(reponse, niveaux_de_message.SUCCESS)
 
     with tenant_context(tenant):
-        assert not CartePrimaire.objects.filter(carte=carte).exists(), (
+        carte.refresh_from_db()
+        assert responsable_de_la_carte(carte) is None, (
             "La carte de caissier perdue ouvre encore la caisse du lieu."
         )
 

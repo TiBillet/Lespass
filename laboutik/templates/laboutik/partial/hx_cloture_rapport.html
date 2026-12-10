@@ -90,8 +90,12 @@ ecrits a la francaise, aucune regle d'affichage n'est recopiee ici.
     <!-- Retour a l'ecran de selection du point de vente (ferme la caisse) -->
     <!-- / Back to the POS selection screen (closes the register) -->
     <div class="cloture-fin">
+      {# type_app (state.typeApp) est gardé : sans lui, l'application Android ne #}
+      {# charge pas cordova.js et le lecteur NFC de l'écran d'ouverture ne marche pas. #}
+      {# / type_app is kept: the Android app needs it to load cordova.js. #}
       <a class="cloture-fermer"
          href="{% url 'laboutik-caisse-list' %}"
+         onclick="window.location = this.href + '?type_app=' + encodeURIComponent(state.typeApp); return false;"
          data-testid="btn-fermer-caisse">
         {% translate "Fermer la caisse" %}
       </a>

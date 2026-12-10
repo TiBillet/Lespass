@@ -30,13 +30,14 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django_tenants.utils import schema_context
 
-from AuthBillet.models import Wallet
+from AuthBillet.models import TibilletUser, Wallet
 from BaseBillet.models import CategorieProduct, Product, Price, Tva
 from Customers.models import Client
 from fedow_connect.fedow_api import CarteInconnueDeFedow
 from laboutik.carte_primaire_ancien_fedow import declarer_la_carte_primaire_a_l_ancien_fedow
 from laboutik.models import (
     CartePrimaire,
+    ResponsableCaisse,
     CompteComptable,
     PointDeVente,
     Printer,
@@ -83,6 +84,66 @@ def _qrcode_uuid_depuis_tag(tag_id):
     :return: str, uuid deterministe
     """
     return f"{tag_id.lower()}-0000-4000-8000-000000000000"
+
+
+def _declarer_la_carte_de_demo_a_l_ancien_fedow(commande, carte):
+    """
+    Déclare une carte de démo comme carte primaire du lieu auprès de l'ancien Fedow.
+    / Declares a demo card as the venue's primary card on the old Fedow.
+
+    LOCALISATION : laboutik/management/commands/create_test_pos_data.py
+
+    Sans cette déclaration, l'ancien Fedow refuse l'ouverture de la caisse par cette
+    carte, et les vidages qu'elle signe. Un refus ne plante pas la commande, mais
+    s'écrit en rouge. Rattrapage :
+    `declarer_cartes_primaires_ancien_fedow --schema <lieu> --appliquer`.
+    / Without it, the old Fedow refuses the opening and the refunds signed by this
+    card. A refusal does not crash the command but is printed loudly.
+
+    :param commande: la commande en cours (pour écrire dans stdout / stderr)
+    :param carte: CarteCashless à déclarer
+    """
+    try:
+        carte_declaree = declarer_la_carte_primaire_a_l_ancien_fedow(carte)
+        if carte_declaree:
+            commande.stdout.write(f"  Carte primaire {carte.tag_id} déclarée à l'ancien Fedow.")
+    except CarteInconnueDeFedow:
+        commande.stderr.write(commande.style.ERROR(
+            f"  Carte primaire {carte.tag_id} INCONNUE de l'ancien Fedow : "
+            "non déclarée. La créer là-bas, puis lancer la commande "
+            "declarer_cartes_primaires_ancien_fedow."
+        ))
+    except Exception as erreur_de_l_ancien_fedow:
+        commande.stderr.write(commande.style.ERROR(
+            f"  Carte primaire {carte.tag_id} REFUSÉE par l'ancien Fedow : "
+            f"{erreur_de_l_ancien_fedow}. Lancer ensuite la commande "
+            "declarer_cartes_primaires_ancien_fedow."
+        ))
+
+
+def _creer_le_compte_de_demo(email, prenom, nom):
+    """
+    Compte de démo d'un responsable de caisse, créé s'il manque.
+    / Demo account of a register manager, created when missing.
+
+    LOCALISATION : laboutik/management/commands/create_test_pos_data.py
+
+    Créé directement (pas get_or_create_user) : sous schema_context,
+    connection.tenant est un FakeTenant que get_or_create_user ne sait pas rattacher.
+    Ces comptes ne se connectent jamais : l'alignement des cartes sur Fedow (à la
+    connexion) détacherait leur carte, car l'ancien Fedow ne connaît pas ce lien.
+    / Created directly; these accounts never log in (Fedow alignment would detach the card).
+    """
+    compte_de_demo, _compte_cree = TibilletUser.objects.get_or_create(
+        email=email,
+        defaults={
+            "username": email,
+            "espece": TibilletUser.TYPE_HUM,
+            "first_name": prenom,
+            "last_name": nom,
+        },
+    )
+    return compte_de_demo
 
 
 class Command(BaseCommand):
@@ -1297,38 +1358,31 @@ class Command(BaseCommand):
                     "detail": detail_test,
                 },
             )
-            carte_primaire_cm, carte_primaire_cm_creee = CartePrimaire.objects.get_or_create(
-                carte=carte_cm,
+            # Une carte primaire est la carte du compte d'un responsable de caisse.
+            # La carte de démo est liée à un compte de démo DÉDIÉ, qui ne se connecte
+            # jamais : l'alignement des cartes sur Fedow (à la connexion) la
+            # détacherait d'un compte qui se connecte, car l'ancien Fedow ne connaît
+            # pas ce lien.
+            # / The demo card is linked to a DEDICATED demo account that never logs in:
+            #   the Fedow alignment at login would detach it from an active account.
+            if carte_cm.user is None:
+                carte_cm.user = _creer_le_compte_de_demo(
+                    "caissier.demo@tibillet.localhost", "Caissier", "Démo"
+                )
+                carte_cm.save(update_fields=["user"])
+
+            responsable_cm, _responsable_cm_cree = ResponsableCaisse.objects.get_or_create(
+                user=carte_cm.user,
                 defaults={"edit_mode": True, "mode_recharge": True},
             )
 
-            # Une carte primaire créée ici est déclarée à l'ancien Fedow (lieu relié
-            # seulement) : la même carte primaire sert aux deux Fedow. Un refus ne
-            # plante pas la commande, mais s'écrit en rouge : sans la déclaration,
-            # l'ancien Fedow refuse les vidages signés par cette carte. Rattrapage :
-            # `declarer_cartes_primaires_ancien_fedow --schema <lieu> --appliquer`.
-            # / A primary card created here is declared to the old Fedow. A refusal
-            # does not crash the command but is printed loudly.
-            if carte_primaire_cm_creee:
-                try:
-                    carte_declaree = declarer_la_carte_primaire_a_l_ancien_fedow(carte_cm)
-                    if carte_declaree:
-                        self.stdout.write(
-                            f"  Carte primaire {tag_id_cm} déclarée à l'ancien Fedow."
-                        )
-                except CarteInconnueDeFedow:
-                    self.stderr.write(self.style.ERROR(
-                        f"  Carte primaire {tag_id_cm} INCONNUE de l'ancien Fedow : "
-                        "non déclarée. La créer là-bas, puis lancer la commande "
-                        "declarer_cartes_primaires_ancien_fedow."
-                    ))
-                except Exception as erreur_de_l_ancien_fedow:
-                    self.stderr.write(self.style.ERROR(
-                        f"  Carte primaire {tag_id_cm} REFUSÉE par l'ancien Fedow : "
-                        f"{erreur_de_l_ancien_fedow}. Lancer ensuite la commande "
-                        "declarer_cartes_primaires_ancien_fedow."
-                    ))
-            carte_primaire_cm.points_de_vente.set(
+            # La carte est déclarée à l'ancien Fedow à CHAQUE lancement : la
+            # déclaration est sans effet si elle est déjà faite (réponse 208), et un
+            # échec passé (Fedow arrêté, carte pas encore créée) se rattrape ainsi.
+            # / Declared on EVERY run: harmless when already done, and a past failure
+            #   gets fixed.
+            _declarer_la_carte_de_demo_a_l_ancien_fedow(self, carte_cm)
+            responsable_cm.points_de_vente.set(
                 [
                     pdv_bar,
                     pdv_restaurant,
@@ -1341,10 +1395,108 @@ class Command(BaseCommand):
             )
             if created_cm:
                 self.stdout.write(
-                    f"  Carte primaire creee : {tag_id_cm} (tous les PV, edit_mode=True)"
+                    f"  Responsable de caisse de démo, carte {tag_id_cm} (tous les PV, edit_mode=True)"
                 )
             else:
                 self.stdout.write(f"  Carte primaire existante : {tag_id_cm}")
+
+            # --- Les autres cas d'ouverture de la caisse ---
+            # Le caissier de démo ci-dessus ouvre par sa carte ET par la liste.
+            # Les responsables suivants couvrent les autres cas :
+            # 1. « Gérante Carte Seule » : carte NFC uniquement, absente de la liste ;
+            # 2. « Bénévole Avec Carte » : carte ET liste, recharge, deux PV ;
+            # 3. « Bénévole Sans Carte » : liste seulement, aucun droit, un PV ;
+            # 4. une ancienne carte primaire SANS compte : la caisse affiche
+            #    « Carte primaire mais non liée à un responsable ».
+            # Les cartes 1, 2 et 4 existent chez l'ancien Fedow (demo_data_v2,
+            # _seed_cartes_nfc_fedow) et dans le simulateur NFC (laboutik/views.py).
+            # / The other opening cases: card only, card + list, list only, and an
+            #   old primary card without an account.
+            cas_des_responsables_de_demo = [
+                {
+                    "tag_id": settings.DEMO_TAGID_CM_CARTE_SEULE,
+                    "email": "gerante.carte-seule@tibillet.localhost",
+                    "prenom": "Gérante",
+                    "nom": "Carte Seule",
+                    "edit_mode": True,
+                    "mode_recharge": True,
+                    "carte_nfc_obligatoire": True,
+                    "points_de_vente": [pdv_bar, pdv_restaurant, pdv_terrasse, pdv_cashless],
+                },
+                {
+                    "tag_id": settings.DEMO_TAGID_CM_BENEVOLE,
+                    "email": "benevole.avec-carte@tibillet.localhost",
+                    "prenom": "Bénévole",
+                    "nom": "Avec Carte",
+                    "edit_mode": False,
+                    "mode_recharge": True,
+                    "carte_nfc_obligatoire": False,
+                    "points_de_vente": [pdv_bar, pdv_cashless],
+                },
+                {
+                    "tag_id": None,
+                    "email": "benevole.sans-carte@tibillet.localhost",
+                    "prenom": "Bénévole",
+                    "nom": "Sans Carte",
+                    "edit_mode": False,
+                    "mode_recharge": False,
+                    "carte_nfc_obligatoire": False,
+                    "points_de_vente": [pdv_bar],
+                },
+            ]
+            for cas in cas_des_responsables_de_demo:
+                compte_du_responsable = _creer_le_compte_de_demo(
+                    cas["email"], cas["prenom"], cas["nom"]
+                )
+                if cas["tag_id"] is not None:
+                    carte_du_responsable, _carte_creee = CarteCashless.objects.get_or_create(
+                        tag_id=cas["tag_id"],
+                        defaults={
+                            "uuid": _qrcode_uuid_depuis_tag(cas["tag_id"]),
+                            "number": cas["tag_id"],
+                            "detail": detail_test,
+                        },
+                    )
+                    if carte_du_responsable.user is None:
+                        carte_du_responsable.user = compte_du_responsable
+                        carte_du_responsable.save(update_fields=["user"])
+
+                responsable_de_demo, _responsable_cree = (
+                    ResponsableCaisse.objects.get_or_create(
+                        user=compte_du_responsable,
+                        defaults={
+                            "edit_mode": cas["edit_mode"],
+                            "mode_recharge": cas["mode_recharge"],
+                            "carte_nfc_obligatoire": cas["carte_nfc_obligatoire"],
+                        },
+                    )
+                )
+                responsable_de_demo.points_de_vente.set(cas["points_de_vente"])
+                # Déclarée à chaque lancement, comme la carte du caissier de démo.
+                # / Declared on every run, like the demo cashier's card.
+                if cas["tag_id"] is not None:
+                    _declarer_la_carte_de_demo_a_l_ancien_fedow(self, carte_du_responsable)
+                self.stdout.write(
+                    f"  Responsable de caisse de démo : {cas['prenom']} {cas['nom']}"
+                )
+
+            # Ancienne carte primaire sans compte : une ligne dans l'ancienne table
+            # CartePrimaire, que la migration 0006 n'a pas pu reprendre.
+            # TODO : retirer ce bloc avec la table CartePrimaire (DeleteModel).
+            # / Old primary card without an account, left in the old table.
+            tag_id_sans_compte = settings.DEMO_TAGID_CM_SANS_COMPTE
+            carte_sans_compte, _carte_creee = CarteCashless.objects.get_or_create(
+                tag_id=tag_id_sans_compte,
+                defaults={
+                    "uuid": _qrcode_uuid_depuis_tag(tag_id_sans_compte),
+                    "number": tag_id_sans_compte,
+                    "detail": detail_test,
+                },
+            )
+            CartePrimaire.objects.get_or_create(carte=carte_sans_compte)
+            self.stdout.write(
+                f"  Ancienne carte primaire sans compte : {tag_id_sans_compte}"
+            )
 
             # 2 cartes client (pour tester les paiements NFC en Phase 3)
             # Les tag_id par defaut correspondent au .env de test.
@@ -1368,7 +1520,6 @@ class Command(BaseCommand):
                     self.stdout.write(f"  Carte client existante : {tag_id_client}")
 
             # --- Associer les cartes client 1 et 2 à des users identifiés ---
-            from AuthBillet.models import TibilletUser
             clients_info = [
                 (
                     getattr(settings, "DEMO_TAGID_CLIENT1", "52BE6543").upper().strip(),

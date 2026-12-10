@@ -10,9 +10,9 @@ CE QUI EST TESTE / WHAT IS TESTED
 1. retour_carte() propose les produits de recharge du LIEU, depuis n'importe
    quel point de vente (uuid_pv envoye par hx_check_card.html) — meme un PV
    qui ne contient aucun produit de recharge, comme le Bar. Rien sans PV.
-   Regle : la zone ne s'affiche que si la carte primaire (tag_id_cm) est en
-   « mode recharge » (CartePrimaire.mode_recharge). Un point de vente
-   Cashless sur la carte ne suffit pas.
+   Regle : la zone ne s'affiche que si le responsable de caisse de la session
+   est en « mode recharge » (ResponsableCaisse.mode_recharge). Un point de vente
+   Cashless chez le responsable ne suffit pas.
 2. recharge_carte() renvoie la zone a chaque etape : QUOI, COMBIEN,
    MONTANT LIBRE (valide ou non), CONFIRMER.
 3. Les champs de l'etape CONFIRMER, postes tels quels vers les vues
@@ -42,6 +42,8 @@ from Customers.models import Client
 from QrcodeCashless.models import CarteCashless, Detail
 from fedow_core.models import Asset, Token, Transaction
 from fedow_core.services import WalletService
+from fabriques_responsable_caisse import ouvrir_la_caisse_en_session
+from laboutik.models import responsable_de_la_carte
 
 # Prefixe pour reconnaitre les donnees de ce fichier (base de dev, sans rollback)
 # / Prefix to recognise this file's data (dev DB, no rollback)
@@ -139,12 +141,22 @@ def produits_de_recharge(tenant_lespass):
 
 @pytest.fixture
 def carte_caissier(tenant_lespass):
-    """Carte primaire du caissier. / Cashier's primary card."""
+    """Carte primaire du caissier : la carte du compte du responsable de caisse (le
+    responsable est cree par la fixture `point_de_vente`).
+    / Cashier's primary card: the register manager account's card."""
     with schema_context("lespass"):
         detail, _created = Detail.objects.get_or_create(
             base_url=f"{PREFIXE}_DETAIL",
             origine=tenant_lespass,
             defaults={"generation": 0},
+        )
+        adresse_du_responsable = f"{PREFIXE}_responsable@tibillet.localhost"
+        compte_du_responsable, _created = TibilletUser.objects.get_or_create(
+            email=adresse_du_responsable,
+            defaults={
+                "username": adresse_du_responsable,
+                "espece": TibilletUser.TYPE_HUM,
+            },
         )
         carte, _created = CarteCashless.objects.get_or_create(
             tag_id=TAG_CAISSIER,
@@ -154,6 +166,8 @@ def carte_caissier(tenant_lespass):
                 "detail": detail,
             },
         )
+        carte.user = compte_du_responsable
+        carte.save(update_fields=["user"])
         yield carte
 
 
@@ -162,13 +176,13 @@ def point_de_vente(carte_caissier, produits_de_recharge):
     """
     Un point de vente comme le Bar : il accepte les especes mais ne contient
     AUCUN produit de recharge. La recharge doit quand meme etre proposee et
-    acceptee (regle : recharge depuis tous les PV), a condition que la carte du
-    caissier soit en mode recharge (fixture carte_caissier_en_mode_recharge).
-    La carte du caissier y a acces.
+    acceptee (regle : recharge depuis tous les PV), a condition que le responsable
+    soit en mode recharge (fixture carte_caissier_en_mode_recharge).
+    Le responsable de caisse du caissier y a acces.
     / A POS like the Bar: accepts cash but holds NO top-up product. Top-ups
     must still be offered and accepted (rule: top-up from every POS).
     """
-    from laboutik.models import CartePrimaire, PointDeVente
+    from laboutik.models import PointDeVente, ResponsableCaisse
 
     with schema_context("lespass"):
         pv, _created = PointDeVente.objects.get_or_create(
@@ -179,55 +193,57 @@ def point_de_vente(carte_caissier, produits_de_recharge):
         pv.save()
         pv.products.remove(produits_de_recharge["produit_local"])
         pv.products.remove(produits_de_recharge["produit_cadeau"])
-        carte_primaire, _created = CartePrimaire.objects.get_or_create(
-            carte=carte_caissier,
+        responsable, _created = ResponsableCaisse.objects.get_or_create(
+            user=carte_caissier.user,
             defaults={"edit_mode": False},
         )
-        carte_primaire.points_de_vente.add(pv)
+        responsable.points_de_vente.add(pv)
         yield pv
+        # La base de dev n'a pas de rollback : le responsable de test est retire.
+        # / The dev DB has no rollback: the test manager is removed.
+        responsable.delete()
 
 
 @pytest.fixture
 def carte_caissier_en_mode_recharge(carte_caissier, point_de_vente):
     """
-    La carte primaire du caissier passe en « mode recharge » pendant le test.
+    Le responsable de caisse du caissier passe en « mode recharge » pendant le test.
     Sans lui, la zone « Recharger » est cachee et le serveur refuse la recharge.
     La base de dev n'a pas de rollback : la case est remise a faux a la fin.
-    / The cashier's primary card is in top-up mode during the test, reset after.
+    / The cashier's register manager is in top-up mode during the test, reset after.
     """
-    from laboutik.models import CartePrimaire
-
     with schema_context("lespass"):
-        carte_primaire = CartePrimaire.objects.get(carte=carte_caissier)
-        carte_primaire.mode_recharge = True
-        carte_primaire.save(update_fields=["mode_recharge"])
-        yield carte_primaire
-        carte_primaire.mode_recharge = False
-        carte_primaire.save(update_fields=["mode_recharge"])
+        responsable = responsable_de_la_carte(carte_caissier)
+        responsable.mode_recharge = True
+        responsable.save(update_fields=["mode_recharge"])
+        yield responsable
+        responsable.mode_recharge = False
+        responsable.save(update_fields=["mode_recharge"])
 
 
 @pytest.fixture
 def point_de_vente_cashless_du_caissier(carte_caissier, point_de_vente):
     """
-    Un point de vente CASHLESS donne a la carte du caissier.
+    Un point de vente CASHLESS donne au responsable de caisse du caissier.
     Il ne donne PAS le droit de recharger : seul le mode recharge le donne.
     Cache (hidden) pour ne pas apparaitre dans la vraie caisse.
-    / A CASHLESS POS given to the cashier card. It does NOT grant the top-up right.
+    / A CASHLESS POS given to the cashier's register manager. It does NOT grant the
+    top-up right.
     Hidden so it does not show up in the real POS.
     """
-    from laboutik.models import CartePrimaire, PointDeVente
+    from laboutik.models import PointDeVente
 
     with schema_context("lespass"):
         pv_cashless, _created = PointDeVente.objects.get_or_create(
             name=f"{PREFIXE} PV Cashless",
             defaults={"comportement": PointDeVente.CASHLESS, "hidden": True},
         )
-        carte_primaire = CartePrimaire.objects.get(carte=carte_caissier)
-        carte_primaire.points_de_vente.add(pv_cashless)
+        responsable = responsable_de_la_carte(carte_caissier)
+        responsable.points_de_vente.add(pv_cashless)
         yield pv_cashless
-        # Retire le PV de la carte : il ne doit pas rester dans la base de dev
-        # / Remove the POS from the card: it must not stay in the dev DB
-        carte_primaire.points_de_vente.remove(pv_cashless)
+        # Retire le PV du responsable : il ne doit pas rester dans la base de dev
+        # / Remove the POS from the manager: it must not stay in the dev DB
+        responsable.points_de_vente.remove(pv_cashless)
         # Le signal y a rattache les produits de recharge : on les retire
         # / The signal attached top-up products to it: remove them
         pv_cashless.products.clear()
@@ -289,6 +305,17 @@ def _client_connecte_admin(tenant_lespass):
     return client_http
 
 
+def _ouvrir_la_caisse_du_caissier(client_http, carte_caissier):
+    """
+    Ouvre la caisse dans la session du client avec le responsable de caisse du caissier
+    (le compte de sa carte).
+    / Opens the register in the client's session with the cashier's register manager.
+    """
+    with schema_context("lespass"):
+        responsable_du_caissier = responsable_de_la_carte(carte_caissier)
+    ouvrir_la_caisse_en_session(client_http, responsable_du_caissier)
+
+
 def _tarif(produit, montant_en_euros=None, libre=False):
     """Retrouve un tarif du produit de recharge. / Finds a top-up price."""
     with schema_context("lespass"):
@@ -330,12 +357,12 @@ def test_retour_carte_avec_point_de_vente_affiche_les_tuiles_de_recharge(
     produits_de_recharge,
 ):
     client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
     reponse = client_http.post(
         URL_RETOUR_CARTE,
         {
             "tag_id": carte_client.tag_id,
             "uuid_pv": str(point_de_vente.uuid),
-            "tag_id_cm": carte_caissier.tag_id,
         },
     )
     contenu = reponse.content.decode()
@@ -376,17 +403,17 @@ def test_retour_carte_avec_pv_cashless_mais_sans_mode_recharge_masque_la_recharg
     produits_de_recharge,
 ):
     """
-    La carte du caissier a un point de vente Cashless, mais pas le mode recharge :
+    Le responsable de caisse a un point de vente Cashless, mais pas le mode recharge :
     pas de zone « Recharger ».
-    / The cashier card has a Cashless POS but no top-up mode: no "Top up" zone.
+    / The register manager has a Cashless POS but no top-up mode: no "Top up" zone.
     """
     client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
     reponse = client_http.post(
         URL_RETOUR_CARTE,
         {
             "tag_id": carte_client.tag_id,
             "uuid_pv": str(point_de_vente.uuid),
-            "tag_id_cm": carte_caissier.tag_id,
         },
     )
     contenu = reponse.content.decode()
@@ -395,7 +422,7 @@ def test_retour_carte_avec_pv_cashless_mais_sans_mode_recharge_masque_la_recharg
     assert 'data-testid="recharge-produit-1"' not in contenu
 
 
-def test_retour_carte_sans_carte_primaire_masque_la_recharge(
+def test_retour_carte_sans_responsable_masque_la_recharge(
     tenant_lespass,
     point_de_vente,
     carte_caissier_en_mode_recharge,
@@ -403,8 +430,8 @@ def test_retour_carte_sans_carte_primaire_masque_la_recharge(
     produits_de_recharge,
 ):
     """
-    Pas de tag_id_cm envoye (acces admin par session) : pas de recharge.
-    / No tag_id_cm sent (admin session access): no top-up.
+    Aucun responsable de caisse dans la session (acces admin) : pas de recharge.
+    / No register manager in the session (admin access): no top-up.
     """
     client_http = _client_connecte_admin(tenant_lespass)
     reponse = client_http.post(
@@ -572,6 +599,7 @@ def test_recharge_payee_en_especes_credite_la_carte(
     produit_local = produits_de_recharge["produit_local"]
     tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
     client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
 
     # Etape CONFIRMER : on recupere les champs que htmx enverra
     # / CONFIRM step: get the fields htmx will send
@@ -586,10 +614,9 @@ def test_recharge_payee_en_especes_credite_la_carte(
     )
     champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
 
-    # Clic sur la tuile ESPÈCE : hx-vals + hx-include (tag_id_cm de #addition-form)
+    # Clic sur la tuile ESPÈCE : hx-vals + hx-include
     # / Tap on the CASH tile: hx-vals + hx-include
     champs["moyen_paiement"] = "espece"
-    champs["tag_id_cm"] = carte_caissier.tag_id
     reponse_paiement = client_http.post(URL_PAYER, champs)
 
     assert reponse_paiement.status_code == 200
@@ -669,6 +696,7 @@ def test_recharge_especes_avec_somme_donnee_a_virgule_credite_la_carte(
     produit_local = produits_de_recharge["produit_local"]
     tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
     client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
 
     reponse_confirmation = client_http.get(
         URL_RECHARGE_CARTE,
@@ -681,7 +709,6 @@ def test_recharge_especes_avec_somme_donnee_a_virgule_credite_la_carte(
     )
     champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
     champs["moyen_paiement"] = "espece"
-    champs["tag_id_cm"] = carte_caissier.tag_id
     champs["given_sum"] = "999.9999999999999"
     reponse_paiement = client_http.post(URL_PAYER, champs)
 
@@ -700,6 +727,7 @@ def test_recharge_offerte_credite_la_carte_sans_paiement(
     produit_cadeau = produits_de_recharge["produit_cadeau"]
     tarif_10 = _tarif(produit_cadeau, montant_en_euros=10)
     client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
 
     reponse_confirmation = client_http.get(
         URL_RECHARGE_CARTE,
@@ -717,7 +745,6 @@ def test_recharge_offerte_credite_la_carte_sans_paiement(
     assert 'data-testid="recharge-btn-especes"' not in contenu_confirmation
 
     champs = _champs_du_formulaire_de_recharge(contenu_confirmation)
-    champs["tag_id_cm"] = carte_caissier.tag_id
     reponse_offrir = client_http.post(URL_IDENTIFIER_CLIENT, champs)
 
     assert reponse_offrir.status_code == 200
@@ -742,6 +769,7 @@ def test_payer_une_recharge_sans_mode_recharge_refuse(
     produit_local = produits_de_recharge["produit_local"]
     tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
     client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
     with schema_context("lespass"):
         nombre_de_lignes_avant = LigneArticle.objects.filter(
             pricesold__price__product=produit_local
@@ -758,7 +786,6 @@ def test_payer_une_recharge_sans_mode_recharge_refuse(
     )
     champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
     champs["moyen_paiement"] = "espece"
-    champs["tag_id_cm"] = carte_caissier.tag_id
     reponse_paiement = client_http.post(URL_PAYER, champs)
 
     assert reponse_paiement.status_code == 400
@@ -785,6 +812,7 @@ def test_offrir_une_recharge_sans_mode_recharge_ne_credite_rien(
     produit_cadeau = produits_de_recharge["produit_cadeau"]
     tarif_10 = _tarif(produit_cadeau, montant_en_euros=10)
     client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
 
     reponse_confirmation = client_http.get(
         URL_RECHARGE_CARTE,
@@ -796,7 +824,6 @@ def test_offrir_une_recharge_sans_mode_recharge_ne_credite_rien(
         },
     )
     champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
-    champs["tag_id_cm"] = carte_caissier.tag_id
     client_http.post(URL_IDENTIFIER_CLIENT, champs)
 
     with schema_context("lespass"):

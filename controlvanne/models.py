@@ -112,9 +112,9 @@ class TireuseAPIKey(AbstractAPIKey):
 class CarteMaintenance(models.Model):
     """
     Carte NFC dediee aux operations de maintenance et nettoyage des tireuses.
-    Meme patron que CartePrimaire dans laboutik : OneToOne vers CarteCashless.
+    OneToOne vers CarteCashless.
     / NFC card dedicated to tap maintenance and cleaning operations.
-    Same pattern as CartePrimaire in laboutik: OneToOne to CarteCashless.
+    OneToOne to CarteCashless.
     LOCALISATION : controlvanne/models.py
     """
 

@@ -11,6 +11,7 @@ Fonctions :
 - texte_depuis_un_modele() : un texte, la description longue coupée pour tenir ;
 - textes_depuis_les_modeles() : les trois textes d'un événement, depuis les modèles du lieu ;
 - remplacer_les_mentions() : remplace {mentions} par les comptes à mentionner du réseau ;
+- longueur_pour_le_reseau() : la longueur d'un texte, comptée comme le réseau la compte ;
 - erreurs_de_longueur() : les textes trop longs, mentions comprises.
 
 Le remplacement est un simple str.replace : pas de moteur de template.
@@ -29,10 +30,47 @@ from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
 from BaseBillet.models import Configuration, Price
+from reseaux_sociaux.models import Publication
 
 # La limite de caractères d'une légende Instagram.
 # / The character limit of an Instagram caption.
 LIMITE_INSTAGRAM = 2200
+
+# Mastodon compte toute adresse web pour 23 caractères, quelle que soit sa longueur.
+# / Mastodon counts every web address as 23 characters, whatever its length.
+LONGUEUR_D_UNE_ADRESSE_POUR_MASTODON = 23
+
+
+def longueur_pour_le_reseau(texte, reseau):
+    """
+    La longueur d'un texte, comptée comme le réseau la compte.
+    / A text's length, counted the way the network counts it.
+
+    LOCALISATION : reseaux_sociaux/textes.py
+
+    - Instagram compte chaque caractère.
+    - Mastodon compte chaque adresse web (« http://… » ou « https://… ») pour 23
+      caractères, même si elle est beaucoup plus longue. Le lien d'un événement au
+      titre long dépasse 200 caractères : le compter en entier ferait refuser un
+      texte que Mastodon accepte.
+    / Instagram counts every character. Mastodon counts each web address as 23.
+
+    Les mentions « @nom@instance » sont comptées en entier. Mastodon ne compte que
+    « @nom » : notre compte est un peu plus strict, jamais plus large.
+    / Mentions are counted in full: slightly stricter than Mastodon, never looser.
+
+    :param texte: le texte, mentions déjà remplacées (str)
+    :param reseau: Publication.RESEAU_INSTAGRAM ou Publication.RESEAU_MASTODON
+    :return: la longueur (int)
+    """
+    if reseau != Publication.RESEAU_MASTODON:
+        return len(texte)
+
+    adresse_de_remplacement = "x" * LONGUEUR_D_UNE_ADRESSE_POUR_MASTODON
+    texte_avec_des_adresses_courtes = re.sub(
+        r"https?://\S+", adresse_de_remplacement, texte
+    )
+    return len(texte_avec_des_adresses_courtes)
 
 
 def description_longue_en_texte(event):
@@ -204,7 +242,7 @@ def couper_au_dernier_mot_entier(texte, longueur_maximale):
     return debut_du_texte + "…"
 
 
-def texte_depuis_un_modele(modele, event, limite, mentions):
+def texte_depuis_un_modele(modele, event, limite, mentions, reseau):
     """
     Le texte d'un modèle, la description longue coupée pour que tout tienne.
     / A template's text, the long description cut so that everything fits.
@@ -215,7 +253,7 @@ def texte_depuis_un_modele(modele, event, limite, mentions):
     modèle est gardé, en particulier la fin (« Infos et billets : lien dans la
     bio. », le lien, le prix libre).
     La longueur est comptée comme erreurs_de_longueur() la compte : texte nettoyé,
-    mentions remplacées. Les mentions sont celles connues à ce moment ; des
+    mentions remplacées, adresses web comptées comme le réseau les compte. Les mentions sont celles connues à ce moment ; des
     mentions ajoutées plus tard peuvent faire dépasser (le formulaire le refuse, et
     « Régénérer » recoupe la description).
     / Only the long description is shortened; everything else is kept. Length is
@@ -232,11 +270,14 @@ def texte_depuis_un_modele(modele, event, limite, mentions):
     :param event: l'événement (Event)
     :param limite: la limite de caractères du réseau (int)
     :param mentions: les comptes à mentionner du réseau, tels que tapés (str)
+    :param reseau: Publication.RESEAU_INSTAGRAM ou Publication.RESEAU_MASTODON
     :return: le texte nettoyé, {mentions} gardé (str)
     """
     modele = modele or ""
     texte_complet = nettoyer_les_lignes_vides(remplacer_les_variables(modele, event))
-    longueur_du_texte_complet = len(remplacer_les_mentions(texte_complet, mentions))
+    longueur_du_texte_complet = longueur_pour_le_reseau(
+        remplacer_les_mentions(texte_complet, mentions), reseau
+    )
 
     le_texte_tient = longueur_du_texte_complet <= limite
     if le_texte_tient or "{description_longue}" not in modele:
@@ -285,18 +326,21 @@ def textes_depuis_les_modeles(
             event,
             LIMITE_INSTAGRAM,
             mentions_instagram,
+            Publication.RESEAU_INSTAGRAM,
         ),
         "texte_mastodon": texte_depuis_un_modele(
             configuration_reseaux.modele_texte_mastodon,
             event,
             limite_mastodon,
             mentions_mastodon,
+            Publication.RESEAU_MASTODON,
         ),
         "texte_relance_mastodon": texte_depuis_un_modele(
             configuration_reseaux.modele_texte_relance_mastodon,
             event,
             limite_mastodon,
             mentions_mastodon,
+            Publication.RESEAU_MASTODON,
         ),
     }
 
@@ -339,7 +383,14 @@ def erreurs_de_longueur(textes, mentions_instagram, mentions_mastodon, limite_ma
     LOCALISATION : reseaux_sociaux/textes.py
 
     Limites : 2 200 caractères pour Instagram, `limite_mastodon` pour les deux
-    textes Mastodon.
+    textes Mastodon. La longueur est comptée comme le réseau la compte
+    (longueur_pour_le_reseau : une adresse web compte pour 23 sur Mastodon).
+
+    Chaque erreur est rangée sous le nom de son champ. Le formulaire de l'onglet
+    l'attache à ce champ : le gabarit d'onglet d'Unfold n'affiche pas les erreurs
+    générales d'un formulaire, seulement celles de ses champs.
+    / Each error is keyed by its field name: Unfold's tab template does not show a
+    form's general errors, only its fields' errors.
 
     Cette fonction prend des VALEURS, pas la PreparationCommunication : dans le
     clean() d'un ModelForm, l'instance n'a pas encore les valeurs saisies.
@@ -350,39 +401,49 @@ def erreurs_de_longueur(textes, mentions_instagram, mentions_mastodon, limite_ma
     :param mentions_instagram: les comptes Instagram à mentionner (str)
     :param mentions_mastodon: les comptes Mastodon à mentionner (str)
     :param limite_mastodon: la limite de caractères de l'instance Mastodon (int)
-    :return: la liste des messages d'erreur traduits ; vide si tout tient
+    :return: un dict {nom du champ: message d'erreur traduit} ; vide si tout tient
     """
-    # Chaque ligne : (clé du texte, mentions du réseau, limite, nom du texte pour le message).
-    # / Each row: (text key, network mentions, limit, text name for the message).
+    # Chaque ligne : (clé du texte, réseau, mentions du réseau, limite, nom du
+    # texte pour le message).
+    # / Each row: (text key, network, network mentions, limit, text name).
     textes_a_verifier = [
         (
             "texte_instagram",
+            Publication.RESEAU_INSTAGRAM,
             mentions_instagram,
             LIMITE_INSTAGRAM,
             _("Le texte Instagram"),
         ),
         (
             "texte_mastodon",
+            Publication.RESEAU_MASTODON,
             mentions_mastodon,
             limite_mastodon,
             _("Le texte Mastodon"),
         ),
         (
             "texte_relance_mastodon",
+            Publication.RESEAU_MASTODON,
             mentions_mastodon,
             limite_mastodon,
             _("Le texte de relance Mastodon"),
         ),
     ]
 
-    erreurs = []
-    for cle_du_texte, mentions_du_reseau, limite, nom_du_texte in textes_a_verifier:
+    erreurs_par_champ = {}
+    for (
+        cle_du_texte,
+        reseau,
+        mentions_du_reseau,
+        limite,
+        nom_du_texte,
+    ) in textes_a_verifier:
         texte_avec_les_mentions = remplacer_les_mentions(
             textes.get(cle_du_texte) or "", mentions_du_reseau
         )
-        longueur = len(texte_avec_les_mentions)
+        longueur = longueur_pour_le_reseau(texte_avec_les_mentions, reseau)
         if longueur > limite:
-            erreurs.append(
+            erreurs_par_champ[cle_du_texte] = (
                 _(
                     "%(nom_du_texte)s fait %(longueur)s caractères avec les mentions. "
                     "La limite est de %(limite)s caractères. Raccourcissez-le, ou "
@@ -395,4 +456,4 @@ def erreurs_de_longueur(textes, mentions_instagram, mentions_mastodon, limite_ma
                     "limite": limite,
                 }
             )
-    return erreurs
+    return erreurs_par_champ

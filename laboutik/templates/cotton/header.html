@@ -18,7 +18,7 @@
     <!-- link = first sales point of the primary card -->
     <div class="header-img"
          data-nav-spinner
-         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}'">
+         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&type_app={{ type_app }}'">
       <img class="pointer" alt="TiBillet" src="{% static 'images/logo.svg' %}" />
     </div>
     {% if retour_pv %}
@@ -84,7 +84,7 @@
     {% endif %}
     <button class="hdr-nav-btn"
             data-dest="ventes"
-            hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}"
+            hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}"
             hx-target="body"
             hx-swap="innerHTML"
             hx-push-url="true">
@@ -134,7 +134,7 @@
       </div>
     {% endif %}
     <div class="menu-burger-item menu-burger-item-content"
-         hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}"
+         hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}"
          hx-target="body"
          hx-swap="innerHTML"
          hx-push-url="true"
@@ -164,7 +164,7 @@
       {# Un swap HTMX body detruit ces listeners et le POS ne fonctionne plus.       #}
       {# / Full reload (no hx-get) so JS event listeners are re-attached on POS load.#}
       <a class="menu-burger-item menu-burger-item-content"
-         href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv_item.uuid }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}"
+         href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv_item.uuid }}&type_app={{ type_app }}"
          data-nav-spinner
          {% if pv_item.uuid == pv.id %}aria-current="true" data-testid="menu-pv-courant"{% endif %}>
         <span class="material-symbols-outlined menu-burger-item-content"
@@ -181,7 +181,7 @@
   <div class="sub-menu-params sub-menu hide">
     <span class="menu-panel-title menu-burger-item-content">{% translate "Paramètres" %}</span>
     <div class="menu-burger-item menu-burger-item-content"
-         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}'">
+         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&type_app={{ type_app }}'">
       <span class="material-symbols-outlined menu-burger-item-content" aria-hidden="true">refresh</span>
       <div class="menu-burger-item-content">{% translate 'Synchroniser' %}</div>
     </div>

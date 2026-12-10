@@ -1,6 +1,11 @@
 # Caisse — Mode gérant à deux niveaux, et tag NFC jamais dans une URL
 
 > **Status :** idée posée, **spec à écrire** (session dédiée). Rien n'est codé.
+> **2026-12-09 :** la partie B (tag NFC jamais dans une URL) est faite autrement : le tag
+> ne circule plus du tout, le responsable de caisse est rangé dans la session. Voir
+> `TECH_DOC/SESSIONS/RESPONSABLE_CAISSE/CHANTIER-01-ouverture-sans-carte.md`. Les droits
+> (dont `edit_mode`) sont maintenant sur `ResponsableCaisse`, pas sur la carte. La partie A
+> reste à faire.
 > **Date :** 2026-09-28 (constats et décisions du mainteneur en fin de chantier 04-E).
 > **Pré-requis :** aucun. Les deux parties se touchent (la carte primaire identifiée
 > par la caisse) : les spécifier ensemble, livrer la partie B d'abord ou en même temps.

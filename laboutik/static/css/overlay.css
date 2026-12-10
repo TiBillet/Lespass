@@ -953,6 +953,40 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 	color: var(--text-faint);
 }
 
+/* --- Ouverture sans carte (views/ask_primary_card.html, hx_liste_responsables.html) ---
+   Un bouton par responsable, en colonne. La liste défile si elle est longue.
+   / One button per manager, stacked. The list scrolls when long. */
+.zone-responsables {
+	display: flex;
+	flex-direction: column;
+	gap: calc(10px * var(--k));
+	margin-top: calc(10px * var(--k));
+}
+/* Les boutons de la zone (« Choisir un responsable », les noms, « Retour ») :
+   .card-confirm-cancel et .card-valider n'ont pas de padding, le texte
+   toucherait le bord.
+   / Zone buttons get padding: the shared classes have none. */
+.zone-responsables .card-confirm-cancel,
+.zone-responsables .card-valider {
+	padding: calc(8px * var(--k)) calc(16px * var(--k));
+}
+.zone-responsables-ou {
+	margin: 0;
+	text-align: center;
+	font-size: max(var(--fs-min), calc(12px * var(--k)));
+	font-weight: 700;
+	color: var(--text-faint);
+}
+.liste-responsables {
+	display: flex;
+	flex-direction: column;
+	gap: calc(8px * var(--k));
+	/* 40vh : la liste défile, et « Retour » reste visible sous elle.
+	   / The list scrolls; "Back" stays visible below it. */
+	max-height: 40vh;
+	overflow-y: auto;
+}
+
 /* --- Ecran carte primaire (views/ask_primary_card.html) ---
    Le logo en tete de boite, comme dans l'en-tete de l'ecran de vente,
    et le message d'erreur sous la consigne.

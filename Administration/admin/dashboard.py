@@ -516,18 +516,18 @@ def _construire_sections_modules(request):
                 "collapsible": True,
                 "items": [
                     {
-                        "title": _("POS products"),
-                        "icon": "point_of_sale",
-                        "link": _safe_rev(
-                            "staff_admin:BaseBillet_posproduct_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
-                    {
                         "title": _("POS categories"),
                         "icon": "category",
                         "link": _safe_rev(
                             "staff_admin:BaseBillet_categorieproduct_changelist"
+                        ),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("POS products"),
+                        "icon": "point_of_sale",
+                        "link": _safe_rev(
+                            "staff_admin:BaseBillet_posproduct_changelist"
                         ),
                         "permission": admin_permission,
                     },
@@ -540,10 +540,10 @@ def _construire_sections_modules(request):
                         "permission": admin_permission,
                     },
                     {
-                        "title": _("Primary cards"),
+                        "title": _("Responsables de caisse"),
                         "icon": "badge",
                         "link": _safe_rev(
-                            "staff_admin:laboutik_carteprimaire_changelist"
+                            "staff_admin:laboutik_responsablecaisse_changelist"
                         ),
                         "permission": admin_permission,
                     },
@@ -563,18 +563,18 @@ def _construire_sections_modules(request):
                     # / POS closures are NOT here: they live in "Sales & accounting",
                     # under the sales report.
                     {
-                        "title": _("Cash float history"),
-                        "icon": "account_balance_wallet",
-                        "link": _safe_rev(
-                            "staff_admin:laboutik_historiquefonddecaisse_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
-                    {
                         "title": _("POS settings"),
                         "icon": "settings",
                         "link": _safe_rev(
                             "staff_admin:laboutik_laboutikconfiguration_changelist"
+                        ),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Cash float history"),
+                        "icon": "account_balance_wallet",
+                        "link": _safe_rev(
+                            "staff_admin:laboutik_historiquefonddecaisse_changelist"
                         ),
                         "permission": admin_permission,
                     },
@@ -1552,7 +1552,7 @@ DESCRIPTION_DES_PAGES = {
     "BaseBillet.federationconfiguration": _("Ce que vous partagez, et avec qui."),
     # --- Caisse & Restaurant ---
     "laboutik.pointdevente": _("Vos comptoirs et leurs écrans."),
-    "laboutik.carteprimaire": _("Les cartes du personnel."),
+    "laboutik.responsablecaisse": _("Qui ouvre la caisse, avec quels droits."),
     "BaseBillet.posproduct": _("Ce que vous vendez au comptoir."),
     "BaseBillet.categorieproduct": _("Le rangement des produits à l'écran."),
     "laboutik.laboutikconfiguration": _("Les réglages du point de vente."),
@@ -1629,9 +1629,9 @@ CATEGORIE_DES_PAGES = {
     "BaseBillet.federationconfiguration": "configurer",
     # --- Caisse & Restaurant ---
     "laboutik.pointdevente": "gerer",
-    "laboutik.carteprimaire": "gerer",
-    "BaseBillet.posproduct": "configurer",
-    "BaseBillet.categorieproduct": "configurer",
+    "laboutik.responsablecaisse": "gerer",
+    "BaseBillet.posproduct": "gerer",
+    "BaseBillet.categorieproduct": "gerer",
     "laboutik.laboutikconfiguration": "configurer",
     "laboutik.historiquefonddecaisse": "analyser",
     # --- Terminaux materiels ---
@@ -1703,6 +1703,12 @@ def _sections_par_slug(request):
 # / Up to this many pages, a module has no category tabs.
 NOMBRE_DE_PAGES_SANS_ONGLETS = 2
 
+# Modules affichés en une seule liste, sans onglets, quel que soit leur nombre de
+# pages. Chaque ligne garde la couleur de sa catégorie. Lu par page_de_module()
+# et get_tabs().
+# / Modules shown as a single list, without tabs, whatever their page count.
+MODULES_EN_UNE_SEULE_LISTE = {"caisse"}
+
 
 def page_de_module(request, slug):
     """
@@ -1742,12 +1748,16 @@ def page_de_module(request, slug):
     pages = section.get("items") or []
     par_categorie = _categoriser_les_pages(pages, _carte_des_liens_vers_modeles())
 
-    # Un module d'au plus NOMBRE_DE_PAGES_SANS_ONGLETS pages n'a pas d'onglets :
-    # toutes ses pages sont dans une seule liste, chaque ligne gardant la couleur
-    # de sa categorie.
+    # Un module d'au plus NOMBRE_DE_PAGES_SANS_ONGLETS pages, ou cité dans
+    # MODULES_EN_UNE_SEULE_LISTE, n'a pas d'onglets : toutes ses pages sont dans
+    # une seule liste, chaque ligne gardant la couleur de sa categorie.
     # / A module with at most NOMBRE_DE_PAGES_SANS_ONGLETS pages has no tabs: one
     #   list, each row keeps its category colour.
-    if len(pages) <= NOMBRE_DE_PAGES_SANS_ONGLETS:
+    module_en_une_seule_liste = (
+        len(pages) <= NOMBRE_DE_PAGES_SANS_ONGLETS
+        or slug in MODULES_EN_UNE_SEULE_LISTE
+    )
+    if module_en_une_seule_liste:
         onglet_demande = None
         onglets = []
         pages_affichees = []
@@ -1797,10 +1807,6 @@ def page_de_module(request, slug):
             else None
         ),
         "onglets": onglets,
-        # La categorie ouverte : le gabarit la pose sur la liste pour colorer
-        # les pastilles, comme la maquette (vert / orange / bleu).
-        # / The open category, used to colour the list's icon tiles.
-        "categorie_ouverte": onglet_demande,
         "pages_de_l_onglet": pages_affichees,
     }
     return render(request, "admin/module_page.html", contexte)
@@ -2241,6 +2247,8 @@ def get_tabs(request):
         # / No tab bar for a module without tabs (see page_de_module).
         pages = section.get("items") or []
         if len(pages) <= NOMBRE_DE_PAGES_SANS_ONGLETS:
+            continue
+        if section["_slug"] in MODULES_EN_UNE_SEULE_LISTE:
             continue
 
         # Les modeles sur lesquels la barre doit apparaitre : les SINGLETONS

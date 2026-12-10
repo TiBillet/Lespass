@@ -43,6 +43,29 @@ class CartePrimaireSerializer(serializers.Serializer):
         return tag_id_nettoye
 
 
+class OuvertureParResponsableSerializer(serializers.Serializer):
+    """
+    Valide le choix d'un responsable dans la liste de l'écran d'ouverture.
+    / Validates the manager picked in the opening screen list.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilisé par CaisseViewSet.ouvrir_par_responsable() (POST).
+    """
+
+    responsable_uuid = serializers.UUIDField(
+        error_messages={
+            "required": _("Choisissez un responsable de caisse"),
+            "invalid": _("Responsable de caisse introuvable"),
+        },
+    )
+    # "cordova" / "pi" / "desktop" : sert au chargement des plugins Cordova
+    # / Used to load the Cordova plugins
+    type_app = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, default="unknown"
+    )
+
+
 class ArticlePanierSerializer(serializers.Serializer):
     """
     Valide un article individuel dans le panier (UUID produit + quantité).

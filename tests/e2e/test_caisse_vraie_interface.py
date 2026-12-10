@@ -81,7 +81,7 @@ def caisse_de_test(django_shell, ensure_pos_data):
         "from AuthBillet.models import TibilletUser, Wallet\n"
         "from BaseBillet.models import Event, Price, Product\n"
         "from QrcodeCashless.models import CarteCashless\n"
-        "from laboutik.models import CartePrimaire, PointDeVente\n"
+        "from laboutik.models import ResponsableCaisse, PointDeVente\n"
         "lieu = connection.tenant\n"
         f"pv, _c = PointDeVente.objects.get_or_create(name='{NOM_DU_POINT_DE_VENTE}',"
         " defaults={'comportement': PointDeVente.BILLETTERIE, 'service_direct': True,"
@@ -133,7 +133,7 @@ def caisse_de_test(django_shell, ensure_pos_data):
         "evenement.archived = False\n"
         "evenement.save()\n"
         "evenement.products.add(billet)\n"
-        f"primaire = CartePrimaire.objects.filter(carte__tag_id='{TAG_DE_LA_CARTE_PRIMAIRE}').first()\n"
+        f"primaire = ResponsableCaisse.objects.filter(user__cartecashless__tag_id='{TAG_DE_LA_CARTE_PRIMAIRE}').first()\n"
         "if primaire is not None:\n"
         "    primaire.points_de_vente.add(pv)\n"
         # Alice et sa carte, plus une carte anonyme (sans personne)

@@ -150,8 +150,8 @@ def test_un_module_de_deux_pages_n_a_pas_d_onglets(navigateur, lieu_et_superadmi
         contenu = reponse.content.decode()
         assert 'data-testid="module-tab-categories"' not in contenu
         assert contenu.count('data-testid="module-page-row"') == 2
-        assert '<li data-categorie="configurer">' in contenu
-        assert '<li data-categorie="gerer">' in contenu
+        assert '<li data-categorie="configurer"' in contenu
+        assert '<li data-categorie="gerer"' in contenu
     finally:
         with tenant_context(tenant):
             configuration = Configuration.get_solo()

@@ -615,8 +615,9 @@ class WalletService:
 
         Cree :
         - 1 Transaction(action=REFUND, sender=wallet_carte, receiver=receiver_wallet) par asset
-        - Si vider_carte=True : carte.user=None, carte.wallet_ephemere=None,
-          CartePrimaire.objects.filter(carte=carte).delete()
+        - Si vider_carte=True : carte.user=None, carte.wallet_ephemere=None.
+          Detachee de son compte, la carte n'est plus primaire (carte du compte
+          d'un responsable de caisse)
         Aucune LigneArticle : la caisse ecrit la vente VIDAGE_CARTE (D12), un
         reglement par remboursement, dans le meme bloc atomic.
         / No LigneArticle: the register writes the VIDAGE_CARTE sale (D12).
@@ -635,7 +636,7 @@ class WalletService:
         :param tenant: Client (le tenant courant)
         :param receiver_wallet: Wallet (le wallet receveur des REFUND, generalement le wallet du lieu)
         :param ip: str (adresse IP de la requete)
-        :param vider_carte: bool (si True, reset user + wallet_ephemere + CartePrimaire)
+        :param vider_carte: bool (si True, reset user + wallet_ephemere)
         :param ancien_fedow_a_repris_des_jetons: True si l'ancien Fedow a repris au moins
             un jeton (argent ou cadeau)
         :param carte_videe_sur_l_ancien_fedow: True si la carte a ete envoyee a l'ancien
@@ -734,14 +735,9 @@ class WalletService:
             # 5. Reset optionnel de la carte (action VV)
             # / 5. Optional card reset (VV action)
             if vider_carte:
-                # Import local : laboutik n'est pas toujours dispo selon le contexte
-                # / Local import: laboutik may not be available depending on context
-                try:
-                    from laboutik.models import CartePrimaire
-
-                    CartePrimaire.objects.filter(carte=carte).delete()
-                except ImportError:
-                    pass
+                # Detachee de son compte, la carte n'est plus primaire : une carte
+                # primaire est la carte du compte d'un responsable de caisse.
+                # / Detached from its account, the card is no longer primary.
                 carte.user = None
                 carte.wallet_ephemere = None
                 carte.save(update_fields=["user", "wallet_ephemere"])

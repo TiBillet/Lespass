@@ -60,6 +60,8 @@ import uuid as uuid_module
 
 import pytest
 
+from tests.e2e.conftest import ouvrir_la_caisse_comme_caissier_de_demo
+
 
 # Familles de tests : `make e2e-visible <famille>` (liste : make help, ou pytest.ini).
 # / Test families: `make e2e-visible <family>` (list: make help, or pytest.ini).
@@ -76,11 +78,6 @@ MONTANT_DE_LA_RECHARGE_CENTIMES = 500
 # `CarteCashless.tag_id` et `.number` sont limites a 8 caracteres (PIEGES 9.31).
 # / Stable card tag, re-attached to a FRESH member on every run. 8 chars max.
 TAG_DE_LA_CARTE_CLIENT = "E2ERECH1"
-
-# La carte primaire du caissier, seedee par `create_test_pos_data`. Elle a acces
-# a tous les points de vente, dont « Cashless ».
-# / The cashier's primary card, seeded by create_test_pos_data.
-TAG_DE_LA_CARTE_PRIMAIRE = "A49E8E2A"
 
 # Le point de vente qui porte les produits de recharge (comportement « C »).
 # / The point of sale carrying the top-up products (behaviour « C »).
@@ -346,11 +343,12 @@ def test_une_recharge_au_comptoir_n_est_pas_depensable_par_qrcode(
     # passer ce cas.
     # / Open the real interface, not just the payment view: a top-up product
     # without `Product.asset` vanishes from the grid silently.
+    # Le droit de recharger vient du responsable de la session (Caissier Démo,
+    # mode recharge) : on ouvre la caisse en son nom.
+    # / The top-up right comes from the session manager (demo cashier).
     login_as_admin(page)
-    page.goto(
-        f"/laboutik/caisse/point_de_vente/"
-        f"?uuid_pv={comptoir['pv_uuid']}&tag_id_cm={TAG_DE_LA_CARTE_PRIMAIRE}"
-    )
+    ouvrir_la_caisse_comme_caissier_de_demo(page)
+    page.goto(f"/laboutik/caisse/point_de_vente/?uuid_pv={comptoir['pv_uuid']}")
     page.locator("#products").wait_for(state="visible", timeout=15_000)
 
     tuile_de_recharge = page.locator(f'[data-uuid="{comptoir["produit_uuid"]}"]')
@@ -369,7 +367,6 @@ def test_une_recharge_au_comptoir_n_est_pas_depensable_par_qrcode(
             "total": str(MONTANT_DE_LA_RECHARGE_CENTIMES),
             "given_sum": "0",
             "uuid_pv": comptoir["pv_uuid"],
-            "tag_id_cm": TAG_DE_LA_CARTE_PRIMAIRE,
             "tag_id": TAG_DE_LA_CARTE_CLIENT,
             f"repid-{comptoir['produit_uuid']}--{comptoir['tarif_uuid']}": "1",
         },
