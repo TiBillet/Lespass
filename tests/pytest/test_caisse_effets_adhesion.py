@@ -632,8 +632,24 @@ def test_adhesion_caisse_renouvelee_echeance_posee_une_fois(
     ]
 
 
+@pytest.mark.parametrize(
+    ("texte_du_produit", "texte_attendu", "texte_absent"),
+    [
+        (
+            "<p>Message spécifique au produit</p>",
+            "Message spécifique au produit",
+            "Message global",
+        ),
+        (None, "Message global", None),
+    ],
+)
 def test_facture_de_l_adhesion_caisse_part_au_bon_destinataire(
-    lieu, django_capture_on_commit_callbacks, mailoutbox
+    lieu,
+    django_capture_on_commit_callbacks,
+    mailoutbox,
+    texte_du_produit,
+    texte_attendu,
+    texte_absent,
 ):
     """
     Le caissier vend une adhésion en espèces. On EXÉCUTE la tâche de facture demandée par
@@ -646,6 +662,8 @@ def test_facture_de_l_adhesion_caisse_part_au_bon_destinataire(
     """
     adherente = creer_utilisateur(prenom="Ada", nom="Lovelace")
     adhesion = creer_adhesion(prix="20.00")
+    adhesion.produit.additional_text_in_membership_mail = texte_du_produit
+    adhesion.produit.save(update_fields=["additional_text_in_membership_mail"])
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
     # Ouvre la caisse avec ce compte comme responsable (session du client).
@@ -670,8 +688,11 @@ def test_facture_de_l_adhesion_caisse_part_au_bon_destinataire(
 
     # La tâche attend une seconde avant de relire l'adhésion : l'attente est simulée.
     # / The task waits one second before reading the membership: the wait is faked.
-    with patch("BaseBillet.tasks.time.sleep"):
-        send_membership_invoice_to_email(*arguments_de_la_facture)
+    with configuration_modifiee(
+        additional_text_in_membership_mail="<p>Message global</p>"
+    ):
+        with patch("BaseBillet.tasks.time.sleep"):
+            send_membership_invoice_to_email(*arguments_de_la_facture)
 
     adhesion_vendue = Membership.objects.get(user=adherente, price=adhesion.tarif)
     assert len(mailoutbox) == 1
@@ -679,6 +700,9 @@ def test_facture_de_l_adhesion_caisse_part_au_bon_destinataire(
     assert mail_de_la_facture.to == [adherente.email]
     contenu_html_du_mail = mail_de_la_facture.alternatives[0][0]
     assert f"/memberships/{adhesion_vendue.pk}/invoice/" in contenu_html_du_mail
+    assert texte_attendu in contenu_html_du_mail
+    if texte_absent:
+        assert texte_absent not in contenu_html_du_mail
 
 
 def test_adhesion_caisse_taches_demandees_apres_la_validation(

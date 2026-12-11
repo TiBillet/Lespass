@@ -588,12 +588,18 @@ def context_for_membership_email(membership: "Membership"):
     if deadline_adhesion:
         date_fin_validite = date_format(deadline_adhesion, format='DATE_FORMAT', use_l10n=True)
 
+    product = membership.price.product
+    additional_text = (
+        product.additional_text_in_membership_mail
+        or config.additional_text_in_membership_mail
+    )
+
     context = {
         'username': membership.member_name(),
         'title': f"{config.organisation} : {membership.price.product.name}",
         'sub_title': _("Welcome aboard !"),
         'main_text': _("Your payment for ") + f"{membership.price.product.name}" + _(" has been received."),
-        'main_text_2': clean_html(config.additional_text_in_membership_mail) if config.additional_text_in_membership_mail else None,
+        'main_text_2': clean_html(additional_text) if additional_text else None,
         'main_text_3': additionnal_text_3,
         'table_info': {
             _('Receipt for:'): f'{membership.member_name()}',

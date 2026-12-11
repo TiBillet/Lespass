@@ -1314,6 +1314,15 @@ class Product(models.Model):
         help_text=_("Displayed only for membership/subscription products.")
     )
 
+    additional_text_in_membership_mail = models.TextField(
+        blank=True,
+        null=True,
+        verbose_name=_("Additional text in membership mail"),
+        help_text=_(
+            "You can add additional information that will be e-mailed to the member when purchasing this membership product."
+        ),
+    )
+
     publish = models.BooleanField(default=True, verbose_name=_("Publish"))
 
 
