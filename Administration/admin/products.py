@@ -2093,6 +2093,9 @@ class MembershipProductForm(ProductAdminCustomForm):
 
     class Meta(ProductAdminCustomForm.Meta):
         model = MembershipProduct
+        fields = ProductAdminCustomForm.Meta.fields + (
+            "additional_text_in_membership_mail",
+        )
 
     categorie_article = forms.ChoiceField(
         choices=[
@@ -2231,6 +2234,28 @@ class MembershipProductAdmin(HelpDisplayMixin, ProductAdmin):
 
     form = MembershipProductForm
     inlines = [MembershipPriceInline, ProductFormFieldInline]
+    fieldsets = (
+        (
+            _("General"),
+            {
+                "fields": (
+                    "name",
+                    "categorie_article",
+                    "tva",
+                    "img",
+                    "poids",
+                    "short_description",
+                    "long_description",
+                    "additional_text_in_membership_mail",
+                    "max_per_user",
+                    "validate_button_text",
+                    "legal_link",
+                    "publish",
+                    "archive",
+                ),
+            },
+        ),
+    )
     # change_form_after_template + changeform_view : herites de ProductAdmin (base)
     # / change_form_after_template + changeform_view: inherited from ProductAdmin (base)
 
