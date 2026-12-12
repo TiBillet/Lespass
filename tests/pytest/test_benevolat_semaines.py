@@ -308,6 +308,44 @@ def test_un_besoin_passe_rend_422_avec_la_semaine_par_defaut(lieu):
 
 
 # ---------------------------------------------------------------------------
+# Ordre des lignes de la grille / Grid row order
+# ---------------------------------------------------------------------------
+
+def test_les_lignes_de_la_grille_sont_rangees_par_premier_debut_de_la_tache(lieu):
+    """
+    Les lignes (tâches) suivent leur premier besoin de la semaine : le jour, puis l'heure.
+    Les noms sont choisis pour que l'ordre alphabétique donne l'ordre inverse.
+    / Rows follow each task's first need (day, then start time), not the task name.
+    """
+    from django.contrib.auth.models import AnonymousUser
+
+    from booking.benevolat import construire_le_planning
+    from booking.models import BesoinBenevole, TacheBenevole
+
+    mardi = lieu.semaine(1) + datetime.timedelta(days=1)
+    mercredi = lieu.semaine(1) + datetime.timedelta(days=2)
+    tache_du_mercredi = TacheBenevole.objects.create(name=f"A ménage {identifiant_unique()}")
+    tache_du_mardi_soir = TacheBenevole.objects.create(name=f"B bar {identifiant_unique()}")
+    tache_du_mardi_matin = TacheBenevole.objects.create(name=f"C accueil {identifiant_unique()}")
+
+    def besoin(tache, une_date, heure_de_debut):
+        BesoinBenevole.objects.create(
+            planning=lieu.planning, tache=tache, date=une_date,
+            heure_debut=datetime.time(heure_de_debut, 0), heure_fin=datetime.time(heure_de_debut + 2, 0),
+        )
+
+    besoin(tache_du_mercredi, mercredi, 8)
+    besoin(tache_du_mardi_soir, mardi, 18)
+    besoin(tache_du_mardi_soir, mercredi, 7)
+    besoin(tache_du_mardi_matin, mardi, 9)
+
+    zone = construire_le_planning(lieu.planning, AnonymousUser())
+
+    taches_des_lignes = [ligne["tache"] for ligne in zone["lignes"]]
+    assert taches_des_lignes == [tache_du_mardi_matin, tache_du_mardi_soir, tache_du_mercredi]
+
+
+# ---------------------------------------------------------------------------
 # Coût de la page / Page cost
 # ---------------------------------------------------------------------------
 

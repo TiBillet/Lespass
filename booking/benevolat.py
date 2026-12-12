@@ -558,13 +558,22 @@ def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
             "cases": [cases_par_besoin[besoin.pk] for besoin in besoins_du_jour],
         })
 
-    # Les tâches qui ont au moins un besoin cette semaine, triées par nom : ce sont les
-    # lignes. Chaque ligne a une cellule par jour, vide (« pas besoin ») ou avec ses besoins.
-    # / Tasks with at least one need this week are the rows; one cell per day.
+    # Les tâches qui ont au moins un besoin cette semaine : ce sont les lignes.
+    # Elles sont rangées par leur premier besoin de la semaine : le jour, puis l'heure de
+    # début. Une tâche qui commence plus tôt est donc plus haut dans la grille.
+    # Les besoins arrivent déjà triés par date, heure de début, puis nom de la tâche
+    # (besoins_a_venir). On garde chaque tâche à sa PREMIÈRE apparition : un dict garde
+    # l'ordre d'insertion. Un besoin sans heure (toute la journée) vient après ceux qui ont
+    # une heure le même jour, comme dans la vue mobile.
+    # Chaque ligne a une cellule par jour, vide (« pas besoin ») ou avec ses besoins.
+    # / Tasks with a need this week are the rows, ordered by their first need (day, then
+    # start time). Needs are already sorted: keep each task at its first appearance.
     taches = {}
     for besoin in besoins_de_la_semaine:
-        taches[besoin.tache_id] = besoin.tache
-    taches_triees = sorted(taches.values(), key=lambda tache: tache.name.lower())
+        tache_deja_vue = besoin.tache_id in taches
+        if not tache_deja_vue:
+            taches[besoin.tache_id] = besoin.tache
+    taches_triees = list(taches.values())
 
     lignes = []
     for tache in taches_triees:
