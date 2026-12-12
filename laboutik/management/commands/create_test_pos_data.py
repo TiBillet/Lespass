@@ -357,17 +357,16 @@ class Command(BaseCommand):
                     )
 
             # --- Produits POS avec prix et icones ---
-            # Chaque produit a une couleur de fond, une couleur de texte et une icone FontAwesome 5.
+            # Chaque produit a une icone Material. Il n'a pas de couleur propre :
+            # la caisse affiche la couleur de sa categorie.
             # / POS products with prices and icons.
-            # Each product has a background color, a text color and a FontAwesome 5 icon.
+            # Each product has a Material icon and no own color: the POS shows its category color.
             products_data = [
                 # --- Bar ---
                 {
                     "name": "Biere",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#F59E0B",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "sports_bar",
                     "prix": Decimal("5.00"),
                 },
@@ -375,8 +374,6 @@ class Command(BaseCommand):
                     "name": "Coca",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#DC2626",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "local_drink",
                     "prix": Decimal("3.00"),
                 },
@@ -384,8 +381,6 @@ class Command(BaseCommand):
                     "name": "Eau",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#0EA5E9",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "water_drop",
                     "prix": Decimal("1.50"),
                 },
@@ -393,8 +388,6 @@ class Command(BaseCommand):
                     "name": "Jus d'orange",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#F97316",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "water_full",
                     "prix": Decimal("3.50"),
                 },
@@ -402,8 +395,6 @@ class Command(BaseCommand):
                     "name": "Limonade",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#FBBF24",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "celebration",
                     "prix": Decimal("2.50"),
                 },
@@ -412,8 +403,6 @@ class Command(BaseCommand):
                     "name": "Pizza",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_restauration,
-                    "couleur_fond_pos": "#16A34A",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "local_pizza",
                     "prix": Decimal("12.00"),
                 },
@@ -421,8 +410,6 @@ class Command(BaseCommand):
                     "name": "Burger",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_restauration,
-                    "couleur_fond_pos": "#B45309",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "restaurant",
                     "prix": Decimal("11.00"),
                 },
@@ -430,8 +417,6 @@ class Command(BaseCommand):
                     "name": "Sandwich",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_restauration,
-                    "couleur_fond_pos": "#D97706",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "bakery_dining",
                     "prix": Decimal("8.00"),
                 },
@@ -439,8 +424,6 @@ class Command(BaseCommand):
                     "name": "Salade",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_restauration,
-                    "couleur_fond_pos": "#22C55E",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "eco",
                     "prix": Decimal("7.00"),
                 },
@@ -449,8 +432,6 @@ class Command(BaseCommand):
                     "name": "Cafe",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_boissons_chaudes,
-                    "couleur_fond_pos": "#78350F",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "coffee",
                     "prix": Decimal("2.00"),
                 },
@@ -458,8 +439,6 @@ class Command(BaseCommand):
                     "name": "The",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_boissons_chaudes,
-                    "couleur_fond_pos": "#15803D",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "emoji_food_beverage",
                     "prix": Decimal("2.50"),
                 },
@@ -467,8 +446,6 @@ class Command(BaseCommand):
                     "name": "Cappuccino",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_boissons_chaudes,
-                    "couleur_fond_pos": "#92400E",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "coffee",
                     "prix": Decimal("3.50"),
                 },
@@ -477,8 +454,6 @@ class Command(BaseCommand):
                     "name": "Chips",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#EAB308",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "donut_small",
                     "prix": Decimal("2.00"),
                 },
@@ -486,8 +461,6 @@ class Command(BaseCommand):
                     "name": "Cacahuetes",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#84CC16",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "potted_plant",
                     "prix": Decimal("1.50"),
                 },
@@ -495,8 +468,6 @@ class Command(BaseCommand):
                     "name": "Cookies",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#D97706",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "cookie",
                     "prix": Decimal("2.00"),
                 },
@@ -505,8 +476,6 @@ class Command(BaseCommand):
                     "name": "Vin rouge",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_vins,
-                    "couleur_fond_pos": "#7C3AED",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "wine_bar",
                     "prix": Decimal("5.00"),
                 },
@@ -514,8 +483,6 @@ class Command(BaseCommand):
                     "name": "Vin blanc",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_vins,
-                    "couleur_fond_pos": "#D1FAE5",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "glass_cup",
                     "prix": Decimal("5.00"),
                 },
@@ -523,8 +490,6 @@ class Command(BaseCommand):
                     "name": "Pastis",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_vins,
-                    "couleur_fond_pos": "#FBBF24",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "local_drink",
                     "prix": Decimal("4.00"),
                 },
@@ -581,8 +546,6 @@ class Command(BaseCommand):
                 defaults={
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#D97706",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "sports_bar",
                 },
             )
@@ -628,8 +591,6 @@ class Command(BaseCommand):
                 defaults={
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#84CC16",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "potted_plant",
                 },
             )
@@ -666,8 +627,6 @@ class Command(BaseCommand):
                 defaults={
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#6366F1",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "image",
                 },
             )
@@ -701,8 +660,6 @@ class Command(BaseCommand):
                 defaults={
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_vins,
-                    "couleur_fond_pos": "#881337",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "liquor",
                 },
             )
@@ -743,8 +700,10 @@ class Command(BaseCommand):
 
             produit_vider_carte = get_or_create_product_remboursement()
             produit_vider_carte.categorie_pos = categorie_cashless
-            produit_vider_carte.couleur_fond_pos = "#F97316"
-            produit_vider_carte.couleur_texte_pos = "#FFFFFF"
+            # Pas de couleur propre : la tuile prend la couleur de la categorie Cashless.
+            # / No own color: the tile uses the Cashless category color.
+            produit_vider_carte.couleur_fond_pos = None
+            produit_vider_carte.couleur_texte_pos = None
             produit_vider_carte.icon_pos = "ink_eraser"
             produit_vider_carte.publish = True
             produit_vider_carte.save(
@@ -793,8 +752,6 @@ class Command(BaseCommand):
                 defaults={
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#0EA5E9",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "recycling",
                 },
             )
@@ -816,8 +773,6 @@ class Command(BaseCommand):
                     "categorie_pos": categorie_bar,
                     "asset": asset_local,
                     "consigne_remboursee": produit_consigne,
-                    "couleur_fond_pos": "#0284C7",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "undo",
                 },
             )
@@ -1154,8 +1109,6 @@ class Command(BaseCommand):
                 defaults={
                     "categorie_article": Product.ADHESION,
                     "publish": True,
-                    "couleur_fond_pos": "#6366F1",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "badge",
                 },
             )
@@ -1212,6 +1165,31 @@ class Command(BaseCommand):
             if produit_pins:
                 pdv_mix.products.add(produit_pins)
             self.stdout.write("  Produits TIM/FID attachés au PV Mix")
+
+            # --- Couleur des articles : celle de leur categorie ---
+            # Un article sans couleur propre prend la couleur de sa categorie
+            # (voir laboutik/views.py, _construire_donnees_articles).
+            # Les get_or_create ci-dessus ne touchent pas un produit qui existe deja.
+            # On vide donc ici les couleurs, pour qu'une base existante suive aussi.
+            # Les recharges (creees par le signal Asset) gardent leur couleur.
+            # / Articles use their category color. Clear own colors here so an
+            # existing database follows too. Top-ups (Asset signal) keep theirs.
+            noms_des_produits_des_fixtures = []
+            for donnees_du_produit in products_data:
+                noms_des_produits_des_fixtures.append(donnees_du_produit["name"])
+            noms_des_produits_des_fixtures += [
+                "Blonde Pression",
+                "Cacahuetes en vrac",
+                "Affiche A4",
+                "Vin en vrac",
+                "Consigne",
+                "Retour Consigne",
+                "Adhesion Test Mix",
+            ]
+            Product.objects.filter(name__in=noms_des_produits_des_fixtures).update(
+                couleur_fond_pos=None, couleur_texte_pos=None
+            )
+            self.stdout.write("  Couleur des articles : celle de leur categorie")
 
             # --- PV Billetterie (type BILLETTERIE) ---
             # Le PV de type BILLETTERIE construit ses articles depuis les events futurs.

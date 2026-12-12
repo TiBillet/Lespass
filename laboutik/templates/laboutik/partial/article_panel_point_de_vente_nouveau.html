@@ -1,0 +1,106 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — FORMULAIRE « NOUVEAU POINT DE VENTE » (mode gérant)
+/ Article panel — "New point of sale" form (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_point_de_vente_nouveau.html
+
+Rendu par ArticlePanelViewSet.point_de_vente_nouveau_formulaire() (GET) et
+point_de_vente_nouveau() (POST, en cas d'erreur) — laboutik/views.py.
+Ouvert par le bouton « Nouveau point de vente » de l'écran Points de vente.
+
+FLUX :
+1. Le gérant donne un nom, choisit le type (Direct ou Billetterie), les moyens
+   de paiement et une icône.
+2. « Créer » envoie hx-post. Le serveur valide
+   (PanneauArticleNouveauPointDeVenteSerializer), crée le point de vente, y ajoute
+   l'article, le donne au responsable de la caisse (sinon personne ne peut
+   l'ouvrir), puis renvoie l'écran Points de vente avec un message.
+3. Saisie refusée : ce formulaire revient, avec le message d'erreur et les
+   valeurs déjà saisies.
+Les autres types (Cashless, Tireuse...) se créent dans l'administration.
+/ Direct or Ticketing only. The new point of sale is given to the current manager.
+
+Variables : product, valeurs_saisies (name, comportement, accepte_especes,
+accepte_carte_bancaire, accepte_cheque, icon), type_direct et type_billetterie
+(PointDeVente.DIRECT et .BILLETTERIE), icones, url_retour, erreur_feedback
+{% endcomment %}
+{% translate "Nouveau point de vente" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre url_retour=url_retour %}
+
+<div class="panel-body" data-loading-states>
+    <form class="panel-formulaire"
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/points-de-vente/nouveau/"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-pdv-nouveau-formulaire">
+        <label class="stock-form-label" for="panel-nouveau-pdv-nom">
+            {% translate "Nom" %}
+        </label>
+        <input type="text"
+               id="panel-nouveau-pdv-nom"
+               name="name"
+               class="stock-form-motif"
+               maxlength="200"
+               value="{{ valeurs_saisies.name }}"
+               autocomplete="off"
+               required
+               data-testid="panel-nouveau-pdv-nom">
+
+        {# Type de caisse : Direct ou Billetterie / POS type #}
+        <fieldset class="panel-fieldset">
+            <legend class="stock-form-label">{% translate "Type de caisse" %}</legend>
+            <label class="panel-option" data-testid="panel-nouveau-pdv-type-direct">
+                <input type="radio" name="comportement" value="{{ type_direct }}"
+                       {% if valeurs_saisies.comportement == type_direct %}checked{% endif %}>
+                <span>
+                    <strong>{% translate "Direct" %}</strong>
+                    <small>{% translate "Vend les produits choisis pour ce point de vente : bar, buvette, boutique, accueil." %}</small>
+                </span>
+            </label>
+            <label class="panel-option" data-testid="panel-nouveau-pdv-type-billetterie">
+                <input type="radio" name="comportement" value="{{ type_billetterie }}"
+                       {% if valeurs_saisies.comportement == type_billetterie %}checked{% endif %}>
+                <span>
+                    <strong>{% translate "Billetterie" %}</strong>
+                    <small>{% translate "Vend des billets sur place : les tarifs des événements à venir s'affichent tout seuls, en plus des produits choisis." %}</small>
+                </span>
+            </label>
+        </fieldset>
+
+        {# Moyens de paiement / Payment methods #}
+        <fieldset class="panel-fieldset">
+            <legend class="stock-form-label">{% translate "Moyens de paiement acceptés" %}</legend>
+            <label class="panel-option" data-testid="panel-nouveau-pdv-especes">
+                <input type="checkbox" name="accepte_especes" value="true"
+                       {% if valeurs_saisies.accepte_especes %}checked{% endif %}>
+                <span>{% translate "Espèces" %}</span>
+            </label>
+            <label class="panel-option" data-testid="panel-nouveau-pdv-carte-bancaire">
+                <input type="checkbox" name="accepte_carte_bancaire" value="true"
+                       {% if valeurs_saisies.accepte_carte_bancaire %}checked{% endif %}>
+                <span>{% translate "Carte bancaire" %}</span>
+            </label>
+            <label class="panel-option" data-testid="panel-nouveau-pdv-cheque">
+                <input type="checkbox" name="accepte_cheque" value="true"
+                       {% if valeurs_saisies.accepte_cheque %}checked{% endif %}>
+                <span>{% translate "Chèque" %}</span>
+            </label>
+        </fieldset>
+
+        <div class="stock-form-label">{% translate "Icône" %}</div>
+        {% translate "Aucune icône" as libelle_icone_aucune %}
+        {% include "laboutik/partial/article_panel_choix_icone.html" with nom_du_champ="icon" icone_actuelle=valeurs_saisies.icon libelle_aucune=libelle_icone_aucune %}
+
+        <button type="submit"
+                class="stock-action-btn stock-action-btn-reception"
+                data-loading-disable
+                data-testid="panel-nouveau-pdv-creer">
+            {% translate "Créer le point de vente" %}
+        </button>
+    </form>
+
+    <p class="panel-aide">
+        {% blocktrans with nom_article=product.name %}« {{ nom_article }} » est ajouté au nouveau point de vente, et vous pourrez l'ouvrir. Pour le donner à d'autres responsables ou le masquer, passez par l'administration.{% endblocktrans %}
+    </p>
+</div>

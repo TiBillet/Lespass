@@ -32,7 +32,10 @@ from fabriques_responsable_caisse import (
     creer_un_responsable_de_caisse,
     ouvrir_la_caisse_en_session,
 )
-from laboutik.models import PointDeVente
+from inventaire.models import MouvementStock, Stock, UniteStock
+from laboutik.models import PointDeVente, ResponsableCaisse
+from laboutik.plan_comptable_par_defaut import NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+from laboutik.session_caisse import CLE_SESSION_RESPONSABLE
 
 pytestmark = pytest.mark.django_db
 
@@ -97,6 +100,12 @@ def client_de_caisse(lieu, mode_gerant, points_de_vente=()):
     return client
 
 
+def responsable_du_client(client):
+    """Le responsable ouvert dans la session du client.
+    / The manager opened in the client's session."""
+    return ResponsableCaisse.objects.get(uuid=client.session[CLE_SESSION_RESPONSABLE])
+
+
 def url_du_panneau(article, suite):
     return f"/laboutik/article-panel/{article.uuid}/{suite}"
 
@@ -155,6 +164,10 @@ def test_en_mode_gerant_les_boutons_du_menu_ouvrent_les_ecrans(lieu):
     "methode, suite",
     [
         ("get", "panel/"),
+        ("get", "categorie/nouvelle/"),
+        ("post", "categorie/nouvelle/"),
+        ("get", "points-de-vente/nouveau/"),
+        ("post", "points-de-vente/nouveau/"),
         ("get", "stock/"),
         ("post", "stock/reception/"),
         ("post", "stock/toggle-bloquant/"),
@@ -176,6 +189,48 @@ def test_sans_mode_gerant_le_serveur_refuse_les_ecrans(lieu, methode, suite):
     reponse = getattr(client, methode)(url_du_panneau(article, suite))
 
     assert reponse.status_code == 403
+
+
+# --------------------------------------------------------------------------
+# Stock non suivi / Untracked stock
+# --------------------------------------------------------------------------
+
+
+def test_un_stock_non_suivi_grise_le_bouton_et_refuse_les_operations(lieu):
+    """
+    Un stock non suivi (actif=False) se comporte comme un article sans stock :
+    le bouton Stock du menu est grisé, et l'écran, les opérations et la bascule
+    « vente hors stock » répondent 404 sans rien modifier (SPEC INVENTAIRE, D7).
+    / An untracked stock behaves like no stock: greyed button, 404 everywhere,
+    nothing changed.
+    """
+    article, _tarif = creer_un_article_avec_un_tarif()
+    stock = Stock.objects.create(
+        product=article,
+        quantite=5,
+        unite=UniteStock.UN,
+        autoriser_vente_hors_stock=True,
+        actif=False,
+    )
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    menu_du_panneau = client.get(url_du_panneau(article, "panel/"))
+    reponse_de_l_ecran_stock = client.get(url_du_panneau(article, "stock/"))
+    reponse_de_la_reception = client.post(
+        url_du_panneau(article, "stock/reception/"), {"quantite": "3", "motif": ""}
+    )
+    reponse_de_la_bascule = client.post(
+        url_du_panneau(article, "stock/toggle-bloquant/")
+    )
+
+    stock.refresh_from_db()
+    assert 'data-testid="panel-btn-stock-disabled"' in menu_du_panneau.content.decode()
+    assert reponse_de_l_ecran_stock.status_code == 404
+    assert reponse_de_la_reception.status_code == 404
+    assert reponse_de_la_bascule.status_code == 404
+    assert stock.quantite == 5
+    assert stock.autoriser_vente_hors_stock is True
+    assert MouvementStock.objects.filter(stock=stock).count() == 0
 
 
 # --------------------------------------------------------------------------
@@ -223,7 +278,7 @@ def test_un_appui_ajoute_puis_un_second_retire_l_article_du_point_de_vente(lieu)
     / The switch toggles: add, then remove."""
     article, _tarif = creer_un_article_avec_un_tarif()
     point_de_vente = creer_un_point_de_vente("bar")
-    client = client_de_caisse(lieu, mode_gerant=True)
+    client = client_de_caisse(lieu, mode_gerant=True, points_de_vente=[point_de_vente])
     url_de_l_interrupteur = url_du_panneau(
         article, f"points-de-vente/{point_de_vente.uuid}/"
     )
@@ -442,6 +497,31 @@ def test_une_categorie_introuvable_affiche_le_message_du_serializer(lieu):
     assert "Catégorie introuvable." in reponse.content.decode()
 
 
+def test_la_categorie_du_financement_participatif_n_est_jamais_proposee(lieu):
+    """La catégorie « Financement participatif » range le produit des contributions
+    en ligne : l'écran Catégorie ne la liste pas, et un POST forgé avec son UUID est
+    refusé comme une catégorie inconnue.
+    / The crowdfunding category is not listed, and a forged POST with it is refused."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    categorie_du_financement_participatif = CategorieProduct.objects.create(
+        name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+    )
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    ecran_categorie = client.get(url_du_panneau(article, "categorie/"))
+    reponse_du_choix = client.post(
+        url_du_panneau(article, "categorie/"),
+        {"categorie_uuid": str(categorie_du_financement_participatif.uuid)},
+    )
+
+    article.refresh_from_db()
+    assert str(categorie_du_financement_participatif.uuid) not in (
+        ecran_categorie.content.decode()
+    )
+    assert article.categorie_pos is None
+    assert "Catégorie introuvable." in reponse_du_choix.content.decode()
+
+
 def test_une_categorie_sans_couleur_donne_la_couleur_par_defaut(lieu):
     """Catégorie sans couleur : l'aperçu et le sélecteur libre prennent la couleur
     par défaut de la caisse, jamais « None ».
@@ -458,3 +538,157 @@ def test_une_categorie_sans_couleur_donne_la_couleur_par_defaut(lieu):
     contenu = reponse.content.decode()
     assert "None" not in contenu
     assert 'value="#17a2b8"' in contenu
+
+
+# --------------------------------------------------------------------------
+# Points de vente du responsable / Manager's points of sale
+# --------------------------------------------------------------------------
+
+
+def test_l_ecran_points_de_vente_ne_liste_que_ceux_du_responsable(lieu):
+    """Un point de vente que le responsable ne peut pas ouvrir n'est pas listé.
+    / A point of sale the manager cannot open is not listed."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    point_de_vente_du_responsable = creer_un_point_de_vente("bar")
+    point_de_vente_d_un_autre = creer_un_point_de_vente("billetterie")
+    client = client_de_caisse(
+        lieu, mode_gerant=True, points_de_vente=[point_de_vente_du_responsable]
+    )
+
+    contenu = client.get(url_du_panneau(article, "points-de-vente/")).content.decode()
+
+    assert f'data-testid="panel-pdv-{point_de_vente_du_responsable.uuid}"' in contenu
+    assert f'data-testid="panel-pdv-{point_de_vente_d_un_autre.uuid}"' not in contenu
+
+
+def test_un_point_de_vente_d_un_autre_ne_peut_pas_etre_bascule(lieu):
+    """POST forgé sur un point de vente que le responsable ne peut pas ouvrir : 404.
+    / Forged POST on another manager's point of sale: 404."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    point_de_vente_d_un_autre = creer_un_point_de_vente("billetterie")
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.post(
+        url_du_panneau(article, f"points-de-vente/{point_de_vente_d_un_autre.uuid}/")
+    )
+
+    assert reponse.status_code == 404
+    assert not point_de_vente_d_un_autre.products.filter(uuid=article.uuid).exists()
+
+
+# --------------------------------------------------------------------------
+# Création de catégorie / Category creation
+# --------------------------------------------------------------------------
+
+
+def test_creer_une_categorie_la_donne_a_l_article(lieu):
+    """La catégorie est créée en dernier, texte foncé sur pastel, et donnée à l'article.
+    / Category created last, dark text on pastel, given to the article."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    plus_grand_ordre_avant = max(
+        [0] + list(CategorieProduct.objects.values_list("poid_liste", flat=True))
+    )
+    client = client_de_caisse(lieu, mode_gerant=True)
+    nom = f"TEST_panneau Glaces {uuid.uuid4().hex[:6]}"
+
+    reponse = client.post(
+        url_du_panneau(article, "categorie/nouvelle/"),
+        {"name": nom, "couleur_fond": "#a1d9fe", "icon": "icecream"},
+    )
+
+    categorie = CategorieProduct.objects.get(name=nom)
+    article.refresh_from_db()
+    assert article.categorie_pos_id == categorie.uuid
+    assert categorie.couleur_fond == "#a1d9fe"
+    assert categorie.couleur_texte == "#1a1a1a"
+    assert categorie.icon == "icecream"
+    assert categorie.poid_liste == plus_grand_ordre_avant + 1
+    assert reponse.headers["HX-Trigger"] == EVENEMENT_DE_RECHARGEMENT
+
+
+def test_une_categorie_au_nom_deja_pris_est_refusee(lieu):
+    """Même nom à la casse près : refus, le formulaire revient avec le nom saisi.
+    / Same name ignoring case: refused, the form comes back with the typed name."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    CategorieProduct.objects.create(name="TEST_panneau Softs")
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.post(
+        url_du_panneau(article, "categorie/nouvelle/"), {"name": "test_panneau softs"}
+    )
+
+    contenu = reponse.content.decode()
+    assert (
+        CategorieProduct.objects.filter(name__iexact="TEST_panneau Softs").count() == 1
+    )
+    assert "Une catégorie porte déjà ce nom." in contenu
+    assert 'value="test_panneau softs"' in contenu
+
+
+def test_une_couleur_hors_palette_est_refusee_a_la_creation(lieu):
+    """Le formulaire de création n'accepte que la palette pastel de l'admin.
+    / The creation form only accepts the admin pastel palette."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    client = client_de_caisse(lieu, mode_gerant=True)
+    nom = f"TEST_panneau Noire {uuid.uuid4().hex[:6]}"
+
+    client.post(
+        url_du_panneau(article, "categorie/nouvelle/"),
+        {"name": nom, "couleur_fond": "#000000"},
+    )
+
+    assert not CategorieProduct.objects.filter(name=nom).exists()
+
+
+# --------------------------------------------------------------------------
+# Création de point de vente / Point of sale creation
+# --------------------------------------------------------------------------
+
+
+def test_creer_un_point_de_vente_y_ajoute_l_article_et_le_donne_au_responsable(lieu):
+    """Le point de vente est créé visible, avec l'article, et ouvrable par le gérant.
+    Une case décochée (chèque) n'est pas envoyée : elle vaut non.
+    / Created visible, with the article, openable by the manager. Unchecked = False."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    client = client_de_caisse(lieu, mode_gerant=True)
+    nom = f"TEST_panneau Buvette {uuid.uuid4().hex[:6]}"
+
+    client.post(
+        url_du_panneau(article, "points-de-vente/nouveau/"),
+        {
+            "name": nom,
+            "comportement": PointDeVente.DIRECT,
+            "accepte_especes": "true",
+            "accepte_carte_bancaire": "true",
+            "icon": "local_bar",
+        },
+    )
+
+    point_de_vente = PointDeVente.objects.get(name=nom)
+    assert point_de_vente.hidden is False
+    assert point_de_vente.comportement == PointDeVente.DIRECT
+    assert point_de_vente.accepte_especes is True
+    assert point_de_vente.accepte_cheque is False
+    assert point_de_vente.icon == "local_bar"
+    assert point_de_vente.products.filter(uuid=article.uuid).exists()
+    assert (
+        responsable_du_client(client)
+        .points_de_vente.filter(uuid=point_de_vente.uuid)
+        .exists()
+    )
+
+
+def test_un_point_de_vente_cashless_ne_se_cree_pas_depuis_la_caisse(lieu):
+    """Le type Cashless se crée dans l'admin : refusé depuis la caisse.
+    / The Cashless type is created in the admin: refused from the POS."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    client = client_de_caisse(lieu, mode_gerant=True)
+    nom = f"TEST_panneau Cashless {uuid.uuid4().hex[:6]}"
+
+    reponse = client.post(
+        url_du_panneau(article, "points-de-vente/nouveau/"),
+        {"name": nom, "comportement": PointDeVente.CASHLESS},
+    )
+
+    assert not PointDeVente.objects.filter(name=nom).exists()
+    assert "Type de caisse inconnu." in reponse.content.decode()

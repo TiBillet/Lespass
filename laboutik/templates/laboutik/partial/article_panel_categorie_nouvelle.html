@@ -1,0 +1,66 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — FORMULAIRE « NOUVELLE CATÉGORIE » (mode gérant)
+/ Article panel — "New category" form (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_categorie_nouvelle.html
+
+Rendu par ArticlePanelViewSet.categorie_nouvelle_formulaire() (GET) et
+categorie_nouvelle() (POST, en cas d'erreur) — laboutik/views.py.
+Ouvert par le bouton « Nouvelle catégorie » de l'écran Catégorie.
+
+FLUX :
+1. Le gérant donne un nom, choisit une couleur pastel et une icône.
+2. « Créer » envoie hx-post. Le serveur valide
+   (PanneauArticleNouvelleCategorieSerializer), crée la catégorie, la donne à
+   l'article, puis renvoie l'écran Catégorie avec un message et l'en-tête
+   HX-Trigger « articleModifieDepuisLePanneau » (articles.js recharge la grille).
+3. Saisie refusée : ce formulaire revient, avec le message d'erreur et les
+   valeurs déjà saisies.
+/ Name, pastel color, icon. Created category is given to the article.
+
+Variables : product, valeurs_saisies (name, couleur_fond, icon),
+groupes_de_couleurs, icones, erreur_feedback
+{% endcomment %}
+{% translate "Nouvelle catégorie" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre url_retour=url_retour %}
+
+<div class="panel-body" data-loading-states>
+    <form class="panel-formulaire"
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/categorie/nouvelle/"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-categorie-nouvelle-formulaire">
+        <label class="stock-form-label" for="panel-nouvelle-categorie-nom">
+            {% translate "Nom" %}
+        </label>
+        <input type="text"
+               id="panel-nouvelle-categorie-nom"
+               name="name"
+               class="stock-form-motif"
+               maxlength="200"
+               value="{{ valeurs_saisies.name }}"
+               autocomplete="off"
+               required
+               data-testid="panel-nouvelle-categorie-nom">
+
+        <div class="stock-form-label">{% translate "Couleur" %}</div>
+        {% translate "Aucune couleur" as libelle_couleur_aucune %}
+        {% include "laboutik/partial/article_panel_choix_couleur.html" with nom_du_champ="couleur_fond" couleur_actuelle=valeurs_saisies.couleur_fond libelle_aucune=libelle_couleur_aucune %}
+
+        <div class="stock-form-label">{% translate "Icône" %}</div>
+        {% translate "Aucune icône" as libelle_icone_aucune %}
+        {% include "laboutik/partial/article_panel_choix_icone.html" with nom_du_champ="icon" icone_actuelle=valeurs_saisies.icon libelle_aucune=libelle_icone_aucune %}
+
+        <button type="submit"
+                class="stock-action-btn stock-action-btn-reception"
+                data-loading-disable
+                data-testid="panel-nouvelle-categorie-creer">
+            {% translate "Créer la catégorie" %}
+        </button>
+    </form>
+
+    <p class="panel-aide">
+        {% blocktrans with nom_article=product.name %}La catégorie créée est donnée à « {{ nom_article }} ». La TVA, l'imprimante et le compte comptable se règlent dans l'administration.{% endblocktrans %}
+    </p>
+</div>

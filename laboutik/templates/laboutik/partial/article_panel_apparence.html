@@ -22,9 +22,9 @@ Après chaque envoi, le serveur renvoie cet écran et l'en-tête HX-Trigger
 « articleModifieDepuisLePanneau » : articles.js recharge la grille.
 / Preview, pastel swatches, free color, icons. Each change saves at once.
 
-Les boutons radio sont cachés mais restent au clavier (Tab puis flèches)
-et au lecteur d'écran. Le label est la zone d'appui.
-/ Radios are visually hidden but keyboard and screen-reader accessible.
+Pastilles et icônes : gabarits inclus article_panel_choix_couleur.html et
+article_panel_choix_icone.html (partagés avec les formulaires de création).
+/ Swatches and icons come from shared included templates.
 
 Variables : product, couleur_fond_actuelle, icone_actuelle,
 couleur_fond_affichee, couleur_texte_affichee, icone_affichee,
@@ -53,30 +53,8 @@ groupes_de_couleurs, icones, message_feedback, erreur_feedback
           hx-target="#article-panel"
           hx-swap="innerHTML"
           data-testid="panel-apparence-pastilles">
-    <div class="panel-pastilles-grille" role="radiogroup" aria-label="{% translate 'Couleur de fond' %}">
-        <input type="radio" class="panel-radio-cache" name="couleur_fond_pos" value=""
-               id="panel-couleur-aucune" {% if not couleur_fond_actuelle %}checked{% endif %}>
-        <label for="panel-couleur-aucune" class="panel-pastille panel-pastille-aucune"
-               title="{% translate 'Couleur de la catégorie' %}"
-               data-testid="panel-pastille-aucune">
-            <span class="visually-hidden">{% translate "Couleur de la catégorie" %}</span>
-        </label>
-        {% for nom_teinte, couleurs_de_la_teinte in groupes_de_couleurs %}
-        <div class="panel-pastilles-colonne">
-            {% for code_couleur, nom_couleur in couleurs_de_la_teinte %}
-            <input type="radio" class="panel-radio-cache" name="couleur_fond_pos" value="{{ code_couleur }}"
-                   id="panel-couleur-{{ code_couleur|slice:'1:' }}"
-                   {% if couleur_fond_actuelle == code_couleur %}checked{% endif %}>
-            <label for="panel-couleur-{{ code_couleur|slice:'1:' }}" class="panel-pastille"
-                   style="background: {{ code_couleur }};"
-                   title="{{ nom_couleur }}"
-                   data-testid="panel-pastille-{{ code_couleur|slice:'1:' }}">
-                <span class="visually-hidden">{{ nom_couleur }}</span>
-            </label>
-            {% endfor %}
-        </div>
-        {% endfor %}
-    </div>
+        {% translate "Couleur de la catégorie" as libelle_couleur_aucune %}
+        {% include "laboutik/partial/article_panel_choix_couleur.html" with nom_du_champ="couleur_fond_pos" couleur_actuelle=couleur_fond_actuelle libelle_aucune=libelle_couleur_aucune %}
     </form>
 
     {# 3. Couleur libre / Free color #}
@@ -111,25 +89,7 @@ groupes_de_couleurs, icones, message_feedback, erreur_feedback
           hx-target="#article-panel"
           hx-swap="innerHTML"
           data-testid="panel-apparence-icones">
-    <div class="panel-icones-grille" role="radiogroup" aria-label="{% translate 'Icône' %}">
-        <input type="radio" class="panel-radio-cache" name="icon_pos" value=""
-               id="panel-icone-aucune" {% if not icone_actuelle %}checked{% endif %}>
-        <label for="panel-icone-aucune" class="panel-icone panel-icone-aucune"
-               title="{% translate 'Icône de la catégorie' %}"
-               data-testid="panel-icone-aucune">
-            <span class="visually-hidden">{% translate "Icône de la catégorie" %}</span>
-        </label>
-        {% for nom_icone, libelle_icone in icones %}
-        <input type="radio" class="panel-radio-cache" name="icon_pos" value="{{ nom_icone }}"
-               id="panel-icone-{{ nom_icone }}"
-               {% if icone_actuelle == nom_icone %}checked{% endif %}>
-        <label for="panel-icone-{{ nom_icone }}" class="panel-icone"
-               title="{{ libelle_icone }}"
-               data-testid="panel-icone-{{ nom_icone }}">
-            <span class="material-symbols-outlined" aria-hidden="true">{{ nom_icone }}</span>
-            <span class="visually-hidden">{{ libelle_icone }}</span>
-        </label>
-        {% endfor %}
-    </div>
+        {% translate "Icône de la catégorie" as libelle_icone_aucune %}
+        {% include "laboutik/partial/article_panel_choix_icone.html" with nom_du_champ="icon_pos" icone_actuelle=icone_actuelle libelle_aucune=libelle_icone_aucune %}
     </form>
 </div>

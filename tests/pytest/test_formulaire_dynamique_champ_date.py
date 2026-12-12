@@ -159,20 +159,71 @@ def test_une_date_obligatoire_vide_est_refusee(adhesion_avec_questions_date):
     assert nom_du_champ_date in erreur.value.detail
 
 
-def test_le_partial_affiche_un_champ_date_et_un_champ_datetime_local(
+def balise_input_du_champ(html, nom_du_champ):
+    """
+    Renvoie la balise <input> du champ, retrouvée par son data-testid.
+    / Returns the field's <input> tag, found by its data-testid.
+    """
+    marqueur = f'data-testid="test-form-field-{nom_du_champ}"'
+    position_du_marqueur = html.index(marqueur)
+    debut_de_la_balise = html.rindex("<input", 0, position_du_marqueur)
+    return html[debut_de_la_balise : position_du_marqueur + len(marqueur)]
+
+
+def rendre_les_questions(tenant, produit, prefill):
+    """
+    Rend le partial des questions d'un produit, comme le panneau booking.
+    / Renders the product questions partial, like the booking panel.
+    """
+    with tenant_context(tenant):
+        return render_to_string(
+            "commun/formulaires/champs_produit.html",
+            {"product": produit, "prefill": prefill, "testid_prefix": "test"},
+        )
+
+
+def test_la_question_date_rend_un_champ_date_qui_ouvre_le_calendrier(
+    tenant, adhesion_avec_questions_date
+):
+    questions = adhesion_avec_questions_date
+    html = rendre_les_questions(tenant, questions.produit, prefill={})
+
+    balise = balise_input_du_champ(html, questions.question_date.name)
+
+    assert 'type="date"' in balise
+    assert 'onclick="this.showPicker()"' in balise
+
+
+def test_la_question_date_et_heure_rend_un_champ_datetime_local(
+    tenant, adhesion_avec_questions_date
+):
+    questions = adhesion_avec_questions_date
+    html = rendre_les_questions(tenant, questions.produit, prefill={})
+
+    balise = balise_input_du_champ(html, questions.question_date_et_heure.name)
+
+    assert 'type="datetime-local"' in balise
+    assert 'onclick="this.showPicker()"' in balise
+
+
+def test_la_date_deja_saisie_est_remise_dans_le_champ(
     tenant, adhesion_avec_questions_date
 ):
     """
-    Le partial rend les champs natifs du navigateur, qui ouvrent le calendrier au clic.
-    / The partial renders native browser fields that open the picker on click.
+    Après une erreur, la réponse ISO revient dans le champ (paramètre prefill).
+    / After an error, the ISO answer comes back in the field.
     """
     questions = adhesion_avec_questions_date
-    with tenant_context(tenant):
-        html = render_to_string(
-            "commun/formulaires/champs_produit.html",
-            {"product": questions.produit, "prefill": {}, "testid_prefix": "test"},
-        )
+    prefill = {
+        questions.question_date.name: "1990-05-17",
+        questions.question_date_et_heure.name: "2026-12-12T14:30",
+    }
+    html = rendre_les_questions(tenant, questions.produit, prefill=prefill)
 
-    assert 'type="date"' in html
-    assert 'type="datetime-local"' in html
-    assert 'onclick="this.showPicker()"' in html
+    balise_date = balise_input_du_champ(html, questions.question_date.name)
+    balise_date_et_heure = balise_input_du_champ(
+        html, questions.question_date_et_heure.name
+    )
+
+    assert 'value="1990-05-17"' in balise_date
+    assert 'value="2026-12-12T14:30"' in balise_date_et_heure

@@ -58,7 +58,17 @@ Variables : product, categories, message_feedback, erreur_feedback
         {% endif %}
     </button>
 
+    <button class="panel-menu-btn"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/categorie/nouvelle/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-categorie-nouvelle">
+        <span class="panel-menu-icon" aria-hidden="true">＋</span>
+        <span class="panel-menu-label">{% translate "Nouvelle catégorie" %}</span>
+    </button>
+
     <p class="panel-aide">
-        {% translate "Pour créer ou renommer une catégorie, passez par l'administration." %}
+        {% translate "Pour renommer une catégorie ou régler sa TVA, passez par l'administration." %}
     </p>
 </div>

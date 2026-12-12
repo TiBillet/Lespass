@@ -1,0 +1,44 @@
+{% load i18n %}
+{% comment %}
+CHOIX D'UNE COULEUR DE FOND : pastilles de la palette pastel de l'admin
+/ Background color choice: admin pastel palette swatches
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_choix_couleur.html
+
+Inclus par article_panel_apparence.html et article_panel_categorie_nouvelle.html.
+Palette : PALETTE_PASTEL_CAISSE (Administration/admin/products.py).
+Colonne 1 : « Aucune » (valeur vide). Puis une colonne par teinte (clair, moyen,
+soutenu). Chaque pastille est un radio caché + un label coloré : pas de JS.
+Le radio reste au clavier (Tab puis flèches) et au lecteur d'écran.
+/ "None" first, then one column per hue. Hidden radio + colored label, no JS.
+
+Variables :
+- nom_du_champ : nom du champ posté (ex : "couleur_fond_pos", "couleur_fond")
+- couleur_actuelle : code coché ("" = Aucune)
+- groupes_de_couleurs : PALETTE_PASTEL_CAISSE
+- libelle_aucune : texte de la pastille « Aucune »
+{% endcomment %}
+<div class="panel-pastilles-grille" role="radiogroup" aria-label="{% translate 'Couleur de fond' %}">
+    <input type="radio" class="panel-radio-cache" name="{{ nom_du_champ }}" value=""
+           id="panel-couleur-aucune" {% if not couleur_actuelle %}checked{% endif %}>
+    <label for="panel-couleur-aucune" class="panel-pastille panel-pastille-aucune"
+           title="{{ libelle_aucune }}"
+           data-testid="panel-pastille-aucune">
+        <span class="visually-hidden">{{ libelle_aucune }}</span>
+    </label>
+    {% for nom_teinte, couleurs_de_la_teinte in groupes_de_couleurs %}
+    <div class="panel-pastilles-colonne">
+        {% for code_couleur, nom_couleur in couleurs_de_la_teinte %}
+        <input type="radio" class="panel-radio-cache" name="{{ nom_du_champ }}" value="{{ code_couleur }}"
+               id="panel-couleur-{{ code_couleur|slice:'1:' }}"
+               {% if couleur_actuelle == code_couleur %}checked{% endif %}>
+        <label for="panel-couleur-{{ code_couleur|slice:'1:' }}" class="panel-pastille"
+               style="background: {{ code_couleur }};"
+               title="{{ nom_couleur }}"
+               data-testid="panel-pastille-{{ code_couleur|slice:'1:' }}">
+            <span class="visually-hidden">{{ nom_couleur }}</span>
+        </label>
+        {% endfor %}
+    </div>
+    {% endfor %}
+</div>

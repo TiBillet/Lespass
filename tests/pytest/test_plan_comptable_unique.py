@@ -1274,6 +1274,39 @@ class TestPlanComptableUnique(FastTenantTestCase):
         produit_crowds_sans_categorie.refresh_from_db()
         assert produit_crowds_sans_categorie.categorie_pos_id == categorie_creee.uuid
 
+    def test_chargement_sans_produit_crowds_ne_cree_pas_la_categorie(self):
+        """Un lieu sans contribution crowds : le chargement du plan ne crée pas la
+        catégorie « Financement participatif ». Elle naîtra à la première contribution.
+        / A venue without crowds contribution: loading does not create the category."""
+        _vider_le_plan_du_lieu()
+        Product.objects.filter(name__iexact="crowdfunding").delete()
+        CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).delete()
+
+        _charger_le_plan_par_la_commande(self.tenant.schema_name)
+
+        assert not CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).exists()
+
+    def test_migration_sans_produit_crowds_ne_cree_pas_la_categorie(self):
+        """Un lieu sans contribution crowds (cas d'un lieu neuf) : la migration ne crée
+        pas la catégorie « Financement participatif ».
+        / A venue without crowds contribution (a new venue): no category created."""
+        Product.objects.filter(name__iexact="crowdfunding").delete()
+        CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).delete()
+
+        _lancer_la_fonction_de_migration(
+            MIGRATION_DES_CROWDS, FONCTION_DE_LA_MIGRATION_DES_CROWDS
+        )
+
+        assert not CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).exists()
+
     def test_migration_relie_la_categorie_des_crowds_et_range_leurs_produits(self):
         """La catégorie existe sans compte : la migration la relie au 754000 et y
         range les produits crowds sans catégorie ; un produit crowds déjà rangé

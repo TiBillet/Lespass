@@ -13,7 +13,9 @@ Quatre étapes, dans cet ordre / Four steps, in this order:
    / Links both FED uuids to the federated network account (467000).
 3. `ranger_les_crowds_dans_le_financement_participatif` : range les produits des
    contributions crowds dans la catégorie « Financement participatif » (754000).
-   / Files the crowds contribution products in the crowdfunding category (754000).
+   La catégorie n'est créée que s'il y a des produits à y ranger.
+   / Files the crowds contribution products in the crowdfunding category (754000),
+   created only when there are products to file.
 4. `creer_la_configuration_et_sa_cle` : crée la ligne de `LaboutikConfiguration` et
    sa clé d'empreinte, en base.
    / Creates the LaboutikConfiguration row and its fingerprint key, in the database.
@@ -221,8 +223,11 @@ def ranger_les_crowds_dans_le_financement_participatif(apps, schema_editor):
 
     FLUX, idempotent (la rejouer ne change rien) :
     1. Le 754000, créé s'il manque, avec les données du plan.
-    2. La catégorie « Financement participatif », créée si elle manque, reliée au
-       754000 si elle n'a pas de compte (un compte choisi par le lieu n'est pas touché).
+    2. La catégorie « Financement participatif » est créée seulement s'il y a des
+       produits « crowdfunding » sans catégorie à y ranger. Un lieu sans contribution
+       ne la reçoit pas : `_get_or_create_crowdfunding_price` (crowds/views.py) la
+       crée à la première contribution. Si elle existe sans compte, elle est reliée
+       au 754000 (un compte choisi par le lieu n'est pas touché).
     3. Les produits « crowdfunding » sans catégorie y sont rangés (un produit déjà
        rangé ailleurs ne bouge pas).
 
@@ -255,11 +260,20 @@ def ranger_les_crowds_dans_le_financement_participatif(apps, schema_editor):
     )
 
     # 2. La catégorie. Son nom n'est pas unique en base : on prend la première.
+    # Elle n'est créée que s'il y a des produits crowds à y ranger.
     # / 2. The category. Its name is not unique: take the first one.
+    # It is created only when there are crowds products to file in it.
+    produits_crowds_sans_categorie = Product.objects.filter(
+        name__iexact=NOM_DU_PRODUIT_DE_FINANCEMENT_PARTICIPATIF,
+        categorie_pos__isnull=True,
+    )
     categorie_financement_participatif = CategorieProduct.objects.filter(
         name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
     ).first()
     if categorie_financement_participatif is None:
+        il_y_a_des_produits_crowds_a_ranger = produits_crowds_sans_categorie.exists()
+        if not il_y_a_des_produits_crowds_a_ranger:
+            return
         categorie_financement_participatif = CategorieProduct.objects.create(
             name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF,
             compte_comptable=compte_des_dons,
@@ -270,10 +284,9 @@ def ranger_les_crowds_dans_le_financement_participatif(apps, schema_editor):
 
     # 3. Les produits crowds sans catégorie.
     # / 3. The crowds products without category.
-    nombre_de_produits_ranges = Product.objects.filter(
-        name__iexact=NOM_DU_PRODUIT_DE_FINANCEMENT_PARTICIPATIF,
-        categorie_pos__isnull=True,
-    ).update(categorie_pos=categorie_financement_participatif)
+    nombre_de_produits_ranges = produits_crowds_sans_categorie.update(
+        categorie_pos=categorie_financement_participatif
+    )
 
     if nombre_de_produits_ranges:
         print(

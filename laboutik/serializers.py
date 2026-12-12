@@ -9,6 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from BaseBillet.models import PaymentMethod
+from laboutik.models import PointDeVente
 
 
 class CartePrimaireSerializer(serializers.Serializer):
@@ -686,6 +687,31 @@ class SaisieQuantiteStockSerializer(serializers.Serializer):
 # --------------------------------------------------------------------------- #
 
 
+def categories_proposees_dans_le_panneau():
+    """
+    Les catégories que le panneau article propose, dans l'ordre de la caisse.
+    / The categories offered by the article panel, in POS order.
+
+    LOCALISATION : laboutik/serializers.py
+
+    La catégorie « Financement participatif » n'est jamais proposée : elle range le
+    produit technique des contributions en ligne (`crowds`), jamais vendu en caisse.
+    Sert à la fois à l'affichage (ArticlePanelViewSet._contexte_categorie) et à la
+    validation (PanneauArticleCategorieSerializer) : une catégorie masquée ne peut pas
+    non plus être choisie par un POST forgé.
+    / The crowdfunding category is never offered: it only holds the online
+    contributions product. Used for both display and validation.
+    """
+    from BaseBillet.models import CategorieProduct
+    from laboutik.plan_comptable_par_defaut import (
+        NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF,
+    )
+
+    return CategorieProduct.objects.exclude(
+        name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+    ).order_by("poid_liste", "name")
+
+
 class PanneauArticleCategorieSerializer(serializers.Serializer):
     """
     Valide la catégorie choisie dans le panneau article (écran « Catégorie »).
@@ -695,7 +721,8 @@ class PanneauArticleCategorieSerializer(serializers.Serializer):
 
     Utilise par ArticlePanelViewSet.categorie_choisir() (POST).
     categorie_uuid vide = « Sans catégorie » : DRF le transforme en None
-    (allow_null, donnée de formulaire). Sinon, l'UUID d'une CategorieProduct.
+    (allow_null, donnée de formulaire). Sinon, l'UUID d'une des catégories de
+    `categories_proposees_dans_le_panneau()`.
     Résultat : validated_data["categorie"], la catégorie trouvée ou None.
     / Empty = no category (None). Result: validated_data["categorie"].
     """
@@ -703,14 +730,12 @@ class PanneauArticleCategorieSerializer(serializers.Serializer):
     categorie_uuid = serializers.UUIDField(allow_null=True)
 
     def validate(self, attrs):
-        from BaseBillet.models import CategorieProduct
-
         uuid_de_la_categorie = attrs["categorie_uuid"]
         if uuid_de_la_categorie is None:
             attrs["categorie"] = None
             return attrs
 
-        categorie_trouvee = CategorieProduct.objects.filter(
+        categorie_trouvee = categories_proposees_dans_le_panneau().filter(
             uuid=uuid_de_la_categorie
         ).first()
         if categorie_trouvee is None:
@@ -819,15 +844,130 @@ class PanneauArticleIconeSerializer(serializers.Serializer):
     icon_pos = serializers.CharField(allow_blank=True, max_length=50)
 
     def validate_icon_pos(self, value):
-        from Administration.admin.products import ICON_POS
+        return _valider_un_nom_d_icone(value)
 
-        nom_icone = value.strip()
-        if not nom_icone:
-            return ""
 
-        noms_des_icones_autorisees = []
-        for nom_icone_de_la_liste, _libelle in ICON_POS:
-            noms_des_icones_autorisees.append(nom_icone_de_la_liste)
-        if nom_icone not in noms_des_icones_autorisees:
-            raise serializers.ValidationError(_("Icône inconnue."))
-        return nom_icone
+def _valider_un_nom_d_icone(nom_saisi):
+    """
+    Vérifie qu'un nom d'icône est vide ou dans la liste ICON_POS de l'admin
+    (Administration/admin/products.py). La caisse l'affiche tel quel avec la
+    police Material Symbols : un nom hors liste afficherait du texte brut.
+    / Checks an icon name is empty or in the admin's ICON_POS list.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par PanneauArticleIconeSerializer, PanneauArticleNouvelleCategorieSerializer
+    et PanneauArticleNouveauPointDeVenteSerializer.
+    Import local : Administration importe laboutik.views (import circulaire).
+
+    :param nom_saisi: texte posté (str)
+    :return: le nom d'icône nettoyé, ou "" (str)
+    :raises serializers.ValidationError: nom hors liste
+    """
+    from Administration.admin.products import ICON_POS
+
+    nom_icone = nom_saisi.strip()
+    if not nom_icone:
+        return ""
+
+    noms_des_icones_autorisees = []
+    for nom_icone_de_la_liste, _libelle in ICON_POS:
+        noms_des_icones_autorisees.append(nom_icone_de_la_liste)
+    if nom_icone not in noms_des_icones_autorisees:
+        raise serializers.ValidationError(_("Icône inconnue."))
+    return nom_icone
+
+
+class PanneauArticleNouvelleCategorieSerializer(serializers.Serializer):
+    """
+    Valide une nouvelle catégorie créée depuis le panneau article (mode gérant).
+    / Validates a new category created from the article panel.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.categorie_nouvelle() (POST).
+    - name : obligatoire, unique (sans tenir compte des majuscules).
+    - couleur_fond : vide ou une couleur de la palette pastel de l'admin
+      (PALETTE_PASTEL_CAISSE), comme le formulaire de catégorie de l'admin.
+    - icon : vide ou un nom de ICON_POS.
+    / name required and unique; pastel palette color or empty; ICON_POS icon or empty.
+    """
+
+    name = serializers.CharField(
+        max_length=200,
+        error_messages={
+            "required": _("Donnez un nom à la catégorie."),
+            "blank": _("Donnez un nom à la catégorie."),
+        },
+    )
+    couleur_fond = serializers.CharField(allow_blank=True, required=False, default="")
+    icon = serializers.CharField(
+        allow_blank=True, required=False, default="", max_length=50
+    )
+
+    def validate_name(self, value):
+        from BaseBillet.models import CategorieProduct
+
+        nom_nettoye = value.strip()
+        if CategorieProduct.objects.filter(name__iexact=nom_nettoye).exists():
+            raise serializers.ValidationError(
+                _("Une catégorie porte déjà ce nom.")
+            )
+        return nom_nettoye
+
+    def validate_couleur_fond(self, value):
+        from Administration.admin.products import codes_de_la_palette_pastel_caisse
+
+        couleur = value.strip().lower()
+        if couleur and couleur not in codes_de_la_palette_pastel_caisse():
+            raise serializers.ValidationError(_("Couleur inconnue."))
+        return couleur
+
+    def validate_icon(self, value):
+        return _valider_un_nom_d_icone(value)
+
+
+class PanneauArticleNouveauPointDeVenteSerializer(serializers.Serializer):
+    """
+    Valide un nouveau point de vente créé depuis le panneau article (mode gérant).
+    / Validates a new point of sale created from the article panel.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.point_de_vente_nouveau() (POST).
+    - name : obligatoire, unique (sans tenir compte des majuscules).
+    - comportement : Direct ou Billetterie. Les autres types (Cashless, Tireuse,
+      Adhésions, Avancé) se créent dans l'admin.
+    - accepte_especes, accepte_carte_bancaire, accepte_cheque : cases à cocher.
+      Une case décochée n'est pas envoyée par le navigateur : DRF la lit comme False.
+    / Direct or Ticketing only; unchecked boxes are not posted and read as False.
+    """
+
+    name = serializers.CharField(
+        max_length=200,
+        error_messages={
+            "required": _("Donnez un nom au point de vente."),
+            "blank": _("Donnez un nom au point de vente."),
+        },
+    )
+    icon = serializers.CharField(
+        allow_blank=True, required=False, default="", max_length=50
+    )
+    comportement = serializers.ChoiceField(
+        choices=[PointDeVente.DIRECT, PointDeVente.BILLETTERIE],
+        error_messages={"invalid_choice": _("Type de caisse inconnu.")},
+    )
+    accepte_especes = serializers.BooleanField()
+    accepte_carte_bancaire = serializers.BooleanField()
+    accepte_cheque = serializers.BooleanField()
+
+    def validate_name(self, value):
+        nom_nettoye = value.strip()
+        if PointDeVente.objects.filter(name__iexact=nom_nettoye).exists():
+            raise serializers.ValidationError(
+                _("Un point de vente porte déjà ce nom.")
+            )
+        return nom_nettoye
+
+    def validate_icon(self, value):
+        return _valider_un_nom_d_icone(value)

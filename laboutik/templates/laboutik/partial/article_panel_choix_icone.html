@@ -1,0 +1,39 @@
+{% load i18n %}
+{% comment %}
+CHOIX D'UNE ICÔNE : grille des icônes de l'admin
+/ Icon choice: the admin's icon grid
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_choix_icone.html
+
+Inclus par article_panel_apparence.html, article_panel_categorie_nouvelle.html et
+article_panel_point_de_vente_nouveau.html.
+Liste : ICON_POS (Administration/admin/products.py), noms Material Symbols.
+Case 1 : « Aucune » (valeur vide). Radio caché + label : pas de JS.
+/ "None" first, then ICON_POS. Hidden radio + label, no JS.
+
+Variables :
+- nom_du_champ : nom du champ posté (ex : "icon_pos", "icon")
+- icone_actuelle : nom coché ("" = Aucune)
+- icones : ICON_POS
+- libelle_aucune : texte de la case « Aucune »
+{% endcomment %}
+<div class="panel-icones-grille" role="radiogroup" aria-label="{% translate 'Icône' %}">
+    <input type="radio" class="panel-radio-cache" name="{{ nom_du_champ }}" value=""
+           id="panel-icone-aucune" {% if not icone_actuelle %}checked{% endif %}>
+    <label for="panel-icone-aucune" class="panel-icone panel-icone-aucune"
+           title="{{ libelle_aucune }}"
+           data-testid="panel-icone-aucune">
+        <span class="visually-hidden">{{ libelle_aucune }}</span>
+    </label>
+    {% for nom_icone, libelle_icone in icones %}
+    <input type="radio" class="panel-radio-cache" name="{{ nom_du_champ }}" value="{{ nom_icone }}"
+           id="panel-icone-{{ nom_icone }}"
+           {% if icone_actuelle == nom_icone %}checked{% endif %}>
+    <label for="panel-icone-{{ nom_icone }}" class="panel-icone"
+           title="{{ libelle_icone }}"
+           data-testid="panel-icone-{{ nom_icone }}">
+        <span class="material-symbols-outlined" aria-hidden="true">{{ nom_icone }}</span>
+        <span class="visually-hidden">{{ libelle_icone }}</span>
+    </label>
+    {% endfor %}
+</div>

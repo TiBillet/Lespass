@@ -21,6 +21,8 @@
 #   /laboutik/article-panel/<uuid>/stock/<action>/ → ArticlePanelViewSet.stock_action (POST)
 #   Écrans du mode gérant / Manager mode screens :
 #   /laboutik/article-panel/<uuid>/categorie/          → GET categorie_detail, POST categorie_choisir
+#   /laboutik/article-panel/<uuid>/categorie/nouvelle/ → GET formulaire, POST categorie_nouvelle
+#   /laboutik/article-panel/<uuid>/points-de-vente/nouveau/ → GET formulaire, POST point_de_vente_nouveau
 #   /laboutik/article-panel/<uuid>/points-de-vente/    → points_de_vente_detail (GET)
 #   /laboutik/article-panel/<uuid>/points-de-vente/<pdv_uuid>/ → point_de_vente_basculer (POST)
 #   /laboutik/article-panel/<uuid>/tarifs/             → tarifs_detail (GET)
@@ -54,7 +56,13 @@ _toggle_bloquant = ArticlePanelViewSet.as_view({"post": "toggle_bloquant"})
 _categorie = ArticlePanelViewSet.as_view(
     {"get": "categorie_detail", "post": "categorie_choisir"}
 )
+_categorie_nouvelle = ArticlePanelViewSet.as_view(
+    {"get": "categorie_nouvelle_formulaire", "post": "categorie_nouvelle"}
+)
 _points_de_vente_detail = ArticlePanelViewSet.as_view({"get": "points_de_vente_detail"})
+_point_de_vente_nouveau = ArticlePanelViewSet.as_view(
+    {"get": "point_de_vente_nouveau_formulaire", "post": "point_de_vente_nouveau"}
+)
 _point_de_vente_basculer = ArticlePanelViewSet.as_view(
     {"post": "point_de_vente_basculer"}
 )
@@ -94,6 +102,16 @@ urlpatterns = [
         "article-panel/<uuid:product_uuid>/categorie/",
         _categorie,
         name="article-panel-categorie",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/categorie/nouvelle/",
+        _categorie_nouvelle,
+        name="article-panel-categorie-nouvelle",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/points-de-vente/nouveau/",
+        _point_de_vente_nouveau,
+        name="article-panel-point-de-vente-nouveau",
     ),
     path(
         "article-panel/<uuid:product_uuid>/points-de-vente/",

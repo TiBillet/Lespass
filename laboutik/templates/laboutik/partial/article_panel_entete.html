@@ -7,15 +7,16 @@ LOCALISATION : laboutik/templates/laboutik/partial/article_panel_entete.html
 
 Inclus par les écrans du mode gérant (catégorie, points de vente, tarifs,
 apparence) avec : {% include "..." with titre=... %}
-« ← Retour » recharge le menu du panneau. « ✕ » appelle closeArticlePanel()
+« ← Retour » recharge le menu du panneau, ou url_retour si elle est donnée
+(un formulaire de création revient à sa liste). « ✕ » appelle closeArticlePanel()
 (laboutik/static/js/articles.js).
-/ Included by manager mode screens. Back reloads the panel menu.
+/ Back reloads the panel menu, or url_retour when given.
 
-Variables : product, titre
+Variables : product, titre, url_retour (optionnelle)
 {% endcomment %}
 <div class="panel-header" data-loading-states>
     <button class="panel-back-btn"
-            hx-get="/laboutik/article-panel/{{ product.uuid }}/panel/"
+            hx-get="{% if url_retour %}{{ url_retour }}{% else %}/laboutik/article-panel/{{ product.uuid }}/panel/{% endif %}"
             hx-target="#article-panel"
             hx-swap="innerHTML"
             data-loading-disable

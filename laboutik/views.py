@@ -43,6 +43,7 @@ from django.db.models import (
     Exists,
     IntegerField,
     OuterRef,
+    Max,
     Min,
     Value,
     When,
@@ -176,10 +177,13 @@ from laboutik.serializers import (
     PanneauArticleCategorieSerializer,
     PanneauArticleCouleurSerializer,
     PanneauArticleIconeSerializer,
+    PanneauArticleNouveauPointDeVenteSerializer,
+    PanneauArticleNouvelleCategorieSerializer,
     PanneauArticleTarifSerializer,
     RechargeMontantLibreSerializer,
     SaisieQuantiteStockSerializer,
     UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK,
+    categories_proposees_dans_le_panneau,
 )
 from laboutik.reports import MOYENS_HORS_ARGENT
 from laboutik.permissions import (
@@ -194,7 +198,7 @@ from laboutik.session_caisse import (
     ouvrir_la_session_de_caisse,
     responsable_de_la_session,
 )
-from inventaire.models import Stock, TypeMouvement
+from inventaire.models import Stock, TypeMouvement, stock_suivi_du_produit_ou_none
 from inventaire.serializers import MouvementRapideSerializer
 from inventaire.services import StockService
 from wsocket.broadcast import broadcast_stock_update, donnees_badge_stock
@@ -941,9 +945,17 @@ def _construire_donnees_articles(
         autoriser_hors_stock_pm = True
         if a_poids_mesure:
             try:
+                # L'unité se lit même sur un stock non suivi (actif=False) :
+                # elle dit si l'article se vend en kg ou en L.
+                # La quantité et le blocage ne comptent que si le stock est suivi.
+                # / The unit is read even on an untracked stock; quantity and
+                # blocking only count when the stock is tracked.
                 stock_du_produit_pm = product.stock_inventaire
-                stock_disponible_pm = stock_du_produit_pm.quantite
-                autoriser_hors_stock_pm = stock_du_produit_pm.autoriser_vente_hors_stock
+                if stock_du_produit_pm.actif:
+                    stock_disponible_pm = stock_du_produit_pm.quantite
+                    autoriser_hors_stock_pm = (
+                        stock_du_produit_pm.autoriser_vente_hors_stock
+                    )
                 if stock_du_produit_pm.unite == "GR":
                     unite_saisie_label = "g"
                     prix_reference_label = "/kg"
@@ -1029,12 +1041,13 @@ def _construire_donnees_articles(
         }
 
         # --- Données stock pour l'affichage dans la tuile POS ---
-        # Si le produit a un Stock lié, on enrichit le dict avec l'état du stock.
-        # Sinon, stock_quantite=None signifie "pas de gestion de stock".
-        # / If the product has a linked Stock, enrich the dict with stock state.
+        # Si le produit a un Stock suivi, on enrichit le dict avec l'état du stock.
+        # Sinon (pas de Stock, ou Stock non suivi), stock_quantite=None
+        # signifie "pas de gestion de stock".
+        # / If the product has a tracked Stock, enrich the dict with stock state.
         # Otherwise, stock_quantite=None means "no stock management".
-        try:
-            stock_du_produit = product.stock_inventaire
+        stock_du_produit = stock_suivi_du_produit_ou_none(product)
+        if stock_du_produit is not None:
             est_en_rupture = stock_du_produit.est_en_rupture()
             article_dict["stock_quantite"] = stock_du_produit.quantite
             article_dict["stock_unite"] = stock_du_produit.unite
@@ -1046,10 +1059,13 @@ def _construire_donnees_articles(
             article_dict["stock_autoriser_hors_stock"] = (
                 stock_du_produit.autoriser_vente_hors_stock
             )
+            article_dict["stock_afficher_en_caisse"] = (
+                stock_du_produit.afficher_en_caisse
+            )
             article_dict["stock_quantite_lisible"] = _formater_stock_lisible(
                 stock_du_produit.quantite, stock_du_produit.unite
             )
-        except Stock.DoesNotExist:
+        else:
             article_dict["stock_quantite"] = None
 
         articles.append(article_dict)
@@ -1272,6 +1288,10 @@ def _construire_donnees_categories(
                 "name": categorie.name,
                 "icon": icone_cat,
                 "icone_type": icone_type_cat,
+                # Couleur du liseré dans le menu (cotton/categories.html).
+                # Vide = liseré vert par défaut.
+                # / Sidebar stripe color. Empty = default green stripe.
+                "couleur_fond": categorie.couleur_fond,
             }
         )
 
@@ -7601,11 +7621,10 @@ def _valider_stock_panier(articles_panier):
         if produit.methode_caisse == Product.RETOUR_CONSIGNE:
             continue
 
-        try:
-            stock = produit.stock_inventaire
-        except Stock.DoesNotExist:
-            # Pas de gestion de stock pour ce produit, rien a verifier
-            # / No stock management for this product, nothing to check
+        stock = stock_suivi_du_produit_ou_none(produit)
+        if stock is None:
+            # Pas de stock suivi pour ce produit, rien a verifier
+            # / No tracked stock for this product, nothing to check
             continue
 
         if stock.autoriser_vente_hors_stock:
@@ -7921,17 +7940,14 @@ def _creer_lignes_articles(
                 **champs_de_la_ligne_de_la_vente,
             )
         # --- Décrémentation stock inventaire ---
-        # Si le produit a un Stock lié, on décrémente automatiquement.
+        # Si le produit a un Stock suivi, on décrémente automatiquement.
         # Après décrémentation, on relit le stock depuis la DB
         # (F() ne met pas à jour l'instance en mémoire).
         # / If the product has a linked Stock, auto-decrement.
         # After decrement, re-read stock from DB (F() doesn't update in-memory instance).
-        try:
-            stock_du_produit = produit.stock_inventaire
-        except Stock.DoesNotExist:
-            # Pas de gestion de stock pour ce produit — comportement normal
-            # / No stock management for this product — normal behavior
-            stock_du_produit = None
+        # None : pas de stock, ou stock non suivi (actif=False) — comportement normal
+        # / None: no stock, or untracked stock — normal behavior
+        stock_du_produit = stock_suivi_du_produit_ou_none(produit)
 
         # Un retour de consigne ne sort rien du stock : le gobelet REVIENT. Décrémenter
         # ici retirerait un gobelet de l'inventaire au moment même où le client en
@@ -7968,9 +7984,11 @@ def _creer_lignes_articles(
 
             # Si le stock vient de passer en negatif, prevenir le caissier
             # via une alerte sur l'ecran de validation de la vente.
+            # Pas d'alerte si le stock est masque en caisse : l'alerte montre
+            # la quantite, et revient a chaque vente tant que le stock est negatif.
             # / If stock just went negative, warn the cashier via an alert
-            # on the sale validation screen.
-            if stock_devenu_negatif:
+            # on the sale validation screen. No alert when the stock is hidden.
+            if stock_devenu_negatif and stock_du_produit.afficher_en_caisse:
                 produits_stock_negatif.append(
                     {
                         "name": produit.name,
@@ -8266,12 +8284,9 @@ def _creer_lignes_articles_cascade(
         # (le poids saisi pour une pesée). La ligne sert de référence au mouvement.
         # / Stock decrement: once per item; the line is the movement's reference.
         # ---------------------------------------------------------- #
-        try:
-            stock_du_produit = produit.stock_inventaire
-        except Stock.DoesNotExist:
-            # Pas de gestion de stock pour ce produit — comportement normal
-            # / No stock management for this product — normal behavior
-            stock_du_produit = None
+        # None : pas de stock, ou stock non suivi (actif=False) — comportement normal
+        # / None: no stock, or untracked stock — normal behavior
+        stock_du_produit = stock_suivi_du_produit_ou_none(produit)
 
         if stock_du_produit is not None:
             if weight_amount:
@@ -8297,9 +8312,11 @@ def _creer_lignes_articles_cascade(
             # / Re-read stock from DB to get updated quantity
             stock_du_produit.refresh_from_db()
 
-            # Si le stock vient de passer en negatif, prevenir le caissier
-            # / If stock just went negative, warn the cashier
-            if stock_devenu_negatif:
+            # Si le stock vient de passer en negatif, prevenir le caissier.
+            # Pas d'alerte si le stock est masque en caisse (meme regle que
+            # _creer_lignes_articles).
+            # / If stock just went negative, warn the cashier, unless hidden.
+            if stock_devenu_negatif and stock_du_produit.afficher_en_caisse:
                 produits_stock_negatif.append(
                     {
                         "name": produit.name,
@@ -9708,10 +9725,7 @@ class PaiementViewSet(viewsets.ViewSet):
         produit = get_object_or_404(
             Product, uuid=serializer.validated_data["product_uuid"]
         )
-        try:
-            stock = produit.stock_inventaire
-        except Stock.DoesNotExist:
-            stock = None
+        stock = stock_suivi_du_produit_ou_none(produit)
 
         # Pas de stock gere, ou vente hors stock autorisee : l'ajout etait permis.
         # Le badge de la tuile etait en retard sur la base.
@@ -16602,7 +16616,9 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         """
         self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        stock = Stock.objects.filter(product=product).first()
+        # Un stock non suivi (actif=False) grise le bouton Stock, comme sans stock
+        # / An untracked stock greys out the Stock button, like no stock
+        stock = Stock.objects.filter(product=product, actif=True).first()
 
         context = {
             "product": product,
@@ -16617,7 +16633,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         """
         self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        stock = get_object_or_404(Stock, product=product)
+        stock = get_object_or_404(Stock, product=product, actif=True)
         context = _build_stock_context(product, stock)
         return render(request, "laboutik/partial/article_panel_stock.html", context)
 
@@ -16634,7 +16650,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             return HttpResponse("Action invalide", status=400)
 
         product = get_object_or_404(Product, uuid=product_uuid)
-        stock = get_object_or_404(Stock, product=product)
+        stock = get_object_or_404(Stock, product=product, actif=True)
 
         # Conversion de la saisie (ex : 1,5 kg) en unité de base (1500 g).
         # L'unité cochée reste cochée dans l'écran renvoyé, même en cas d'erreur.
@@ -16737,7 +16753,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         """
         self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        stock = get_object_or_404(Stock, product=product)
+        stock = get_object_or_404(Stock, product=product, actif=True)
 
         stock.autoriser_vente_hors_stock = not stock.autoriser_vente_hors_stock
         stock.save(update_fields=["autoriser_vente_hors_stock"])
@@ -16796,17 +16812,16 @@ class ArticlePanelViewSet(viewsets.ViewSet):
 
     def _contexte_categorie(self, product, message_feedback=None, erreur_feedback=None):
         """
-        Contexte de l'écran « Catégorie » : toutes les catégories, dans l'ordre
-        d'affichage de la caisse.
-        / Context of the "Category" screen: all categories, in POS display order.
+        Contexte de l'écran « Catégorie » : les catégories proposées par le panneau,
+        dans l'ordre d'affichage de la caisse (voir `categories_proposees_dans_le_panneau`).
+        / Context of the "Category" screen: the categories offered by the panel.
 
         LOCALISATION : laboutik/views.py
         Gabarit : laboutik/templates/laboutik/partial/article_panel_categorie.html
         """
-        toutes_les_categories = CategorieProduct.objects.order_by("poid_liste", "name")
         return {
             "product": product,
-            "categories": toutes_les_categories,
+            "categories": categories_proposees_dans_le_panneau(),
             "message_feedback": message_feedback,
             "erreur_feedback": erreur_feedback,
         }
@@ -16852,23 +16867,113 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             request, "laboutik/partial/article_panel_categorie.html", context
         )
 
+    def _contexte_categorie_nouvelle(self, product, valeurs_saisies, erreur_feedback=None):
+        """
+        Contexte du formulaire « Nouvelle catégorie » : valeurs saisies, palette
+        pastel et icônes de l'admin.
+        / Context of the "New category" form.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_categorie_nouvelle.html
+        """
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Local import: circular import.
+        from Administration.admin.products import ICON_POS, PALETTE_PASTEL_CAISSE
+
+        return {
+            "product": product,
+            "valeurs_saisies": valeurs_saisies,
+            "groupes_de_couleurs": PALETTE_PASTEL_CAISSE,
+            "icones": ICON_POS,
+            "url_retour": f"/laboutik/article-panel/{product.uuid}/categorie/",
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def categorie_nouvelle_formulaire(self, request, product_uuid):
+        """
+        GET — Formulaire vide « Nouvelle catégorie ».
+        / GET — Empty "New category" form.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        valeurs_par_defaut = {"name": "", "couleur_fond": "", "icon": ""}
+        context = self._contexte_categorie_nouvelle(product, valeurs_par_defaut)
+        return render(
+            request, "laboutik/partial/article_panel_categorie_nouvelle.html", context
+        )
+
+    def categorie_nouvelle(self, request, product_uuid):
+        """
+        POST — Crée une catégorie et la donne à l'article.
+        La catégorie se place en dernier dans la colonne des catégories (le plus
+        grand poid_liste + 1). Le texte des boutons est foncé sur pastel, comme
+        dans l'admin (couleur_de_texte_pour_un_fond_pastel).
+        / POST — Creates a category, gives it to the article, placed last.
+        """
+        from Administration.admin.products import couleur_de_texte_pour_un_fond_pastel
+
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleNouvelleCategorieSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_categorie_nouvelle(
+                product,
+                valeurs_saisies=serializer.data,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(
+                request, "laboutik/partial/article_panel_categorie_nouvelle.html", context
+            )
+
+        couleur_de_fond = serializer.validated_data["couleur_fond"]
+        with db_transaction.atomic():
+            plus_grand_ordre = CategorieProduct.objects.aggregate(
+                plus_grand=Max("poid_liste")
+            )["plus_grand"]
+            ordre_de_la_nouvelle_categorie = (plus_grand_ordre or 0) + 1
+
+            nouvelle_categorie = CategorieProduct.objects.create(
+                name=serializer.validated_data["name"],
+                couleur_fond=couleur_de_fond or None,
+                couleur_texte=couleur_de_texte_pour_un_fond_pastel(couleur_de_fond, None),
+                icon=serializer.validated_data["icon"] or None,
+                poid_liste=ordre_de_la_nouvelle_categorie,
+            )
+            product.categorie_pos = nouvelle_categorie
+            product.save(update_fields=["categorie_pos"])
+
+        message = _("Catégorie « %(nom)s » créée") % {"nom": nouvelle_categorie.name}
+        context = self._contexte_categorie(product, message_feedback=message)
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_categorie.html", context
+        )
+
     # --- Points de vente / Points of sale -------------------------------- #
 
-    def _contexte_points_de_vente(self, product, message_feedback=None):
+    def _points_de_vente_du_responsable(self, request):
         """
-        Contexte de l'écran « Points de vente » : une ligne par point de vente
-        visible, avec « l'article y est-il vendu ? ».
-        / Context of the "Points of sale" screen: one row per visible point of sale.
+        Les points de vente visibles que le responsable de la caisse peut ouvrir.
+        Les points de vente masqués sont aussi cachés de l'écran de choix de la caisse.
+        INDISPENSABLE dans point_de_vente_basculer() : ce queryset VALIDE l'UUID
+        posté. Un gérant ne modifie jamais un point de vente qu'il ne peut pas ouvrir.
+        / Visible points of sale the manager may open. Also validates the posted UUID.
+        """
+        responsable = responsable_de_la_session(request)
+        return responsable.points_de_vente.filter(hidden=False).order_by(
+            "poid_liste", "name"
+        )
+
+    def _contexte_points_de_vente(self, request, product, message_feedback=None):
+        """
+        Contexte de l'écran « Points de vente » : une ligne par point de vente que
+        le responsable peut ouvrir, avec « l'article y est-il vendu ? ».
+        / Context of the "Points of sale" screen: one row per point of sale of the manager.
 
         LOCALISATION : laboutik/views.py
         Gabarit : laboutik/templates/laboutik/partial/article_panel_points_de_vente.html
         """
-        # Les points de vente masqués ne sont pas proposés : ils sont aussi
-        # cachés de l'écran de choix de la caisse.
-        # / Hidden points of sale are not offered, like on the POS selection screen.
-        points_de_vente_visibles = PointDeVente.objects.filter(hidden=False).order_by(
-            "poid_liste", "name"
-        )
+        points_de_vente_visibles = self._points_de_vente_du_responsable(request)
         uuids_des_points_de_vente_de_l_article = set(
             product.points_de_vente.values_list("uuid", flat=True)
         )
@@ -16896,7 +17001,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         """
         self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        context = self._contexte_points_de_vente(product)
+        context = self._contexte_points_de_vente(request, product)
         return render(
             request, "laboutik/partial/article_panel_points_de_vente.html", context
         )
@@ -16908,7 +17013,9 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         """
         self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        point_de_vente = get_object_or_404(PointDeVente, uuid=pdv_uuid, hidden=False)
+        point_de_vente = get_object_or_404(
+            self._points_de_vente_du_responsable(request), uuid=pdv_uuid
+        )
 
         l_article_y_est_deja = point_de_vente.products.filter(uuid=product.uuid).exists()
         if l_article_y_est_deja:
@@ -16918,8 +17025,113 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             point_de_vente.products.add(product)
             message = _("Ajouté à « %(nom)s »") % {"nom": point_de_vente.name}
 
-        context = self._contexte_points_de_vente(product, message_feedback=message)
+        context = self._contexte_points_de_vente(
+            request, product, message_feedback=message
+        )
         return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_points_de_vente.html", context
+        )
+
+    def _contexte_point_de_vente_nouveau(
+        self, product, valeurs_saisies, erreur_feedback=None
+    ):
+        """
+        Contexte du formulaire « Nouveau point de vente » : valeurs saisies,
+        types proposés et icônes de l'admin.
+        / Context of the "New point of sale" form.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_point_de_vente_nouveau.html
+        """
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Local import: circular import.
+        from Administration.admin.products import ICON_POS
+
+        return {
+            "product": product,
+            "valeurs_saisies": valeurs_saisies,
+            "type_direct": PointDeVente.DIRECT,
+            "type_billetterie": PointDeVente.BILLETTERIE,
+            "icones": ICON_POS,
+            "url_retour": f"/laboutik/article-panel/{product.uuid}/points-de-vente/",
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def point_de_vente_nouveau_formulaire(self, request, product_uuid):
+        """
+        GET — Formulaire « Nouveau point de vente », avec les valeurs par défaut
+        du modèle : Direct, espèces et carte bancaire oui, chèque non.
+        / GET — "New point of sale" form with the model defaults.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        valeurs_par_defaut = {
+            "name": "",
+            "comportement": PointDeVente.DIRECT,
+            "accepte_especes": True,
+            "accepte_carte_bancaire": True,
+            "accepte_cheque": False,
+            "icon": "",
+        }
+        context = self._contexte_point_de_vente_nouveau(product, valeurs_par_defaut)
+        return render(
+            request, "laboutik/partial/article_panel_point_de_vente_nouveau.html", context
+        )
+
+    def point_de_vente_nouveau(self, request, product_uuid):
+        """
+        POST — Crée un point de vente visible, y ajoute l'article, et le donne au
+        responsable de la caisse. INDISPENSABLE : sans ce dernier ajout, aucun
+        responsable ne pourrait ouvrir le point de vente. Les autres responsables
+        y accèdent quand on le leur donne dans l'administration.
+        Le point de vente se place en dernier (le plus grand poid_liste + 1).
+        / POST — Creates a visible point of sale, adds the article, gives it to the
+        current manager (otherwise nobody could open it). Placed last.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleNouveauPointDeVenteSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_point_de_vente_nouveau(
+                product,
+                valeurs_saisies=serializer.data,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(
+                request,
+                "laboutik/partial/article_panel_point_de_vente_nouveau.html",
+                context,
+            )
+
+        donnees = serializer.validated_data
+        responsable = responsable_de_la_session(request)
+        with db_transaction.atomic():
+            plus_grand_ordre = PointDeVente.objects.aggregate(
+                plus_grand=Max("poid_liste")
+            )["plus_grand"]
+            ordre_du_nouveau_point_de_vente = (plus_grand_ordre or 0) + 1
+
+            nouveau_point_de_vente = PointDeVente.objects.create(
+                name=donnees["name"],
+                icon=donnees["icon"] or None,
+                comportement=donnees["comportement"],
+                accepte_especes=donnees["accepte_especes"],
+                accepte_carte_bancaire=donnees["accepte_carte_bancaire"],
+                accepte_cheque=donnees["accepte_cheque"],
+                hidden=False,
+                poid_liste=ordre_du_nouveau_point_de_vente,
+            )
+            nouveau_point_de_vente.products.add(product)
+            responsable.points_de_vente.add(nouveau_point_de_vente)
+
+        message = _("Point de vente « %(nom)s » créé") % {
+            "nom": nouveau_point_de_vente.name
+        }
+        context = self._contexte_points_de_vente(
+            request, product, message_feedback=message
+        )
+        return render(
             request, "laboutik/partial/article_panel_points_de_vente.html", context
         )
 

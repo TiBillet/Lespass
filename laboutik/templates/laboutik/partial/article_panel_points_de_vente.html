@@ -9,7 +9,8 @@ Rendu par ArticlePanelViewSet.points_de_vente_detail() et
 point_de_vente_basculer() (laboutik/views.py).
 
 FLUX :
-1. Une ligne par point de vente visible, avec un interrupteur (role="switch").
+1. Une ligne par point de vente visible que le responsable peut ouvrir,
+   avec un interrupteur (role="switch").
 2. Un appui envoie hx-post : le serveur ajoute l'article au point de vente,
    ou l'en retire s'il y est déjà.
 3. Le serveur renvoie cet écran avec un message, et l'en-tête HX-Trigger
@@ -38,7 +39,17 @@ Variables : product, lignes_points_de_vente, message_feedback
     <p class="panel-aide">{% translate "Aucun point de vente." %}</p>
     {% endfor %}
 
+    <button class="panel-menu-btn"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/points-de-vente/nouveau/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-pdv-nouveau">
+        <span class="panel-menu-icon" aria-hidden="true">＋</span>
+        <span class="panel-menu-label">{% translate "Nouveau point de vente" %}</span>
+    </button>
+
     <p class="panel-aide">
-        {% translate "Si vous retirez l'article du point de vente ouvert, sa tuile disparaît de cette caisse." %}
+        {% translate "Seuls les points de vente que vous pouvez ouvrir sont listés. Si vous retirez l'article du point de vente ouvert, sa tuile disparaît de cette caisse." %}
     </p>
 </div>

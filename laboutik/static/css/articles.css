@@ -1078,3 +1078,61 @@
     border-color: var(--valid);
     background-color: var(--valid-wash);
 }
+
+/* Formulaires de création (catégorie, point de vente) : champs empilés
+   / Creation forms (category, point of sale): stacked fields */
+.panel-formulaire {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.panel-fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+
+/* Une option cochable (radio ou case) : grande zone d'appui
+   / One checkable option (radio or checkbox): large touch target */
+.panel-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-height: 48px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--wash-1);
+    cursor: pointer;
+}
+
+.panel-option input {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    accent-color: var(--valid);
+}
+
+.panel-option small {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.8rem;
+    color: var(--text-faint);
+}
+
+.panel-option:has(input:checked) {
+    outline: 2px solid var(--valid);
+}
+
+/* Bouton « Créer » toujours visible en bas du panneau : la grille d'icônes est
+   longue, le bouton ne doit pas disparaître sous elle.
+   / "Create" button stays visible at the bottom of the panel. */
+.panel-formulaire > button[type="submit"] {
+    position: sticky;
+    bottom: 12px;
+    box-shadow: 0 -8px 16px var(--surface);
+}
