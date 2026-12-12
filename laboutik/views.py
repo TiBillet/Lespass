@@ -180,10 +180,18 @@ from laboutik.serializers import (
     PanneauArticleNouveauPointDeVenteSerializer,
     PanneauArticleNouvelleCategorieSerializer,
     PanneauArticleTarifSerializer,
+    PanneauQuantiteCompteeSerializer,
     RechargeMontantLibreSerializer,
     SaisieQuantiteStockSerializer,
+    TYPES_DE_STOCK_DU_PANNEAU,
     UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK,
     categories_proposees_dans_le_panneau,
+    OrdreDesCategoriesSerializer,
+    OrdreDesProduitsSerializer,
+)
+from laboutik.ordre_affichage import (
+    redistribuer_les_places_des_categories,
+    redistribuer_les_places_des_produits,
 )
 from laboutik.reports import MOYENS_HORS_ARGENT
 from laboutik.permissions import (
@@ -198,7 +206,12 @@ from laboutik.session_caisse import (
     ouvrir_la_session_de_caisse,
     responsable_de_la_session,
 )
-from inventaire.models import Stock, TypeMouvement, stock_suivi_du_produit_ou_none
+from inventaire.models import (
+    Stock,
+    TypeMouvement,
+    UniteStock,
+    stock_suivi_du_produit_ou_none,
+)
 from inventaire.serializers import MouvementRapideSerializer
 from inventaire.services import StockService
 from wsocket.broadcast import broadcast_stock_update, donnees_badge_stock
@@ -1292,6 +1305,11 @@ def _construire_donnees_categories(
                 # Vide = liseré vert par défaut.
                 # / Sidebar stripe color. Empty = default green stripe.
                 "couleur_fond": categorie.couleur_fond,
+                # Une vraie CategorieProduct : elle se glisse en mode édition
+                # (classe category-item-deplacable, mode_edition.js). Les boutons de
+                # repli et les évènements n'ont pas cette clé : ils restent en place.
+                # / A real category: draggable in edit mode. Fallbacks and events are not.
+                "deplacable": True,
             }
         )
 
@@ -16616,26 +16634,38 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         """
         self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        # Un stock non suivi (actif=False) grise le bouton Stock, comme sans stock
-        # / An untracked stock greys out the Stock button, like no stock
-        stock = Stock.objects.filter(product=product, actif=True).first()
+        # Le bouton Stock est toujours actif : son écran porte l'interrupteur du
+        # suivi. Le badge « non suivi » signale un article sans stock suivi.
+        # / The Stock button is always active: its screen holds the tracking switch.
+        le_stock_est_suivi = Stock.objects.filter(product=product, actif=True).exists()
 
         context = {
             "product": product,
-            "has_stock": stock is not None,
+            "le_stock_est_suivi": le_stock_est_suivi,
         }
         return render(request, "laboutik/partial/article_panel.html", context)
 
     def stock_detail(self, request, product_uuid):
         """
-        GET — Vue stock détaillée avec formulaire d'actions.
-        / GET — Detailed stock view with action form.
+        GET — Écran Stock. Trois états, selon l'interrupteur « Suivre le stock » :
+        - stock suivi (ON) : quantité, opérations, vente hors stock ;
+        - stock désactivé (OFF) : formulaire « Reprendre le suivi » ;
+        - pas de stock (OFF) : formulaire « Commencer le suivi ».
+        / GET — Stock screen: tracked (ON), deactivated or missing (OFF).
         """
         self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        stock = get_object_or_404(Stock, product=product, actif=True)
-        context = _build_stock_context(product, stock)
-        return render(request, "laboutik/partial/article_panel_stock.html", context)
+        stock_du_produit = Stock.objects.filter(product=product).first()
+
+        le_stock_est_suivi = stock_du_produit is not None and stock_du_produit.actif
+        if le_stock_est_suivi:
+            context = _build_stock_context(product, stock_du_produit)
+            return render(request, "laboutik/partial/article_panel_stock.html", context)
+
+        context = self._contexte_stock_non_suivi(product, stock_du_produit)
+        return render(
+            request, "laboutik/partial/article_panel_stock_non_suivi.html", context
+        )
 
     def stock_action(self, request, product_uuid, action):
         """
@@ -16771,6 +16801,257 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         response = render(request, "laboutik/partial/article_panel_stock.html", context)
         response["HX-Trigger"] = "stockUpdated"
         return response
+
+    # --- Interrupteur « Suivre le stock » / Stock tracking switch ---------- #
+    #
+    # FLUX / FLOW :
+    # - ON vers OFF : l'interrupteur ouvre un écran de confirmation (GET), qui
+    #   explique les conséquences. « Arrêter le suivi » (POST) appelle
+    #   StockService.desactiver_suivi : la quantité est figée, le journal gardé.
+    # - OFF vers ON : l'interrupteur ouvre un écran de confirmation (GET) qui
+    #   demande la quantité comptée.
+    #   Stock désactivé : StockService.reprendre_suivi l'enregistre comme un
+    #   ajustement. Pas de stock : unité et quantité de départ,
+    #   StockService.creer_stock_initial crée le stock.
+    # Les services préviennent toutes les caisses par WebSocket. La réponse
+    # recharge aussi la grille de CETTE caisse (blocage en rupture, pastille).
+    # / Switch flow: confirmation before OFF; counted quantity required for ON.
+
+    def _contexte_stock_non_suivi(
+        self,
+        product,
+        stock_du_produit,
+        message_feedback=None,
+        erreur_feedback=None,
+        quantite_saisie="",
+        unite_choisie=None,
+        type_de_stock_choisi=None,
+    ):
+        """
+        Contexte des deux écrans du OFF : l'écran Stock sur OFF, et l'écran de
+        confirmation qui allume le suivi (quantité comptée).
+        / Context of the OFF screen and of the ON confirmation screen.
+
+        LOCALISATION : laboutik/views.py
+        Gabarits : laboutik/templates/laboutik/partial/article_panel_stock_non_suivi.html
+                   laboutik/templates/laboutik/partial/article_panel_stock_activer.html
+
+        Reprendre : le type du stock existant est imposé.
+        Commencer : le gérant choisit le type (unité, poids ou volume), comme dans
+        l'admin. Le choix g/kg ou cl/L ne se fait que sur le champ quantité.
+        / Resume: the existing type is fixed. Start: unit, weight or volume.
+
+        :param stock_du_produit: le Stock désactivé, ou None si l'article n'en a pas
+        :param quantite_saisie: la saisie à remettre dans le champ
+        :param unite_choisie: l'unité de saisie à cocher (g, kg, cl, L).
+            None = l'unité de base.
+        :param type_de_stock_choisi: "UN", "GR" ou "CL" (commencer seulement).
+            Une valeur inconnue ou absente donne « Unité ».
+        """
+        types_de_stock = []
+        if stock_du_produit is not None:
+            unite_du_stock = stock_du_produit.unite
+            derniere_quantite_lisible = _formater_stock_lisible(
+                stock_du_produit.quantite, stock_du_produit.unite
+            )
+            url_du_formulaire = (
+                f"/laboutik/article-panel/{product.uuid}/stock/suivi/reprendre/"
+            )
+        else:
+            # La valeur vient d'un paramètre d'URL : seule une valeur de la liste
+            # est retenue, sinon « Unité ». Le POST est validé par
+            # PanneauQuantiteCompteeSerializer.
+            # / URL parameter: only a listed value is kept, otherwise "Unit".
+            unite_du_stock = UniteStock.UN
+            if type_de_stock_choisi in TYPES_DE_STOCK_DU_PANNEAU:
+                unite_du_stock = type_de_stock_choisi
+            libelles_des_types = {
+                UniteStock.UN: _("Unité"),
+                UniteStock.GR: _("Poids"),
+                UniteStock.CL: _("Volume"),
+            }
+            for code_du_type in TYPES_DE_STOCK_DU_PANNEAU:
+                types_de_stock.append(
+                    {"code": code_du_type, "libelle": libelles_des_types[code_du_type]}
+                )
+            derniere_quantite_lisible = ""
+            url_du_formulaire = (
+                f"/laboutik/article-panel/{product.uuid}/stock/suivi/commencer/"
+            )
+
+        # Unités de saisie de la quantité : g/kg, cl/L, ou aucune pour des pièces.
+        # / Quantity input units: g/kg, cl/L, or none for pieces.
+        choix_des_unites = list(
+            UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK.get(unite_du_stock, {})
+        )
+        if choix_des_unites and unite_choisie not in choix_des_unites:
+            unite_choisie = choix_des_unites[0]
+
+        return {
+            "product": product,
+            "stock": stock_du_produit,
+            "derniere_quantite_lisible": derniere_quantite_lisible,
+            "types_de_stock": types_de_stock,
+            "unite_du_stock": unite_du_stock,
+            "choix_des_unites": choix_des_unites,
+            "unite_choisie": unite_choisie,
+            "quantite_saisie": quantite_saisie,
+            "url_du_formulaire": url_du_formulaire,
+            "url_retour": f"/laboutik/article-panel/{product.uuid}/stock/",
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def stock_suivi_arreter_confirmation(self, request, product_uuid):
+        """
+        GET — Écran de confirmation avant d'arrêter le suivi du stock.
+        Il liste les conséquences, avec la quantité qui sera figée.
+        / GET — Confirmation screen before stopping stock tracking.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        stock = get_object_or_404(Stock, product=product, actif=True)
+        context = {
+            "product": product,
+            "quantite_lisible": _formater_stock_lisible(stock.quantite, stock.unite),
+            "url_retour": f"/laboutik/article-panel/{product.uuid}/stock/",
+        }
+        return render(
+            request, "laboutik/partial/article_panel_stock_arreter.html", context
+        )
+
+    def stock_suivi_arreter(self, request, product_uuid):
+        """
+        POST — Arrête le suivi du stock (interrupteur sur OFF).
+        Aucun mouvement : la quantité reste figée, le journal est gardé.
+        / POST — Stops stock tracking. No movement, quantity frozen.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        stock = get_object_or_404(Stock, product=product, actif=True)
+
+        StockService.desactiver_suivi(stock)
+
+        context = self._contexte_stock_non_suivi(
+            product, stock, message_feedback=_("Suivi du stock arrêté.")
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_stock_non_suivi.html", context
+        )
+
+    def stock_suivi_activer_formulaire(self, request, product_uuid):
+        """
+        GET — Écran de confirmation avant d'allumer le suivi : la quantité comptée.
+        Ouvert par l'interrupteur sur OFF. Un stock déjà suivi n'a rien à allumer : 404.
+        / GET — Confirmation screen before switching tracking on.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        stock_du_produit = Stock.objects.filter(product=product).first()
+        if stock_du_produit is not None and stock_du_produit.actif:
+            raise Http404
+
+        # Changer le type (unité, poids, volume) recharge cet écran avec les
+        # valeurs du formulaire en paramètres : la saisie est gardée.
+        # / Changing the type reloads this screen with the form values: input kept.
+        context = self._contexte_stock_non_suivi(
+            product,
+            stock_du_produit,
+            quantite_saisie=request.GET.get("quantite", ""),
+            unite_choisie=request.GET.get("unite_choisie"),
+            type_de_stock_choisi=request.GET.get("unite_du_stock"),
+        )
+        return render(
+            request, "laboutik/partial/article_panel_stock_activer.html", context
+        )
+
+    def stock_suivi_reprendre(self, request, product_uuid):
+        """
+        POST — Reprend le suivi d'un stock désactivé, avec la quantité comptée.
+        / POST — Resumes tracking of a deactivated stock, with the counted quantity.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        stock = get_object_or_404(Stock, product=product, actif=False)
+
+        serializer = PanneauQuantiteCompteeSerializer(
+            data=request.POST, context={"unite_du_stock": stock.unite}
+        )
+        if not serializer.is_valid():
+            context = self._contexte_stock_non_suivi(
+                product,
+                stock,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                quantite_saisie=request.POST.get("quantite", ""),
+                unite_choisie=request.POST.get("unite_choisie"),
+            )
+            return render(
+                request, "laboutik/partial/article_panel_stock_activer.html", context
+            )
+
+        StockService.reprendre_suivi(
+            stock,
+            quantite_comptee=serializer.validated_data["quantite_comptee"],
+            utilisateur=_operateur_de_la_caisse(request),
+        )
+        stock.refresh_from_db()
+
+        context = _build_stock_context(
+            product,
+            stock,
+            message_feedback=_("Suivi du stock repris."),
+            unite_choisie=request.POST.get("unite_choisie"),
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_stock.html", context
+        )
+
+    def stock_suivi_commencer(self, request, product_uuid):
+        """
+        POST — Commence le suivi d'un article qui n'a pas de stock.
+        Le type coché (unité, poids, volume) donne l'unité du stock ; la quantité est
+        la quantité de départ, saisie en g/kg ou cl/L selon le type.
+        / POST — Starts tracking an article without stock.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        # Un article a au plus un stock (OneToOne). S'il en a déjà un, c'est
+        # l'écran « Reprendre » ou l'écran ON qui s'applique, pas celui-ci.
+        # / An article has at most one stock: this route is for articles without.
+        if Stock.objects.filter(product=product).exists():
+            raise Http404
+
+        serializer = PanneauQuantiteCompteeSerializer(data=request.POST, context={})
+        if not serializer.is_valid():
+            context = self._contexte_stock_non_suivi(
+                product,
+                None,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                quantite_saisie=request.POST.get("quantite", ""),
+                unite_choisie=request.POST.get("unite_choisie"),
+                type_de_stock_choisi=request.POST.get("unite_du_stock"),
+            )
+            return render(
+                request, "laboutik/partial/article_panel_stock_activer.html", context
+            )
+
+        stock = StockService.creer_stock_initial(
+            product=product,
+            unite=serializer.validated_data["unite_du_stock"],
+            quantite_initiale=serializer.validated_data["quantite_comptee"],
+            utilisateur=_operateur_de_la_caisse(request),
+        )
+
+        context = _build_stock_context(
+            product,
+            stock,
+            message_feedback=_("Suivi du stock commencé."),
+            unite_choisie=request.POST.get("unite_choisie"),
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_stock.html", context
+        )
 
     # ------------------------------------------------------------------- #
     #  Écrans du mode gérant : catégorie, points de vente, tarifs,         #
@@ -17498,3 +17779,86 @@ class LaBoutikAuthBridgeView(APIView):
             return HttpResponseRedirect("/kiosk/?type_app=" + type_app)
         return HttpResponseRedirect("/laboutik/caisse?type_app=" + type_app)
 
+
+class ModeEditionViewSet(viewsets.ViewSet):
+    """
+    Mode édition de la caisse : enregistre l'ordre des tuiles et des catégories.
+    / POS edit mode: saves the order of tiles and categories.
+
+    LOCALISATION : laboutik/views.py
+
+    FLUX :
+    1. Le gérant touche « Modifier » (cotton/header.html) : mode_edition.js passe
+       la caisse en mode édition et active SortableJS.
+    2. Il lâche une tuile ou une catégorie : mode_edition.js envoie la liste des
+       uuid, dans le nouvel ordre, à l'une des deux actions ci-dessous.
+    3. La vue valide la liste (serializer), puis redistribue les places
+       (laboutik/ordre_affichage.py). Réponse vide (204).
+    4. mode_edition.js recharge la grille et le menu, dans tous les cas.
+
+    Une erreur est rendue en 400 avec laboutik/partial/hx_messages.html : le
+    navigateur la place dans #messages (jamais dans le <body> entier).
+    / Validates the uuid list, redistributes places, answers 204.
+    / Errors: 400 with the message partial, swapped into #messages.
+    """
+
+    # Mêmes permissions que le panneau article (ArticlePanelViewSet).
+    # / Same permissions as the article panel.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture.
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
+
+    def _verifier_mode_gerant(self, request):
+        """
+        Refuse la requête si le responsable n'est pas en mode gérant.
+        Le mode gérant est LU EN BASE, jamais envoyé par le navigateur.
+        / Refuses the request outside manager mode (read from the database).
+        """
+        if not _responsable_en_mode_gerant(request):
+            raise PermissionDenied(_("Réservé au mode gérant."))
+
+    def ordre_des_articles(self, request):
+        """
+        POST — Range les tuiles dans l'ordre reçu.
+        / POST — Orders tiles in the received order.
+        """
+        self._verifier_mode_gerant(request)
+
+        serializer = OrdreDesProduitsSerializer(data=request.POST)
+        if not serializer.is_valid():
+            reponse_d_erreur = _render_erreur_toast(
+                request, _messages_d_erreur_du_serializer(serializer)
+            )
+            reponse_d_erreur.status_code = 400
+            return reponse_d_erreur
+
+        redistribuer_les_places_des_produits(serializer.validated_data["produits"])
+        return HttpResponse(status=204)
+
+    def ordre_des_categories(self, request):
+        """
+        POST — Range les catégories du menu dans l'ordre reçu.
+        / POST — Orders the menu categories in the received order.
+        """
+        self._verifier_mode_gerant(request)
+
+        serializer = OrdreDesCategoriesSerializer(data=request.POST)
+        if not serializer.is_valid():
+            reponse_d_erreur = _render_erreur_toast(
+                request, _messages_d_erreur_du_serializer(serializer)
+            )
+            reponse_d_erreur.status_code = 400
+            return reponse_d_erreur
+
+        redistribuer_les_places_des_categories(
+            serializer.validated_data["categories"]
+        )
+        return HttpResponse(status=204)

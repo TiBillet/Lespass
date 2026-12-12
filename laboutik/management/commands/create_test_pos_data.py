@@ -189,24 +189,49 @@ class Command(BaseCommand):
         with schema_context(schema):
             self.stdout.write(f"Tenant : {schema}")
 
-            # --- 5 categories de produits ---
-            # update_or_create pour mettre a jour l'icone meme si la categorie existait avant.
-            # / update_or_create to also update the icon on already-existing categories.
-            categorie_bar, _ = CategorieProduct.objects.update_or_create(
-                name="Bar",
+            # --- 7 categories de produits ---
+            # Trois familles de boissons, chacune avec sa couleur et sa TVA :
+            # - Softs : boissons sans alcool, TVA 10 %
+            # - Alcools : bieres, vins, spiritueux, TVA 20 %
+            # - Boissons chaudes : cafe, the, TVA 10 %
+            # Restauration et Snacks : TVA 10 %.
+            # Consigne et Cashless : pas de TVA (un depot rendu, des recharges).
+            # La TVA de la categorie est le taux par defaut propose dans l'admin.
+            # La caisse, elle, lit la TVA du produit (voir « TVA des produits » plus bas).
+            # update_or_create pour mettre a jour icone, couleur et TVA d'une categorie existante.
+            # / 6 product categories. Three drink families, each with its color and VAT:
+            # softs 10 %, alcohols 20 %, hot drinks 10 %. Food and snacks 10 %.
+            # Category VAT is the admin default; the POS reads the product VAT.
+            tva_20, _ = Tva.objects.get_or_create(tva_rate=Decimal("20.00"))
+            tva_10, _ = Tva.objects.get_or_create(tva_rate=Decimal("10.00"))
+
+            # Les anciennes categories « Bar » et « Vins & Spiritueux » sont renommees
+            # sur place : elles gardent leur uuid, donc les ventes deja faites aussi.
+            # Sur une base neuve, ces deux lignes ne font rien.
+            # / Old "Bar" and "Vins & Spiritueux" categories are renamed in place
+            # (same uuid, past sales keep their category). No-op on a fresh database.
+            CategorieProduct.objects.filter(name="Bar").update(name="Softs")
+            CategorieProduct.objects.filter(name="Vins & Spiritueux").update(
+                name="Alcools"
+            )
+
+            categorie_softs, _ = CategorieProduct.objects.update_or_create(
+                name="Softs",
                 defaults={
-                    "icon": "local_bar",
+                    "icon": "local_drink",
                     "couleur_texte": "#FFFFFF",
-                    "couleur_fond": "#3B82F6",
+                    "couleur_fond": "#0891B2",
+                    "tva": tva_10,
                     "poid_liste": 0,
                 },
             )
-            categorie_restauration, _ = CategorieProduct.objects.update_or_create(
-                name="Restauration",
+            categorie_alcools, _ = CategorieProduct.objects.update_or_create(
+                name="Alcools",
                 defaults={
-                    "icon": "restaurant",
+                    "icon": "wine_bar",
                     "couleur_texte": "#FFFFFF",
-                    "couleur_fond": "#EF4444",
+                    "couleur_fond": "#7C3AED",
+                    "tva": tva_20,
                     "poid_liste": 1,
                 },
             )
@@ -216,7 +241,18 @@ class Command(BaseCommand):
                     "icon": "coffee",
                     "couleur_texte": "#FFFFFF",
                     "couleur_fond": "#78350F",
+                    "tva": tva_10,
                     "poid_liste": 2,
+                },
+            )
+            categorie_restauration, _ = CategorieProduct.objects.update_or_create(
+                name="Restauration",
+                defaults={
+                    "icon": "restaurant",
+                    "couleur_texte": "#FFFFFF",
+                    "couleur_fond": "#EF4444",
+                    "tva": tva_10,
+                    "poid_liste": 3,
                 },
             )
             categorie_snacks, _ = CategorieProduct.objects.update_or_create(
@@ -225,16 +261,17 @@ class Command(BaseCommand):
                     "icon": "cookie",
                     "couleur_texte": "#000000",
                     "couleur_fond": "#F59E0B",
-                    "poid_liste": 3,
+                    "tva": tva_10,
+                    "poid_liste": 4,
                 },
             )
-            categorie_vins, _ = CategorieProduct.objects.update_or_create(
-                name="Vins & Spiritueux",
+            categorie_consigne, _ = CategorieProduct.objects.update_or_create(
+                name="Consigne",
                 defaults={
-                    "icon": "wine_bar",
+                    "icon": "recycling",
                     "couleur_texte": "#FFFFFF",
-                    "couleur_fond": "#7C3AED",
-                    "poid_liste": 4,
+                    "couleur_fond": "#475569",
+                    "poid_liste": 5,
                 },
             )
             categorie_cashless, _ = CategorieProduct.objects.update_or_create(
@@ -243,13 +280,13 @@ class Command(BaseCommand):
                     "icon": "account_balance_wallet",
                     "couleur_texte": "#FFFFFF",
                     "couleur_fond": "#10B981",
-                    "poid_liste": 5,
+                    "poid_liste": 6,
                 },
             )
             self.stdout.write(
-                f"  Categories : {categorie_bar}, {categorie_restauration}, "
-                f"{categorie_boissons_chaudes}, {categorie_snacks}, {categorie_vins}, "
-                f"{categorie_cashless}"
+                f"  Categories : {categorie_softs}, {categorie_restauration}, "
+                f"{categorie_boissons_chaudes}, {categorie_snacks}, {categorie_alcools}, "
+                f"{categorie_consigne}, {categorie_cashless}"
             )
 
             # --- Assets fedow_core (monnaie locale, cadeau, temps) ---
@@ -362,39 +399,32 @@ class Command(BaseCommand):
             # / POS products with prices and icons.
             # Each product has a Material icon and no own color: the POS shows its category color.
             products_data = [
-                # --- Bar ---
-                {
-                    "name": "Biere",
-                    "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
-                    "icon_pos": "sports_bar",
-                    "prix": Decimal("5.00"),
-                },
+                # --- Softs (sans alcool) ---
                 {
                     "name": "Coca",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
+                    "categorie_pos": categorie_softs,
                     "icon_pos": "local_drink",
                     "prix": Decimal("3.00"),
                 },
                 {
                     "name": "Eau",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
+                    "categorie_pos": categorie_softs,
                     "icon_pos": "water_drop",
                     "prix": Decimal("1.50"),
                 },
                 {
                     "name": "Jus d'orange",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
+                    "categorie_pos": categorie_softs,
                     "icon_pos": "water_full",
                     "prix": Decimal("3.50"),
                 },
                 {
                     "name": "Limonade",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
+                    "categorie_pos": categorie_softs,
                     "icon_pos": "celebration",
                     "prix": Decimal("2.50"),
                 },
@@ -471,25 +501,32 @@ class Command(BaseCommand):
                     "icon_pos": "cookie",
                     "prix": Decimal("2.00"),
                 },
-                # --- Vins & Spiritueux ---
+                # --- Alcools : biere, vins, spiritueux ---
+                {
+                    "name": "Biere",
+                    "methode_caisse": Product.VENTE,
+                    "categorie_pos": categorie_alcools,
+                    "icon_pos": "sports_bar",
+                    "prix": Decimal("5.00"),
+                },
                 {
                     "name": "Vin rouge",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_vins,
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "wine_bar",
                     "prix": Decimal("5.00"),
                 },
                 {
                     "name": "Vin blanc",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_vins,
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "glass_cup",
                     "prix": Decimal("5.00"),
                 },
                 {
                     "name": "Pastis",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_vins,
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "local_drink",
                     "prix": Decimal("4.00"),
                 },
@@ -545,7 +582,7 @@ class Command(BaseCommand):
                 name="Blonde Pression",
                 defaults={
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "sports_bar",
                 },
             )
@@ -581,6 +618,10 @@ class Command(BaseCommand):
                     "  Produit cree : Blonde Pression (Pinte 7€ + Demi 4€, stock 3000cl)"
                 )
             else:
+                # Sur une base existante, la Blonde Pression rejoint aussi les Alcools.
+                # / On an existing database, Blonde Pression also moves to Alcohols.
+                blonde_pression.categorie_pos = categorie_alcools
+                blonde_pression.save(update_fields=["categorie_pos"])
                 self.stdout.write("  Produit existant : Blonde Pression")
 
             # 2. Cacahuetes en vrac — poids_mesure, prix au kg, stock en GR
@@ -659,7 +700,7 @@ class Command(BaseCommand):
                 name="Vin en vrac",
                 defaults={
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_vins,
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "liquor",
                 },
             )
@@ -751,7 +792,7 @@ class Command(BaseCommand):
                 name="Consigne",
                 defaults={
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
+                    "categorie_pos": categorie_consigne,
                     "icon_pos": "recycling",
                 },
             )
@@ -764,13 +805,17 @@ class Command(BaseCommand):
                 )
                 self.stdout.write("  Produit cree : Consigne (1,00 EUR)")
             else:
+                # Sur une base existante, la consigne rejoint sa propre categorie.
+                # / On an existing database, the deposit moves to its own category.
+                produit_consigne.categorie_pos = categorie_consigne
+                produit_consigne.save(update_fields=["categorie_pos"])
                 self.stdout.write("  Produit existant : Consigne")
 
             produit_retour_consigne, retour_cree = Product.objects.get_or_create(
                 name="Retour Consigne",
                 defaults={
                     "methode_caisse": Product.RETOUR_CONSIGNE,
-                    "categorie_pos": categorie_bar,
+                    "categorie_pos": categorie_consigne,
                     "asset": asset_local,
                     "consigne_remboursee": produit_consigne,
                     "icon_pos": "undo",
@@ -798,6 +843,8 @@ class Command(BaseCommand):
                 )
                 self.stdout.write("  Produit cree : Retour Consigne (-1,00 EUR)")
             else:
+                produit_retour_consigne.categorie_pos = categorie_consigne
+                produit_retour_consigne.save(update_fields=["categorie_pos"])
                 self.stdout.write("  Produit existant : Retour Consigne")
 
             # --- Produits avec tarifs non-fiduciaires (TIM, FID) ---
@@ -966,8 +1013,6 @@ class Command(BaseCommand):
                 "Cacahuetes en vrac",
                 "Affiche A4",
             ]
-            tva_20, _ = Tva.objects.get_or_create(tva_rate=Decimal("20.00"))
-            tva_10, _ = Tva.objects.get_or_create(tva_rate=Decimal("10.00"))
             Product.objects.filter(
                 name__in=noms_des_produits_d_alcool, methode_caisse=Product.VENTE
             ).update(tva=tva_20)
@@ -989,11 +1034,12 @@ class Command(BaseCommand):
             )
             CategorieProduct.objects.filter(
                 pk__in=[
-                    categorie_bar.pk,
+                    categorie_softs.pk,
                     categorie_restauration.pk,
                     categorie_boissons_chaudes.pk,
                     categorie_snacks.pk,
-                    categorie_vins.pk,
+                    categorie_alcools.pk,
+                    categorie_consigne.pk,
                 ]
             ).update(compte_comptable=compte_des_ventes_de_marchandises)
             self.stdout.write("  Categories de caisse reliees au compte 707000")
@@ -1230,7 +1276,12 @@ class Command(BaseCommand):
             # / Link products to points of sale
             all_pos_products = Product.objects.filter(methode_caisse__isnull=False)
             bar_products = all_pos_products.filter(
-                categorie_pos__in=[categorie_bar, categorie_vins, categorie_snacks]
+                categorie_pos__in=[
+                    categorie_softs,
+                    categorie_alcools,
+                    categorie_snacks,
+                    categorie_consigne,
+                ]
             )
             restaurant_products = all_pos_products.filter(
                 categorie_pos__in=[categorie_restauration, categorie_boissons_chaudes]
@@ -1238,8 +1289,8 @@ class Command(BaseCommand):
             # Les produits cashless sont geres par le signal Asset, pas par .set()
             # / Cashless products are managed by the Asset signal, not by .set()
 
-            # Bar : boissons froides, vins, snacks
-            # / Bar: cold drinks, wines, snacks
+            # Bar : softs, alcools, snacks, consigne
+            # / Bar: softs, alcohols, snacks, deposit
             pdv_bar.products.set(bar_products)
 
             # Restaurant : plats et boissons chaudes
@@ -1250,10 +1301,11 @@ class Command(BaseCommand):
             # / Terrasse: everything except hot drinks and cashless
             terrasse_products = all_pos_products.filter(
                 categorie_pos__in=[
-                    categorie_bar,
+                    categorie_softs,
                     categorie_restauration,
-                    categorie_vins,
+                    categorie_alcools,
                     categorie_snacks,
+                    categorie_consigne,
                 ]
             )
             pdv_terrasse.products.set(terrasse_products)

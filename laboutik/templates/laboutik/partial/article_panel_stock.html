@@ -30,6 +30,25 @@
     </div>
     {% endif %}
 
+    {% comment %}
+    INTERRUPTEUR « SUIVRE LE STOCK » sur ON. Un appui ouvre l'écran de confirmation
+    (article_panel_stock_arreter.html), qui explique les conséquences du OFF.
+    / Tracking switch ON. A tap opens the confirmation screen.
+    {% endcomment %}
+    <button type="button"
+            class="panel-interrupteur-btn panel-interrupteur-stock"
+            role="switch"
+            aria-checked="true"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/stock/suivi/arreter/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="stock-interrupteur-suivi">
+        <span class="panel-choix-label">{% translate "Suivre le stock" %}</span>
+        <span class="panel-interrupteur-etat" aria-hidden="true">ON</span>
+        <span class="panel-interrupteur" aria-hidden="true"></span>
+    </button>
+
     <div class="stock-info-card" data-testid="stock-info">
         <div style="font-weight: bold; font-size: 1.1rem; margin-bottom: 8px;">
             {{ product.name }}

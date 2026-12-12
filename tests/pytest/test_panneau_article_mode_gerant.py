@@ -145,6 +145,9 @@ def test_en_mode_gerant_la_caisse_branche_le_clic_long(lieu):
     contenu = reponse.content.decode()
     assert "longpress.js" in contenu
     assert "initLongPress(" in contenu
+    # Les tuiles billet ont un data-uuid composite : le panneau ne les connaît pas.
+    # / Ticket tiles have a composite data-uuid: excluded from the long press.
+    assert "'.article-container:not(.billet-tuile)'" in contenu
 
 
 def test_en_mode_gerant_les_boutons_du_menu_ouvrent_les_ecrans(lieu):
@@ -171,6 +174,11 @@ def test_en_mode_gerant_les_boutons_du_menu_ouvrent_les_ecrans(lieu):
         ("get", "stock/"),
         ("post", "stock/reception/"),
         ("post", "stock/toggle-bloquant/"),
+        ("get", "stock/suivi/arreter/"),
+        ("get", "stock/suivi/activer/"),
+        ("post", "stock/suivi/arreter/"),
+        ("post", "stock/suivi/reprendre/"),
+        ("post", "stock/suivi/commencer/"),
         ("get", "categorie/"),
         ("get", "points-de-vente/"),
         ("get", "tarifs/"),
@@ -192,30 +200,86 @@ def test_sans_mode_gerant_le_serveur_refuse_les_ecrans(lieu, methode, suite):
 
 
 # --------------------------------------------------------------------------
-# Stock non suivi / Untracked stock
+# Interrupteur « Suivre le stock » / Stock tracking switch
 # --------------------------------------------------------------------------
 
 
-def test_un_stock_non_suivi_grise_le_bouton_et_refuse_les_operations(lieu):
+def creer_un_stock(article, quantite=5, unite=UniteStock.UN, actif=True):
+    """Un stock pour l'article, vente hors stock autorisée.
+    / A stock for the article, out-of-stock sale allowed."""
+    return Stock.objects.create(
+        product=article,
+        quantite=quantite,
+        unite=unite,
+        autoriser_vente_hors_stock=True,
+        actif=actif,
+    )
+
+
+def test_un_stock_suivi_montre_l_interrupteur_sur_on(lieu):
+    """Stock suivi : l'écran Stock montre l'interrupteur sur ON, qui ouvre la
+    confirmation.
+    / Tracked stock: the switch is ON and opens the confirmation."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    creer_un_stock(article)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.get(url_du_panneau(article, "stock/"))
+
+    contenu = reponse.content.decode()
+    assert 'role="switch"' in contenu
+    assert 'aria-checked="true"' in contenu
+    assert "stock/suivi/arreter/" in contenu
+
+
+def test_la_confirmation_explique_les_consequences_du_off(lieu):
+    """L'écran de confirmation cite la quantité qui sera figée, sans rien changer.
+    / The confirmation screen shows the quantity that will be frozen, changes nothing."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    stock = creer_un_stock(article, quantite=12)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.get(url_du_panneau(article, "stock/suivi/arreter/"))
+
+    stock.refresh_from_db()
+    contenu = reponse.content.decode()
+    assert 'data-testid="stock-arreter-consequences"' in contenu
+    assert "12" in contenu
+    assert "les ventes ne décomptent plus le stock" in contenu
+    assert stock.actif is True
+
+
+def test_arreter_le_suivi_fige_la_quantite_sans_mouvement(lieu):
+    """« Arrêter le suivi » : stock inactif, quantité figée, aucun mouvement, la
+    grille se recharge et l'écran passe sur OFF.
+    / Stop: inactive, quantity frozen, no movement, grid reloads, screen OFF."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    stock = creer_un_stock(article, quantite=12)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.post(url_du_panneau(article, "stock/suivi/arreter/"))
+
+    stock.refresh_from_db()
+    assert stock.actif is False
+    assert stock.quantite == 12
+    assert MouvementStock.objects.filter(stock=stock).count() == 0
+    assert reponse.headers["HX-Trigger"] == EVENEMENT_DE_RECHARGEMENT
+    assert 'aria-checked="false"' in reponse.content.decode()
+
+
+def test_un_stock_non_suivi_montre_le_off_et_refuse_les_operations(lieu):
     """
-    Un stock non suivi (actif=False) se comporte comme un article sans stock :
-    le bouton Stock du menu est grisé, et l'écran, les opérations et la bascule
-    « vente hors stock » répondent 404 sans rien modifier (SPEC INVENTAIRE, D7).
-    / An untracked stock behaves like no stock: greyed button, 404 everywhere,
-    nothing changed.
+    Stock désactivé : le menu affiche « non suivi », l'écran Stock montre
+    l'interrupteur sur OFF et la reprise. Les opérations et la bascule « vente hors
+    stock » répondent 404 sans rien modifier (SPEC INVENTAIRE, D7).
+    / Deactivated stock: OFF screen; operations answer 404, nothing changed.
     """
     article, _tarif = creer_un_article_avec_un_tarif()
-    stock = Stock.objects.create(
-        product=article,
-        quantite=5,
-        unite=UniteStock.UN,
-        autoriser_vente_hors_stock=True,
-        actif=False,
-    )
+    stock = creer_un_stock(article, actif=False)
     client = client_de_caisse(lieu, mode_gerant=True)
 
     menu_du_panneau = client.get(url_du_panneau(article, "panel/"))
-    reponse_de_l_ecran_stock = client.get(url_du_panneau(article, "stock/"))
+    ecran_stock = client.get(url_du_panneau(article, "stock/"))
     reponse_de_la_reception = client.post(
         url_du_panneau(article, "stock/reception/"), {"quantite": "3", "motif": ""}
     )
@@ -224,13 +288,208 @@ def test_un_stock_non_suivi_grise_le_bouton_et_refuse_les_operations(lieu):
     )
 
     stock.refresh_from_db()
-    assert 'data-testid="panel-btn-stock-disabled"' in menu_du_panneau.content.decode()
-    assert reponse_de_l_ecran_stock.status_code == 404
+    assert 'data-testid="panel-btn-stock-non-suivi"' in menu_du_panneau.content.decode()
+    assert 'aria-checked="false"' in ecran_stock.content.decode()
+    assert "stock/suivi/activer/" in ecran_stock.content.decode()
     assert reponse_de_la_reception.status_code == 404
     assert reponse_de_la_bascule.status_code == 404
     assert stock.quantite == 5
     assert stock.autoriser_vente_hors_stock is True
     assert MouvementStock.objects.filter(stock=stock).count() == 0
+
+
+def test_l_ecran_off_n_a_qu_une_action_l_interrupteur(lieu):
+    """Sur OFF, l'écran Stock montre l'interrupteur et l'explication, sans champ
+    de quantité : la quantité se saisit sur l'écran de confirmation.
+    / OFF screen: switch and explanation only, no quantity field."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    creer_un_stock(article, actif=False)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    ecran_stock = client.get(url_du_panneau(article, "stock/"))
+
+    contenu = ecran_stock.content.decode()
+    assert 'name="quantite"' not in contenu
+    assert 'data-testid="stock-btn-activer-suivi"' not in contenu
+
+
+def test_le_retour_de_l_ecran_off_mene_au_menu_du_panneau(lieu):
+    """« ← Retour » de l'écran OFF ramène au menu du panneau, pas à l'écran Stock.
+    / The OFF screen's Back button goes to the panel menu."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    creer_un_stock(article, actif=False)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    ecran_stock = client.get(url_du_panneau(article, "stock/"))
+
+    contenu = ecran_stock.content.decode()
+    position_du_retour = contenu.index('data-testid="panel-back"')
+    debut_du_bouton = contenu.rindex("<button", 0, position_du_retour)
+    bouton_retour = contenu[debut_du_bouton:position_du_retour]
+    assert f"/laboutik/article-panel/{article.uuid}/panel/" in bouton_retour
+
+
+def test_la_confirmation_du_on_demande_la_quantite_comptee(lieu):
+    """L'interrupteur sur OFF ouvre la confirmation : quantité comptée, unités du
+    stock, envoi vers la reprise, et « Annuler ».
+    / The ON confirmation asks the counted quantity, posts to resume, can cancel."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    creer_un_stock(article, unite=UniteStock.GR, actif=False)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.get(url_du_panneau(article, "stock/suivi/activer/"))
+
+    contenu = reponse.content.decode()
+    assert 'name="quantite"' in contenu
+    assert 'data-testid="stock-unite-kg"' in contenu
+    assert "stock/suivi/reprendre/" in contenu
+    assert 'data-testid="stock-activer-annuler"' in contenu
+
+
+def test_la_confirmation_du_on_d_un_stock_deja_suivi_repond_404(lieu):
+    """Un stock déjà suivi n'a rien à allumer : la confirmation répond 404.
+    / An already tracked stock has nothing to switch on: 404."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    creer_un_stock(article)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.get(url_du_panneau(article, "stock/suivi/activer/"))
+
+    assert reponse.status_code == 404
+
+
+def test_reprendre_le_suivi_sans_quantite_est_refuse(lieu):
+    """Reprendre sans quantité comptée : refusé, le stock reste inactif.
+    / Resuming without a counted quantity is refused."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    stock = creer_un_stock(article, actif=False)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.post(
+        url_du_panneau(article, "stock/suivi/reprendre/"), {"quantite": ""}
+    )
+
+    stock.refresh_from_db()
+    assert stock.actif is False
+    assert "Saisissez la quantité comptée." in reponse.content.decode()
+
+
+def test_reprendre_le_suivi_en_kilos_enregistre_un_ajustement(lieu):
+    """Reprendre avec 1,5 kg sur un stock en grammes : suivi actif, 1500 g, un
+    ajustement « Reprise du suivi » dans le journal.
+    / Resuming with 1.5 kg: active, 1500 g, one "Reprise du suivi" adjustment."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    stock = creer_un_stock(article, quantite=200, unite=UniteStock.GR, actif=False)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.post(
+        url_du_panneau(article, "stock/suivi/reprendre/"),
+        {"quantite": "1,5", "unite_choisie": "kg"},
+    )
+
+    stock.refresh_from_db()
+    mouvements = MouvementStock.objects.filter(stock=stock)
+    assert stock.actif is True
+    assert stock.quantite == 1500
+    assert mouvements.count() == 1
+    assert mouvements.get().motif == "Reprise du suivi"
+    assert reponse.headers["HX-Trigger"] == EVENEMENT_DE_RECHARGEMENT
+
+
+def test_commencer_le_suivi_cree_le_stock_du_type_choisi(lieu):
+    """Article sans stock, type Poids, 2 kg : un stock en grammes est créé, suivi,
+    à 2000 g.
+    / Article without stock, Weight type, 2 kg: a tracked gram stock at 2000 g."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    ecran_de_confirmation = client.get(url_du_panneau(article, "stock/suivi/activer/"))
+    reponse = client.post(
+        url_du_panneau(article, "stock/suivi/commencer/"),
+        {"quantite": "2", "unite_du_stock": "GR", "unite_choisie": "kg"},
+    )
+
+    stock = Stock.objects.get(product=article)
+    assert "stock/suivi/commencer/" in ecran_de_confirmation.content.decode()
+    assert stock.actif is True
+    assert stock.unite == UniteStock.GR
+    assert stock.quantite == 2000
+    assert reponse.headers["HX-Trigger"] == EVENEMENT_DE_RECHARGEMENT
+
+
+def test_commencer_le_suivi_sans_type_est_refuse(lieu):
+    """Commencer sans type de stock : refusé, aucun stock créé.
+    / Starting without a stock type is refused, no stock created."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.post(
+        url_du_panneau(article, "stock/suivi/commencer/"), {"quantite": "3"}
+    )
+
+    assert not Stock.objects.filter(product=article).exists()
+    assert "Choisissez le type de stock : unité, poids ou volume." in (
+        reponse.content.decode()
+    )
+
+
+def test_commencer_un_stock_au_volume_saisi_en_kilos_est_refuse(lieu):
+    """Type Volume avec une quantité en kg : l'unité ne va pas avec le type,
+    refusée, aucun stock créé.
+    / Volume type with a quantity in kg is refused."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.post(
+        url_du_panneau(article, "stock/suivi/commencer/"),
+        {"quantite": "3", "unite_du_stock": "CL", "unite_choisie": "kg"},
+    )
+
+    assert not Stock.objects.filter(product=article).exists()
+    assert "Unité inconnue." in reponse.content.decode()
+
+
+def test_l_ecran_commencer_propose_unite_poids_volume(lieu):
+    """Article sans stock : la confirmation propose les types Unité, Poids et
+    Volume. Par défaut (Unité), le champ quantité n'a pas de choix g/kg. Le type
+    Poids recharge l'écran avec g/kg, et garde la quantité tapée.
+    / Start screen offers Unit, Weight, Volume; Weight shows g/kg, input kept."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    ecran_par_defaut = client.get(url_du_panneau(article, "stock/suivi/activer/"))
+    ecran_au_poids = client.get(
+        url_du_panneau(article, "stock/suivi/activer/"),
+        {"unite_du_stock": "GR", "quantite": "7"},
+    )
+
+    contenu_par_defaut = ecran_par_defaut.content.decode()
+    contenu_au_poids = ecran_au_poids.content.decode()
+    assert ">Unité</label>" in contenu_par_defaut
+    assert ">Poids</label>" in contenu_par_defaut
+    assert ">Volume</label>" in contenu_par_defaut
+    assert 'data-testid="stock-unite-kg"' not in contenu_par_defaut
+    assert 'data-testid="stock-unite-kg"' in contenu_au_poids
+    assert 'value="7"' in contenu_au_poids
+
+
+def test_commencer_le_suivi_d_un_article_qui_a_deja_un_stock_est_refuse(lieu):
+    """Un article qui a déjà un stock (même désactivé) passe par la reprise :
+    commencer répond 404 et ne touche pas au stock.
+    / An article with a stock uses the resume route: start answers 404."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    stock = creer_un_stock(article, quantite=5, actif=False)
+    client = client_de_caisse(lieu, mode_gerant=True)
+
+    reponse = client.post(
+        url_du_panneau(article, "stock/suivi/commencer/"),
+        {"quantite": "40", "unite_du_stock": "UN"},
+    )
+
+    stock.refresh_from_db()
+    assert reponse.status_code == 404
+    assert stock.actif is False
+    assert stock.quantite == 5
 
 
 # --------------------------------------------------------------------------

@@ -38,9 +38,13 @@
         <div class="category-touch"></div>
       </div>
     {% else %}
-      {# Catégorie standard — inchangée #}
-      {# / Standard category — unchanged #}
-      <div class="BF-col category-item active" data-sel="cat-{{ cat.id }}">
+      {# Catégorie standard. Si elle a une couleur, un liseré de cette couleur #}
+      {# s'affiche à gauche (categories.css, .category-item-coloree). #}
+      {# / Standard category. If colored, a stripe of that color shows on the left. #}
+      <div class="BF-col category-item active{% if cat.couleur_fond %} category-item-coloree{% endif %}"
+           data-sel="cat-{{ cat.id }}"
+           data-testid="categorie-sidebar-{{ cat.id }}"
+           {% if cat.couleur_fond %}style="--couleur-categorie: {{ cat.couleur_fond }}"{% endif %}>
         <span class="material-symbols-outlined category-icon" aria-hidden="true">{{ cat.icon }}</span>
         <div class="category-nom">{{ cat.name }}</div>
         <div class="category-touch"></div>

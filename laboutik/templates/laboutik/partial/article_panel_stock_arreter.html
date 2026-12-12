@@ -1,0 +1,62 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — CONFIRMER L'ARRÊT DU SUIVI DU STOCK (mode gérant)
+/ Article panel — confirm stopping stock tracking (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_stock_arreter.html
+
+Rendu par ArticlePanelViewSet.stock_suivi_arreter_confirmation() (GET) —
+laboutik/views.py. Ouvert par l'interrupteur « Suivre le stock » de l'écran Stock.
+
+FLUX :
+1. L'écran liste les conséquences du OFF, avec la quantité qui sera figée.
+2. « Arrêter le suivi » envoie hx-post vers stock_suivi_arreter() :
+   StockService.desactiver_suivi (inventaire/services.py). Le serveur renvoie
+   l'écran Stock sur OFF et l'en-tête HX-Trigger « articleModifieDepuisLePanneau »
+   (articles.js recharge la grille). Les autres caisses sont prévenues par WebSocket.
+3. « Annuler » recharge l'écran Stock, sans rien changer.
+/ Lists the consequences, then stops tracking or cancels.
+
+Variables : product, quantite_lisible, url_retour (l'écran Stock)
+{% endcomment %}
+{% translate "Arrêter le suivi du stock ?" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre url_retour=url_retour %}
+
+<div class="panel-body" data-loading-states>
+    <div class="stock-info-card" data-testid="stock-arreter-consequences">
+        <div style="font-weight: bold; font-size: 1.1rem; margin-bottom: 8px;">
+            {{ product.name }}
+        </div>
+        <p style="margin: 0 0 8px 0;">{% translate "Si vous arrêtez le suivi :" %}</p>
+        <ul class="panel-liste-consequences">
+            <li>{% translate "les ventes ne décomptent plus le stock ;" %}</li>
+            <li>{% translate "la pastille de stock disparaît de la tuile, sur toutes les caisses ;" %}</li>
+            <li>{% translate "l'article n'est plus bloqué quand le stock est épuisé ;" %}</li>
+            <li>
+                {% blocktrans with quantite=quantite_lisible %}la quantité actuelle ({{ quantite }}) est figée, et le journal des mouvements est gardé ;{% endblocktrans %}
+            </li>
+            <li>{% translate "pour reprendre le suivi, il faudra recompter le stock." %}</li>
+        </ul>
+    </div>
+
+    <div class="panel-boutons-confirmation">
+        <button type="button"
+                class="stock-action-btn stock-action-btn-perte"
+                hx-post="/laboutik/article-panel/{{ product.uuid }}/stock/suivi/arreter/"
+                hx-target="#article-panel"
+                hx-swap="innerHTML"
+                data-loading-disable
+                data-testid="stock-arreter-confirmer">
+            {% translate "Arrêter le suivi" %}
+        </button>
+        <button type="button"
+                class="stock-action-btn panel-bouton-annuler"
+                hx-get="/laboutik/article-panel/{{ product.uuid }}/stock/"
+                hx-target="#article-panel"
+                hx-swap="innerHTML"
+                data-loading-disable
+                data-testid="stock-arreter-annuler">
+            {% translate "Annuler" %}
+        </button>
+    </div>
+</div>

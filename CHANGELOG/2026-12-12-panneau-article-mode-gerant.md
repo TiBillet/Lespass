@@ -17,6 +17,16 @@ catégorie (nom, couleur pastel, icône) ou un point de vente (nom, type Direct 
 Billetterie, moyens de paiement, icône). La catégorie créée est donnée à l'article ;
 le point de vente créé reçoit l'article et est donné au responsable qui le crée.
 L'écran Points de vente ne liste que les points de vente que ce responsable peut ouvrir.
+L'écran Stock porte un **interrupteur « Suivre le stock » ON / OFF**. Passer sur OFF
+ouvre un écran qui explique les conséquences (plus de décompte, plus de pastille, plus
+de blocage, quantité figée, journal gardé, recomptage nécessaire pour reprendre).
+Repasser sur ON ouvre aussi un écran de confirmation, qui demande la quantité comptée
+(ajustement « Reprise du suivi »). Un article sans stock peut commencer le suivi : type de
+stock (Unité, Poids ou Volume, comme dans l'admin) et quantité de départ. Le choix g/kg
+ou cl/L ne se fait que sur le champ quantité. Sur chaque écran, l'interrupteur est la
+seule action : la saisie se fait sur l'écran de confirmation.
+Le bouton Stock du menu est toujours actif, avec un badge « non suivi ».
+/ The Stock screen gets an ON/OFF tracking switch, with a confirmation screen before OFF.
 / The long-press panel gets four manager-mode screens (category, points of sale, prices,
 appearance). "Duplicate" is removed. Each change reloads this POS's tiles, cart kept.
 
@@ -42,7 +52,13 @@ appearance). "Duplicate" is removed. Each change reloads this POS's tiles, cart 
 | `laboutik/templates/laboutik/partial/article_panel_point_de_vente_nouveau.html` | Nouveau : formulaire de création de point de vente |
 | `laboutik/static/css/articles.css` | Styles des quatre écrans |
 | `laboutik/static/js/articles.js` | `rechargerLaGrilleDArticles()` sur l'événement `articleModifieDepuisLePanneau`, puis `remettreLesBadgesDuPanier()` (les badges des tuiles sont recalculés depuis le panier) |
-| `tests/pytest/test_panneau_article_mode_gerant.py` | Nouveau : 43 tests, dont le stock non suivi (`Stock.actif=False`) : bouton Stock grisé et 404 sur les routes du stock |
+| `laboutik/templates/laboutik/partial/article_panel_stock.html` | Interrupteur « Suivre le stock » sur ON |
+| `laboutik/templates/laboutik/partial/article_panel_stock_non_suivi.html` | Nouveau : écran Stock sur OFF (interrupteur et explication) |
+| `laboutik/templates/laboutik/partial/article_panel_stock_activer.html` | Nouveau : confirmation du ON (quantité comptée, ou unité et quantité de départ) |
+| `laboutik/templates/laboutik/partial/article_panel_stock_arreter.html` | Nouveau : confirmation du OFF, avec ses conséquences |
+| `laboutik/serializers.py` (stock) | `PanneauQuantiteCompteeSerializer`, `TYPES_DE_STOCK_DU_PANNEAU` |
+| `laboutik/views.py` (stock) | `stock_detail()` à trois états ; `stock_suivi_arreter_confirmation`, `stock_suivi_arreter`, `stock_suivi_activer_formulaire`, `stock_suivi_reprendre`, `stock_suivi_commencer` (services `StockService.desactiver_suivi`, `reprendre_suivi`, `creer_stock_initial`) |
+| `tests/pytest/test_panneau_article_mode_gerant.py` | Nouveau : 62 tests, dont l'interrupteur du stock (ON, confirmation, arrêt, reprise en kg, création, refus, 404 des opérations sur un stock non suivi) |
 
 ---
 
@@ -94,6 +110,19 @@ appearance). "Duplicate" is removed. Each change reloads this POS's tiles, cart 
 2. Pastille barrée : retour à la couleur de la catégorie.
 3. Couleur libre : choisir fond + texte → Appliquer.
 4. Icône : un appui change l'icône ; case barrée = icône de la catégorie.
+
+### Test 8 — interrupteur « Suivre le stock »
+1. Caisse en mode gérant, clic long sur un article dont le stock est suivi, « Stock ».
+2. L'interrupteur est sur ON. Le toucher : l'écran « Arrêter le suivi du stock ? » liste
+   les conséquences et la quantité qui sera figée. « Annuler » revient sans rien changer.
+3. « Arrêter le suivi » : l'écran passe sur OFF, la pastille disparaît de la tuile.
+4. L'écran OFF n'a que l'interrupteur. Le toucher : l'écran « Reprendre le suivi du
+   stock » demande la quantité comptée. « Annuler » revient sur OFF.
+5. Saisir 2, cocher kg, « Reprendre le suivi » : stock à 2 kg, interrupteur sur ON.
+   Dans l'admin, le journal montre un ajustement « Reprise du suivi ».
+6. Sur un article sans stock : interrupteur, puis choisir le type (Unité, Poids,
+   Volume). Poids fait apparaître g/kg sur le champ quantité, Volume cl/L, sans perdre
+   la quantité déjà tapée. « Commencer le suivi » crée le stock dans ce type.
 
 ### Verifs DB / Playwright
 - `docker exec lespass_django poetry run pytest tests/pytest/test_panneau_article_mode_gerant.py -v`

@@ -106,6 +106,29 @@
 	border-radius: 12px;
 }
 
+/* Liseré de couleur de catégorie : toujours visible, court et à demi transparent.
+   La couleur vient du gabarit (style="--couleur-categorie: ...").
+   Il rappelle la couleur des articles de la catégorie.
+   Cette règle doit rester AVANT .category-item-active::before : même spécificité,
+   c'est l'ordre qui fait gagner l'état actif.
+   / Category color stripe: always visible, short and half transparent.
+   Must stay BEFORE .category-item-active::before (same specificity, order wins). */
+.category-item-coloree::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 3px; height: 14px;
+	border-radius: 0 3px 3px 0;
+	background: var(--couleur-categorie);
+	opacity: 0.5;
+	transition: height 150ms ease, opacity 150ms ease;
+}
+
+/* Catégorie choisie : barre pleine et plus haute.
+   Couleur de la catégorie, ou vert si elle n'en a pas (« Tous », événements).
+   / Selected category: full, taller stripe. Category color, or green if none. */
 .category-item-active::before {
 	content: "";
 	position: absolute;
@@ -114,7 +137,24 @@
 	transform: translateY(-50%);
 	width: 3px; height: 26px;
 	border-radius: 0 3px 3px 0;
-	background: var(--valid);
+	background: var(--couleur-categorie, var(--valid));
+	opacity: 1;
+}
+
+/* Menu en ligne (petit écran) : le liseré passe en bas de l'élément.
+   / Row menu (small screen): the stripe moves to the bottom of the item. */
+#categories:has(.direction-row) .category-item-coloree::before,
+#categories:has(.direction-row) .category-item-active::before {
+	left: 50%;
+	top: auto;
+	bottom: 0;
+	transform: translateX(-50%);
+	width: 14px; height: 3px;
+	border-radius: 3px 3px 0 0;
+}
+
+#categories:has(.direction-row) .category-item-active::before {
+	width: 26px;
 }
 
 #bt-hide-addition {

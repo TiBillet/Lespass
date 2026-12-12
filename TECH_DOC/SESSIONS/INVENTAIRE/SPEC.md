@@ -336,4 +336,4 @@ mainteneur.
 - **Historique des désactivations** : aucune trace de qui a désactivé et quand (D4).
   Un champ date ou un journal d'admin serait possible si le besoin apparaît.
 - **Écartés par le mainteneur (2026-10-24)** : filtre « Actifs » par défaut dans Inventaire > Stocks, et retrait du bouton « Ajouter un stock ». La liste montre tous les stocks avec la colonne « Suivi actif ».
-- **Panel caisse (appui long)** : pas de bascule depuis la caisse, seulement depuis l'admin.
+- **Panel caisse (appui long)** : bascule ajoutée le 2026-12-12, en mode gérant. Interrupteur « Suivre le stock » sur l'écran Stock, confirmation avant le OFF, quantité comptée obligatoire pour le ON (D5), création d'un stock possible. Voir `CHANGELOG/2026-12-12-panneau-article-mode-gerant.md`, test 8.

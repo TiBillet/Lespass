@@ -1136,3 +1136,42 @@
     bottom: 12px;
     box-shadow: 0 -8px 16px var(--surface);
 }
+
+/* --- PANEL : INTERRUPTEUR « SUIVRE LE STOCK » ---
+   Même interrupteur que l'écran Points de vente (.panel-interrupteur-btn,
+   .panel-interrupteur, plus haut), avec le mot ON ou OFF à côté.
+   Gabarits : article_panel_stock.html (ON), article_panel_stock_non_suivi.html (OFF),
+   article_panel_stock_arreter.html (confirmation du OFF).
+   / Same switch as the Points of sale screen, with the ON or OFF word. */
+.panel-interrupteur-stock {
+    margin-bottom: 12px;
+}
+
+.panel-interrupteur-etat {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text-faint);
+}
+
+.panel-interrupteur-btn[aria-checked="true"] .panel-interrupteur-etat {
+    color: var(--valid);
+}
+
+/* Écran de confirmation du OFF / OFF confirmation screen */
+.panel-liste-consequences {
+    margin: 0;
+    padding-left: 20px;
+    line-height: 1.6;
+}
+
+.panel-boutons-confirmation {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.panel-bouton-annuler {
+    background: var(--wash-1);
+    color: var(--text);
+}

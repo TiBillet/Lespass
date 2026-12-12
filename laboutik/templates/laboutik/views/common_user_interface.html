@@ -133,11 +133,15 @@ Structure en 3 colonnes sur desktop :
 	
 			document.addEventListener('DOMContentLoaded', () => {
 				{% if card.mode_gerant %}
-				// Long press sur les tuiles article → ouvre le panel contextuel
-				// / Long press on article tiles → opens contextual panel
+				// Long press sur les tuiles article → ouvre le panel contextuel.
+				// Les tuiles billet sont exclues : leur data-uuid est composite
+				// (<event>__<tarif>), le panel ne les connaît pas. Un appui long
+				// sur un billet reste un appui normal.
+				// / Long press on article tiles → opens contextual panel.
+				// Ticket tiles are excluded (composite data-uuid).
 				initLongPress({
 					container: document.querySelector('#products'),
-					selector: '.article-container',
+					selector: '.article-container:not(.billet-tuile)',
 					delay: 600,
 					moveThreshold: 10
 				})

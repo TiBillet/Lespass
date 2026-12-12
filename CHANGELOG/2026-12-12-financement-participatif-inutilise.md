@@ -7,6 +7,12 @@
 les nouveaux lieux). `laboutik/migrations/0002_preparer_chaque_lieu.py` est aussi modifiée :
 cela ne change que les lieux créés après le déploiement.
 
+**Déploiement :** vider le cache juste après `migrate_schemas`. La Configuration est
+un singleton django-solo mis en cache (`SOLO_CACHE`) ; la migration écrit en base sans
+toucher ce cache. Sans vidage, un lieu voit encore le module allumé quelques minutes,
+et un enregistrement complet de sa Configuration pendant ce délai (bascule d'un module,
+retour Stripe) réécrirait l'ancienne valeur.
+
 ## Resume / Summary
 
 **Quoi / What :**

@@ -992,13 +992,14 @@ def test_donnees_test_pos_couleurs_et_icones(tenant):
     Apres create_test_pos_data, les produits ont des couleurs et des icones connues.
     Ce test relance la commande pour s'assurer que les donnees sont dans l'etat attendu
     (evite les faux echecs dus a une modification manuelle via l'admin).
-    Biere : fond #F59E0B, texte #000000, icone fa-beer (type FA).
-    Coca  : fond #DC2626, texte #FFFFFF, icone fa-glass-whiskey (type FA).
+    Les articles des fixtures n'ont pas de couleur propre : ils prennent celle de
+    leur categorie. Biere est dans « Alcools » : fond #7C3AED, texte #FFFFFF.
+    Coca est dans « Softs » : fond #0891B2, texte #FFFFFF.
+    Biere : icone sports_bar. Coca : icone local_drink (Material).
     / After create_test_pos_data, products have known colors and icons.
-    This test re-runs the command to ensure data is in the expected state
-    (avoids false failures due to manual admin changes).
-    Biere: bg #F59E0B, text #000000, icon sports_bar (Material).
-    Coca: bg #DC2626, text #FFFFFF, icon local_drink (Material).
+    This test re-runs the command to ensure data is in the expected state.
+    Fixture articles have no own color: they use their category's.
+    Biere is in "Alcools" (#7C3AED), Coca in "Softs" (#0891B2), white text.
     """
     from django.core.management import call_command
 
@@ -1020,11 +1021,11 @@ def test_donnees_test_pos_couleurs_et_icones(tenant):
         # --- Biere ---
         biere = next((a for a in articles if a['name'] == 'Biere'), None)
         if biere is not None:
-            assert biere['couleur_backgr'] == '#F59E0B', (
-                f"Biere : fond attendu '#F59E0B', obtenu '{biere['couleur_backgr']}'"
+            assert biere['couleur_backgr'] == '#7C3AED', (
+                f"Biere : fond attendu '#7C3AED', obtenu '{biere['couleur_backgr']}'"
             )
-            assert biere['couleur_texte'] == '#000000', (
-                f"Biere : texte attendu '#000000', obtenu '{biere['couleur_texte']}'"
+            assert biere['couleur_texte'] == '#FFFFFF', (
+                f"Biere : texte attendu '#FFFFFF', obtenu '{biere['couleur_texte']}'"
             )
             assert biere['icone'] == 'sports_bar'
             assert biere['icone_type'] == 'ms'
@@ -1034,8 +1035,8 @@ def test_donnees_test_pos_couleurs_et_icones(tenant):
         # --- Coca ---
         coca = next((a for a in articles if a['name'] == 'Coca'), None)
         if coca is not None:
-            assert coca['couleur_backgr'] == '#DC2626', (
-                f"Coca : fond attendu '#DC2626', obtenu '{coca['couleur_backgr']}'"
+            assert coca['couleur_backgr'] == '#0891B2', (
+                f"Coca : fond attendu '#0891B2', obtenu '{coca['couleur_backgr']}'"
             )
             assert coca['couleur_texte'] == '#FFFFFF', (
                 f"Coca : texte attendu '#FFFFFF', obtenu '{coca['couleur_texte']}'"

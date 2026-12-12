@@ -10,7 +10,11 @@
 </div>
 
 <div class="panel-body">
-    {% if has_stock %}
+    {% comment %}
+    Toujours actif : l'écran Stock porte l'interrupteur « Suivre le stock ».
+    Le badge « non suivi » signale un article sans stock suivi (ArticlePanelViewSet.panel).
+    / Always active: the Stock screen holds the tracking switch.
+    {% endcomment %}
     <button class="panel-menu-btn"
             hx-get="/laboutik/article-panel/{{ product.uuid }}/stock/"
             hx-target="#article-panel"
@@ -19,15 +23,10 @@
             data-testid="panel-btn-stock">
         <span class="panel-menu-icon" aria-hidden="true">📦</span>
         <span class="panel-menu-label">{% translate "Stock" %}</span>
+        {% if not le_stock_est_suivi %}
+        <span class="panel-menu-badge" data-testid="panel-btn-stock-non-suivi">{% translate "non suivi" %}</span>
+        {% endif %}
     </button>
-    {% else %}
-    <button class="panel-menu-btn" disabled
-            data-testid="panel-btn-stock-disabled">
-        <span class="panel-menu-icon" aria-hidden="true">📦</span>
-        <span class="panel-menu-label">{% translate "Stock" %}</span>
-        <span class="panel-menu-badge">{% translate "non configuré" %}</span>
-    </button>
-    {% endif %}
 
     {% comment %}
     Tout le panneau est réservé au mode gérant : ArticlePanelViewSet.panel()

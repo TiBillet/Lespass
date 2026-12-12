@@ -681,6 +681,100 @@ class SaisieQuantiteStockSerializer(serializers.Serializer):
         return attrs
 
 
+# Types de stock proposés pour COMMENCER le suivi d'un article qui n'a pas de stock.
+# Le type donne l'unité de base du stock : pièces, grammes ou centilitres.
+# Le choix g/kg ou cl/L ne se fait qu'à la saisie d'une quantité.
+# / Stock types offered to START tracking. g/kg or cl/L is only picked when typing a quantity.
+TYPES_DE_STOCK_DU_PANNEAU = ["UN", "GR", "CL"]
+
+
+class PanneauQuantiteCompteeSerializer(serializers.Serializer):
+    """
+    Valide la quantité comptée qui allume le suivi du stock (écran Stock du panneau).
+    / Validates the counted quantity that switches stock tracking on.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.stock_suivi_reprendre() et
+    ArticlePanelViewSet.stock_suivi_commencer().
+
+    L'unité du stock vient :
+    - pour REPRENDRE, du stock existant : contexte {"unite_du_stock": Stock.unite} ;
+    - pour COMMENCER, du type coché (champ unite_du_stock : UN, GR ou CL, soit
+      unité, poids ou volume). Contexte vide.
+
+    unite_choisie est l'unité de SAISIE de la quantité : g ou kg pour un stock au
+    poids, cl ou L pour un stock au volume, rien pour des pièces. La conversion
+    (1,5 kg devient 1500 g) passe par SaisieQuantiteStockSerializer, qui refuse une
+    unité qui ne va pas avec le stock (kg sur un stock au volume).
+    La quantité doit être un entier positif ou nul (0 est accepté).
+    Résultat : validated_data["unite_du_stock"] et validated_data["quantite_comptee"].
+    / Result: validated_data["unite_du_stock"] and validated_data["quantite_comptee"].
+    """
+
+    quantite = serializers.CharField(
+        max_length=20,
+        error_messages={
+            "required": _("Saisissez la quantité comptée."),
+            "blank": _("Saisissez la quantité comptée."),
+        },
+    )
+    unite_choisie = serializers.CharField(required=False, allow_blank=True)
+    unite_du_stock = serializers.ChoiceField(
+        choices=TYPES_DE_STOCK_DU_PANNEAU,
+        required=False,
+        error_messages={
+            "invalid_choice": _("Choisissez le type de stock : unité, poids ou volume."),
+        },
+    )
+
+    def validate(self, attrs):
+        # Le stock existant fait foi. Sinon, le type coché dans le formulaire.
+        # / The existing stock wins. Otherwise, the checked type.
+        unite_du_stock = self.context.get("unite_du_stock") or attrs.get(
+            "unite_du_stock"
+        )
+        if not unite_du_stock:
+            raise serializers.ValidationError(
+                {
+                    "unite_du_stock": _(
+                        "Choisissez le type de stock : unité, poids ou volume."
+                    )
+                }
+            )
+
+        serializer_de_conversion = SaisieQuantiteStockSerializer(
+            data={
+                "quantite": attrs["quantite"],
+                "unite_choisie": attrs.get("unite_choisie", ""),
+            },
+            context={"unite_du_stock": unite_du_stock},
+        )
+        if not serializer_de_conversion.is_valid():
+            raise serializers.ValidationError(serializer_de_conversion.errors)
+        quantite_en_unite_de_base = serializer_de_conversion.validated_data[
+            "quantite_en_unite_de_base"
+        ]
+
+        # Entier positif ou nul : mêmes messages que la reprise du suivi dans l'admin.
+        # / Whole number >= 0: same messages as the admin resume.
+        from inventaire.serializers import ReprendreSuiviSerializer
+
+        serializer_de_la_quantite = ReprendreSuiviSerializer(
+            data={"quantite_comptee": quantite_en_unite_de_base}
+        )
+        if not serializer_de_la_quantite.is_valid():
+            raise serializers.ValidationError(
+                {"quantite": serializer_de_la_quantite.errors["quantite_comptee"]}
+            )
+
+        attrs["unite_du_stock"] = unite_du_stock
+        attrs["quantite_comptee"] = serializer_de_la_quantite.validated_data[
+            "quantite_comptee"
+        ]
+        return attrs
+
+
 # --------------------------------------------------------------------------- #
 #  Panneau article (clic long) : écrans du mode gérant                         #
 #  Article panel (long press): manager mode screens                            #
@@ -971,3 +1065,78 @@ class PanneauArticleNouveauPointDeVenteSerializer(serializers.Serializer):
 
     def validate_icon(self, value):
         return _valider_un_nom_d_icone(value)
+
+
+def _verifier_une_liste_d_uuid_sans_doublon_et_existante(modele, liste_d_uuid):
+    """
+    Vérifie une liste d'uuid envoyée par le mode édition de la caisse.
+    / Checks a uuid list sent by the POS edit mode.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Refuse les doublons et les uuid qui ne sont pas des lignes du modèle
+    dans le lieu courant (le schéma du lieu isole déjà les données).
+    / Rejects duplicates and uuids that are not rows of the model.
+    """
+    uuids_deja_vus = set()
+    for uuid_recu in liste_d_uuid:
+        if uuid_recu in uuids_deja_vus:
+            raise serializers.ValidationError(_("Un élément est envoyé deux fois."))
+        uuids_deja_vus.add(uuid_recu)
+
+    nombre_trouves_en_base = modele.objects.filter(uuid__in=liste_d_uuid).count()
+    if nombre_trouves_en_base != len(liste_d_uuid):
+        raise serializers.ValidationError(_("Un élément est introuvable."))
+    return liste_d_uuid
+
+
+class OrdreDesProduitsSerializer(serializers.Serializer):
+    """
+    Valide le nouvel ordre des tuiles envoyé par le mode édition.
+    / Validates the new tile order sent by edit mode.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ModeEditionViewSet.ordre_des_articles() (POST).
+    produits : les uuid des produits, dans le nouvel ordre. Une tuile billet
+    (identifiant "<event>__<tarif>") n'est pas un uuid : elle est refusée.
+    Pas de point de vente : l'ordre est global au lieu.
+    / produits: product uuids in the new order. Order is venue-wide.
+    """
+
+    produits = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        error_messages={"empty": _("Aucun article à ranger.")},
+    )
+
+    def validate_produits(self, value):
+        from BaseBillet.models import Product
+
+        return _verifier_une_liste_d_uuid_sans_doublon_et_existante(Product, value)
+
+
+class OrdreDesCategoriesSerializer(serializers.Serializer):
+    """
+    Valide le nouvel ordre des catégories du menu envoyé par le mode édition.
+    / Validates the new menu category order sent by edit mode.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ModeEditionViewSet.ordre_des_categories() (POST).
+    categories : les uuid des catégories, dans le nouvel ordre.
+    / categories: category uuids in the new order.
+    """
+
+    categories = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        error_messages={"empty": _("Aucune catégorie à ranger.")},
+    )
+
+    def validate_categories(self, value):
+        from BaseBillet.models import CategorieProduct
+
+        return _verifier_une_liste_d_uuid_sans_doublon_et_existante(
+            CategorieProduct, value
+        )

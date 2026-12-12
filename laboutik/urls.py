@@ -19,6 +19,10 @@
 #   /laboutik/article-panel/<uuid>/panel/ → ArticlePanelViewSet.panel (menu contextuel)
 #   /laboutik/article-panel/<uuid>/stock/ → ArticlePanelViewSet.stock_detail (vue stock)
 #   /laboutik/article-panel/<uuid>/stock/<action>/ → ArticlePanelViewSet.stock_action (POST)
+#   /laboutik/article-panel/<uuid>/stock/suivi/arreter/   → GET confirmation, POST stock_suivi_arreter
+#   /laboutik/article-panel/<uuid>/stock/suivi/activer/   → GET confirmation du ON (quantité comptée)
+#   /laboutik/article-panel/<uuid>/stock/suivi/reprendre/ → stock_suivi_reprendre (POST)
+#   /laboutik/article-panel/<uuid>/stock/suivi/commencer/ → stock_suivi_commencer (POST)
 #   Écrans du mode gérant / Manager mode screens :
 #   /laboutik/article-panel/<uuid>/categorie/          → GET categorie_detail, POST categorie_choisir
 #   /laboutik/article-panel/<uuid>/categorie/nouvelle/ → GET formulaire, POST categorie_nouvelle
@@ -30,6 +34,8 @@
 #   /laboutik/article-panel/<uuid>/apparence/          → apparence_detail (GET)
 #   /laboutik/article-panel/<uuid>/apparence/couleur/  → apparence_couleur (POST)
 #   /laboutik/article-panel/<uuid>/apparence/icone/    → apparence_icone (POST)
+#   /laboutik/mode-edition/ordre-des-articles/   → ModeEditionViewSet.ordre_des_articles (POST)
+#   /laboutik/mode-edition/ordre-des-categories/ → ModeEditionViewSet.ordre_des_categories (POST)
 
 from django.urls import path
 from rest_framework import routers
@@ -39,6 +45,7 @@ from laboutik.views import (
     CaisseViewSet,
     CommandeViewSet,
     LaBoutikAuthBridgeView,
+    ModeEditionViewSet,
     PaiementViewSet,
 )
 
@@ -53,6 +60,12 @@ _panel = ArticlePanelViewSet.as_view({"get": "panel"})
 _stock_detail = ArticlePanelViewSet.as_view({"get": "stock_detail"})
 _stock_action = ArticlePanelViewSet.as_view({"post": "stock_action"})
 _toggle_bloquant = ArticlePanelViewSet.as_view({"post": "toggle_bloquant"})
+_stock_suivi_arreter = ArticlePanelViewSet.as_view(
+    {"get": "stock_suivi_arreter_confirmation", "post": "stock_suivi_arreter"}
+)
+_stock_suivi_activer = ArticlePanelViewSet.as_view({"get": "stock_suivi_activer_formulaire"})
+_stock_suivi_reprendre = ArticlePanelViewSet.as_view({"post": "stock_suivi_reprendre"})
+_stock_suivi_commencer = ArticlePanelViewSet.as_view({"post": "stock_suivi_commencer"})
 _categorie = ArticlePanelViewSet.as_view(
     {"get": "categorie_detail", "post": "categorie_choisir"}
 )
@@ -72,6 +85,11 @@ _apparence_detail = ArticlePanelViewSet.as_view({"get": "apparence_detail"})
 _apparence_couleur = ArticlePanelViewSet.as_view({"post": "apparence_couleur"})
 _apparence_icone = ArticlePanelViewSet.as_view({"post": "apparence_icone"})
 
+# Mode édition de la caisse : ordre des tuiles et des catégories (POST seulement)
+# / POS edit mode: tile and category order (POST only)
+_ordre_des_articles = ModeEditionViewSet.as_view({"post": "ordre_des_articles"})
+_ordre_des_categories = ModeEditionViewSet.as_view({"post": "ordre_des_categories"})
+
 urlpatterns = [
     path(
         "auth/bridge/",
@@ -87,6 +105,26 @@ urlpatterns = [
         "article-panel/<uuid:product_uuid>/stock/",
         _stock_detail,
         name="article-panel-stock",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/stock/suivi/arreter/",
+        _stock_suivi_arreter,
+        name="article-panel-stock-suivi-arreter",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/stock/suivi/activer/",
+        _stock_suivi_activer,
+        name="article-panel-stock-suivi-activer",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/stock/suivi/reprendre/",
+        _stock_suivi_reprendre,
+        name="article-panel-stock-suivi-reprendre",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/stock/suivi/commencer/",
+        _stock_suivi_commencer,
+        name="article-panel-stock-suivi-commencer",
     ),
     path(
         "article-panel/<uuid:product_uuid>/stock/toggle-bloquant/",
@@ -147,5 +185,15 @@ urlpatterns = [
         "article-panel/<uuid:product_uuid>/apparence/icone/",
         _apparence_icone,
         name="article-panel-apparence-icone",
+    ),
+    path(
+        "mode-edition/ordre-des-articles/",
+        _ordre_des_articles,
+        name="laboutik-mode-edition-ordre-des-articles",
+    ),
+    path(
+        "mode-edition/ordre-des-categories/",
+        _ordre_des_categories,
+        name="laboutik-mode-edition-ordre-des-categories",
     ),
 ] + router.urls

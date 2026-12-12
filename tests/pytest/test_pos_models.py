@@ -465,9 +465,9 @@ def test_create_test_pos_data_command(tenant):
         from laboutik.models import PointDeVente
 
         # --- Categories POS ---
-        cat_bar = CategorieProduct.objects.filter(name='Bar').first()
+        cat_softs = CategorieProduct.objects.filter(name='Softs').first()
         cat_resto = CategorieProduct.objects.filter(name='Restauration').first()
-        assert cat_bar is not None, "Categorie 'Bar' doit exister"
+        assert cat_softs is not None, "Categorie 'Softs' doit exister"
         assert cat_resto is not None, "Categorie 'Restauration' doit exister"
 
         # --- Produits POS de vente ---
@@ -486,7 +486,7 @@ def test_create_test_pos_data_command(tenant):
         assert pdv_bar is not None, "PdV 'Bar' doit exister"
         assert pdv_resto is not None, "PdV 'Restaurant' doit exister"
         assert pdv_bar.products.count() > 0, "PdV 'Bar' doit avoir des produits"
-        assert pdv_bar.products.filter(categorie_pos=cat_bar).exists(), "PdV 'Bar' doit vendre un article de la categorie Bar"
+        assert pdv_bar.products.filter(categorie_pos=cat_softs).exists(), "PdV 'Bar' doit vendre un article de la categorie Softs"
         assert pdv_resto.products.count() > 0, "PdV 'Restaurant' doit avoir des produits"
 
         # --- PV Adhesion (type ADHESION, charge auto les produits adhesion) ---
