@@ -1,0 +1,51 @@
+{% load i18n %}
+{% comment %}
+EN-TÊTE D'UN ÉCRAN DU PANNEAU ARTICLE : « ← Retour », titre, « ✕ »
+/ Article panel screen header: back, title, close
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_entete.html
+
+Inclus par les écrans du mode gérant (catégorie, points de vente, tarifs,
+apparence) avec : {% include "..." with titre=... %}
+« ← Retour » recharge le menu du panneau. « ✕ » appelle closeArticlePanel()
+(laboutik/static/js/articles.js).
+/ Included by manager mode screens. Back reloads the panel menu.
+
+Variables : product, titre
+{% endcomment %}
+<div class="panel-header" data-loading-states>
+    <button class="panel-back-btn"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/panel/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-back">
+        ← {% translate "Retour" %}
+    </button>
+    <span class="panel-title" style="text-align: right;">{{ titre }}</span>
+    <button class="panel-close-btn"
+            onclick="closeArticlePanel()"
+            aria-label="{% translate 'Fermer' %}"
+            data-testid="panel-close">
+        ✕
+    </button>
+</div>
+
+{% comment %}
+Message après une action : succès ou erreur. Le panneau entier est remplacé à
+chaque action : role="status" et role="alert" sont annoncés à leur insertion,
+une zone aria-live créée en même temps que son message ne l'est pas toujours.
+/ Feedback after an action. role status/alert are announced on insertion.
+{% endcomment %}
+<div class="panel-feedback-zone">
+    {% if message_feedback %}
+    <div class="stock-feedback stock-feedback-success" role="status" data-testid="panel-feedback-success">
+        {{ message_feedback }}
+    </div>
+    {% endif %}
+    {% if erreur_feedback %}
+    <div class="stock-feedback stock-feedback-error" role="alert" data-testid="panel-feedback-error">
+        {{ erreur_feedback }}
+    </div>
+    {% endif %}
+</div>

@@ -77,15 +77,47 @@
                 {% translate "Quantité" %}
             </label>
             <div class="stock-form-input-row">
+                <!--
+                step="any" seulement pour g/kg et cl/L : en kg ou en L, on peut taper 1,5.
+                Le serveur convertit en g ou en cl (laboutik/serializers.py :
+                SaisieQuantiteStockSerializer).
+                / step="any" only for g/kg and cl/L: decimals allowed in kg or L.
+                -->
                 <input type="number"
                        id="stock-quantite-input"
                        name="quantite"
                        class="stock-form-input"
                        min="0"
+                       {% if choix_unites_saisie %}step="any" inputmode="decimal"{% endif %}
                        value="1"
                        required
                        data-testid="stock-input-quantite">
+                {% if choix_unites_saisie %}
+                <!--
+                CHOIX DE L'UNITÉ (g ou kg, cl ou L)
+                / Unit choice (g or kg, cl or L)
+                Deux boutons radio. La valeur cochée part avec le formulaire
+                (champ "unite_choisie"), grâce au hx-include="#stock-action-form"
+                des boutons d'action. L'unité cochée reste cochée après l'envoi.
+                -->
+                <div class="stock-unite-toggle"
+                     role="radiogroup"
+                     aria-label="{% translate 'Unité de la quantité' %}"
+                     data-testid="stock-unite-toggle">
+                    {% for code_unite in choix_unites_saisie %}
+                    <input type="radio"
+                           class="stock-unite-radio"
+                           id="stock-unite-{{ code_unite }}"
+                           name="unite_choisie"
+                           value="{{ code_unite }}"
+                           {% if code_unite == unite_choisie %}checked{% endif %}
+                           data-testid="stock-unite-{{ code_unite|lower }}">
+                    <label class="stock-unite-label" for="stock-unite-{{ code_unite }}">{{ code_unite }}</label>
+                    {% endfor %}
+                </div>
+                {% else %}
                 <span class="stock-form-unit">{{ unite_saisie }}</span>
+                {% endif %}
             </div>
         </div>
 

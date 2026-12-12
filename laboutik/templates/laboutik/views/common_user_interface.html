@@ -114,13 +114,25 @@ Structure en 3 colonnes sur desktop :
     <div id="article-panel"></div>
     <div id="article-panel-backdrop"></div>
 
+    {% comment %}
+    CLIC LONG SUR UNE TUILE : réservé au responsable en mode gérant.
+    / Long press on a tile: manager mode only.
+    card.mode_gerant = ResponsableCaisse.edit_mode, lu en base
+    (_construire_card_dict, laboutik/views.py). Sans mode gérant, longpress.js
+    n'est pas chargé : un appui long reste un appui normal (ajout au panier).
+    Le serveur refuse aussi le panneau hors mode gérant (ArticlePanelViewSet).
+    / Without manager mode, longpress.js is not loaded; the server refuses too.
+    {% endcomment %}
+    {% if card.mode_gerant %}
     <script src="{% static 'js/longpress.js' %}"></script>
+    {% endif %}
     <script>
 			// ajoute dans state les data du fichier de conf stoké dans localStorage
 			const configFile = localStorage.getItem("configFile")
 			state['configFile'] = JSON.parse(configFile)
 	
 			document.addEventListener('DOMContentLoaded', () => {
+				{% if card.mode_gerant %}
 				// Long press sur les tuiles article → ouvre le panel contextuel
 				// / Long press on article tiles → opens contextual panel
 				initLongPress({
@@ -129,6 +141,7 @@ Structure en 3 colonnes sur desktop :
 					delay: 600,
 					moveThreshold: 10
 				})
+				{% endif %}
 
 				// Fermeture du panel via le backdrop
 				// / Close panel via backdrop click

@@ -1,0 +1,65 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — ÉCRAN « TARIFS » (mode gérant)
+/ Article panel — "Prices" screen (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_tarifs.html
+
+Rendu par ArticlePanelViewSet.tarifs_detail() et tarif_modifier()
+(laboutik/views.py).
+
+FLUX :
+1. Un petit formulaire par tarif actif (non archivé) : nom, montant, bouton.
+2. « Enregistrer » envoie hx-post avec « prix » (virgule acceptée).
+3. Le serveur valide (PanneauArticleTarifSerializer), enregistre, renvoie cet
+   écran avec un message, et l'en-tête HX-Trigger
+   « articleModifieDepuisLePanneau » : articles.js recharge la grille.
+On ne modifie que le montant. Créer ou archiver un tarif : dans l'admin.
+/ One small form per active price; only the amount can change here.
+
+Variables : product, lignes_tarifs (tarif, unite, suffixe), tarif_en_erreur,
+message_feedback, erreur_feedback
+{% endcomment %}
+{% translate "Tarifs" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre %}
+
+<div class="panel-body" data-loading-states data-testid="panel-tarifs-liste">
+    {% for ligne in lignes_tarifs %}
+    <form class="panel-tarif-ligne{% if tarif_en_erreur and tarif_en_erreur.uuid == ligne.tarif.uuid %} panel-tarif-ligne-erreur{% endif %}"
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/tarifs/{{ ligne.tarif.uuid }}/"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-tarif-{{ ligne.tarif.uuid }}">
+        <label class="panel-tarif-nom" for="panel-tarif-prix-{{ ligne.tarif.uuid }}">
+            {{ ligne.tarif.name }}
+            {% if ligne.tarif.free_price %}
+            <small>{% translate "prix libre : montant minimum" %}</small>
+            {% endif %}
+        </label>
+        <div class="panel-tarif-saisie">
+            <input type="text"
+                   inputmode="decimal"
+                   id="panel-tarif-prix-{{ ligne.tarif.uuid }}"
+                   name="prix"
+                   class="stock-form-input"
+                   value="{{ ligne.tarif.prix|floatformat:2 }}"
+                   autocomplete="off"
+                   required
+                   data-testid="panel-tarif-input-{{ ligne.tarif.uuid }}">
+            <span class="stock-form-unit">{{ ligne.unite }}{{ ligne.suffixe }}</span>
+            <button type="submit"
+                    class="panel-tarif-enregistrer"
+                    data-loading-disable
+                    data-testid="panel-tarif-enregistrer-{{ ligne.tarif.uuid }}">
+                {% translate "Enregistrer" %}
+            </button>
+        </div>
+    </form>
+    {% empty %}
+    <p class="panel-aide">{% translate "Aucun tarif actif." %}</p>
+    {% endfor %}
+
+    <p class="panel-aide">
+        {% translate "Les ventes déjà faites gardent leur prix. Un article déjà dans le panier affiche encore l'ancien prix, mais il est encaissé au nouveau. Pour créer ou archiver un tarif, passez par l'administration." %}
+    </p>
+</div>

@@ -19,6 +19,15 @@
 #   /laboutik/article-panel/<uuid>/panel/ → ArticlePanelViewSet.panel (menu contextuel)
 #   /laboutik/article-panel/<uuid>/stock/ → ArticlePanelViewSet.stock_detail (vue stock)
 #   /laboutik/article-panel/<uuid>/stock/<action>/ → ArticlePanelViewSet.stock_action (POST)
+#   Écrans du mode gérant / Manager mode screens :
+#   /laboutik/article-panel/<uuid>/categorie/          → GET categorie_detail, POST categorie_choisir
+#   /laboutik/article-panel/<uuid>/points-de-vente/    → points_de_vente_detail (GET)
+#   /laboutik/article-panel/<uuid>/points-de-vente/<pdv_uuid>/ → point_de_vente_basculer (POST)
+#   /laboutik/article-panel/<uuid>/tarifs/             → tarifs_detail (GET)
+#   /laboutik/article-panel/<uuid>/tarifs/<price_uuid>/ → tarif_modifier (POST)
+#   /laboutik/article-panel/<uuid>/apparence/          → apparence_detail (GET)
+#   /laboutik/article-panel/<uuid>/apparence/couleur/  → apparence_couleur (POST)
+#   /laboutik/article-panel/<uuid>/apparence/icone/    → apparence_icone (POST)
 
 from django.urls import path
 from rest_framework import routers
@@ -42,6 +51,18 @@ _panel = ArticlePanelViewSet.as_view({"get": "panel"})
 _stock_detail = ArticlePanelViewSet.as_view({"get": "stock_detail"})
 _stock_action = ArticlePanelViewSet.as_view({"post": "stock_action"})
 _toggle_bloquant = ArticlePanelViewSet.as_view({"post": "toggle_bloquant"})
+_categorie = ArticlePanelViewSet.as_view(
+    {"get": "categorie_detail", "post": "categorie_choisir"}
+)
+_points_de_vente_detail = ArticlePanelViewSet.as_view({"get": "points_de_vente_detail"})
+_point_de_vente_basculer = ArticlePanelViewSet.as_view(
+    {"post": "point_de_vente_basculer"}
+)
+_tarifs_detail = ArticlePanelViewSet.as_view({"get": "tarifs_detail"})
+_tarif_modifier = ArticlePanelViewSet.as_view({"post": "tarif_modifier"})
+_apparence_detail = ArticlePanelViewSet.as_view({"get": "apparence_detail"})
+_apparence_couleur = ArticlePanelViewSet.as_view({"post": "apparence_couleur"})
+_apparence_icone = ArticlePanelViewSet.as_view({"post": "apparence_icone"})
 
 urlpatterns = [
     path(
@@ -68,5 +89,45 @@ urlpatterns = [
         "article-panel/<uuid:product_uuid>/stock/<str:action>/",
         _stock_action,
         name="article-panel-stock-action",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/categorie/",
+        _categorie,
+        name="article-panel-categorie",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/points-de-vente/",
+        _points_de_vente_detail,
+        name="article-panel-points-de-vente",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/points-de-vente/<uuid:pdv_uuid>/",
+        _point_de_vente_basculer,
+        name="article-panel-point-de-vente-basculer",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/tarifs/",
+        _tarifs_detail,
+        name="article-panel-tarifs",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/tarifs/<uuid:price_uuid>/",
+        _tarif_modifier,
+        name="article-panel-tarif-modifier",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/apparence/",
+        _apparence_detail,
+        name="article-panel-apparence",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/apparence/couleur/",
+        _apparence_couleur,
+        name="article-panel-apparence-couleur",
+    ),
+    path(
+        "article-panel/<uuid:product_uuid>/apparence/icone/",
+        _apparence_icone,
+        name="article-panel-apparence-icone",
     ),
 ] + router.urls

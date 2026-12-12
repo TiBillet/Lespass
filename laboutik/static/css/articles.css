@@ -651,6 +651,50 @@
     color: var(--text-faint);
 }
 
+/* Choix de l'unité : deux boutons collés (g | kg ou cl | L).
+   Le bouton radio est caché, mais reste au clavier et au lecteur d'écran.
+   Le label est la zone de clic. Le label coché est mis en valeur.
+   / Unit choice: two joined buttons. The radio stays keyboard and screen-reader
+   accessible; the label is the touch target. */
+.stock-unite-toggle {
+    display: flex;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.stock-unite-radio {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+}
+
+.stock-unite-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 56px;
+    height: 48px;
+    padding: 0 12px;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--text-faint);
+    background: var(--bg);
+    cursor: pointer;
+    user-select: none;
+}
+
+.stock-unite-radio:checked + .stock-unite-label {
+    background: var(--valid);
+    color: var(--valid-ink);
+}
+
+.stock-unite-radio:focus-visible + .stock-unite-label {
+    outline: 2px solid var(--text);
+    outline-offset: -2px;
+}
+
 .stock-form-motif {
     height: 40px;
     width: 100%;
@@ -739,4 +783,298 @@
 .stock-feedback-error {
     background: var(--danger);
     color: var(--danger-ink);
+}
+
+
+/* --- PANEL : ÉCRANS DU MODE GÉRANT (catégorie, points de vente, tarifs, apparence) ---
+   / Manager mode screens.
+   Gabarits : laboutik/templates/laboutik/partial/article_panel_*.html */
+
+/* Zone du message après une action, sous l'en-tête
+   / Feedback zone after an action, below the header */
+.panel-feedback-zone {
+    padding: 0 16px;
+}
+
+.panel-feedback-zone > .stock-feedback {
+    margin-top: 12px;
+}
+
+/* Texte d'aide en bas d'écran / Help text at the bottom of a screen */
+.panel-aide {
+    margin: 8px 0 0;
+    font-size: 0.8rem;
+    color: var(--text-faint);
+    line-height: 1.5;
+}
+
+/* Bouton de choix (catégorie). La couleur vient de la catégorie
+   (--choix-fond, --choix-texte posés dans le gabarit).
+   / Choice button (category). Colors come from the category. */
+.panel-choix-btn {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 52px;
+    padding: 10px 14px;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    background: var(--choix-fond, var(--wash-1));
+    color: var(--choix-texte, var(--text));
+    font-size: 1.05rem;
+    font-family: var(--font-ui);
+    text-align: left;
+    cursor: pointer;
+    transition: transform 100ms var(--ease-out);
+}
+
+.panel-choix-btn:active {
+    transform: scale(0.98);
+}
+
+.panel-choix-btn-actif {
+    border-color: var(--text);
+    font-weight: 700;
+}
+
+.panel-choix-label {
+    flex: 1;
+}
+
+.panel-choix-coche {
+    font-size: 1.2rem;
+    font-weight: 700;
+}
+
+/* Interrupteur oui/non (points de vente) / On-off switch (points of sale) */
+.panel-interrupteur-btn {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 52px;
+    padding: 10px 14px;
+    border: none;
+    border-radius: 10px;
+    background: var(--wash-1);
+    color: var(--text);
+    font-size: 1.05rem;
+    font-family: var(--font-ui);
+    text-align: left;
+    cursor: pointer;
+}
+
+.panel-interrupteur {
+    position: relative;
+    flex-shrink: 0;
+    width: 52px;
+    height: 30px;
+    border-radius: 15px;
+    background: var(--wash-3);
+    transition: background-color 150ms var(--ease-out);
+}
+
+.panel-interrupteur::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--text);
+    transition: transform 150ms var(--ease-out);
+}
+
+.panel-interrupteur-btn[aria-checked="true"] .panel-interrupteur {
+    background: var(--valid);
+}
+
+.panel-interrupteur-btn[aria-checked="true"] .panel-interrupteur::after {
+    transform: translateX(22px);
+}
+
+/* Ligne de tarif : nom au-dessus, montant + bouton dessous
+   / Price row: name above, amount + button below */
+.panel-tarif-ligne {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    background: var(--wash-1);
+}
+
+.panel-tarif-ligne-erreur {
+    border-color: var(--danger);
+}
+
+.panel-tarif-nom {
+    font-weight: 600;
+}
+
+.panel-tarif-nom small {
+    display: block;
+    font-weight: 400;
+    font-size: 0.8rem;
+    color: var(--text-faint);
+}
+
+.panel-tarif-saisie {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.panel-tarif-enregistrer {
+    margin-left: auto;
+    height: 48px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 10px;
+    background: var(--valid);
+    color: var(--valid-ink);
+    font-size: 1rem;
+    font-weight: 600;
+    font-family: var(--font-ui);
+    cursor: pointer;
+}
+
+.panel-tarif-enregistrer:active {
+    transform: scale(0.98);
+}
+
+/* Apparence : aperçu de la tuile / Appearance: tile preview */
+.panel-apercu-tuile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 140px;
+    height: 110px;
+    margin: 0 auto 8px;
+    padding: 8px;
+    border-radius: var(--r-tile);
+    font-weight: 700;
+    text-align: center;
+}
+
+.panel-apercu-tuile .material-symbols-outlined {
+    font-size: 2rem;
+}
+
+/* Bouton radio caché, toujours atteignable au clavier
+   / Hidden radio, still keyboard-reachable */
+.panel-radio-cache {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+}
+
+/* Pastilles pastel : 12 colonnes, toujours sur une ligne.
+   Colonne 1 : « Aucune ». Colonnes 2 à 12 : une teinte chacune
+   (de haut en bas : clair, moyen, soutenu). Les pastilles rétrécissent avec
+   la largeur du panneau, au lieu de passer à la ligne.
+   Les radios cachés sont en position absolue : ils n'occupent pas de case.
+   / Pastel swatches: 12 columns on one row; swatches shrink with the panel. */
+.panel-pastilles-grille {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    align-items: start;
+    gap: 6px;
+}
+
+.panel-pastilles-colonne {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.panel-pastille {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    max-width: 44px;
+    aspect-ratio: 1;
+    border: 2px solid rgba(0, 0, 0, 0.15);
+    border-radius: 8px;
+    color: #1a1a1a;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+/* « Aucune » : pastille barrée / "None": crossed swatch */
+.panel-pastille-aucune {
+    background: linear-gradient(135deg, #fff 45%, #d33 45%, #d33 55%, #fff 55%);
+}
+
+.panel-radio-cache:checked + .panel-pastille {
+    outline: 3px solid var(--text);
+    outline-offset: 2px;
+}
+
+.panel-radio-cache:checked + .panel-pastille::after {
+    content: "✓";
+}
+
+.panel-radio-cache:focus-visible + .panel-pastille,
+.panel-radio-cache:focus-visible + .panel-icone {
+    box-shadow: 0 0 0 4px var(--valid);
+}
+
+/* Couleur libre : deux sélecteurs + bouton / Free color: two pickers + button */
+.panel-couleur-libre {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 8px;
+}
+
+.panel-couleur-libre-champ {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-faint);
+}
+
+.panel-couleur-libre-champ input[type="color"] {
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: none;
+    cursor: pointer;
+}
+
+/* Grille d'icônes / Icon grid */
+.panel-icones-grille {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+    gap: 6px;
+}
+
+.panel-icone {
+    display: grid;
+    place-items: center;
+    height: 48px;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    background: var(--wash-1);
+    color: var(--text);
+    cursor: pointer;
+}
+
+/* « Aucune » : icône de la catégorie, case barrée / "None": crossed cell */
+.panel-icone-aucune {
+    background: linear-gradient(135deg, var(--wash-1) 45%, var(--danger) 45%, var(--danger) 55%, var(--wash-1) 55%);
+}
+
+.panel-radio-cache:checked + .panel-icone {
+    border-color: var(--valid);
+    background-color: var(--valid-wash);
 }

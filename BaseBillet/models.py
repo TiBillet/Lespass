@@ -6950,6 +6950,11 @@ class ProductFormField(models.Model):
         RADIO_SELECT = 'SR', _('Single select (radio)')  # sélection unique via boutons radio
         MULTI_SELECT = 'MS', _('Multiple select')  # sélecteur multiple
         BOOLEAN = 'BL', _('Switch on/off')  # question oui/non
+        # Le navigateur affiche son calendrier. La réponse est rangée au format ISO :
+        # « 2026-12-12 » pour une date, « 2026-12-12T14:30 » pour une date et heure.
+        # / The browser shows its own picker. The answer is stored as an ISO string.
+        DATE = 'DT', _('Date')  # input type="date"
+        DATETIME = 'DH', _('Date et heure')  # input type="datetime-local"
 
     uuid = models.UUIDField(primary_key=True, default=uuid4, editable=False, unique=True, db_index=True)
 

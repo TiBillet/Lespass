@@ -281,6 +281,13 @@ main {
   align-items: center;
 }
 
+.bt-launch-anyway {
+  min-width: 60%;
+  color: var(--blanc01);
+  background-color: var(--warning);
+  font-size: 1.5rem;
+}
+
 /* servers list */
 .servers-list-item {
   width: 100%;

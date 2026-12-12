@@ -1,0 +1,135 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — ÉCRAN « APPARENCE » (mode gérant)
+/ Article panel — "Appearance" screen (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_apparence.html
+
+Rendu par ArticlePanelViewSet.apparence_detail(), apparence_couleur() et
+apparence_icone() (laboutik/views.py).
+
+Mêmes choix que la fiche article de l'admin (Administration/admin/products.py) :
+palette pastel PALETTE_PASTEL_CAISSE et icônes ICON_POS.
+
+QUATRE BLOCS :
+1. Aperçu de la tuile (couleur de l'article, sinon celle de la catégorie).
+2. Pastilles pastel : un appui envoie le formulaire (hx-trigger="change").
+   Seul le fond part : le serveur met le texte en foncé, comme l'admin.
+   « Aucune » = couleur de la catégorie.
+3. Couleur libre : deux sélecteurs (fond et texte) + « Appliquer ».
+4. Icônes : un appui envoie le formulaire. « Aucune » = icône de la catégorie.
+Après chaque envoi, le serveur renvoie cet écran et l'en-tête HX-Trigger
+« articleModifieDepuisLePanneau » : articles.js recharge la grille.
+/ Preview, pastel swatches, free color, icons. Each change saves at once.
+
+Les boutons radio sont cachés mais restent au clavier (Tab puis flèches)
+et au lecteur d'écran. Le label est la zone d'appui.
+/ Radios are visually hidden but keyboard and screen-reader accessible.
+
+Variables : product, couleur_fond_actuelle, icone_actuelle,
+couleur_fond_affichee, couleur_texte_affichee, icone_affichee,
+groupes_de_couleurs, icones, message_feedback, erreur_feedback
+{% endcomment %}
+{% translate "Apparence" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre %}
+
+<div class="panel-body" data-loading-states>
+
+    {# 1. Aperçu de la tuile / Tile preview #}
+    <div class="panel-apercu-tuile"
+         style="background: {{ couleur_fond_affichee }}; color: {{ couleur_texte_affichee }};"
+         data-testid="panel-apparence-apercu">
+        {% if icone_affichee %}
+        <span class="material-symbols-outlined" aria-hidden="true">{{ icone_affichee }}</span>
+        {% endif %}
+        <span>{{ product.name }}</span>
+    </div>
+
+    {# 2. Pastilles pastel / Pastel swatches #}
+    <div class="stock-form-label">{% translate "Couleur" %}</div>
+    <form
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/apparence/couleur/"
+          hx-trigger="change"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-apparence-pastilles">
+    <div class="panel-pastilles-grille" role="radiogroup" aria-label="{% translate 'Couleur de fond' %}">
+        <input type="radio" class="panel-radio-cache" name="couleur_fond_pos" value=""
+               id="panel-couleur-aucune" {% if not couleur_fond_actuelle %}checked{% endif %}>
+        <label for="panel-couleur-aucune" class="panel-pastille panel-pastille-aucune"
+               title="{% translate 'Couleur de la catégorie' %}"
+               data-testid="panel-pastille-aucune">
+            <span class="visually-hidden">{% translate "Couleur de la catégorie" %}</span>
+        </label>
+        {% for nom_teinte, couleurs_de_la_teinte in groupes_de_couleurs %}
+        <div class="panel-pastilles-colonne">
+            {% for code_couleur, nom_couleur in couleurs_de_la_teinte %}
+            <input type="radio" class="panel-radio-cache" name="couleur_fond_pos" value="{{ code_couleur }}"
+                   id="panel-couleur-{{ code_couleur|slice:'1:' }}"
+                   {% if couleur_fond_actuelle == code_couleur %}checked{% endif %}>
+            <label for="panel-couleur-{{ code_couleur|slice:'1:' }}" class="panel-pastille"
+                   style="background: {{ code_couleur }};"
+                   title="{{ nom_couleur }}"
+                   data-testid="panel-pastille-{{ code_couleur|slice:'1:' }}">
+                <span class="visually-hidden">{{ nom_couleur }}</span>
+            </label>
+            {% endfor %}
+        </div>
+        {% endfor %}
+    </div>
+    </form>
+
+    {# 3. Couleur libre / Free color #}
+    <form class="panel-couleur-libre"
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/apparence/couleur/"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-apparence-couleur-libre">
+        <label class="panel-couleur-libre-champ">
+            <input type="color" name="couleur_fond_pos" value="{{ couleur_fond_affichee }}"
+                   data-testid="panel-couleur-libre-fond">
+            {% translate "Fond" %}
+        </label>
+        <label class="panel-couleur-libre-champ">
+            <input type="color" name="couleur_texte_pos" value="{{ couleur_texte_affichee }}"
+                   data-testid="panel-couleur-libre-texte">
+            {% translate "Texte" %}
+        </label>
+        <button type="submit" class="panel-tarif-enregistrer" data-loading-disable
+                data-testid="panel-couleur-libre-appliquer">
+            {% translate "Appliquer" %}
+        </button>
+    </form>
+
+    <div class="stock-separator"></div>
+
+    {# 4. Icônes / Icons #}
+    <div class="stock-form-label">{% translate "Icône" %}</div>
+    <form
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/apparence/icone/"
+          hx-trigger="change"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-apparence-icones">
+    <div class="panel-icones-grille" role="radiogroup" aria-label="{% translate 'Icône' %}">
+        <input type="radio" class="panel-radio-cache" name="icon_pos" value=""
+               id="panel-icone-aucune" {% if not icone_actuelle %}checked{% endif %}>
+        <label for="panel-icone-aucune" class="panel-icone panel-icone-aucune"
+               title="{% translate 'Icône de la catégorie' %}"
+               data-testid="panel-icone-aucune">
+            <span class="visually-hidden">{% translate "Icône de la catégorie" %}</span>
+        </label>
+        {% for nom_icone, libelle_icone in icones %}
+        <input type="radio" class="panel-radio-cache" name="icon_pos" value="{{ nom_icone }}"
+               id="panel-icone-{{ nom_icone }}"
+               {% if icone_actuelle == nom_icone %}checked{% endif %}>
+        <label for="panel-icone-{{ nom_icone }}" class="panel-icone"
+               title="{{ libelle_icone }}"
+               data-testid="panel-icone-{{ nom_icone }}">
+            <span class="material-symbols-outlined" aria-hidden="true">{{ nom_icone }}</span>
+            <span class="visually-hidden">{{ libelle_icone }}</span>
+        </label>
+        {% endfor %}
+    </div>
+    </form>
+</div>

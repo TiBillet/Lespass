@@ -173,7 +173,13 @@ from laboutik.serializers import (
     CommandeSerializer,
     ArticleCommandeSerializer,
     ClotureSerializer,
+    PanneauArticleCategorieSerializer,
+    PanneauArticleCouleurSerializer,
+    PanneauArticleIconeSerializer,
+    PanneauArticleTarifSerializer,
     RechargeMontantLibreSerializer,
+    SaisieQuantiteStockSerializer,
+    UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK,
 )
 from laboutik.reports import MOYENS_HORS_ARGENT
 from laboutik.permissions import (
@@ -429,7 +435,30 @@ def _formater_stock_lisible(quantite, unite):
     return str(quantite)
 
 
-def _build_stock_context(product, stock, message_feedback=None, erreur_feedback=None):
+def _messages_d_erreur_du_serializer(serializer):
+    """
+    Les messages d'erreur d'un serializer invalide, en une seule phrase.
+    / The error messages of an invalid serializer, as one sentence.
+
+    LOCALISATION : laboutik/views.py
+
+    Le message vient toujours du serializer : une seule source par erreur.
+    Utilise par les écrans du panneau article (ArticlePanelViewSet).
+    / Messages always come from the serializer: one source per error.
+
+    :param serializer: serializer DRF sur lequel is_valid() a renvoyé False
+    :return: str
+    """
+    messages_erreur = []
+    for erreurs_du_champ in serializer.errors.values():
+        for erreur in erreurs_du_champ:
+            messages_erreur.append(str(erreur))
+    return " ".join(messages_erreur)
+
+
+def _build_stock_context(
+    product, stock, message_feedback=None, erreur_feedback=None, unite_choisie=None
+):
     """
     Construit le contexte pour le template article_panel_stock.html.
     Convertit les unités de base en unités pratiques pour l'affichage.
@@ -437,6 +466,9 @@ def _build_stock_context(product, stock, message_feedback=None, erreur_feedback=
     Converts base units to practical units for display.
 
     LOCALISATION : laboutik/views.py
+
+    :param unite_choisie: unité cochée lors de la dernière action (ex : "kg").
+        Elle reste cochée après l'envoi. None = unité de base.
     """
     quantite_lisible = _formater_stock_lisible(stock.quantite, stock.unite)
     seuil_lisible = ""
@@ -451,6 +483,15 @@ def _build_stock_context(product, stock, message_feedback=None, erreur_feedback=
         "GR": "g",
     }
     unite_saisie = unite_saisie_map.get(stock.unite, stock.unite)
+
+    # Boutons d'unité (g/kg ou cl/L). Liste vide pour un stock en pièces.
+    # Une unité cochée inconnue (ou absente) revient à l'unité de base.
+    # / Unit buttons (g/kg or cl/L). Empty list for a stock in pieces.
+    choix_unites_saisie = list(
+        UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK.get(stock.unite, {}).keys()
+    )
+    if choix_unites_saisie and unite_choisie not in choix_unites_saisie:
+        unite_choisie = choix_unites_saisie[0]
 
     # Déterminer l'état du stock / Determine stock state
     if stock.est_en_rupture():
@@ -477,6 +518,8 @@ def _build_stock_context(product, stock, message_feedback=None, erreur_feedback=
         "quantite_lisible": quantite_lisible,
         "seuil_lisible": seuil_lisible,
         "unite_saisie": unite_saisie,
+        "choix_unites_saisie": choix_unites_saisie,
+        "unite_choisie": unite_choisie,
         "etat": etat,
         "derniers_mouvements": derniers_mouvements,
         "message_feedback": message_feedback,
@@ -1431,6 +1474,28 @@ def _le_responsable_peut_recharger(request):
     """
     responsable = responsable_de_la_session(request)
     return responsable.mode_recharge
+
+
+def _responsable_en_mode_gerant(request):
+    """
+    Le responsable de la caisse est-il en mode gérant ?
+    / Is the register's manager in manager mode?
+
+    LOCALISATION : laboutik/views.py
+
+    Le droit vient de la case « Mode gérant » du responsable de caisse
+    (ResponsableCaisse.edit_mode), lue EN BASE via la session.
+    Il ouvre le panneau article (clic long) et tous ses écrans : Stock,
+    Catégorie, Points de vente, Tarifs, Apparence.
+    / The right comes from ResponsableCaisse.edit_mode, read from the database.
+    / It opens the article panel (long press) and all its screens.
+
+    Utilise par / Used by : ArticlePanelViewSet._verifier_mode_gerant()
+
+    :return: bool
+    """
+    responsable = responsable_de_la_session(request)
+    return responsable.edit_mode
 
 
 def _carte_qui_signe(request):
@@ -16482,21 +16547,28 @@ class CommandeViewSet(viewsets.ViewSet):
 
 class ArticlePanelViewSet(viewsets.ViewSet):
     """
-    Panel contextuel article POS — menu d'actions + vue stock.
+    Panel contextuel article POS — menu d'actions et ses écrans.
     Ouvert par un long press sur une tuile article.
-    / Article context panel for POS — actions menu + stock view.
+    / Article context panel for POS — actions menu and its screens.
     Opened by a long press on an article tile.
 
     LOCALISATION : laboutik/views.py
 
-    URLS :
+    DROITS : tout le panneau est réservé au responsable de caisse en MODE GÉRANT.
+    Chaque méthode appelle _verifier_mode_gerant() (403 sinon). La caisse ne
+    branche le clic long que pour lui (common_user_interface.html).
+    / The whole panel is manager mode only: every method checks it (403 otherwise).
+
+    URLS (voir laboutik/urls.py) :
         GET  /laboutik/article-panel/{product_uuid}/panel/  → menu principal
         GET  /laboutik/article-panel/{product_uuid}/stock/   → vue stock
         POST /laboutik/article-panel/{product_uuid}/stock/{action}/ → action stock
+        Catégorie, points de vente, tarifs, apparence : article-panel/<uuid>/...
 
     TEMPLATES :
         laboutik/partial/article_panel.html       → menu principal
         laboutik/partial/article_panel_stock.html  → vue stock détaillée
+        laboutik/partial/article_panel_*.html      → écrans du mode gérant
     """
 
     # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
@@ -16528,6 +16600,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         GET — Menu principal du panel contextuel.
         / GET — Main menu of the context panel.
         """
+        self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
         stock = Stock.objects.filter(product=product).first()
 
@@ -16542,6 +16615,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         GET — Vue stock détaillée avec formulaire d'actions.
         / GET — Detailed stock view with action form.
         """
+        self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
         stock = get_object_or_404(Stock, product=product)
         context = _build_stock_context(product, stock)
@@ -16553,12 +16627,34 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         Retourne la vue stock mise à jour + header HX-Trigger.
         / POST — Execute a stock action. Returns updated stock view + HX-Trigger header.
         """
+        self._verifier_mode_gerant(request)
+
         # Valider l'action contre la whitelist / Validate action against whitelist
         if action not in self.ACTIONS_AUTORISEES:
             return HttpResponse("Action invalide", status=400)
 
         product = get_object_or_404(Product, uuid=product_uuid)
         stock = get_object_or_404(Stock, product=product)
+
+        # Conversion de la saisie (ex : 1,5 kg) en unité de base (1500 g).
+        # L'unité cochée reste cochée dans l'écran renvoyé, même en cas d'erreur.
+        # / Convert the typed quantity (e.g. 1.5 kg) into the base unit (1500 g).
+        serializer_de_saisie = SaisieQuantiteStockSerializer(
+            data=request.POST, context={"unite_du_stock": stock.unite}
+        )
+        saisie_valide = serializer_de_saisie.is_valid()
+        unite_choisie = serializer_de_saisie.data.get("unite_choisie", "")
+        if not saisie_valide:
+            context = _build_stock_context(
+                product,
+                stock,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer_de_saisie),
+                unite_choisie=unite_choisie,
+            )
+            return render(request, "laboutik/partial/article_panel_stock.html", context)
+        quantite_en_unite_de_base = serializer_de_saisie.validated_data[
+            "quantite_en_unite_de_base"
+        ]
 
         # L'ajustement utilise AjustementSerializer (stock_reel >= 0)
         # Les autres utilisent MouvementRapideSerializer (quantite >= 1)
@@ -16570,22 +16666,23 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             # Le formulaire POS envoie "quantite" → on mappe vers "stock_reel"
             # / POS form sends "quantite" → map to "stock_reel"
             data_ajustement = {
-                "stock_reel": request.POST.get("quantite", ""),
+                "stock_reel": quantite_en_unite_de_base,
                 "motif": request.POST.get("motif", ""),
             }
             serializer = AjustementSerializer(data=data_ajustement)
         else:
-            serializer = MouvementRapideSerializer(data=request.POST)
+            data_mouvement = {
+                "quantite": quantite_en_unite_de_base,
+                "motif": request.POST.get("motif", ""),
+            }
+            serializer = MouvementRapideSerializer(data=data_mouvement)
 
         if not serializer.is_valid():
-            messages_erreur = []
-            for champ, erreurs in serializer.errors.items():
-                for erreur in erreurs:
-                    messages_erreur.append(str(erreur))
-            erreur_feedback = " ".join(messages_erreur)
-
             context = _build_stock_context(
-                product, stock, erreur_feedback=erreur_feedback
+                product,
+                stock,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                unite_choisie=unite_choisie,
             )
             return render(request, "laboutik/partial/article_panel_stock.html", context)
 
@@ -16626,7 +16723,9 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         quantite_lisible = _formater_stock_lisible(stock.quantite, stock.unite)
         message = f"{label_action[action]} effectuée. Stock : {quantite_lisible}"
 
-        context = _build_stock_context(product, stock, message_feedback=message)
+        context = _build_stock_context(
+            product, stock, message_feedback=message, unite_choisie=unite_choisie
+        )
         response = render(request, "laboutik/partial/article_panel_stock.html", context)
         response["HX-Trigger"] = "stockUpdated"
         return response
@@ -16636,6 +16735,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         POST — Bascule autoriser_vente_hors_stock sur le stock.
         / POST — Toggle autoriser_vente_hors_stock on stock.
         """
+        self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
         stock = get_object_or_404(Stock, product=product)
 
@@ -16655,6 +16755,402 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         response = render(request, "laboutik/partial/article_panel_stock.html", context)
         response["HX-Trigger"] = "stockUpdated"
         return response
+
+    # ------------------------------------------------------------------- #
+    #  Écrans du mode gérant : catégorie, points de vente, tarifs,         #
+    #  apparence. Chaque écran est un partial du panneau (#article-panel). #
+    #  Manager mode screens: category, points of sale, prices, appearance. #
+    # ------------------------------------------------------------------- #
+    #
+    # FLUX D'UNE MODIFICATION / FLOW OF A CHANGE :
+    # 1. Le gérant appuie sur un bouton de l'écran (hx-post).
+    # 2. La méthode vérifie le mode gérant, valide avec un serializer,
+    #    enregistre, puis renvoie le même écran avec un message.
+    # 3. L'en-tête HX-Trigger « articleModifieDepuisLePanneau » demande à
+    #    articles.js de recharger la grille d'articles et les catégories
+    #    de CETTE caisse. Les autres caisses voient le changement à leur
+    #    prochain chargement.
+    # / The response header asks articles.js to reload this POS's grid.
+
+    def _verifier_mode_gerant(self, request):
+        """
+        Refuse la requête si le responsable de la caisse n'est pas en mode gérant.
+        Sans mode gérant, la caisse ne branche pas le clic long : seule une requête
+        forgée arrive ici. Le mode gérant est LU EN BASE, jamais envoyé par le
+        navigateur.
+        / Refuses the request outside manager mode (read from the database).
+        """
+        if not _responsable_en_mode_gerant(request):
+            raise PermissionDenied(_("Réservé au mode gérant."))
+
+    def _repondre_avec_rechargement_de_la_grille(self, request, template_name, context):
+        """
+        Rend l'écran, et demande à la caisse de recharger ses tuiles.
+        / Renders the screen and asks the POS to reload its tiles.
+        """
+        response = render(request, template_name, context)
+        response["HX-Trigger"] = "articleModifieDepuisLePanneau"
+        return response
+
+    # --- Catégorie / Category -------------------------------------------- #
+
+    def _contexte_categorie(self, product, message_feedback=None, erreur_feedback=None):
+        """
+        Contexte de l'écran « Catégorie » : toutes les catégories, dans l'ordre
+        d'affichage de la caisse.
+        / Context of the "Category" screen: all categories, in POS display order.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_categorie.html
+        """
+        toutes_les_categories = CategorieProduct.objects.order_by("poid_liste", "name")
+        return {
+            "product": product,
+            "categories": toutes_les_categories,
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def categorie_detail(self, request, product_uuid):
+        """
+        GET — Liste des catégories, la catégorie actuelle est cochée.
+        / GET — Category list, the current one is checked.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        context = self._contexte_categorie(product)
+        return render(request, "laboutik/partial/article_panel_categorie.html", context)
+
+    def categorie_choisir(self, request, product_uuid):
+        """
+        POST — Change la catégorie de l'article. Vide = sans catégorie.
+        / POST — Changes the article category. Empty = no category.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleCategorieSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_categorie(
+                product, erreur_feedback=_messages_d_erreur_du_serializer(serializer)
+            )
+            return render(
+                request, "laboutik/partial/article_panel_categorie.html", context
+            )
+
+        nouvelle_categorie = serializer.validated_data["categorie"]
+        product.categorie_pos = nouvelle_categorie
+        product.save(update_fields=["categorie_pos"])
+
+        if nouvelle_categorie is None:
+            message = _("Catégorie : aucune")
+        else:
+            message = _("Catégorie : %(nom)s") % {"nom": nouvelle_categorie.name}
+
+        context = self._contexte_categorie(product, message_feedback=message)
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_categorie.html", context
+        )
+
+    # --- Points de vente / Points of sale -------------------------------- #
+
+    def _contexte_points_de_vente(self, product, message_feedback=None):
+        """
+        Contexte de l'écran « Points de vente » : une ligne par point de vente
+        visible, avec « l'article y est-il vendu ? ».
+        / Context of the "Points of sale" screen: one row per visible point of sale.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_points_de_vente.html
+        """
+        # Les points de vente masqués ne sont pas proposés : ils sont aussi
+        # cachés de l'écran de choix de la caisse.
+        # / Hidden points of sale are not offered, like on the POS selection screen.
+        points_de_vente_visibles = PointDeVente.objects.filter(hidden=False).order_by(
+            "poid_liste", "name"
+        )
+        uuids_des_points_de_vente_de_l_article = set(
+            product.points_de_vente.values_list("uuid", flat=True)
+        )
+
+        lignes_points_de_vente = []
+        for point_de_vente in points_de_vente_visibles:
+            lignes_points_de_vente.append(
+                {
+                    "point_de_vente": point_de_vente,
+                    "contient_l_article": point_de_vente.uuid
+                    in uuids_des_points_de_vente_de_l_article,
+                }
+            )
+
+        return {
+            "product": product,
+            "lignes_points_de_vente": lignes_points_de_vente,
+            "message_feedback": message_feedback,
+        }
+
+    def points_de_vente_detail(self, request, product_uuid):
+        """
+        GET — Les points de vente, avec un interrupteur oui/non pour chacun.
+        / GET — Points of sale, each with an on/off switch.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        context = self._contexte_points_de_vente(product)
+        return render(
+            request, "laboutik/partial/article_panel_points_de_vente.html", context
+        )
+
+    def point_de_vente_basculer(self, request, product_uuid, pdv_uuid):
+        """
+        POST — Ajoute l'article au point de vente, ou l'en retire s'il y est.
+        / POST — Adds the article to the point of sale, or removes it.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        point_de_vente = get_object_or_404(PointDeVente, uuid=pdv_uuid, hidden=False)
+
+        l_article_y_est_deja = point_de_vente.products.filter(uuid=product.uuid).exists()
+        if l_article_y_est_deja:
+            point_de_vente.products.remove(product)
+            message = _("Retiré de « %(nom)s »") % {"nom": point_de_vente.name}
+        else:
+            point_de_vente.products.add(product)
+            message = _("Ajouté à « %(nom)s »") % {"nom": point_de_vente.name}
+
+        context = self._contexte_points_de_vente(product, message_feedback=message)
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_points_de_vente.html", context
+        )
+
+    # --- Tarifs / Prices -------------------------------------------------- #
+
+    def _contexte_tarifs(
+        self, product, message_feedback=None, erreur_feedback=None, tarif_en_erreur=None
+    ):
+        """
+        Contexte de l'écran « Tarifs » : les tarifs que la tuile de caisse propose,
+        chacun avec son unité (€, points, temps) et son suffixe /kg ou /L.
+        / Context of the "Prices" screen: the prices the POS tile offers.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_tarifs.html
+
+        Même filtre que la tuile (_tarifs_vendables_a_la_caisse) : un tarif fait
+        pour la vente en ligne (récurrent, validation manuelle, non publié) ne se
+        modifie pas depuis la caisse.
+        / Same filter as the tile: online-only prices are not editable from the POS.
+        """
+        tarifs_actifs = _tarifs_vendables_a_la_caisse().filter(
+            product=product, archived=False
+        )
+
+        # Un tarif au poids ou au volume est un prix au kg ou au litre.
+        # L'unité vient du stock de l'article (GR → kg, CL → L).
+        # / A weight/volume price is per kg or per litre, from the stock unit.
+        stock_de_l_article = Stock.objects.filter(product=product).first()
+        suffixe_poids_mesure = "/kg"
+        if stock_de_l_article is not None and stock_de_l_article.unite == "CL":
+            suffixe_poids_mesure = "/L"
+
+        lignes_tarifs = []
+        for tarif in tarifs_actifs:
+            suffixe = ""
+            if tarif.poids_mesure:
+                suffixe = suffixe_poids_mesure
+            lignes_tarifs.append(
+                {
+                    "tarif": tarif,
+                    "unite": _unite_du_tarif(tarif),
+                    "suffixe": suffixe,
+                }
+            )
+
+        return {
+            "product": product,
+            "lignes_tarifs": lignes_tarifs,
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+            "tarif_en_erreur": tarif_en_erreur,
+        }
+
+    def tarifs_detail(self, request, product_uuid):
+        """
+        GET — Les tarifs actifs de l'article, chacun avec son champ montant.
+        / GET — The article's active prices, each with its amount field.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        context = self._contexte_tarifs(product)
+        return render(request, "laboutik/partial/article_panel_tarifs.html", context)
+
+    def tarif_modifier(self, request, product_uuid, price_uuid):
+        """
+        POST — Change le montant d'un tarif.
+        Les ventes passées gardent leur prix : chaque ligne de vente porte son
+        propre montant. Créer ou archiver un tarif reste dans l'admin.
+        / POST — Changes a price amount. Past sales keep their own amount.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        # Même filtre que l'écran : seul un tarif vendu en caisse se modifie ici.
+        # / Same filter as the screen: only a POS-sold price is editable here.
+        tarifs_modifiables = _tarifs_vendables_a_la_caisse().filter(
+            product=product, archived=False
+        )
+        tarif = get_object_or_404(tarifs_modifiables, uuid=price_uuid)
+
+        serializer = PanneauArticleTarifSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_tarifs(
+                product,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                tarif_en_erreur=tarif,
+            )
+            return render(request, "laboutik/partial/article_panel_tarifs.html", context)
+
+        tarif.prix = serializer.validated_data["prix"]
+        tarif.save(update_fields=["prix"])
+
+        message = _("Tarif « %(nom)s » : %(prix)s %(unite)s") % {
+            "nom": tarif.name,
+            "prix": f"{tarif.prix:.2f}".replace(".", ","),
+            "unite": _unite_du_tarif(tarif),
+        }
+        context = self._contexte_tarifs(product, message_feedback=message)
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_tarifs.html", context
+        )
+
+    # --- Apparence / Appearance ------------------------------------------ #
+
+    def _contexte_apparence(self, product, message_feedback=None, erreur_feedback=None):
+        """
+        Contexte de l'écran « Apparence » : aperçu de la tuile, valeurs actuelles,
+        palette pastel et icônes de l'admin.
+        / Context of the "Appearance" screen: tile preview, current values, palette.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_apparence.html
+        """
+        # Mêmes choix que la fiche article de l'admin : palette pastel et icônes.
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Same choices as the admin item form. Local import: circular import.
+        from Administration.admin.products import ICON_POS, PALETTE_PASTEL_CAISSE
+
+        categorie = product.categorie_pos
+
+        # Aperçu de la tuile : couleur de l'article, sinon celle de la catégorie,
+        # sinon la couleur par défaut de _construire_donnees_articles().
+        # INDISPENSABLE : le défaut s'applique aussi à une catégorie SANS couleur
+        # (champ vide). Sinon le gabarit écrit « None » dans le style et dans le
+        # sélecteur libre, qui retombe sur du noir.
+        # / Article color, else category color, else default (also for a category
+        # / without color: otherwise "None" ends up in the style and color picker).
+        couleur_fond_de_la_categorie = categorie.couleur_fond if categorie else None
+        couleur_texte_de_la_categorie = categorie.couleur_texte if categorie else None
+        couleur_fond_affichee = (
+            product.couleur_fond_pos or couleur_fond_de_la_categorie or "#17a2b8"
+        )
+        couleur_texte_affichee = (
+            product.couleur_texte_pos or couleur_texte_de_la_categorie or "#333333"
+        )
+        icone_affichee = product.icon_pos or (categorie.icon if categorie else "") or ""
+
+        return {
+            "product": product,
+            "couleur_fond_actuelle": (product.couleur_fond_pos or "").lower(),
+            "icone_actuelle": product.icon_pos or "",
+            "couleur_fond_affichee": couleur_fond_affichee,
+            "couleur_texte_affichee": couleur_texte_affichee,
+            "icone_affichee": icone_affichee,
+            "groupes_de_couleurs": PALETTE_PASTEL_CAISSE,
+            "icones": ICON_POS,
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def apparence_detail(self, request, product_uuid):
+        """
+        GET — Aperçu de la tuile, pastilles de couleur, couleur libre, icônes.
+        / GET — Tile preview, color swatches, free color, icons.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        context = self._contexte_apparence(product)
+        return render(request, "laboutik/partial/article_panel_apparence.html", context)
+
+    def apparence_couleur(self, request, product_uuid):
+        """
+        POST — Change les couleurs de la tuile.
+        - Pastille : seul le fond est envoyé. Le texte est calculé comme dans
+          l'admin (foncé sur pastel, aucun si pas de fond).
+        - Couleur libre : le fond ET le texte sont envoyés.
+        / POST — Swatch: background only, text computed like the admin.
+        Free color: background and text are both posted.
+        """
+        from Administration.admin.products import couleur_de_texte_pour_un_fond_pastel
+
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleCouleurSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_apparence(
+                product,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(
+                request, "laboutik/partial/article_panel_apparence.html", context
+            )
+
+        nouvelle_couleur_de_fond = serializer.validated_data["couleur_fond_pos"]
+        couleur_de_texte_envoyee = serializer.validated_data.get("couleur_texte_pos")
+
+        if couleur_de_texte_envoyee:
+            nouvelle_couleur_de_texte = couleur_de_texte_envoyee
+        else:
+            nouvelle_couleur_de_texte = couleur_de_texte_pour_un_fond_pastel(
+                nouvelle_couleur_de_fond, product.couleur_texte_pos
+            )
+
+        product.couleur_fond_pos = nouvelle_couleur_de_fond or None
+        product.couleur_texte_pos = nouvelle_couleur_de_texte or None
+        product.save(update_fields=["couleur_fond_pos", "couleur_texte_pos"])
+
+        context = self._contexte_apparence(
+            product, message_feedback=_("Couleur enregistrée")
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_apparence.html", context
+        )
+
+    def apparence_icone(self, request, product_uuid):
+        """
+        POST — Change l'icône de la tuile. Vide = icône de la catégorie.
+        / POST — Changes the tile icon. Empty = category icon.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleIconeSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_apparence(
+                product, erreur_feedback=_messages_d_erreur_du_serializer(serializer)
+            )
+            return render(
+                request, "laboutik/partial/article_panel_apparence.html", context
+            )
+
+        product.icon_pos = serializer.validated_data["icon_pos"] or None
+        product.save(update_fields=["icon_pos"])
+
+        context = self._contexte_apparence(
+            product, message_feedback=_("Icône enregistrée")
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_apparence.html", context
+        )
 
 
 class BridgeThrottle(AnonRateThrottle):

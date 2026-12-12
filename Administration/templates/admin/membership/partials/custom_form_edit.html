@@ -122,6 +122,17 @@
                                         {% trans "Maintenez Ctrl (ou Cmd sur Mac) pour en sélectionner plusieurs." %}
                                     </p>
 
+                                {# DT = Date, DH = Date et heure → champ natif du navigateur (calendrier) #}
+                                {# La valeur est rangée au format ISO : 2026-12-12 ou 2026-12-12T14:30 #}
+                                {# DT = Date, DH = Date and time → native browser picker, ISO value #}
+                                {% elif field_data.field_type == 'DT' or field_data.field_type == 'DH' %}
+                                    <input type="{% if field_data.field_type == 'DT' %}date{% else %}datetime-local{% endif %}"
+                                           name="{{ field_name }}"
+                                           value="{{ field_data.value|default:"" }}"
+                                           onclick="this.showPicker()"
+                                           {% if field_data.required %}required{% endif %}
+                                           class="w-full border border-gray-300 dark:border-gray-600 rounded-md px-3 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent">
+
                                 {# ST = Short Text (texte court) ou type par défaut → input text #}
                                 {% else %}
                                     <input type="text"

@@ -466,6 +466,79 @@ function closeArticlePanel() {
 	document.getElementById('article-panel').innerHTML = ''
 }
 
+/**
+ * Recalcule les badges de quantité des tuiles depuis le panier
+ * / Rebuilds the tiles' quantity badges from the cart
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * Appelée par rechargerLaGrilleDArticles(), après le remplacement des tuiles.
+ * Le badge d'une tuile compte les ajouts de ce produit au panier : c'est la
+ * somme des quantités de ses lignes (#addition-form input[name^="repid-"]).
+ * Une ligne s'appelle repid-<uuid du produit>, ou repid-<uuid>--<uuid du tarif>...
+ * Même règle que addArticle() (articles.js) et addArticleWithPrice() (tarif.js).
+ * / Badge = sum of the product's cart line quantities.
+ */
+function remettreLesBadgesDuPanier() {
+	const quantiteParProduit = {}
+	const inputsDuPanier = document.querySelectorAll('#addition-form input[name^="repid-"]')
+	for (const inputLigne of inputsDuPanier) {
+		const uuidDuProduit = inputLigne.name.replace('repid-', '').split('--')[0]
+		const quantiteDeLaLigne = Number(inputLigne.value) || 0
+		const quantiteDejaComptee = quantiteParProduit[uuidDuProduit] || 0
+		quantiteParProduit[uuidDuProduit] = quantiteDejaComptee + quantiteDeLaLigne
+	}
+
+	for (const uuidDuProduit in quantiteParProduit) {
+		const eleQuantity = document.querySelector(`#article-quantity-number-${uuidDuProduit}`)
+		// Pas de tuile : l'article vient d'être retiré de ce point de vente.
+		// Sa ligne reste au panier. / No tile: article removed from this point of sale.
+		if (!eleQuantity) {
+			continue
+		}
+		eleQuantity.innerText = quantiteParProduit[uuidDuProduit]
+		eleQuantity.classList.add('badge-visible')
+	}
+}
+
+/**
+ * Recharge les tuiles et les catégories de CETTE caisse
+ * / Reloads this POS's tiles and categories
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * Handler de l'événement 'articleModifieDepuisLePanneau'.
+ * FLUX : écran du mode gérant du panneau article (catégorie, points de vente,
+ * tarifs, apparence) -> ArticlePanelViewSet (laboutik/views.py) -> en-tête
+ * HX-Trigger -> htmx émet l'événement -> CETTE FONCTION.
+ *
+ * On redemande la page du point de vente (même URL), puis on ne garde que
+ * l'INTÉRIEUR de #products et de #categories (option select de htmx).
+ * Les conteneurs eux-mêmes restent en place : leurs écouteurs (clic, clic long,
+ * catégories) sont posés sur eux, ils ne sont donc pas perdus.
+ * Le panier (#addition) n'est pas touché : la vente en cours est gardée.
+ * Les nouvelles tuiles arrivent avec un badge à 0 : remettreLesBadgesDuPanier()
+ * les recalcule ensuite depuis le panier. INDISPENSABLE : addArticle() lit la
+ * quantité sur le badge. Un badge à 0 ferait repasser une ligne de 3 à 1.
+ * Le script de categories.html est hors de #categories : il n'est pas rejoué.
+ * / Re-fetches the POS page and swaps only the children of #products and
+ * #categories, so listeners and the current cart are kept. Badges are then
+ * rebuilt from the cart, because addArticle() reads the quantity from the badge.
+ */
+function rechargerLaGrilleDArticles() {
+	const urlDuPointDeVente = window.location.href
+	htmx.ajax('GET', urlDuPointDeVente, {
+		target: '#products',
+		select: '#products > *',
+		swap: 'innerHTML'
+	}).then(remettreLesBadgesDuPanier)
+	htmx.ajax('GET', urlDuPointDeVente, {
+		target: '#categories',
+		select: '#categories > *',
+		swap: 'innerHTML'
+	})
+}
+
 document.addEventListener('DOMContentLoaded', () => {
 	document.querySelector('#products').addEventListener('click', manageKey)
 	document.querySelector('#products').addEventListener('articlesRemove', articlesRemove)
@@ -477,6 +550,10 @@ document.addEventListener('DOMContentLoaded', () => {
 	// / After each WebSocket message, sync blocking state
 	// from stock badges to article containers.
 	document.body.addEventListener('htmx:wsAfterMessage', syncStockBloquantApresWebSocket)
+
+	// Un écran du mode gérant (panneau article) a modifié l'article : on recharge
+	// les tuiles de cette caisse. / A manager screen changed the article: reload tiles.
+	document.body.addEventListener('articleModifieDepuisLePanneau', rechargerLaGrilleDArticles)
 
 	// Long press sur un article → charger le panel contextuel via HTMX
 	// / Long press on article → load contextual panel via HTMX

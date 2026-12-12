@@ -572,3 +572,262 @@ class StockInsuffisantSerializer(serializers.Serializer):
     # Ce que le clic refuse voulait ajouter (1 piece, 50 cl, 200 g...)
     # / What the refused click wanted to add
     quantite_a_ajouter = serializers.IntegerField(min_value=1)
+
+
+# --------------------------------------------------------------------------- #
+#  Panneau article (clic long) : écran Stock                                   #
+#  Article panel (long press): Stock screen                                    #
+# --------------------------------------------------------------------------- #
+
+# Unités proposées dans le panneau stock, selon l'unité du stock.
+# Le nombre est le multiplicateur vers l'unité de base, celle de la base de données.
+# La première unité de chaque liste est l'unité de base : c'est le choix par défaut.
+# Un stock en pièces (UN) n'a pas de choix : il n'est pas dans ce dictionnaire.
+# Lu aussi par laboutik/views.py (_build_stock_context) pour afficher les boutons.
+# / Units offered in the stock panel, per stock unit. The number converts to the
+# / base unit stored in the database. The first unit is the base unit (default).
+UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK = {
+    "GR": {"g": 1, "kg": 1000},
+    "CL": {"cl": 1, "L": 100},
+}
+
+
+class SaisieQuantiteStockSerializer(serializers.Serializer):
+    """
+    Convertit la quantité tapée au POS dans l'unité de base du stock.
+    Exemple : 1,5 kg devient 1500 (grammes). 0,33 L devient 33 (centilitres).
+    / Converts the quantity typed at the POS into the stock's base unit.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.stock_action() (POST), AVANT
+    MouvementRapideSerializer ou AjustementSerializer.
+    Contexte obligatoire : {"unite_du_stock": Stock.unite} ("UN", "CL" ou "GR").
+
+    Résultat : validated_data["quantite_en_unite_de_base"].
+    - Unité de base (g, cl), unité absente ou stock en pièces : le texte est gardé
+      tel quel. Le serializer suivant le valide comme un entier.
+    - Grande unité (kg, L) : décimales acceptées, avec un point ou une virgule.
+      Le résultat doit tomber sur un nombre entier de g ou de cl.
+    - Unité inconnue pour ce stock (ex : "kg" sur un stock en cl) : refusée.
+    / Result: validated_data["quantite_en_unite_de_base"]. Base unit: text kept for
+    / the next serializer. kg or L: decimals accepted, whole g or cl required.
+    """
+
+    quantite = serializers.CharField(
+        max_length=20,
+        error_messages={
+            "required": _("Saisissez une quantité."),
+            "blank": _("Saisissez une quantité."),
+        },
+    )
+    unite_choisie = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        from decimal import Decimal, InvalidOperation
+
+        unite_du_stock = self.context["unite_du_stock"]
+        unites_possibles = UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK.get(unite_du_stock, {})
+        unite_choisie = attrs.get("unite_choisie", "")
+
+        # Pas d'unité envoyée, ou stock en pièces : unité de base.
+        # / No unit posted, or stock in pieces: base unit.
+        if not unite_choisie or not unites_possibles:
+            attrs["quantite_en_unite_de_base"] = attrs["quantite"]
+            return attrs
+
+        if unite_choisie not in unites_possibles:
+            raise serializers.ValidationError({"unite_choisie": _("Unité inconnue.")})
+
+        multiplicateur = unites_possibles[unite_choisie]
+
+        # Unité de base : rien à convertir, le serializer suivant valide.
+        # / Base unit: nothing to convert, the next serializer validates.
+        if multiplicateur == 1:
+            attrs["quantite_en_unite_de_base"] = attrs["quantite"]
+            return attrs
+
+        # Le clavier français peut envoyer une virgule : on la remplace par un point.
+        # / A French keyboard may send a comma: replace it with a dot.
+        quantite_avec_point = attrs["quantite"].strip().replace(",", ".")
+        try:
+            quantite_en_grande_unite = Decimal(quantite_avec_point)
+        except InvalidOperation:
+            raise serializers.ValidationError({"quantite": _("Quantité invalide.")})
+
+        if not quantite_en_grande_unite.is_finite():
+            raise serializers.ValidationError({"quantite": _("Quantité invalide.")})
+
+        quantite_en_unite_de_base = quantite_en_grande_unite * multiplicateur
+
+        # Le stock se compte en g ou en cl entiers : 0,3335 L est refusé.
+        # / Stock is counted in whole g or cl: 0.3335 L is refused.
+        quantite_est_entiere = (
+            quantite_en_unite_de_base == quantite_en_unite_de_base.to_integral_value()
+        )
+        if not quantite_est_entiere:
+            unite_de_base = list(unites_possibles.keys())[0]
+            raise serializers.ValidationError(
+                {
+                    "quantite": _(
+                        "Quantité trop précise : le stock se compte en %(unite)s entiers."
+                    )
+                    % {"unite": unite_de_base}
+                }
+            )
+
+        attrs["quantite_en_unite_de_base"] = int(quantite_en_unite_de_base)
+        return attrs
+
+
+# --------------------------------------------------------------------------- #
+#  Panneau article (clic long) : écrans du mode gérant                         #
+#  Article panel (long press): manager mode screens                            #
+# --------------------------------------------------------------------------- #
+
+
+class PanneauArticleCategorieSerializer(serializers.Serializer):
+    """
+    Valide la catégorie choisie dans le panneau article (écran « Catégorie »).
+    / Validates the category picked in the article panel.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.categorie_choisir() (POST).
+    categorie_uuid vide = « Sans catégorie » : DRF le transforme en None
+    (allow_null, donnée de formulaire). Sinon, l'UUID d'une CategorieProduct.
+    Résultat : validated_data["categorie"], la catégorie trouvée ou None.
+    / Empty = no category (None). Result: validated_data["categorie"].
+    """
+
+    categorie_uuid = serializers.UUIDField(allow_null=True)
+
+    def validate(self, attrs):
+        from BaseBillet.models import CategorieProduct
+
+        uuid_de_la_categorie = attrs["categorie_uuid"]
+        if uuid_de_la_categorie is None:
+            attrs["categorie"] = None
+            return attrs
+
+        categorie_trouvee = CategorieProduct.objects.filter(
+            uuid=uuid_de_la_categorie
+        ).first()
+        if categorie_trouvee is None:
+            raise serializers.ValidationError(
+                {"categorie_uuid": _("Catégorie introuvable.")}
+            )
+        attrs["categorie"] = categorie_trouvee
+        return attrs
+
+
+class PanneauArticleTarifSerializer(serializers.Serializer):
+    """
+    Valide le nouveau montant d'un tarif (écran « Tarifs » du panneau article).
+    / Validates a price's new amount (article panel "Prices" screen).
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.tarif_modifier() (POST).
+    Le gérant tape un montant (ex : "3,50" ou "3.5"). On accepte la virgule.
+    On renvoie un Decimal à deux décimales, comme Price.prix.
+    Limite : Price.prix est un DecimalField(max_digits=6) → 9999,99 au plus.
+    / Comma accepted. Returns a 2-decimal Decimal, like Price.prix (max 9999.99).
+    """
+
+    prix = serializers.CharField(
+        max_length=12,
+        error_messages={
+            "required": _("Saisissez un montant"),
+            "blank": _("Saisissez un montant"),
+        },
+    )
+
+    def validate_prix(self, value):
+        from decimal import Decimal, InvalidOperation
+
+        texte_nettoye = value.strip().replace(",", ".")
+        try:
+            prix_saisi = Decimal(texte_nettoye)
+        except InvalidOperation:
+            raise serializers.ValidationError(_("Montant invalide"))
+
+        if not prix_saisi.is_finite():
+            raise serializers.ValidationError(_("Montant invalide"))
+
+        # Pas plus de deux chiffres après la virgule
+        # / No more than two decimals
+        if prix_saisi != prix_saisi.quantize(Decimal("0.01")):
+            raise serializers.ValidationError(_("Montant invalide"))
+
+        if prix_saisi < 0:
+            raise serializers.ValidationError(_("Le montant ne peut pas être négatif"))
+
+        prix_maximum = Decimal("9999.99")
+        if prix_saisi > prix_maximum:
+            raise serializers.ValidationError(_("Montant trop élevé"))
+
+        return prix_saisi.quantize(Decimal("0.01"))
+
+
+class PanneauArticleCouleurSerializer(serializers.Serializer):
+    """
+    Valide les couleurs d'une tuile (écran « Apparence » du panneau article).
+    / Validates a tile's colors (article panel "Appearance" screen).
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.apparence_couleur() (POST).
+    - couleur_fond_pos : vide (= couleur de la catégorie) ou #rrggbb.
+    - couleur_texte_pos : absent pour une pastille (la vue calcule le texte),
+      ou #rrggbb pour le sélecteur libre.
+    Les couleurs sont écrites dans le CSS de la caisse : on n'accepte que #rrggbb.
+    / Colors are written into the POS CSS: only #rrggbb is accepted.
+    """
+
+    couleur_fond_pos = serializers.RegexField(
+        regex=r"^(#[0-9a-fA-F]{6})?$",
+        allow_blank=True,
+        error_messages={"invalid": _("Couleur invalide : utilisez le format #rrggbb.")},
+    )
+    couleur_texte_pos = serializers.RegexField(
+        regex=r"^#[0-9a-fA-F]{6}$",
+        required=False,
+        error_messages={"invalid": _("Couleur invalide : utilisez le format #rrggbb.")},
+    )
+
+    def validate_couleur_fond_pos(self, value):
+        return value.lower()
+
+    def validate_couleur_texte_pos(self, value):
+        return value.lower()
+
+
+class PanneauArticleIconeSerializer(serializers.Serializer):
+    """
+    Valide l'icône choisie (écran « Apparence » du panneau article).
+    / Validates the picked icon (article panel "Appearance" screen).
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.apparence_icone() (POST).
+    Vide = icône de la catégorie. Sinon, un nom de la liste ICON_POS de l'admin
+    (Administration/admin/products.py) : la même liste que la fiche article.
+    / Empty = category icon. Otherwise a name from the admin's ICON_POS list.
+    """
+
+    icon_pos = serializers.CharField(allow_blank=True, max_length=50)
+
+    def validate_icon_pos(self, value):
+        from Administration.admin.products import ICON_POS
+
+        nom_icone = value.strip()
+        if not nom_icone:
+            return ""
+
+        noms_des_icones_autorisees = []
+        for nom_icone_de_la_liste, _libelle in ICON_POS:
+            noms_des_icones_autorisees.append(nom_icone_de_la_liste)
+        if nom_icone not in noms_des_icones_autorisees:
+            raise serializers.ValidationError(_("Icône inconnue."))
+        return nom_icone

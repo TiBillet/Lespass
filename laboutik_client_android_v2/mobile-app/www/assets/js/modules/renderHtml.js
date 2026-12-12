@@ -21,9 +21,27 @@ function showInputPinCode() {
   document.querySelector('.infos-server-pin-code').style.display = 'flex'
 }
 
+/**
+ * Passe l'écran des périphériques et affiche la liste des lieux.
+ * / Skips the devices screen and shows the places list.
+ *
+ * LOCALISATION : laboutik_client_android_v2/mobile-app/www/assets/js/modules/renderHtml.js
+ *
+ * Appelée par le bouton « Lancer quand même » de l'écran des périphériques.
+ * Le NFC n'est plus indispensable : une caisse peut s'ouvrir sans carte.
+ * Le choix dure jusqu'à la fermeture de l'application. Il n'est pas enregistré.
+ */
+function launchAnyway() {
+  state.launchAnyway = true
+  renderHtml(state)
+}
+
 export function renderHtml(state) {
   let content = '', manage = ''
-  if (state.networkStatus !== 'available' || state.nfcStatus !== 'available') {
+  const devicesStatusOk = state.networkStatus === 'available' && state.nfcStatus === 'available'
+  // state.launchAnyway est vrai après un clic sur « Lancer quand même »
+  // / state.launchAnyway is true after a click on "Lancer quand même"
+  if (devicesStatusOk === false && state.launchAnyway !== true) {
     manage = 'devicesStatus'
     content += '<div class="status-body">'
     // network disable
@@ -53,10 +71,10 @@ export function renderHtml(state) {
         <div class="status-messages-icon">
           <img src="http://localhost/assets/images/no-nfc.svg" />
         </div>`
-    }
-    // désactivé
-    if (state.nfcStatus === 'disabled') {
-      content += `
+      // NFC désactivé : le plugin nfc-reader renvoie 'disable'
+      // / NFC disabled: the nfc-reader plugin returns 'disable'
+      if (state.nfcStatus === 'disable') {
+        content += `
         <div class="status-messages-info">
           <div class="BF-ligne">NFC disabled</div>
           <div class="BF-ligne">Activate NFC</div>
@@ -64,18 +82,30 @@ export function renderHtml(state) {
       </div>
       <div class="status-action">
         <div class="bt" onclick="ConnectivityPlugin.openNfcSettings()">Settings NFC</div>
-      </div>`
-    } else {
-      // no nfc on devices
-      content += `
+      </div>
+    </div>`
+      } else {
+        // no nfc on devices
+        content += `
         <div class="status-messages-info">
           <div>No NFC on this device</div>
         </div>
       </div>
       <div class="status-action">
         <div class="bt" onclick="navigator.app.exitApp();">Exit app</div>
-      </div>`
+      </div>
+    </div>`
+      }
     }
+
+    // Bouton pour ignorer les vérifications et ouvrir la liste des lieux
+    // / Button to ignore the checks and open the places list
+    content += `
+    <div class="status-item">
+      <div class="status-action">
+        <div class="bt bt-launch-anyway" data-testid="bt-launch-anyway">Lancer quand même</div>
+      </div>
+    </div>`
     content += '</div>'
   } else {
     manage = 'servers'
@@ -102,6 +132,11 @@ export function renderHtml(state) {
     </div>`
   }
   document.querySelector('main').innerHTML = content
+
+  if (manage === 'devicesStatus') {
+    // listen bt 'Lancer quand même'
+    document.querySelector('.bt-launch-anyway').addEventListener('click', launchAnyway)
+  }
 
   if (manage === 'servers') {
     // listen bt 'add place'

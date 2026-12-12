@@ -1,6 +1,6 @@
 import logging
 import re
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 # from typing import Any, Dict, Optional, List  # code mort : EventQuickCreateSerializer
 
@@ -133,6 +133,28 @@ def build_custom_form_from_request(req_data, products, prefix: str = 'form__'):
             if label_key in custom_form:
                 raise serializers.ValidationError({key: [_('Duplicate field label. Please change the label.')]})
             custom_form[label_key] = bool_val
+            continue
+
+        # DATE ou DATE ET HEURE : le navigateur envoie une chaîne ISO.
+        # Date : « 2026-12-12 ». Date et heure : « 2026-12-12T14:30 » (sans fuseau).
+        # On vérifie que la chaîne est bien une date, puis on la range telle quelle.
+        # La garder au format ISO permet de la remettre dans le champ pour la modifier.
+        # / DATE or DATETIME: the browser sends an ISO string. Checked, then stored as is.
+        if ff.field_type in (ProductFormField.FieldType.DATE, ProductFormField.FieldType.DATETIME):
+            value = (req_data.get(key) or '').strip()
+            if ff.required and not value:
+                raise serializers.ValidationError({key: [_('This field is required.')]})
+            if value:
+                try:
+                    if ff.field_type == ProductFormField.FieldType.DATE:
+                        date.fromisoformat(value)
+                    else:
+                        datetime.fromisoformat(value)
+                except ValueError:
+                    raise serializers.ValidationError({key: [_("Date invalide.")]})
+                if label_key in custom_form:
+                    raise serializers.ValidationError({key: [_('Duplicate field label. Please change the label.')]})
+                custom_form[label_key] = value
             continue
 
         # Default (text areas, etc.) → scalar

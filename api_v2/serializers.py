@@ -1749,6 +1749,8 @@ class ProductCreateSerializer(serializers.Serializer):
             "radioselect": ProductFormField.FieldType.RADIO_SELECT,
             "multiselect": ProductFormField.FieldType.MULTI_SELECT,
             "boolean": ProductFormField.FieldType.BOOLEAN,
+            "date": ProductFormField.FieldType.DATE,
+            "datetime": ProductFormField.FieldType.DATETIME,
         }
 
         with transaction.atomic():

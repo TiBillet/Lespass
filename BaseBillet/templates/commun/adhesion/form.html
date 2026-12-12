@@ -356,6 +356,25 @@
                                 <div class="text-danger small mt-1" data-bl-error style="display:none;" data-testid="membership-form-error-{{ field.name }}"></div>
                             {% endif %}
                         </div>
+                    {% elif field.field_type == 'DT' or field.field_type == 'DH' %}
+                        <!-- DATE (DT) ou DATE ET HEURE (DH) : champ natif du navigateur.
+                             Un clic n'importe ou dans le champ ouvre le calendrier (showPicker).
+                             La valeur envoyee est au format ISO : 2026-12-12 ou 2026-12-12T14:30.
+                             / Native browser field. A click anywhere opens the picker. ISO value. -->
+                        <div class="form-floating mb-3">
+                            <input id="ff-{{ field.uuid }}" name="form__{{ field.name }}"
+                                   type="{% if field.field_type == 'DT' %}date{% else %}datetime-local{% endif %}"
+                                   class="form-control"
+                                   onclick="this.showPicker()"
+                                   placeholder="{{ field.label }}" {% if field.required %}required{% endif %}
+                                   {% if field.name in prefill %}value="{{ prefill|get_item:field.name }}"{% endif %}
+                                   data-testid="membership-form-field-{{ field.name }}">
+                            <label for="ff-{{ field.uuid }}">{{ field.label }}{% if field.required %}
+                                <span class="text-danger" aria-hidden="true">*</span>{% endif %}</label>
+                            {% if field.help_text %}
+                                <div class="form-text">{{ field.help_text }}</div>
+                            {% endif %}
+                        </div>
                     {% elif field.field_type == 'MS' %}
                         <div class="mb-3" {% if field.required %}data-ms-required="true"
                              data-input-name="form__{{ field.name }}"

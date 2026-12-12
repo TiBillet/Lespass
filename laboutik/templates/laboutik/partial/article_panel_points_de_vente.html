@@ -1,0 +1,44 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — ÉCRAN « POINTS DE VENTE » (mode gérant)
+/ Article panel — "Points of sale" screen (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_points_de_vente.html
+
+Rendu par ArticlePanelViewSet.points_de_vente_detail() et
+point_de_vente_basculer() (laboutik/views.py).
+
+FLUX :
+1. Une ligne par point de vente visible, avec un interrupteur (role="switch").
+2. Un appui envoie hx-post : le serveur ajoute l'article au point de vente,
+   ou l'en retire s'il y est déjà.
+3. Le serveur renvoie cet écran avec un message, et l'en-tête HX-Trigger
+   « articleModifieDepuisLePanneau » : articles.js recharge la grille.
+/ One switch per point of sale; a tap adds or removes the article.
+
+Variables : product, lignes_points_de_vente, message_feedback
+{% endcomment %}
+{% translate "Points de vente" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre %}
+
+<div class="panel-body" data-loading-states data-testid="panel-pdv-liste">
+    {% for ligne in lignes_points_de_vente %}
+    <button class="panel-interrupteur-btn"
+            role="switch"
+            aria-checked="{{ ligne.contient_l_article|yesno:'true,false' }}"
+            hx-post="/laboutik/article-panel/{{ product.uuid }}/points-de-vente/{{ ligne.point_de_vente.uuid }}/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-pdv-{{ ligne.point_de_vente.uuid }}">
+        <span class="panel-choix-label">{{ ligne.point_de_vente.name }}</span>
+        <span class="panel-interrupteur" aria-hidden="true"></span>
+    </button>
+    {% empty %}
+    <p class="panel-aide">{% translate "Aucun point de vente." %}</p>
+    {% endfor %}
+
+    <p class="panel-aide">
+        {% translate "Si vous retirez l'article du point de vente ouvert, sa tuile disparaît de cette caisse." %}
+    </p>
+</div>

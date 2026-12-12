@@ -1,0 +1,64 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — ÉCRAN « CATÉGORIE » (mode gérant)
+/ Article panel — "Category" screen (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_categorie.html
+
+Rendu par ArticlePanelViewSet.categorie_detail() et categorie_choisir()
+(laboutik/views.py).
+
+FLUX :
+1. Un bouton par catégorie, avec sa couleur et son icône. La catégorie
+   actuelle est cochée (aria-pressed="true").
+2. Un appui envoie hx-post avec categorie_uuid (vide = « Sans catégorie »).
+3. Le serveur enregistre, renvoie cet écran avec un message, et l'en-tête
+   HX-Trigger « articleModifieDepuisLePanneau » : articles.js recharge la grille.
+/ One button per category; a tap saves and the POS grid reloads.
+
+Variables : product, categories, message_feedback, erreur_feedback
+{% endcomment %}
+{% translate "Catégorie" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre %}
+
+<div class="panel-body" data-loading-states
+     role="group" aria-label="{% translate 'Catégories' %}"
+     data-testid="panel-categorie-liste">
+    {% for categorie in categories %}
+    <button class="panel-choix-btn{% if product.categorie_pos_id == categorie.uuid %} panel-choix-btn-actif{% endif %}"
+            style="{% if categorie.couleur_fond %}--choix-fond: {{ categorie.couleur_fond }};{% endif %}{% if categorie.couleur_texte %}--choix-texte: {{ categorie.couleur_texte }};{% endif %}"
+            hx-post="/laboutik/article-panel/{{ product.uuid }}/categorie/"
+            hx-vals='{"categorie_uuid": "{{ categorie.uuid }}"}'
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            aria-pressed="{% if product.categorie_pos_id == categorie.uuid %}true{% else %}false{% endif %}"
+            data-loading-disable
+            data-testid="panel-categorie-{{ categorie.uuid }}">
+        {% if categorie.icon %}
+        <span class="material-symbols-outlined" aria-hidden="true">{{ categorie.icon }}</span>
+        {% endif %}
+        <span class="panel-choix-label">{{ categorie.name }}</span>
+        {% if product.categorie_pos_id == categorie.uuid %}
+        <span class="panel-choix-coche" aria-hidden="true">✓</span>
+        {% endif %}
+    </button>
+    {% endfor %}
+
+    <button class="panel-choix-btn{% if not product.categorie_pos_id %} panel-choix-btn-actif{% endif %}"
+            hx-post="/laboutik/article-panel/{{ product.uuid }}/categorie/"
+            hx-vals='{"categorie_uuid": ""}'
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            aria-pressed="{% if not product.categorie_pos_id %}true{% else %}false{% endif %}"
+            data-loading-disable
+            data-testid="panel-categorie-aucune">
+        <span class="panel-choix-label">{% translate "Sans catégorie" %}</span>
+        {% if not product.categorie_pos_id %}
+        <span class="panel-choix-coche" aria-hidden="true">✓</span>
+        {% endif %}
+    </button>
+
+    <p class="panel-aide">
+        {% translate "Pour créer ou renommer une catégorie, passez par l'administration." %}
+    </p>
+</div>

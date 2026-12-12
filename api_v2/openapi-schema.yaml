@@ -3354,6 +3354,7 @@ components:
           example: Nom
         fieldType:
           type: string
+          description: "shortText, longText, singleSelect, radioSelect, multiSelect, boolean, date, dateTime (case-insensitive)"
           example: shortText
         required:
           type: boolean
