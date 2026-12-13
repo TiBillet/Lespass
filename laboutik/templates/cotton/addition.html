@@ -113,6 +113,12 @@
 		<input type="hidden" id="addition-cle-idempotence" name="cle_idempotence_paiement" value="" />
 		<input type="number" id="addition-given-sum" name="given_sum" value="" />
 		<input type="text" id="addition-moyen-complement" name="moyen_complement" value="" />
+		{# Recharges ajoutees a l'ecran « client identifie » : lignes repid- posees par le  #}
+		{# serveur (swap hors bande, hx_display_type_payment.html), videes par le JS en     #}
+		{# quittant cet ecran (additionOublierLeClient, initUrlAddition).                   #}
+		{# / Top-ups added on the identified-client screen: set by the server (out of     #}
+		{#   band), emptied by the JS when leaving that screen.                            #}
+		<div id="addition-recharges-du-client"></div>
 	</form>
 </div>
 

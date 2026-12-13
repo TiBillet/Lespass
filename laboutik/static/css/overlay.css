@@ -866,6 +866,13 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 	animation: pop .16s var(--ease);
 }
 
+/* Popup reaffichee a l'identique (appui de la zone « Ajouter une recharge »,
+   hx_display_type_payment.html) : pas d'animation d'entree, sinon elle clignote.
+   / Popup re-rendered in place: no entrance animation, otherwise it blinks. */
+.card-modal-box--sans-animation {
+	animation: none;
+}
+
 /* Grand ecran (D3 Mini, ordinateur) : tout grossit de 40 %
    / Large screen: everything grows by 40% */
 @media (min-width: 600px) and (min-height: 600px) {

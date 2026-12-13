@@ -553,6 +553,72 @@ class RechargeMontantLibreSerializer(serializers.Serializer):
         return montant_en_centimes
 
 
+class AppuiZoneRechargeClientSerializer(serializers.Serializer):
+    """
+    Valide un appui dans la zone « Ajouter une recharge » de l'ecran « client identifie ».
+    / Validates a tap in the "Add a top-up" zone of the identified-client screen.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par PaiementViewSet.identifier_client() (POST).
+    Deux appuis possibles :
+    - « +5 » : recharge_du_client vaut « <uuid produit>--<uuid tarif> ».
+      Le produit doit etre une recharge PAYANTE du lieu, et le tarif un tarif
+      FIXE de ce produit. La liste permise est passee dans le contexte
+      (cle « produits_de_recharge_payante », voir
+      views.py:_produits_de_recharge_payante_du_lieu). Une valeur forgee
+      (autre produit, recharge offerte, tarif libre, texte quelconque) est refusee.
+    - « Retirer la recharge » : retirer_les_recharges_du_client vaut « 1 ».
+    / "+5": "<product uuid>--<price uuid>", must be a paid top-up of the venue with
+      a fixed price (allowed list in the context). "Remove": the flag is "1".
+
+    validated_data :
+    - recharge_du_client : tuple (Product, Price), ou None si pas d'appui « +N » ;
+    - retirer_les_recharges_du_client : bool.
+    """
+
+    recharge_du_client = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=80,
+    )
+    retirer_les_recharges_du_client = serializers.BooleanField(
+        required=False,
+        default=False,
+    )
+
+    def validate_recharge_du_client(self, value):
+        """
+        Transforme « <produit>--<tarif> » en (Product, Price) permis, ou None si vide.
+        / Turns "<product>--<price>" into an allowed (Product, Price), or None if empty.
+        """
+        import uuid
+
+        texte_nettoye = value.strip()
+        if not texte_nettoye:
+            return None
+
+        uuid_du_produit_texte, separateur, uuid_du_tarif_texte = texte_nettoye.partition("--")
+        if not separateur:
+            raise serializers.ValidationError(_("Recharge inconnue"))
+        try:
+            uuid_du_produit = uuid.UUID(uuid_du_produit_texte)
+            uuid_du_tarif = uuid.UUID(uuid_du_tarif_texte)
+        except ValueError:
+            raise serializers.ValidationError(_("Recharge inconnue"))
+
+        produits_de_recharge_payante = self.context["produits_de_recharge_payante"]
+        for produit, tarifs_fixes in produits_de_recharge_payante:
+            if produit.uuid != uuid_du_produit:
+                continue
+            for tarif in tarifs_fixes:
+                if tarif.uuid == uuid_du_tarif:
+                    return (produit, tarif)
+
+        raise serializers.ValidationError(_("Recharge inconnue"))
+
+
 class StockInsuffisantSerializer(serializers.Serializer):
     """
     Valide la demande du message "stock insuffisant" (garde stock au clic).

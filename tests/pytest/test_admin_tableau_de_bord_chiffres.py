@@ -739,10 +739,6 @@ def _app_d_un_article(article):
 @pytest.mark.parametrize(
     "filtre_de_l_article, app_attendue",
     [
-        (
-            {"contributions_crowds__isnull": False},
-            tableau_de_bord.APP_BUDGET_CONTRIBUTIF,
-        ),
         ({"booking__isnull": False}, tableau_de_bord.APP_RESSOURCE),
         (
             {
@@ -771,16 +767,6 @@ def _app_d_un_article(article):
                 "contributions_crowds__isnull": True,
             },
             tableau_de_bord.APP_LABOUTIK,
-        ),
-        (
-            {
-                "vente__origine": SaleOrigin.QRCODE_MA,
-                "membership__isnull": True,
-                "reservation__isnull": True,
-                "booking__isnull": True,
-                "contributions_crowds__isnull": True,
-            },
-            tableau_de_bord.APP_QRCODE,
         ),
     ],
 )

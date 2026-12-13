@@ -560,7 +560,9 @@ const CHAMPS_DU_CONTEXTE_DU_PANIER = ['panier_a_recharges', 'panier_a_adhesions'
  *   client. Cleared on cart reset and at the start of every identification.
  *
  * Retire : email_adhesion, prenom_adhesion, nom_adhesion, newsletter_adhesion.
- * Vide : tag_id (#nfc-tag-id, champ permanent du formulaire).
+ * Vide : tag_id (#nfc-tag-id, champ permanent du formulaire), et les recharges
+ * ajoutees au client (#addition-recharges-du-client) : elles appartiennent a
+ * l'ecran « client identifie » de ce client seulement.
  */
 function additionOublierLeClient() {
 	const form = document.querySelector('#addition-form')
@@ -573,6 +575,12 @@ function additionOublierLeClient() {
 	const champCarteLue = form.querySelector('#nfc-tag-id')
 	if (champCarteLue) {
 		champCarteLue.value = ''
+	}
+	// Recharges ajoutees a l'ecran « client identifie » (hx_display_type_payment.html)
+	// / Top-ups added on the identified-client screen
+	const conteneurDesRechargesDuClient = form.querySelector('#addition-recharges-du-client')
+	if (conteneurDesRechargesDuClient) {
+		conteneurDesRechargesDuClient.innerHTML = ''
 	}
 }
 

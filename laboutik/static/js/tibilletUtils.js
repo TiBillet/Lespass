@@ -200,8 +200,21 @@ function hideAndEmptyElement(selector) {
 /**
  * Change bill url to laboutik/paiement/moyens_paiement
  * for init POST url from form wiht id="addition-form".
+ *
+ * Vide aussi les recharges ajoutees a l'ecran « client identifie »
+ * (#addition-recharges-du-client, cotton/addition.html). Cette fonction est
+ * appelee quand on quitte une popup pour revenir au panier (croix, fond, refus
+ * de payer()). Une recharge abandonnee ne doit pas partir avec la vente suivante.
+ * Le vidage est ICI, pas chez les appelants : tous les chemins de sortie passent
+ * par cette fonction.
+ * / Also empties the top-ups added on the identified-client screen: an abandoned
+ *   top-up must not go with the next sale. Done here, not in the callers.
  */
 function initUrlAddition() {
+	const conteneurDesRechargesDuClient = document.querySelector('#addition-recharges-du-client')
+	if (conteneurDesRechargesDuClient) {
+		conteneurDesRechargesDuClient.innerHTML = ''
+	}
 	sendEventOrganizer({
 		src: { file: 'hx_messages.html', method: 'changeUrlAddition' },
 		msg: 'additionManageForm',

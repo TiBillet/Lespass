@@ -196,6 +196,7 @@ from laboutik.serializers import (
     PanneauArticleNouveauTarifSerializer,
     PanneauQuantiteCompteeSerializer,
     RechargeMontantLibreSerializer,
+    AppuiZoneRechargeClientSerializer,
     SaisieQuantiteStockSerializer,
     TYPES_DE_STOCK_DU_PANNEAU,
     UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK,
@@ -7527,6 +7528,173 @@ def _construire_recapitulatif_articles(articles_panier, prenom_client, nom_clien
     return articles_pour_recapitulatif
 
 
+def _produits_de_recharge_payante_du_lieu():
+    """
+    Les recharges payantes (RE) du lieu, chacune avec ses tarifs fixes.
+    / The venue's paid top-ups (RE), each with its fixed prices.
+
+    LOCALISATION : laboutik/views.py
+
+    Sert a la zone « Ajouter une recharge » de l'ecran « client identifie ».
+    Seules les recharges PAYANTES y sont proposees : une recharge offerte
+    (cadeau, temps) ne peut pas etre dans un panier payant
+    (_panier_melange_recharge_cadeau_et_autres_articles).
+    Le tarif libre n'est pas propose : seulement « +1 », « +5 », « +10 »...
+    / Only PAID top-ups: a gift top-up cannot be in a paid cart. No free price.
+
+    :return: liste de tuples (Product, [Price fixes])
+    """
+    produits_avec_leurs_tarifs_fixes = []
+    for produit in _produits_de_recharge_du_lieu():
+        if produit.methode_caisse != Product.RECHARGE_EUROS:
+            continue
+        tarifs_fixes = []
+        for tarif in produit.prix_euros:
+            if not tarif.free_price:
+                tarifs_fixes.append(tarif)
+        if tarifs_fixes:
+            produits_avec_leurs_tarifs_fixes.append((produit, tarifs_fixes))
+    return produits_avec_leurs_tarifs_fixes
+
+
+def _la_zone_de_recharge_du_client_est_permise(
+    request, point_de_vente, articles_panier, tag_id, panier_a_recharges
+):
+    """
+    La zone « Ajouter une recharge » s'affiche-t-elle a l'ecran « client identifie » ?
+    / Is the "Add a top-up" zone shown on the identified-client screen?
+
+    LOCALISATION : laboutik/views.py
+
+    Toutes les conditions, testees sur le panier RECU (avant l'ajout d'une ligne) :
+    - un point de vente connu ;
+    - une carte posee (tag_id) : la recharge credite une carte. Un client
+      identifie par email seul ne la voit pas ;
+    - le panier de la grille ne contient pas deja de recharge (drapeau
+      panier_a_recharges) : ainsi, toutes les recharges du panier viennent de
+      la zone, et « Retirer la recharge » ne touche qu'a elles ;
+    - le responsable est en « mode recharge » (lu en base via la session) ;
+    - le panier est en euros : pas de recharge dans un panier en points.
+    / All conditions, tested on the RECEIVED cart: known POS, scanned card, no
+      top-up from the grid, manager in top-up mode, euro cart.
+
+    Spec : TECH_DOC/SESSIONS/RECHARGE_CAISSE/CHANTIER-02-recharge-au-panier-client-identifie.md
+
+    :return: bool
+    """
+    if point_de_vente is None:
+        return False
+    if not tag_id:
+        return False
+    if panier_a_recharges:
+        return False
+    if not _le_responsable_peut_recharger(request):
+        return False
+    try:
+        monnaie_du_panier = _monnaie_du_panier(articles_panier)
+    except ValueError:
+        return False
+    if monnaie_du_panier is not None:
+        return False
+    return True
+
+
+def _appliquer_l_appui_de_la_zone_de_recharge(
+    donnees_du_panier,
+    recharge_choisie,
+    retirer_les_recharges,
+    produits_de_recharge_payante,
+):
+    """
+    Modifie la COPIE du POST selon l'appui fait dans la zone « Ajouter une recharge ».
+    / Updates the POST COPY with the tap made in the "Add a top-up" zone.
+
+    LOCALISATION : laboutik/views.py
+
+    L'appui est deja valide par AppuiZoneRechargeClientSerializer
+    (laboutik/serializers.py) : recharge_choisie est un couple (Product, Price)
+    permis, jamais une valeur venue telle quelle du POST.
+    - « +5 » (recharge_choisie) : ajoute 1 au champ repid-<produit>--<tarif>.
+    - « Retirer la recharge » : supprime les lignes de toutes les recharges
+      payantes du lieu (repid- et custom-).
+    Les champs repid- des recharges vivent dans #addition-form, dans le conteneur
+    #addition-recharges-du-client (cotton/addition.html), rempli par le serveur.
+    / "+5" adds 1 to repid-<product>--<price>; "Remove" deletes every paid top-up
+      line. The tap is already validated by the serializer.
+
+    :param donnees_du_panier: copie modifiable du POST (QueryDict.copy())
+    :param recharge_choisie: tuple (Product, Price) valide, ou None
+    :param retirer_les_recharges: bool
+    :param produits_de_recharge_payante: liste de _produits_de_recharge_payante_du_lieu()
+    """
+    if retirer_les_recharges:
+        uuids_des_recharges = []
+        for produit, _tarifs_fixes in produits_de_recharge_payante:
+            uuids_des_recharges.append(str(produit.uuid))
+        for nom_du_champ in list(donnees_du_panier.keys()):
+            for prefixe in ("repid-", "custom-"):
+                if not nom_du_champ.startswith(prefixe):
+                    continue
+                uuid_du_produit = nom_du_champ[len(prefixe):].split("--")[0]
+                if uuid_du_produit in uuids_des_recharges:
+                    del donnees_du_panier[nom_du_champ]
+        return
+
+    if recharge_choisie is None:
+        return
+
+    produit, tarif = recharge_choisie
+    nom_du_champ = f"repid-{produit.uuid}--{tarif.uuid}"
+    quantite_deja_au_panier = int(donnees_du_panier.get(nom_du_champ) or 0)
+    donnees_du_panier[nom_du_champ] = str(quantite_deja_au_panier + 1)
+
+
+def _contexte_de_la_zone_de_recharge_du_client(articles_panier, reaffichage_apres_un_appui):
+    """
+    Les donnees de la zone « Ajouter une recharge » pour le gabarit.
+    / Data of the "Add a top-up" zone for the template.
+
+    LOCALISATION : laboutik/views.py
+
+    - produits : une ligne par recharge payante du lieu, avec ses tarifs fixes
+      (boutons « +1 », « +5 »...). Le nom est affiche s'il y en a plusieurs.
+    - champs_des_recharges : les champs caches repid- des recharges deja au
+      panier, que le serveur renvoie hors bande dans #addition-recharges-du-client.
+    - reaffichage_apres_un_appui : la popup est deja a l'ecran. Le gabarit coupe
+      alors son animation d'entree, sinon elle clignote a chaque appui.
+    / One row per paid top-up with its fixed prices, the hidden repid- fields of
+      the top-ups already in the cart (sent out of band), and whether the popup is
+      re-rendered after a tap (no entrance animation then).
+
+    :return: dict
+    """
+    produits = []
+    for produit, tarifs_fixes in _produits_de_recharge_payante_du_lieu():
+        tarifs = []
+        for tarif in tarifs_fixes:
+            tarifs.append({"uuid": str(tarif.uuid), "prix_euros": tarif.prix})
+        produits.append(
+            {"uuid": str(produit.uuid), "nom": produit.asset.name, "tarifs": tarifs}
+        )
+
+    champs_des_recharges = []
+    for article in articles_panier:
+        if article["product"].methode_caisse != Product.RECHARGE_EUROS:
+            continue
+        champs_des_recharges.append(
+            {
+                "nom": f"repid-{article['product'].uuid}--{article['price'].uuid}",
+                "quantite": article["quantite"],
+            }
+        )
+
+    return {
+        "produits": produits,
+        "champs_des_recharges": champs_des_recharges,
+        "reaffichage_apres_un_appui": reaffichage_apres_un_appui,
+    }
+
+
 def _rendre_popup_paiement_client_identifie(
     request,
     point_de_vente,
@@ -7541,6 +7709,7 @@ def _rendre_popup_paiement_client_identifie(
     panier_a_recharges,
     panier_a_adhesions,
     panier_a_billets,
+    zone_de_recharge_du_client=None,
 ):
     """
     Affiche la popup de paiement, une fois le client identifie.
@@ -7562,6 +7731,10 @@ def _rendre_popup_paiement_client_identifie(
       Il n'y a rien a encaisser.
     / Two special cases: card already scanned (CASHLESS pays at once),
     free cart (a single VALIDATE button).
+
+    zone_de_recharge_du_client : dict de _contexte_de_la_zone_de_recharge_du_client(),
+    ou None si la zone « Ajouter une recharge » n'est pas permise.
+    / The "Add a top-up" zone data, or None when not allowed.
 
     Appelee par / Called by : PaiementViewSet.identifier_client()
     """
@@ -7638,6 +7811,10 @@ def _rendre_popup_paiement_client_identifie(
         # Voir _executer_avec_cle_idempotence().
         # / New key each time payment methods are shown.
         "cle_idempotence_paiement": uuid_module.uuid4(),
+        # Zone « Ajouter une recharge » (None = cachee) et les champs caches des
+        # recharges deja ajoutees, renvoyes hors bande dans #addition-form.
+        # / "Add a top-up" zone (None = hidden) and its out-of-band hidden fields.
+        "zone_de_recharge_du_client": zone_de_recharge_du_client,
     }
     return render(request, "laboutik/partial/hx_display_type_payment.html", context)
 
@@ -10221,7 +10398,6 @@ class PaiementViewSet(viewsets.ViewSet):
 
         # --- Normaliser les montants (les champs texte du formulaire → entiers) ---
         # --- Normalize amounts (form text fields → integers) ---
-        donnees_paiement["total"] = int(donnees_paiement.get("total", 0))
         somme_donnee_brute = donnees_paiement.get("given_sum", "")
         if somme_donnee_brute == "":
             donnees_paiement["given_sum"] = 0
@@ -10300,6 +10476,14 @@ class PaiementViewSet(viewsets.ViewSet):
         if consigne_dans_panier:
             total_en_euros = abs(total_en_euros)
             total_centimes = abs(total_centimes)
+
+        # Le total affiche a l'ecran de succes (payment.total) est celui du SERVEUR.
+        # Le champ « total » du formulaire est calcule par le JS a partir des lignes
+        # affichees : il ignore les recharges ajoutees par la zone de l'ecran
+        # « client identifie » (champs caches sans ligne d'affichage).
+        # / The success screen total is the SERVER total; the form's "total" field
+        #   ignores the top-ups added from the identified-client zone.
+        donnees_paiement["total"] = total_centimes
 
         moyen_paiement_code = donnees_paiement.get("moyen_paiement", "")
 
@@ -12401,15 +12585,66 @@ class PaiementViewSet(viewsets.ViewSet):
         total_en_euros = 0
         total_centimes = 0
         point_de_vente = None
+        zone_de_recharge_permise = False
+        reaffichage_apres_un_appui = False
         uuid_pv = request.POST.get("uuid_pv")
         if uuid_pv:
             try:
                 point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
+                recharge_permise = _le_responsable_peut_recharger(request)
                 articles_panier = _extraire_articles_du_panier(
                     request.POST,
                     point_de_vente,
-                    recharge_permise=_le_responsable_peut_recharger(request),
+                    recharge_permise=recharge_permise,
                 )
+
+                # Zone « Ajouter une recharge » : ses conditions se testent sur le
+                # panier RECU. Un appui (« +5 » ou « Retirer ») modifie une copie
+                # du POST, puis le panier est extrait a nouveau.
+                # / "Add a top-up" zone: conditions tested on the RECEIVED cart. A tap
+                #   edits a POST copy, then the cart is extracted again.
+                zone_de_recharge_permise = _la_zone_de_recharge_du_client_est_permise(
+                    request,
+                    point_de_vente,
+                    articles_panier,
+                    tag_id,
+                    panier_a_recharges,
+                )
+                # L'appui est valide par un serializer. Un appui invalide (valeur
+                # forgee, recharge offerte, tarif libre) est ignore : la popup est
+                # reaffichee sans nouvelle ligne.
+                # / The tap is validated by a serializer. An invalid tap is ignored.
+                recharge_choisie = None
+                retirer_les_recharges = False
+                produits_de_recharge_payante = []
+                if zone_de_recharge_permise:
+                    produits_de_recharge_payante = _produits_de_recharge_payante_du_lieu()
+                    serializer_de_l_appui = AppuiZoneRechargeClientSerializer(
+                        data=request.POST,
+                        context={"produits_de_recharge_payante": produits_de_recharge_payante},
+                    )
+                    if serializer_de_l_appui.is_valid():
+                        recharge_choisie = serializer_de_l_appui.validated_data.get(
+                            "recharge_du_client"
+                        )
+                        retirer_les_recharges = serializer_de_l_appui.validated_data.get(
+                            "retirer_les_recharges_du_client", False
+                        )
+                if recharge_choisie is not None or retirer_les_recharges:
+                    reaffichage_apres_un_appui = True
+                    donnees_du_panier = request.POST.copy()
+                    _appliquer_l_appui_de_la_zone_de_recharge(
+                        donnees_du_panier,
+                        recharge_choisie,
+                        retirer_les_recharges,
+                        produits_de_recharge_payante,
+                    )
+                    articles_panier = _extraire_articles_du_panier(
+                        donnees_du_panier,
+                        point_de_vente,
+                        recharge_permise=recharge_permise,
+                    )
+
                 total_centimes = _calculer_total_panier_centimes(articles_panier)
                 total_en_euros = total_centimes / 100
             except (PointDeVente.DoesNotExist, ValueError):
@@ -12572,6 +12807,14 @@ class PaiementViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_return_payment_success.html", context
             )
 
+        # Donnees de la zone « Ajouter une recharge », ou None si elle est cachee.
+        # / "Add a top-up" zone data, or None when hidden.
+        zone_de_recharge_du_client = None
+        if zone_de_recharge_permise:
+            zone_de_recharge_du_client = _contexte_de_la_zone_de_recharge_du_client(
+                articles_panier, reaffichage_apres_un_appui
+            )
+
         # User identifie → ecran recapitulatif avec articles et boutons de paiement
         # / User identified → recap screen with articles and payment buttons
         if user:
@@ -12603,6 +12846,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 panier_a_recharges=panier_a_recharges,
                 panier_a_adhesions=panier_a_adhesions,
                 panier_a_billets=panier_a_billets,
+                zone_de_recharge_du_client=zone_de_recharge_du_client,
             )
 
         # ------------------------------------------------------------------
@@ -12678,6 +12922,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 panier_a_recharges=panier_a_recharges,
                 panier_a_adhesions=panier_a_adhesions,
                 panier_a_billets=panier_a_billets,
+                zone_de_recharge_du_client=zone_de_recharge_du_client,
             )
 
         # Aucune info → formulaire vierge

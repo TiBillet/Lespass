@@ -31,6 +31,7 @@ LANCEMENT / RUN :
 """
 
 import json
+import re
 
 import pytest
 from playwright.sync_api import expect
@@ -467,6 +468,95 @@ def test_apres_la_vente_a_alice_une_carte_anonyme_ne_reprend_pas_alice(
     expect(page.locator('[data-testid="client-input-email"]')).to_have_value("")
     expect(page.locator('[data-testid="client-recapitulatif"]')).to_have_count(0)
     expect(page.locator("#messages")).not_to_contain_text(EMAIL_D_ALICE)
+
+
+# ------------------------------------------------------------------ #
+#  3 bis. Billet + recharge en un seul paiement (ecran « client identifie »)
+#         / Ticket + top-up in one payment (identified-client screen)
+#  Spec : TECH_DOC/SESSIONS/RECHARGE_CAISSE/CHANTIER-02-recharge-au-panier-client-identifie.md
+# ------------------------------------------------------------------ #
+
+
+def _recharge_et_solde_d_alice(django_shell):
+    """Le produit de recharge « Monnaie locale » et le solde d'Alice dans cette monnaie.
+    / The "Monnaie locale" top-up product and Alice's balance in that currency."""
+    sortie = django_shell(
+        "import json\n"
+        "from AuthBillet.models import TibilletUser\n"
+        "from BaseBillet.models import Product\n"
+        "from fedow_core.services import WalletService\n"
+        "recharge = Product.objects.get(methode_caisse=Product.RECHARGE_EUROS,"
+        " asset__name='Monnaie locale')\n"
+        f"alice = TibilletUser.objects.get(email='{EMAIL_D_ALICE}')\n"
+        "solde = WalletService.obtenir_solde(alice.wallet, recharge.asset)\n"
+        "print('RECHARGE_JSON=' + json.dumps({'recharge': str(recharge.uuid), 'solde': solde}))"
+    )
+    return _lire_json_marque(sortie, "RECHARGE_JSON=")
+
+
+def _appuyer_sur_plus(page, uuid_de_la_recharge, montant, total_attendu):
+    """Un appui sur « +montant » de la zone, puis on attend le nouveau total : un
+    appui pendant une requete est ignore (hx-sync « drop »).
+    / One "+amount" tap, then wait for the new total: a tap in flight is dropped."""
+    zone_du_produit = page.locator(
+        f'[data-testid="client-recharge-produit-{uuid_de_la_recharge}"]'
+    )
+    zone_du_produit.locator(
+        "button", has_text=re.compile(rf"^\s*\+{montant}\s")
+    ).click()
+    expect(page.locator("#payment-modal-total")).to_contain_text(
+        re.compile(rf"(?<!\d){total_attendu}[,.]00")
+    )
+
+
+@pytest.mark.billetterie
+def test_billet_et_recharge_payes_ensemble_en_especes(
+    page, pos_page, caisse_de_test, django_shell, erreurs_de_la_page
+):
+    """Billet 15 € pour Alice, carte posee, « +5 » deux fois : total 25 €. Paye en
+    especes en une fois : la carte d'Alice recoit 10 € de monnaie locale.
+    / 15 € ticket for Alice, card scanned, "+5" twice: 25 €. One cash payment: her
+      card gets 10 € of local currency."""
+    avant = _recharge_et_solde_d_alice(django_shell)
+    _ouvrir_la_caisse(page, pos_page, 1280, 800)
+
+    _toucher_le_billet(page)
+    _valider_le_panier(page)
+    _scanner_une_carte_client(page, TAG_DE_LA_CARTE_D_ALICE)
+    expect(page.locator('[data-testid="client-zone-recharge"]')).to_be_visible()
+
+    _appuyer_sur_plus(page, avant["recharge"], 5, 20)
+    _appuyer_sur_plus(page, avant["recharge"], 5, 25)
+    expect(page.locator('[data-testid="paiement-btn-cashless"]')).to_have_count(0)
+
+    page.locator('[data-testid="paiement-btn-especes"]').click()
+    page.locator('[data-testid="paiement-btn-valider"]').click()
+    expect(page.locator('[data-testid="paiement-succes"]')).to_be_visible()
+
+    apres = _recharge_et_solde_d_alice(django_shell)
+    assert apres["solde"] - avant["solde"] == 1000
+
+
+@pytest.mark.billetterie
+def test_une_recharge_abandonnee_ne_reste_pas_dans_le_panier(
+    page, pos_page, caisse_de_test, django_shell, erreurs_de_la_page
+):
+    """« +5 », puis la croix : la ligne de recharge quitte #addition-form. Sinon elle
+    partirait avec la vente suivante, sans que le caissier la voie.
+    / "+5", then the cross: the top-up line leaves #addition-form."""
+    recharge = _recharge_et_solde_d_alice(django_shell)["recharge"]
+    _ouvrir_la_caisse(page, pos_page, 1280, 800)
+
+    _toucher_le_billet(page)
+    _valider_le_panier(page)
+    _scanner_une_carte_client(page, TAG_DE_LA_CARTE_D_ALICE)
+    _appuyer_sur_plus(page, recharge, 5, 20)
+    nombre_de_lignes_de_recharge = "document.querySelectorAll('#addition-recharges-du-client input').length"
+    assert page.evaluate(nombre_de_lignes_de_recharge) == 1
+
+    page.locator('[data-testid="paiement-btn-fermer"]').click()
+
+    assert page.evaluate(nombre_de_lignes_de_recharge) == 0
 
 
 # ------------------------------------------------------------------ #

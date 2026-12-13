@@ -45,7 +45,32 @@ Chaque affichage des moyens de paiement donne une nouvelle cle. Un double appui 
        name="cle_idempotence_paiement"
        value="{{ cle_idempotence_paiement }}"
        hx-swap-oob="true" />
-<div id="messages">
+{% if client_identifie %}
+  {% comment %}
+  RECHARGES AJOUTEES AU CLIENT (hors bande) :
+  htmx remplace le conteneur #addition-recharges-du-client de #addition-form
+  (cotton/addition.html). Il porte les lignes repid- des recharges ajoutees par
+  la zone « Ajouter une recharge », plus bas. payer() les encaisse comme toute
+  ligne du panier. Le contenu est calcule par le serveur, jamais par le JS.
+  Le JS le vide en quittant cet ecran (addition.js:additionOublierLeClient,
+  tibilletUtils.js:initUrlAddition) : une recharge abandonnee ne part pas avec
+  la vente suivante.
+  / Out-of-band: the top-up lines added by the zone below, in #addition-form.
+    Computed by the server; emptied by the JS when leaving this screen.
+  {% endcomment %}
+  <div id="addition-recharges-du-client" hx-swap-oob="true">
+    {% for champ in zone_de_recharge_du_client.champs_des_recharges %}
+      <input type="hidden" name="{{ champ.nom }}" value="{{ champ.quantite }}" />
+    {% endfor %}
+  </div>
+{% endif %}
+{% comment %}
+aria-live : cette popup REMPLACE #messages (hx-swap="outerHTML"). L'attribut pose
+dans base.html disparait donc a chaque affichage : il est repete ici pour que le
+lecteur d'ecran annonce les changements (total mis a jour apres « +5 », etc.).
+/ This popup REPLACES #messages: aria-live from base.html is repeated here.
+{% endcomment %}
+<div id="messages" aria-live="polite">
   {% comment %}
   POINT DE VENTE CASHLESS (comportement « C ») : BRANCHE EN SOMMEIL
   / CASHLESS POINT OF SALE (behaviour "C"): DORMANT BRANCH
@@ -142,7 +167,10 @@ Chaque affichage des moyens de paiement donne une nouvelle cle. Un double appui 
       {# le parcours client l'a changee (identifier_client, payer).             #}
       {# / Closing resets the addition form URL: the client flow changed it.   #}
       <div class="card-modal-backdrop" onclick="hideAndEmptyElement('#messages');initUrlAddition();"></div>
-      <div class="card-modal-box">
+      {# Reaffichee apres un appui de la zone « Ajouter une recharge » : pas d'animation #}
+      {# d'entree, sinon la popup clignote a chaque appui.                              #}
+      {# / Re-rendered after a top-up tap: no entrance animation (no blink).           #}
+      <div class="card-modal-box{% if zone_de_recharge_du_client.reaffichage_apres_un_appui %} card-modal-box--sans-animation{% endif %}">
         <c-V2.bt.return selector="#messages" action="initUrlAddition();" data-testid="paiement-btn-fermer" />
 
         {# ================================================================== #}
@@ -212,6 +240,54 @@ Chaque affichage des moyens de paiement donne une nouvelle cle. Un double appui 
               </div>
             {% endif %}
           </div>
+
+          {# --- ZONE « AJOUTER UNE RECHARGE » --- #}
+          {# Adhesion + recharge (ou billet + recharge) en un seul paiement. Chaque appui     #}
+          {# refait identifier_client() avec #addition-form et l'appui (hx-vals) : le serveur #}
+          {# ajoute la ligne et reaffiche cet ecran (detail, total, moyens de paiement).      #}
+          {# hx-disabled-elt : pendant la requete, tous les boutons de la popup, tuiles de    #}
+          {# paiement comprises, sont desactives. Sinon deux appuis rapides partiraient avec  #}
+          {# le meme panier, ou ESPECE ouvrirait la confirmation avec l'ancien total.         #}
+          {# Spec : TECH_DOC/SESSIONS/RECHARGE_CAISSE/CHANTIER-02-recharge-au-panier-client-identifie.md #}
+          {# / "Add a top-up" zone: each tap re-posts identifier_client(); every popup      #}
+          {#   button is disabled during the request.                                        #}
+          {% if zone_de_recharge_du_client %}
+            <div class="card-modes" data-testid="client-zone-recharge">
+              <span class="card-section-lbl" id="client-zone-recharge-titre">{% translate "Ajouter une recharge" %}</span>
+              {% for produit in zone_de_recharge_du_client.produits %}
+                {% if zone_de_recharge_du_client.produits|length > 1 %}
+                  <span class="card-section-lbl" id="client-zone-recharge-{{ forloop.counter }}">{{ produit.nom }}</span>
+                {% endif %}
+                <div class="card-amounts" role="group"
+                     aria-label="{% blocktranslate with nom_monnaie=produit.nom %}Recharger en {{ nom_monnaie }}{% endblocktranslate %}"
+                     data-testid="client-recharge-produit-{{ produit.uuid }}">
+                  {% for tarif in produit.tarifs %}
+                    <button type="button" class="card-amount"
+                            hx-post="{% url 'laboutik-paiement-identifier_client' %}"
+                            hx-include="#addition-form"
+                            hx-vals='{"recharge_du_client": "{{ produit.uuid }}--{{ tarif.uuid }}"}'
+                            hx-target="#messages" hx-swap="outerHTML"
+                            hx-sync="#messages:drop"
+                            hx-disabled-elt="#messages button"
+                            data-testid="client-recharge-plus-{{ forloop.counter }}">
+                      +{{ tarif.prix_euros|floatformat:"-2" }} {{ currency_data.symbol }}
+                    </button>
+                  {% endfor %}
+                </div>
+              {% endfor %}
+              {% if zone_de_recharge_du_client.champs_des_recharges %}
+                <button type="button" class="card-confirm-cancel"
+                        hx-post="{% url 'laboutik-paiement-identifier_client' %}"
+                        hx-include="#addition-form"
+                        hx-vals='{"retirer_les_recharges_du_client": "1"}'
+                        hx-target="#messages" hx-swap="outerHTML"
+                        hx-sync="#messages:drop"
+                        hx-disabled-elt="#messages button"
+                        data-testid="client-recharge-retirer">{% translate "Retirer la recharge" %}</button>
+              {% endif %}
+            </div>
+          {% endif %}
+
           {% if panier_est_gratuit %}
             <p class="payment-help">{% translate "Rien à encaisser : validez pour enregistrer." %}</p>
           {% else %}

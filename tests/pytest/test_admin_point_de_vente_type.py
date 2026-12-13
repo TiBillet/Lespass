@@ -140,3 +140,29 @@ def test_un_point_de_vente_cashless_n_apparait_plus_dans_l_admin(admin_client, t
     assert nom_du_point_de_vente_cashless not in contenu_de_la_liste
     assert nom_du_point_de_vente_direct in contenu_de_l_ajout
     assert nom_du_point_de_vente_cashless not in contenu_de_l_ajout
+
+
+def test_la_liste_produits_ne_propose_aucune_recharge(tenant):
+    """La liste « Produits » d'un point de vente ne propose aucun produit de recharge :
+    une recharge passe par le check carte ou par l'écran « client identifié ».
+    / The POS "Products" list offers no top-up product."""
+    from BaseBillet.models import Product
+
+    with tenant_context(tenant):
+        produits_de_recharge = Product.objects.filter(
+            methode_caisse__in=[
+                Product.RECHARGE_EUROS,
+                Product.RECHARGE_CADEAU,
+                Product.RECHARGE_TEMPS,
+            ]
+        )
+        # Précondition : les données de démo contiennent des recharges. Sans elles,
+        # ce test ne prouverait rien.
+        # / Precondition: demo data holds top-ups, otherwise this proves nothing.
+        assert produits_de_recharge.exists()
+
+        formulaire = PointDeVenteForm()
+        produits_proposes = formulaire.fields["products"].queryset
+
+        assert not produits_proposes.filter(pk__in=produits_de_recharge).exists()
+        assert produits_proposes.exists()

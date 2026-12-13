@@ -36,7 +36,7 @@ from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
 from AuthBillet.models import TibilletUser
 from AuthBillet.utils import get_or_create_user
 from laboutik.tasks import envoyer_l_invitation_au_responsable_de_caisse
-from BaseBillet.models import Configuration
+from BaseBillet.models import Configuration, Product
 from comptabilite.balance import balance_de_la_periode, generer_csv_de_la_balance
 from comptabilite.ventilation import EcritureDesequilibree
 from fedow_connect.fedow_api import CarteInconnueDeFedow, FedowAPI
@@ -284,6 +284,21 @@ class PointDeVenteForm(forms.ModelForm):
             choix_proposes.append((type_actuel, self.instance.get_comportement_display()))
 
         self.fields["comportement"].choices = choix_proposes
+
+        # Les produits de recharge ne sont pas proposes dans la liste « Produits » :
+        # une recharge se fait depuis le bouton « check carte », ou s'ajoute au panier
+        # a l'ecran « client identifie ». Une tuile de recharge sur la grille ne sert
+        # plus. Un point de vente qui en avait les perd au prochain enregistrement.
+        # / Top-up products are not offered in the "Products" list: top-ups go through
+        #   "check card" or the identified-client screen. A POS that had some loses
+        #   them on its next save.
+        self.fields["products"].queryset = self.fields["products"].queryset.exclude(
+            methode_caisse__in=[
+                Product.RECHARGE_EUROS,
+                Product.RECHARGE_CADEAU,
+                Product.RECHARGE_TEMPS,
+            ]
+        )
 
 
 @admin.register(PointDeVente, site=staff_admin_site)
