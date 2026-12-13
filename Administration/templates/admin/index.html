@@ -35,9 +35,16 @@
             {# / Help block: documentation and contact. #}
             {% include "admin/service.html" %}
 
-            {# Les modules, ranges par domaine. #}
-            {# / The modules, grouped by domain. #}
-            {% include "admin/dashboard.html" %}
+            {# L'encart « Ce qu'il reste a faire » ne depend d'aucun module : sur #}
+            {# un lieu neuf sans aucun module actif, c'est la qu'il est le plus   #}
+            {# utile.                                                             #}
+            {# / Independent of modules: most useful on a brand-new venue.        #}
+            {% include "admin/partials/dashboard_taches.html" %}
+
+            {# Le chiffre d'affaires des trois dernieres journees, et les trois   #}
+            {# prochains evenements. Les modules ont leur page (menu « Modules »).#}
+            {# / Last three days' revenue and next three events.                  #}
+            {% include "admin/partials/dashboard_chiffres.html" %}
 
         </div>
     {% endcomponent %}

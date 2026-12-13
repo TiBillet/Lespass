@@ -1,0 +1,28 @@
+{% extends 'unfold/layouts/base.html' %}
+{% load i18n unfold %}
+
+{% comment %}
+PAGE « MODULES »
+/ The "Modules" page
+
+LOCALISATION : Administration/templates/admin/modules_page.html
+Rendue par Administration.admin.dashboard.page_des_modules().
+Entree de menu : « Configuration generale » > « Modules ».
+
+Toutes les cartes de module du lieu, rangees par domaine, avec leur
+interrupteur. Le contenu est celui de admin/dashboard.html : memes cartes,
+meme modale de confirmation que sur la page d'un domaine.
+/ Every module card of the venue, grouped by domain, with its switch.
+{% endcomment %}
+
+{% block breadcrumbs %}{% endblock %}
+
+{% block content %}
+    {% include "unfold/helpers/messages.html" %}
+
+    {% component "unfold/components/container.html" %}
+        <div class="flex flex-col gap-6 mb-12" data-testid="page-des-modules">
+            {% include "admin/dashboard.html" %}
+        </div>
+    {% endcomponent %}
+{% endblock %}

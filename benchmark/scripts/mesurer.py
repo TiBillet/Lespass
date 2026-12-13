@@ -395,6 +395,10 @@ def lancer_locust(identifiant, options, nombre_total_d_utilisateurs):
         f"BANC_VISITEURS_WEB={options.visiteurs}",
         "-e",
         f"BANC_PAGES_PAR_MINUTE={options.pages_par_minute}",
+        "-e",
+        f"BANC_ADMINS={options.admins}",
+        "-e",
+        f"BANC_PAGES_ADMIN_PAR_MINUTE={options.pages_admin_par_minute}",
         "locust",
         "-f",
         "/mnt/locust/locustfile.py",
@@ -663,6 +667,33 @@ def construire_les_scenarios(
             SEUIL_WEB_P95_MS,
             None,
         ),
+        # S9 admin : mesure, sans seuil (None) tant que le mainteneur n'en a pas fixe.
+        # Sans seuil, la ligne s'affiche mais ne compte pas dans « tout tient ».
+        # / S9 admin: measured, no threshold yet, so it does not affect the verdict.
+        (
+            ("GET", "admin tableau de bord"),
+            "S9 admin — tableau de bord",
+            "GET /admin/ (chiffre d'affaires de trois journees)",
+            "admin",
+            None,
+            None,
+        ),
+        (
+            ("GET", "admin rapport temps reel"),
+            "S9 admin — rapport temps reel",
+            "GET /admin/comptabilite/cloturecaisse/rapport-temps-reel/",
+            "admin",
+            None,
+            None,
+        ),
+        (
+            ("GET", "admin liste des ventes"),
+            "S9 admin — liste des ventes",
+            "GET /admin/BaseBillet/vente/",
+            "admin",
+            None,
+            None,
+        ),
     ]
     scenarios = []
     for cle, nom, geste, famille, seuil, debit_vise in definitions:
@@ -909,6 +940,19 @@ def main():
         help="Pages par minute et par visiteur.",
     )
     analyseur.add_argument(
+        "--admins",
+        type=int,
+        default=0,
+        help="Gestionnaires connectes a l'admin (S9). 0 par defaut : S9 coupe, mesure "
+        "comparable aux relances d'avant S9.",
+    )
+    analyseur.add_argument(
+        "--pages-admin-par-minute",
+        type=float,
+        default=2.0,
+        help="Pages d'admin par minute et par gestionnaire (S9).",
+    )
+    analyseur.add_argument(
         "--accepter-turbo",
         action="store_true",
         help="Mesurer turbo actif (resultat non comparable).",
@@ -930,6 +974,11 @@ def main():
     )
     analyseur.add_argument("--type", default="bench", help="bench ou complet.")
     options = analyseur.parse_args()
+    # Le generateur externe (scripts/generateur_externe.sh) ne connait pas S9 : il ne
+    # lancerait pas les gestionnaires, et le nombre d'appareils attendu serait faux.
+    # / The external generator does not know S9.
+    if options.generateur_externe and options.admins:
+        analyseur.error("--admins ne marche pas encore avec --generateur-externe.")
 
     turbo_coupe = lire_l_etat_du_turbo()
     if turbo_coupe is False and not options.accepter_turbo:
@@ -948,6 +997,14 @@ def main():
         os.path.join(DOSSIER_DU_BANC, "instantanes", "en_cours", "banc.json")
     ) as fichier:
         banc = json.load(fichier)
+    # Un gestionnaire par festival au plus : deux gestionnaires du meme festival
+    # partageraient le meme compte et liraient le code de l'autre dans mailpit.
+    # / At most one manager per festival: two would share the account and its codes.
+    if options.admins > len(banc["festivals"]):
+        analyseur.error(
+            f"--admins {options.admins} : le banc n'a que {len(banc['festivals'])} "
+            "festivals (un gestionnaire par festival au plus)."
+        )
     fiche_de_l_instantane = {}
     chemin_fiche = os.path.join(
         DOSSIER_DU_BANC, "instantanes", "dernier", "instantane.json"
@@ -979,10 +1036,13 @@ def main():
         "terminaux_de_recharge": terminaux_de_recharge,
         "recharges_par_minute_et_par_terminal": options.recharges_par_minute,
         "sans_ancien_fedow": banc.get("sans_ancien_fedow", False),
+        "gestionnaires_admin": options.admins,
+        "pages_admin_par_minute_et_par_gestionnaire": options.pages_admin_par_minute,
     }
     print(
         f"Mesure {identifiant} : {terminaux} terminaux, {terminaux_de_recharge} terminaux de recharge, "
-        f"{tireuses} tireuses, {visiteurs} visiteurs, {options.duree} s"
+        f"{tireuses} tireuses, {visiteurs} visiteurs, {options.admins} gestionnaires, "
+        f"{options.duree} s"
     )
 
     heure_de_debut = maintenant.isoformat(timespec="seconds")
@@ -1012,13 +1072,13 @@ def main():
         code_de_locust = attendre_le_generateur_externe(
             identifiant,
             options,
-            terminaux + terminaux_de_recharge + tireuses + visiteurs,
+            terminaux + terminaux_de_recharge + tireuses + visiteurs + options.admins,
         )
     else:
         code_de_locust = lancer_locust(
             identifiant,
             options,
-            terminaux + terminaux_de_recharge + tireuses + visiteurs,
+            terminaux + terminaux_de_recharge + tireuses + visiteurs + options.admins,
         )
     if profileur is not None:
         profileur.wait(timeout=600)
@@ -1106,7 +1166,8 @@ def main():
         "Issues des gestes : " + " ; ".join(decrire_les_issues(statistiques))
     )
     remarques.append(
-        "Scenarios de cette version : S1 caisse, S5 tireuses, S6 web anonyme. Pas encore : S2 WebSockets, "
+        "Scenarios de cette version : S1 caisse, S5 tireuses, S6 web anonyme, S9 admin (si --admins). "
+        "Pas encore : S2 WebSockets, "
         "S3 bornes, S4 scans, S7 achat de billet, S8 recharge en ligne pendant la mesure."
     )
     remarques.append(

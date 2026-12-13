@@ -1,10 +1,11 @@
 {% load i18n %}
 {% comment %}
-TABLEAU DE BORD — les modules, ranges par domaine
-/ Dashboard: modules grouped by domain
+LES MODULES, RANGES PAR DOMAINE
+/ Modules grouped by domain
 
 LOCALISATION : Administration/templates/admin/dashboard.html
-Contexte fourni par Administration.admin.dashboard.dashboard_callback().
+Inclus par admin/modules_page.html (page « Modules »).
+Contexte fourni par Administration.admin.dashboard.page_des_modules().
 
 C'est l'ecran de la maquette : un bloc par domaine, avec son compteur, et
 une grille de cartes de module.
@@ -16,16 +17,10 @@ interrupteur. Le tri est fait en Python (_grouper_les_cartes_par_domaine).
 / Every module is shown: lit ones first, off ones after, greyed out.
 {% endcomment %}
 
-{# L'encart « Ce qu'il reste a faire » est VOLONTAIREMENT hors de tout test #}
-{# sur les modules : sur un lieu neuf sans aucun module actif, c'est        #}
-{# justement la qu'il est le plus utile.                                    #}
-{# / Deliberately outside any module test: most useful on a brand-new venue. #}
-{% include "admin/partials/dashboard_taches.html" %}
-
 <div id="dashboard-modules">
 
-    {# Pas d'en-tete de page : le titre « Tableau de bord » est deja dans la   #}
-    {# barre haute (le seul <h1>) et dans le menu de gauche.                   #}
+    {# Pas d'en-tete de page : le titre « Modules » est deja dans la barre     #}
+    {# haute (le seul <h1>) et dans le menu de gauche.                         #}
     {# / No page header: the title is already in the top bar and the sidebar. #}
 
     {# Un bloc par domaine. #}

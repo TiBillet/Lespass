@@ -92,10 +92,22 @@ class StaffAdminSite(UnfoldAdminSite):
         """
         from django.urls import path
 
-        from Administration.admin.dashboard import page_de_domaine, page_de_module
+        from Administration.admin.dashboard import (
+            page_de_domaine,
+            page_de_module,
+            page_des_modules,
+        )
         from seo.views_observatoire import page_observatoire
 
         routes_des_modules = [
+            # La page « Modules » : les cartes et les interrupteurs de tous les
+            # modules (menu « Configuration generale »).
+            # / The "Modules" page: every module card and switch.
+            path(
+                "modules/",
+                self.admin_view(page_des_modules),
+                name="page_des_modules",
+            ),
             path(
                 "module/<slug:slug>/",
                 self.admin_view(page_de_module),
