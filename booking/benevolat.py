@@ -26,6 +26,7 @@ from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Configuration, Event, Membership
 from booking.models import (
     BesoinBenevole,
+    ConfigurationBenevolat,
     InscriptionBenevole,
     PlanningBenevole,
     libelle_d_une_fermeture,
@@ -133,25 +134,31 @@ def lire_la_semaine_demandee(texte):
         return None
 
 
-def choisir_la_semaine(semaine_demandee, dates_des_besoins_a_venir, lundi_de_cette_semaine):
+def choisir_la_semaine(semaine_demandee, dates_des_besoins_a_venir, lundi_de_cette_semaine, passe_visible=False):
     """
     Le lundi de la semaine à afficher sur la page publique (§11.1, D28).
     / The Monday of the week to show on the public page.
 
     - Une semaine demandée, à partir de la semaine en cours : son lundi (un dimanche
       donne le lundi d'avant).
-    - Sinon (absente, illisible, ou passée) : la semaine du prochain besoin à venir,
-      ou la semaine en cours s'il n'y en a aucun. Le passé n'est jamais affiché (P6).
-    / A requested week from the current one: its Monday. Otherwise the week of the next
-      upcoming need, or the current week.
+    - Une semaine passée demandée : son lundi SEULEMENT si la personne a le droit de
+      voir le passé (passe_visible, voir droits_sur_le_passe).
+    - Sinon (absente, illisible, ou passée sans le droit) : la semaine du prochain
+      besoin à venir, ou la semaine en cours s'il n'y en a aucun.
+    / A requested week from the current one: its Monday. A past week only with the
+      right to see the past. Otherwise the week of the next upcoming need, or the
+      current week.
 
     :param semaine_demandee: une date (n'importe quel jour de la semaine) ou None
     :param dates_des_besoins_a_venir: les dates des besoins à venir, triées
     :param lundi_de_cette_semaine: le lundi de la semaine en cours, au fuseau du lieu
+    :param passe_visible: la personne a le droit de voir les semaines passées
     """
     if semaine_demandee is not None:
         lundi_demande = lundi_de_la_semaine(semaine_demandee)
         if lundi_demande >= lundi_de_cette_semaine:
+            return lundi_demande
+        if passe_visible:
             return lundi_demande
 
     # Un besoin du dimanche soir qui finit après minuit est encore « à venir » le lundi,
@@ -341,8 +348,8 @@ def evenements_par_jour_de_la_semaine(lundi, fuseau_du_lieu):
 def badges_des_personnes_inscrites(besoins):
     """
     Les badges de chaque personne inscrite sur ces besoins, en UNE requête :
-    { user_id: [Badge, ...] }, badges triés par nom. Vide si le module « Badges et
-    valorisation » est éteint (app openbadge).
+    { user_id: [Badge, ...] }, badges triés par nom. Vide si le module « Groupes et
+    reconnaissance » est éteint (app openbadge).
     / Each signed-up person's badges, in ONE query. Empty if the badges module is off.
 
     LOCALISATION : booking/benevolat.py
@@ -378,7 +385,7 @@ def badges_des_personnes_inscrites(besoins):
 
 def case_du_besoin(
     besoin, user, user_peut_s_inscrire, maintenant, user_est_admin=False, fuseau_du_lieu=None,
-    badges_par_personne=None,
+    badges_par_personne=None, peut_modifier_le_passe=False,
 ):
     """
     Tout ce qu'il faut pour afficher un besoin (une « case ») pour cette personne.
@@ -393,11 +400,20 @@ def case_du_besoin(
     - "je_viens_aussi"      : besoin couvert → bouton secondaire (renfort)
     - "me_retirer"          : déjà inscrite, avant le délai
     - "je_ne_peux_plus"     : déjà inscrite, après le délai (l'équipe sera prévenue)
+    - "termine"             : créneau terminé, sans le droit de modifier le passé → aucun
+                              bouton, lecture seule
     En plus, pour un·e admin du lieu : « peut_inscrire_quelqu_un » (lien « Inscrire
     quelqu'un », §5.10).
 
+    Créneau terminé AVEC le droit de modifier le passé (droits_sur_le_passe) : les
+    boutons habituels restent. « Me retirer » remplace « Je ne peux plus venir » : on
+    corrige le passé, on ne prévient pas l'équipe d'un désistement.
+    / Finished slot with the right to edit the past: usual buttons, and a plain
+      "withdraw" (a correction, not a late cancellation).
+
     :param badges_par_personne: { user_id: [badges] } (badges_des_personnes_inscrites),
         pour les pastilles de couleur à côté des prénoms (app openbadge). None = aucune.
+    :param peut_modifier_le_passe: droit de modifier un créneau terminé (droits_sur_le_passe)
     """
     if badges_par_personne is None:
         badges_par_personne = {}
@@ -421,11 +437,17 @@ def case_du_besoin(
 
     nombre_inscrits = len(inscriptions_dans_l_ordre)
     est_couvert = nombre_inscrits >= besoin.nombre_souhaite
+    est_termine = besoin.fin(fuseau_du_lieu) <= maintenant
+    en_lecture_seule = est_termine and not peut_modifier_le_passe
 
-    if not user.is_authenticated:
+    if en_lecture_seule:
+        action = "termine"
+    elif not user.is_authenticated:
         action = "connexion"
     elif user_est_inscrit:
-        if maintenant < besoin.limite_pour_se_retirer_sans_prevenir(fuseau_du_lieu):
+        if est_termine:
+            action = "me_retirer"
+        elif maintenant < besoin.limite_pour_se_retirer_sans_prevenir(fuseau_du_lieu):
             action = "me_retirer"
         else:
             action = "je_ne_peux_plus"
@@ -437,7 +459,14 @@ def case_du_besoin(
         action = "je_viens"
 
     places_libres = besoin.places_libres()
-    if places_libres:
+    if est_termine:
+        # Un créneau terminé n'attend plus personne : pas de places « libre ».
+        # / A finished slot waits for nobody: no "free" places.
+        places_libres = 0
+        description_des_places = ngettext(
+            "Terminé : %(nombre)s personne", "Terminé : %(nombre)s personnes", nombre_inscrits
+        ) % {"nombre": nombre_inscrits}
+    elif places_libres:
         description_des_places = ngettext(
             "Il manque %(nombre)s personne", "Il manque %(nombre)s personnes", places_libres
         ) % {"nombre": places_libres}
@@ -457,8 +486,48 @@ def case_du_besoin(
         "user_est_inscrit": user_est_inscrit,
         "action": action,
         "description_des_places": description_des_places,
-        "peut_inscrire_quelqu_un": user_est_admin,
+        "est_termine": est_termine,
+        "peut_inscrire_quelqu_un": user_est_admin and not en_lecture_seule,
     }
+
+
+def droits_sur_le_passe(user_est_admin):
+    """
+    Ce que la personne peut faire sur les créneaux terminés : les VOIR, et les MODIFIER
+    (s'inscrire, se retirer, inscrire quelqu'un, ajouter un créneau).
+    / What this person may do with finished slots: see them, and edit them.
+
+    LOCALISATION : booking/benevolat.py
+    Lit ConfigurationBenevolat (booking/models.py), réglée dans l'admin.
+
+    RÈGLES :
+    - « Permettre de voir le passé » décoché : personne ne voit ni ne modifie le passé.
+    - Coché, pour l'équipe du lieu (admin) : elle voit ET modifie le passé. C'est elle
+      qui corrige qui est vraiment venu.
+    - Coché, pour les autres : ils voient le passé si « Passé visible par tout le
+      monde » est coché, et le modifient si, EN PLUS, « Permettre à tout le monde
+      d'éditer dans le passé » est coché. On ne modifie pas ce qu'on ne voit pas.
+    / Off: nobody. On: the team sees and edits. Others see it if visible to everyone,
+      and edit it only if they also see it.
+
+    Appelée par construire_le_planning (affichage) et par les vues qui écrivent
+    (booking/views_benevolat.py) : cacher un bouton ne protège rien.
+    / Used by the display AND by the writing views.
+
+    :param user_est_admin: la personne administre ce lieu (TenantAdminPermissionWithRequest)
+    :return: dict {"voir": bool, "modifier": bool}
+    """
+    configuration = ConfigurationBenevolat.get_solo()
+
+    if not configuration.passe_visible:
+        return {"voir": False, "modifier": False}
+
+    if user_est_admin:
+        return {"voir": True, "modifier": True}
+
+    peut_voir = configuration.passe_visible_par_tout_le_monde
+    peut_modifier = peut_voir and configuration.passe_modifiable_par_tout_le_monde
+    return {"voir": peut_voir, "modifier": peut_modifier}
 
 
 def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
@@ -484,36 +553,72 @@ def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
     :param semaine: un jour de la semaine voulue (date), ou None pour la semaine par défaut.
         Après une action sur un besoin, la vue passe la date de ce besoin.
     :return: dict prêt pour booking/benevolat/partials/zone.html
+
+    LE PASSÉ : droits_sur_le_passe (ConfigurationBenevolat) dit si la personne voit les
+    créneaux terminés, et si elle peut encore les modifier. Sans ce droit, le planning
+    ne montre que l'à-venir, comme à l'origine.
+    / The past: droits_sur_le_passe says whether this person sees finished slots and
+      may still edit them. Without it, upcoming only.
     """
     maintenant = timezone.now()
     fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
     besoins = besoins_a_venir(planning, fuseau_du_lieu)
     user_peut_s_inscrire = peut_s_inscrire_au_planning(user, planning, maintenant)
+    droits = droits_sur_le_passe(user_est_admin)
+    peut_voir_le_passe = droits["voir"]
+    peut_modifier_le_passe = droits["modifier"]
 
     # La semaine affichée, et ses besoins.
     # / The displayed week, and its needs.
     aujourd_hui_au_lieu = maintenant.astimezone(fuseau_du_lieu).date()
     lundi_de_cette_semaine = lundi_de_la_semaine(aujourd_hui_au_lieu)
     dates_des_besoins = [besoin.date for besoin in besoins]
-    lundi_affiche = choisir_la_semaine(semaine, dates_des_besoins, lundi_de_cette_semaine)
+    lundi_affiche = choisir_la_semaine(
+        semaine, dates_des_besoins, lundi_de_cette_semaine, passe_visible=peut_voir_le_passe,
+    )
     dimanche_affiche = lundi_affiche + datetime.timedelta(days=6)
 
-    besoins_de_la_semaine = []
     il_y_a_des_besoins_apres_la_semaine = False
     for besoin in besoins:
-        if lundi_affiche <= besoin.date <= dimanche_affiche:
-            besoins_de_la_semaine.append(besoin)
-        elif besoin.date > dimanche_affiche:
+        if besoin.date > dimanche_affiche:
             il_y_a_des_besoins_apres_la_semaine = True
+            break
 
-    # « Semaine précédente » : absente sur la semaine en cours (le passé n'est pas affiché).
-    # « Semaine suivante » : absente s'il n'y a plus aucun besoin après la semaine.
-    # / "Previous" hidden on the current week; "next" hidden when nothing comes after.
+    if peut_voir_le_passe:
+        # TOUS les besoins de la semaine, terminés compris. Même tri et mêmes
+        # préchargements que besoins_a_venir.
+        # / ALL the week's needs, finished ones included. Same order and prefetch.
+        besoins_de_la_semaine = list(
+            planning.besoins.filter(date__gte=lundi_affiche, date__lte=dimanche_affiche)
+            .select_related("tache")
+            .prefetch_related("inscriptions__user")
+            .order_by("date", "heure_debut", "tache__name")
+        )
+    else:
+        besoins_de_la_semaine = []
+        for besoin in besoins:
+            if lundi_affiche <= besoin.date <= dimanche_affiche:
+                besoins_de_la_semaine.append(besoin)
+
+    # « Semaine précédente » :
+    # - sans le droit de voir le passé : absente sur la semaine en cours ;
+    # - avec ce droit : présente tant qu'un besoin existe avant la semaine affichée
+    #   (on ne recule pas à l'infini dans des semaines vides).
+    # « Semaine suivante » : présente s'il reste un besoin après la semaine, ou si on
+    # regarde une semaine passée (pour revenir vers aujourd'hui).
+    # / "Previous": current week stops it, unless the past is visible and older needs
+    #   exist. "Next": needs after the week, or a past week (to come back).
     semaine_precedente = None
     if lundi_affiche > lundi_de_cette_semaine:
         semaine_precedente = lundi_affiche - datetime.timedelta(days=7)
+    elif peut_voir_le_passe:
+        il_y_a_des_besoins_avant_la_semaine = planning.besoins.filter(date__lt=lundi_affiche).exists()
+        if il_y_a_des_besoins_avant_la_semaine:
+            semaine_precedente = lundi_affiche - datetime.timedelta(days=7)
+
     semaine_suivante = None
-    if il_y_a_des_besoins_apres_la_semaine:
+    la_semaine_affichee_est_passee = lundi_affiche < lundi_de_cette_semaine
+    if il_y_a_des_besoins_apres_la_semaine or la_semaine_affichee_est_passee:
         semaine_suivante = lundi_affiche + datetime.timedelta(days=7)
 
     # Les badges des personnes inscrites cette semaine (app openbadge), et la légende :
@@ -532,6 +637,7 @@ def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
             besoin, user, user_peut_s_inscrire, maintenant,
             user_est_admin=user_est_admin, fuseau_du_lieu=fuseau_du_lieu,
             badges_par_personne=badges_par_personne,
+            peut_modifier_le_passe=peut_modifier_le_passe,
         )
 
     # Les jours de la semaine qui ont au moins un besoin, dans l'ordre (déjà triés).
@@ -546,11 +652,27 @@ def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
     il_y_a_des_evenements_sur_les_jours_affiches = False
     for une_date, besoins_du_jour in besoins_par_jour.items():
         etat = etat_du_jour(besoins_du_jour)
+
+        # Un jour dont tous les créneaux sont terminés (passé visible) : « Terminé »,
+        # pas « 2 places libres ». Les cases du jour portent est_termine.
+        # / A day whose slots are all finished reads "Terminé", not "2 free places".
+        tous_les_creneaux_du_jour_sont_termines = True
+        for besoin in besoins_du_jour:
+            if not cases_par_besoin[besoin.pk]["est_termine"]:
+                tous_les_creneaux_du_jour_sont_termines = False
+        if tous_les_creneaux_du_jour_sont_termines:
+            etat = {"texte": _("Terminé"), "places_libres": 0, "renforts": 0}
         evenements_du_jour = evenements_par_jour.get(une_date, [])
         if evenements_du_jour:
             il_y_a_des_evenements_sur_les_jours_affiches = True
+        # Le bouton « + Ajouter un créneau » : équipe du lieu, sur un jour qui n'est
+        # pas passé, ou sur un jour passé si elle peut modifier le passé.
+        # / The "add a slot" button: team only, past days need the right to edit the past.
+        jour_passe = une_date < aujourd_hui_au_lieu
+        peut_ajouter_un_creneau = user_est_admin and (not jour_passe or peut_modifier_le_passe)
         jours.append({
             "date": une_date,
+            "peut_ajouter_un_creneau": peut_ajouter_un_creneau,
             "evenements": evenements_du_jour,
             "remplissage": taux_de_remplissage(besoins_du_jour),
             "etat": etat["texte"],
@@ -617,6 +739,12 @@ def construire_le_planning(planning, user, user_est_admin=False, semaine=None):
         "legende_des_badges": legende_des_badges,
         "il_y_a_des_evenements_sur_les_jours_affiches": il_y_a_des_evenements_sur_les_jours_affiches,
         "il_y_a_des_besoins_a_venir": bool(besoins),
+        # La navigation par semaine s'affiche s'il y a de l'à-venir, ou si la personne
+        # peut voir le passé et regarde autre chose que la semaine en cours vide.
+        # / Week navigation shows with upcoming needs, or when the past can be browsed.
+        "afficher_la_navigation": bool(besoins) or (
+            peut_voir_le_passe and (bool(besoins_de_la_semaine) or semaine_precedente is not None)
+        ),
         "semaine": {
             "lundi": lundi_affiche,
             "titre": titre_de_la_semaine(lundi_affiche),

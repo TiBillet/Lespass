@@ -141,7 +141,7 @@ def test_la_fiche_affiche_l_onglet_badges_et_son_explication(tenant, admin_clien
     contenu = reponse.content.decode()
     assert reponse.status_code == 200
     assert 'data-testid="openbadge-explication-de-l-onglet"' in contenu
-    assert "Ces badges sont donnés à la personne quand elle s&#x27;inscrit à cette tâche" in contenu
+    assert "La personne entre dans ces groupes quand elle s&#x27;inscrit à cette tâche" in contenu
 
 
 def test_l_onglet_badges_enregistre_le_badge_choisi(tenant, admin_client):

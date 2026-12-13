@@ -23,7 +23,9 @@ Données créées :
     20h–22h, plus « Grand ménage » le mercredi 10h–13h ;
   - "Festival" : planning ponctuel, un jeudi dans 3 mois : installation (jeudi), soirées
     de vendredi et samedi en runs de 2h de 16h à 4h, désinstallation (lundi et mardi) ;
-  - des inscriptions de 6 bénévoles de démo, pour montrer tous les états d'un créneau.
+  - des inscriptions de 6 bénévoles de démo, pour montrer tous les états d'un créneau ;
+  - un historique du "Bar associatif" sur les 12 semaines passées, avec des inscriptions,
+    pour que le bilan des heures et le passé du planning aient quelque chose à montrer.
 
 La commande est idempotente — get_or_create / update_or_create à chaque appel.
 Elle s'appuie sur le contexte tenant de l'appelant (pas de schema_context interne).
@@ -51,8 +53,12 @@ from django.core.management.base import BaseCommand
 from dateutil.relativedelta import relativedelta
 
 from AuthBillet.utils import get_or_create_user
-from BaseBillet.models import Event, Price, Product
-from booking.benevolat import aujourd_hui_au_lieu, creer_les_besoins_de_la_semaine_type
+from BaseBillet.models import Configuration, Event, Price, Product
+from booking.benevolat import (
+    aujourd_hui_au_lieu,
+    creer_des_besoins_pour_ces_lignes,
+    creer_les_besoins_de_la_semaine_type,
+)
 from booking.models import (
     BesoinBenevole,
     Calendar,
@@ -93,7 +99,8 @@ class Command(BaseCommand):
         )
         self._bloquer_la_salle_de_concert_pendant_les_evenements(products_by_name)
         benevoles = self._create_benevoles()
-        self._create_planning_bar(calendrier, benevoles)
+        planning_du_bar = self._create_planning_bar(calendrier, benevoles)
+        self._create_historique_du_bar(planning_du_bar, benevoles)
         self._create_planning_festival(benevoles)
 
         self.stdout.write(self.style.SUCCESS("Données booking créées avec succès."))
@@ -647,6 +654,60 @@ class Command(BaseCommand):
         self._inscrire(creneaux_du_bar_20h[2], [slartibartfast])
         self._inscrire(creneaux_de_menage[0], [marvin, slartibartfast])
         return planning
+
+    def _create_historique_du_bar(self, planning, benevoles):
+        """
+        Les 12 semaines passées du bar, avec des inscriptions : de quoi remplir le bilan
+        des heures (admin, « Bilan des heures ») et le passé du planning.
+        / The bar's past 12 weeks, with sign-ups, to fill the hours report.
+
+        Les créneaux viennent de la semaine type du planning, jusqu'à hier (jours fermés
+        sautés). Le nombre d'inscrits suit un motif fixe, pour avoir des créneaux pleins,
+        à moitié, vides et avec un renfort. Pas de hasard : deux lancements donnent les
+        mêmes données.
+        / Slots come from the template week, up to yesterday. Fixed sign-up pattern.
+
+        Créé une seule fois : si le planning a déjà des créneaux passés, on n'y touche pas.
+        / Created once: left alone if the planning already has past slots.
+        """
+        aujourd_hui = aujourd_hui_au_lieu()
+        le_planning_a_deja_un_passe = planning.besoins.filter(date__lt=aujourd_hui).exists()
+        if le_planning_a_deja_un_passe:
+            return
+
+        lundi_de_cette_semaine = aujourd_hui - datetime.timedelta(days=aujourd_hui.weekday())
+        premier_jour_de_l_historique = lundi_de_cette_semaine - datetime.timedelta(weeks=12)
+        hier = aujourd_hui - datetime.timedelta(days=1)
+        lignes_de_la_semaine_type = list(planning.semaine_type.all())
+        creer_des_besoins_pour_ces_lignes(
+            planning, lignes_de_la_semaine_type, premier_jour_de_l_historique, hier,
+        )
+
+        # Nombre d'inscrits, créneau après créneau (2 postes souhaités) : 3 = un renfort.
+        # / Sign-ups per slot, in turn (2 wanted): 3 = one extra.
+        motif_du_nombre_d_inscrits = [2, 1, 2, 2, 0, 3, 1, 2]
+        besoins_passes = planning.besoins.filter(
+            date__gte=premier_jour_de_l_historique, date__lte=hier,
+        ).order_by("date", "heure_debut")
+
+        fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+        for numero_du_creneau, besoin in enumerate(besoins_passes):
+            nombre_d_inscrits = motif_du_nombre_d_inscrits[numero_du_creneau % len(motif_du_nombre_d_inscrits)]
+
+            # On tourne dans la liste des bénévoles : chacun tient des créneaux différents.
+            # / Rotate through the volunteers.
+            personnes_du_creneau = []
+            for rang in range(nombre_d_inscrits):
+                personnes_du_creneau.append(benevoles[(numero_du_creneau + rang) % len(benevoles)])
+            self._inscrire(besoin, personnes_du_creneau)
+
+            # L'inscription date de trois jours avant le créneau, comme une vraie : sinon
+            # le récap quotidien de demain les compterait toutes comme nouvelles.
+            # / Sign-up dated 3 days before the slot, so tomorrow's recap ignores it.
+            inscrit_le = datetime.datetime.combine(
+                besoin.date - datetime.timedelta(days=3), datetime.time(12), tzinfo=fuseau_du_lieu,
+            )
+            besoin.inscriptions.update(created_at=inscrit_le)
 
     def _create_planning_festival(self, benevoles):
         """

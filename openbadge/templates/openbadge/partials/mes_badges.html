@@ -1,7 +1,7 @@
 {% load i18n %}
 <!--
-« MES BADGES » : la liste, commune aux skins V2 et classic
-/ "My badges": the list, shared by the V2 and classic skins
+« MES GROUPES » : la liste, commune aux skins V2 et classic (un Badge s'appelle « groupe » à l'écran)
+/ "My groups": the list, shared by the V2 and classic skins
 
 LOCALISATION : openbadge/templates/openbadge/partials/mes_badges.html
 
@@ -11,12 +11,12 @@ Contexte : badges_recus (AttributionDeBadge), badges_a_demander (liste de
 {"badge", "demande_envoyee"}).
 
 Les couleurs des pastilles sont saisies par le lieu : elles sont posées en style en
-ligne, et cachées aux lecteurs d'écran (le nom du badge est écrit à côté).
+ligne, et cachées aux lecteurs d'écran (le nom du groupe est écrit à côté).
 / Dot colours are set by the venue: inline style, hidden from screen readers.
 -->
 <section class="card mb-3" aria-labelledby="titre-mes-badges" data-testid="openbadge-mes-badges">
     <div class="card-body">
-        <h2 class="h4 card-title" id="titre-mes-badges">{% translate "Badges reçus" %}</h2>
+        <h2 class="h4 card-title" id="titre-mes-badges">{% translate "Groupes rejoints" %}</h2>
         {% if badges_recus %}
             <ul class="list-group list-group-flush">
                 {% for attribution in badges_recus %}
@@ -26,14 +26,14 @@ ligne, et cachées aux lecteurs d'écran (le nom du badge est écrit à côté).
                             <div class="fw-bold">{{ attribution.badge.nom }}</div>
                             {% if attribution.badge.description %}<div>{{ attribution.badge.description }}</div>{% endif %}
                             <div class="text-muted small">
-                                {% blocktranslate with date=attribution.attribue_le|date:"j F Y" origine=attribution.get_origine_display %}Reçu le {{ date }} · {{ origine }}{% endblocktranslate %}{% if attribution.detail_de_l_origine %} · {{ attribution.detail_de_l_origine }}{% endif %}
+                                {% blocktranslate with date=attribution.attribue_le|date:"j F Y" origine=attribution.get_origine_display %}Ajouté le {{ date }} · {{ origine }}{% endblocktranslate %}{% if attribution.detail_de_l_origine %} · {{ attribution.detail_de_l_origine }}{% endif %}
                             </div>
                         </div>
                     </li>
                 {% endfor %}
             </ul>
         {% else %}
-            <p class="text-muted mb-0" data-testid="openbadge-mes-badges-vide">{% translate "Tu n'as pas encore de badge." %}</p>
+            <p class="text-muted mb-0" data-testid="openbadge-mes-badges-vide">{% translate "Tu ne fais encore partie d'aucun groupe." %}</p>
         {% endif %}
     </div>
 </section>
@@ -41,8 +41,8 @@ ligne, et cachées aux lecteurs d'écran (le nom du badge est écrit à côté).
 {% if badges_a_demander %}
 <section class="card mb-3" aria-labelledby="titre-badges-a-demander" data-testid="openbadge-badges-a-demander">
     <div class="card-body">
-        <h2 class="h4 card-title" id="titre-badges-a-demander">{% translate "Badges à demander" %}</h2>
-        <p class="text-muted">{% translate "Tu fais partie d'un de ces groupes ? Demande le badge : l'équipe du lieu le valide." %}</p>
+        <h2 class="h4 card-title" id="titre-badges-a-demander">{% translate "Demander une reconnaissance" %}</h2>
+        <p class="text-muted">{% translate "Tu fais partie d'un de ces groupes ? Demande la reconnaissance : l'équipe du lieu la valide." %}</p>
         <ul class="list-group list-group-flush">
             {% for element in badges_a_demander %}
                 <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-3">

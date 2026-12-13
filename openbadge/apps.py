@@ -16,7 +16,7 @@ class OpenbadgeConfig(AppConfig):
 
     default_auto_field = "django.db.models.BigAutoField"
     name = "openbadge"
-    verbose_name = _("Badges et valorisation")
+    verbose_name = _("Groupes et reconnaissance")
 
     def ready(self):
         # Import à effet de bord : il branche les signaux qui donnent les badges

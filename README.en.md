@@ -65,7 +65,7 @@ Each venue switches on only the modules it needs. They are grouped into five dom
 | **Membership, subscription and pass** | Offer memberships, subscriptions and passes, and keep track of members. Scan verification, preferential rates. | [BaseBillet/](./BaseBillet/) |
 | **Resource booking** | Open your rooms, machines and equipment to booking by time slots. | [booking/](./booking/) |
 | **Volunteering** | Publish the days you need people: everyone signs up in one click. | [booking/](./booking/) |
-| **Badges and recognition** | Give badges to people (cook, intern, member) and write to them by group. | [openbadge/](./openbadge/) |
+| **Groups and recognition** | Sort people into groups (cook, intern, member), recognise their involvement and write to them by group. | [openbadge/](./openbadge/) |
 
 ### 🏪 Laboutik — take orders and cash in, at the bar as in the kitchen
 
@@ -219,7 +219,7 @@ TiBillet (mono-repo)
 │   ├── BaseBillet/       Events, tickets, memberships, bookings, cart
 │   ├── pages/            Block-based website
 │   ├── booking/          Resource booking, volunteer schedules
-│   ├── openbadge/        Badges
+│   ├── openbadge/        Groups and recognition
 │   ├── crowds/           Contributory budget, crowdfunding
 │   ├── seo/              SEO cache, public network map, observatory
 │   └── tibrss/           RSS feeds

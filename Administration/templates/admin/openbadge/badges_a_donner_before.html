@@ -1,19 +1,19 @@
 {% load i18n %}
 {% comment %}
-EXPLICATION EN HAUT DE L'ONGLET « BADGES »
-/ Explanation at the top of the "Badges" tab
+EXPLICATION EN HAUT DE L'ONGLET « GROUPES » (un Badge s'appelle « groupe » à l'écran)
+/ Explanation at the top of the "Groupes" tab
 
 LOCALISATION : Administration/templates/admin/openbadge/badges_a_donner_before.html
 
 Inclus (template_before, Administration/admin/openbadge.py) par :
 - BadgesADonnerInline : fiches billet, pass, adhésion, événement, tâche, planning de
   bénévoles et ressource. `texte_d_explication` est le help_text du champ
-  `badges_a_donner` du modèle : il dit QUAND le badge est donné ;
+  `badges_a_donner` du modèle : il dit QUAND la personne entre dans le groupe ;
 - AttributionDeBadgeInline : la fiche utilisateur.
 
-FLUX : au chargement, le lien d'ajout de l'onglet devient « Ajouter un badge ». Le texte
-par défaut de Django serait « Ajouter un objet Badge supplémentaire ».
-/ On load, the tab's add link is renamed "Ajouter un badge".
+FLUX : au chargement, le lien d'ajout de l'onglet devient « Ajouter un groupe ». Le texte
+par défaut de Django serait « Ajouter un objet Groupe supplémentaire ».
+/ On load, the tab's add link is renamed "Ajouter un groupe".
 {% endcomment %}
 <div class="border border-base-200 dark:border-base-800 leading-relaxed mb-4 px-4 py-3 rounded-default shadow-xs text-sm"
      data-testid="openbadge-explication-de-l-onglet">
@@ -21,7 +21,7 @@ par défaut de Django serait « Ajouter un objet Badge supplémentaire ».
         {{ inline_admin_formset.opts.texte_d_explication }}
     </p>
     <p>
-        {% translate "La personne garde son badge. Il sert aussi aux envois groupés : une liste Brevo et une étiquette Ghost portent le nom du badge." %}
+        {% translate "La personne reste dans le groupe. Le groupe sert aussi aux envois groupés : une liste Brevo et une étiquette Ghost portent son nom." %}
     </p>
 </div>
 <script>
@@ -34,7 +34,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // / ">" : only the link's direct child span (the text), never the icon span.
     const texteDuLienAjouter = groupeDeLOnglet.querySelector(".add-row > span:last-child");
     if (texteDuLienAjouter) {
-        texteDuLienAjouter.textContent = "{% translate 'Ajouter un badge' as texte_du_lien_ajouter %}{{ texte_du_lien_ajouter|escapejs }}";
+        texteDuLienAjouter.textContent = "{% translate 'Ajouter un groupe' as texte_du_lien_ajouter %}{{ texte_du_lien_ajouter|escapejs }}";
     }
 });
 </script>

@@ -50,7 +50,7 @@ STATUTS_DE_BOOKING_ACQUIS = [
 
 def le_module_openbadge_est_actif():
     """
-    Vrai si le lieu courant a allumé le module « Badges et valorisation ».
+    Vrai si le lieu courant a allumé le module « Groupes et reconnaissance ».
     / True if the current venue switched the badges module on.
     """
     configuration_du_lieu = Configuration.get_solo()

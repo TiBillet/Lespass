@@ -1,5 +1,10 @@
 # OPENBADGE — dossier de suivi de l'app `openbadge` (badges et valorisation)
 
+> **Libellés à l'écran (2026-12-13) :** le module s'affiche « Groupes et reconnaissance ». Un
+> `Badge` s'affiche « groupe ». Une `DemandeDeBadge` s'affiche « demande de reconnaissance ». Le
+> code, les URL et les `data-testid` gardent le mot « badge ». Voir
+> `CHANGELOG/2026-12-13-groupes-et-reconnaissance.md`. Ce dossier garde l'ancien vocabulaire.
+
 Point d'entrée pour tout agent qui travaille sur les badges des personnes : des
 reconnaissances données par un lieu (« Cuisinier », « Stagiaire », « Adhérent »).
 Ces badges servent aussi à écrire à un groupe de personnes via Brevo et Ghost.

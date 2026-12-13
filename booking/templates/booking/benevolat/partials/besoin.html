@@ -10,6 +10,10 @@ Inclus par grille.html (avec_tache=False, suffixe="") et jours_mobile.html
 le même besoin est affiché dans les deux vues.
 Contexte : case = case_du_besoin() (booking/benevolat.py). case.action dit quel bouton
 afficher (tableau des états, spec §5.2).
+Créneau terminé (case.est_termine, passé visible via ConfigurationBenevolat) : badge
+« Terminé ». Sans le droit de modifier le passé, case.action vaut "termine" : aucun
+bouton. Le serveur refuse de toute façon (droits_sur_le_passe dans chaque vue).
+/ Finished slot: "Terminé" badge; read-only when action is "termine".
 
 Les boutons postent en htmx. hx-target / hx-swap sont hérités de la zone
 (partials/zone.html) : la réponse remplace toute la zone.
@@ -23,7 +27,7 @@ sur ces boutons : un bouton désactivé perd le focus avant le remplacement. Le 
 est géré côté serveur (get_or_create, retrait déjà fait = rien à faire).
 / The action button keeps the SAME id in every state: htmx restores focus by id.
 -->
-<div class="bv-besoin{% if case.user_est_inscrit %} bv-besoin--moi{% elif case.est_couvert %} bv-besoin--couvert{% endif %}"
+<div class="bv-besoin{% if case.user_est_inscrit %} bv-besoin--moi{% elif case.est_termine %} bv-besoin--termine{% elif case.est_couvert %} bv-besoin--couvert{% endif %}"
      data-testid="benevolat-besoin-{{ suffixe }}{{ case.besoin.pk }}">
 
     <div class="bv-besoin__tete">
@@ -51,7 +55,12 @@ est géré côté serveur (get_or_create, retrait déjà fait = rien à faire).
     </ul>
 
     <div class="bv-besoin__action">
-        {% if case.action == "connexion" %}
+        {% if case.est_termine %}
+            <span class="bv-badge bv-badge--termine" data-testid="benevolat-termine-{{ suffixe }}{{ case.besoin.pk }}">{% translate "Terminé" %}</span>
+        {% endif %}
+        {% if case.action == "termine" %}
+            {# Lecture seule : aucun bouton. / Read only: no button. #}
+        {% elif case.action == "connexion" %}
             {% if case.est_couvert %}<span class="bv-badge bv-badge--couvert">{% translate "Couvert" %}</span>{% endif %}
             {# Lien direct vers le guichet de connexion. Retour sur ce planning, à la semaine #}
             {# de la case (?semaine=). Ce partiel est aussi rendu par htmx : on construit #}

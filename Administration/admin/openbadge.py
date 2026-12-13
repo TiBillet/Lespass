@@ -2,6 +2,10 @@
 Administration des badges (app openbadge).
 / Admin for the badges (openbadge app).
 
+À l'écran, un Badge s'appelle « groupe » : module « Groupes et reconnaissance ».
+Une DemandeDeBadge s'appelle « demande de reconnaissance ». Le code garde le mot « badge ».
+/ On screen, a Badge is called "groupe" and a DemandeDeBadge a "demande de reconnaissance".
+
 LOCALISATION : Administration/admin/openbadge.py
 
 Spec : TECH_DOC/SESSIONS/OPENBADGE/SPEC.md (§5.6, §5.9)
@@ -74,8 +78,8 @@ class BadgesADonnerInline(TabularInline):
     # INDISPENSABLE : BadgeAdmin a un search_fields, sinon Django refuse de démarrer.
     # / REQUIRED: BadgeAdmin has search_fields.
     autocomplete_fields = ["badge"]
-    verbose_name = pgettext_lazy("openbadge", "Badge")
-    verbose_name_plural = _("Badges")
+    verbose_name = pgettext_lazy("openbadge", "Groupe")
+    verbose_name_plural = _("Groupes")
     template_before = "admin/openbadge/badges_a_donner_before.html"
     texte_d_explication = ""
 
@@ -159,8 +163,8 @@ class DetenteursDuBadgeInline(TabularInline):
     # / No title above each row: it repeated "badge · email".
     hide_title = True
     can_delete = False
-    verbose_name = _("Détenteur")
-    verbose_name_plural = _("Détenteurs")
+    verbose_name = _("Membre")
+    verbose_name_plural = _("Membres")
     fields = ["user", "attribue_le", "origine", "detail_de_l_origine"]
     readonly_fields = ["user", "attribue_le", "origine", "detail_de_l_origine"]
 
@@ -225,11 +229,11 @@ class BadgeAdmin(ModelAdmin):
             badge.couleur,
         )
 
-    @admin.display(description=_("Détenteurs"), ordering="nombre_d_attributions")
+    @admin.display(description=_("Membres"), ordering="nombre_d_attributions")
     def nombre_de_detenteurs(self, badge):
         return badge.nombre_d_attributions
 
-    @admin.display(description=_("Donné automatiquement par"))
+    @admin.display(description=_("Ajout automatique depuis"))
     def donne_automatiquement_par(self, badge):
         """
         Les fiches qui donnent ce badge : celles où il est choisi dans l'onglet « Badges ».
@@ -255,7 +259,7 @@ class BadgeAdmin(ModelAdmin):
 
         if not sources_du_badge:
             return _(
-                "Aucune fiche pour l'instant. Choisissez ce badge dans l'onglet « Badges » "
+                "Aucune fiche pour l'instant. Choisissez ce groupe dans l'onglet « Groupes » "
                 "d'un événement, d'un produit, d'une tâche, d'un planning ou d'une ressource."
             )
         return format_html_join(
@@ -265,7 +269,7 @@ class BadgeAdmin(ModelAdmin):
         )
 
     @action(
-        description=_("Donner aux personnes déjà concernées"),
+        description=_("Ajouter les personnes déjà concernées"),
         url_path="donner-aux-personnes-deja-concernees",
         permissions=["custom_actions_detail"],
     )
@@ -285,7 +289,7 @@ class BadgeAdmin(ModelAdmin):
         messages.success(
             request,
             _(
-                "%(donnes)s badge(s) donné(s). %(relances)s envoi(s) vers Brevo et Ghost relancé(s)."
+                "%(donnes)s personne(s) ajoutée(s) au groupe. %(relances)s envoi(s) vers Brevo et Ghost relancé(s)."
             )
             % {"donnes": nombre_de_badges_donnes, "relances": nombre_d_envois_relances},
         )
@@ -488,14 +492,14 @@ class AttributionDeBadgeInline(TabularInline):
     extra = 0
     template_before = "admin/openbadge/badges_a_donner_before.html"
     texte_d_explication = _(
-        "Un badge ajouté ici est donné par vous. Le retirer ne retire rien chez Brevo "
+        "Un groupe ajouté ici est ajouté par vous. Le retirer ne retire rien chez Brevo "
         "ni chez Ghost : faites-le aussi à la main chez eux."
     )
     # Pas de titre au-dessus de chaque ligne : il répétait « badge · email ».
     # / No title above each row: it repeated "badge · email".
     hide_title = True
-    verbose_name = pgettext_lazy("openbadge", "Badge")
-    verbose_name_plural = _("Badges")
+    verbose_name = pgettext_lazy("openbadge", "Groupe")
+    verbose_name_plural = _("Groupes")
     fields = ["badge", "attribue_le", "origine", "detail_de_l_origine", "attribue_par"]
     readonly_fields = ["attribue_le", "origine", "detail_de_l_origine", "attribue_par"]
     autocomplete_fields = ["badge"]

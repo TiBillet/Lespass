@@ -23,9 +23,11 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 
-# Le mot « Badge » seul a déjà une traduction ailleurs dans le projet (« Insigne », un widget
-# des pages). Ici, il passe par le contexte « openbadge » : pgettext_lazy("openbadge", "Badge").
-# / "Badge" alone is already translated elsewhere ("Insigne"): use the "openbadge" context.
+# À l'écran, un Badge s'appelle « Groupe » (module « Groupes et reconnaissance »). Le code
+# garde le mot « badge ». Le mot « Groupe » seul sert ailleurs dans le projet (groupes de
+# ressources, groupes Django) : ici, il passe par le contexte « openbadge » :
+# pgettext_lazy("openbadge", "Groupe").
+# / On screen, a Badge is called "Groupe". The code keeps "badge". Use the "openbadge" context.
 
 # Une couleur au format #RRGGBB, comme le donne un sélecteur de couleur.
 # / A #RRGGBB colour, as given by a colour picker.
@@ -57,7 +59,7 @@ class Badge(models.Model):
     nom = models.CharField(
         max_length=100,
         unique=True,
-        verbose_name=_("Nom du badge"),
+        verbose_name=_("Nom du groupe"),
         help_text=_(
             "Par exemple : « Cuisinier », « Stagiaire ». "
             "C'est aussi le nom de l'étiquette Ghost et de la liste Brevo."
@@ -68,7 +70,7 @@ class Badge(models.Model):
         blank=True,
         default="",
         verbose_name=_("Description"),
-        help_text=_("Ce que reconnaît ce badge. Affichée dans « Mon compte »."),
+        help_text=_("Ce que reconnaît ce groupe. Affichée dans « Mon compte »."),
     )
 
     couleur = models.CharField(
@@ -83,9 +85,9 @@ class Badge(models.Model):
 
     peut_etre_reclame = models.BooleanField(
         default=False,
-        verbose_name=_("Peut être réclamé par tous les utilisateurs"),
+        verbose_name=_("Ouvert aux demandes de reconnaissance"),
         help_text=_(
-            "Si coché, chaque personne voit ce badge dans « Mon compte » et peut le demander. "
+            "Si coché, chaque personne voit ce groupe dans « Mon compte » et peut demander à y être reconnue. "
             "Un admin accepte ou refuse la demande."
         ),
     )
@@ -106,8 +108,8 @@ class Badge(models.Model):
     )
 
     class Meta:
-        verbose_name = pgettext_lazy("openbadge", "Badge")
-        verbose_name_plural = _("Badges")
+        verbose_name = pgettext_lazy("openbadge", "Groupe")
+        verbose_name_plural = _("Groupes")
         ordering = ["nom"]
 
     def __str__(self):
@@ -135,7 +137,7 @@ class AttributionDeBadge(models.Model):
     BENEVOLAT = "BE"
     RESSOURCE = "RE"
     ORIGINE_CHOICES = [
-        (ADMIN, _("Donné par un admin")),
+        (ADMIN, _("Ajouté par un admin")),
         (DEMANDE, _("Demande acceptée")),
         (ADHESION, _("Adhésion")),
         (BILLET, _("Billet")),
@@ -156,7 +158,7 @@ class AttributionDeBadge(models.Model):
         Badge,
         on_delete=models.PROTECT,
         related_name="attributions",
-        verbose_name=pgettext_lazy("openbadge", "Badge"),
+        verbose_name=pgettext_lazy("openbadge", "Groupe"),
     )
 
     user = models.ForeignKey(
@@ -168,7 +170,7 @@ class AttributionDeBadge(models.Model):
 
     attribue_le = models.DateTimeField(
         auto_now_add=True,
-        verbose_name=_("Reçu le"),
+        verbose_name=_("Ajouté le"),
     )
 
     origine = models.CharField(
@@ -194,12 +196,12 @@ class AttributionDeBadge(models.Model):
         null=True,
         blank=True,
         related_name="badges_attribues",
-        verbose_name=_("Attribué par"),
+        verbose_name=_("Ajouté par"),
     )
 
     class Meta:
-        verbose_name = _("Badge reçu")
-        verbose_name_plural = _("Badges reçus")
+        verbose_name = _("Groupe rejoint")
+        verbose_name_plural = _("Groupes rejoints")
         ordering = ["-attribue_le"]
         constraints = [
             models.UniqueConstraint(
@@ -246,7 +248,7 @@ class DemandeDeBadge(models.Model):
         Badge,
         on_delete=models.CASCADE,
         related_name="demandes",
-        verbose_name=pgettext_lazy("openbadge", "Badge"),
+        verbose_name=pgettext_lazy("openbadge", "Groupe"),
     )
 
     user = models.ForeignKey(
@@ -284,8 +286,8 @@ class DemandeDeBadge(models.Model):
     )
 
     class Meta:
-        verbose_name = _("Demande de badge")
-        verbose_name_plural = _("Demandes de badge")
+        verbose_name = _("Demande de reconnaissance")
+        verbose_name_plural = _("Demandes de reconnaissance")
         ordering = ["-created_at"]
         constraints = [
             # Une seule demande EN ATTENTE par personne et par badge. Une demande

@@ -1,7 +1,7 @@
 {% load i18n %}
 <!--
-BOUTON « JE VEUX CE BADGE »
-/ "I want this badge" button
+BOUTON « DEMANDER LA RECONNAISSANCE » (un Badge s'appelle « groupe » à l'écran)
+/ "Ask for recognition" button (a Badge is called "groupe" on screen)
 
 LOCALISATION : openbadge/templates/openbadge/partials/bouton_de_demande.html
 
@@ -22,7 +22,7 @@ Contexte : badge, demande_envoyee (bool), erreur (texte, en cas de refus 422).
                 hx-swap="outerHTML"
                 data-loading-disable
                 data-testid="openbadge-bouton-demander-{{ badge.uuid }}">
-            {% translate "Je veux ce badge" %}
+            {% translate "Demander la reconnaissance" %}
         </button>
         {% if erreur %}
             <div class="text-danger small mt-1" role="alert" data-testid="openbadge-demande-erreur-{{ badge.uuid }}">{{ erreur }}</div>

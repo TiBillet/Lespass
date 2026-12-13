@@ -201,15 +201,15 @@ def envoyer_le_mail_de_demande_aux_admins(uuid_de_la_demande):
 
     contexte_du_mail = {
         "username": _("Administrateur"),
-        "title": _("%(lieu)s : nouvelle demande de badge")
+        "title": _("%(lieu)s : nouvelle demande de reconnaissance")
         % {"lieu": configuration_du_lieu.organisation},
-        "sub_title": _("Badges et valorisation"),
-        "main_text": _("%(personne)s demande le badge « %(badge)s ».")
+        "sub_title": _("Groupes et reconnaissance"),
+        "main_text": _("%(personne)s demande à être reconnu·e dans le groupe « %(badge)s ».")
         % {"personne": nom_de_la_personne, "badge": demande.badge.nom},
         "table_info": {
             _("Personne"): nom_de_la_personne,
             _("Email"): demande.user.email,
-            pgettext("openbadge", "Badge"): demande.badge.nom,
+            pgettext("openbadge", "Groupe"): demande.badge.nom,
         },
         "button": {
             "text": _("Voir les demandes"),
@@ -243,14 +243,14 @@ def envoyer_le_mail_de_badge_accepte(uuid_de_la_demande):
 
     contexte_du_mail = {
         "username": nom_lisible_de_la_personne(demande.user) or demande.user.email,
-        "title": _("Tu as reçu le badge « %(badge)s »") % {"badge": demande.badge.nom},
+        "title": _("Tu fais maintenant partie du groupe « %(badge)s »") % {"badge": demande.badge.nom},
         "sub_title": configuration_du_lieu.organisation,
         "main_text": _(
-            "Ta demande est acceptée : le badge « %(badge)s » est maintenant dans ton compte."
+            "Ta demande est acceptée : le groupe « %(badge)s » est maintenant dans ton compte."
         )
         % {"badge": demande.badge.nom},
         "button": {
-            "text": _("Voir mes badges"),
+            "text": _("Voir mes groupes"),
             "url": f"https://{domaine_du_lieu}/my_account/openbadges/",
         },
         "end_text": _("Merci"),

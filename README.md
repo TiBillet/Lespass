@@ -65,7 +65,7 @@ Chaque lieu active seulement les modules dont il a besoin. Ils sont rangés en c
 | **Adhésion, abonnement et pass** | Proposer des adhésions, abonnements et pass, et suivre qui en fait partie. Vérification au scan, tarifs préférentiels. | [BaseBillet/](./BaseBillet/) |
 | **Réservation de ressources** | Ouvrir vos salles, machines et équipements à la réservation par créneaux. | [booking/](./booking/) |
 | **Bénévolat** | Publier les jours où vous avez besoin de monde : chacun s'inscrit en un clic. | [booking/](./booking/) |
-| **Badges et valorisation** | Donner des badges aux personnes (cuisinier, stagiaire, adhérent) et leur écrire par groupe. | [openbadge/](./openbadge/) |
+| **Groupes et reconnaissance** | Ranger les personnes en groupes (cuisinier, stagiaire, adhérent), reconnaître leur engagement et leur écrire par groupe. | [openbadge/](./openbadge/) |
 
 ### 🏪 Laboutik — prendre les commandes et encaisser au bar comme en cuisine
 
@@ -219,7 +219,7 @@ TiBillet (mono-repo)
 │   ├── BaseBillet/       Événements, billets, adhésions, réservations, panier
 │   ├── pages/            Site web par blocs
 │   ├── booking/          Réservation de ressources, plannings de bénévoles
-│   ├── openbadge/        Badges
+│   ├── openbadge/        Groupes et reconnaissance
 │   ├── crowds/           Budget contributif, financement participatif
 │   ├── seo/              Cache SEO, carte publique du réseau, observatoire
 │   └── tibrss/           Flux RSS

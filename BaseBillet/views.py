@@ -2050,11 +2050,12 @@ class MyAccount(viewsets.ViewSet):
     @action(detail=False, methods=['GET'])
     def openbadges(self, request):
         """
-        GET /my_account/openbadges/ : « Mes badges » (app openbadge).
-        / "My badges" (openbadge app).
+        GET /my_account/openbadges/ : « Mes groupes » (app openbadge : un Badge s'appelle
+        « groupe » à l'écran).
+        / "My groups" (openbadge app).
 
-        Deux blocs : les badges reçus, puis les badges que la personne peut demander
-        (case « Peut être réclamé par tous les utilisateurs », pas encore détenus).
+        Deux blocs : les groupes rejoints, puis les groupes où la personne peut demander
+        une reconnaissance (case « Ouvert aux demandes de reconnaissance », pas encore rejoints).
         N'existe que si le module est actif.
         Spec : TECH_DOC/SESSIONS/OPENBADGE/SPEC.md (§5.5)
         """

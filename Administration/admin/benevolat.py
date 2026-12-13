@@ -13,10 +13,12 @@ ses décorateurs @admin.register enregistrent les admins sur staff_admin_site.
 - TacheBenevoleAdmin : le catalogue des tâches du lieu.
 - PlanningBenevoleAdmin : la fiche du planning avec, selon son type, ses besoins à venir
   (ponctuel) ou sa semaine type (hebdomadaire, §11.2), et l'action « Répéter des besoins »
-  (spec §5.7, plannings ponctuels seulement).
+  (spec §5.7, plannings ponctuels seulement), et la page « Bilan des heures » avec son
+  export CSV (calculs dans booking/bilan_benevolat.py).
 - BesoinBenevoleAdmin : la page « Besoins », tous les besoins de tous les plannings,
   « À venir » par défaut (§11.2).
 - InscriptionBenevoleAdmin : la liste des inscriptions, en lecture seule, avec suppression.
+- ConfigurationBenevolatAdmin : les réglages du planning (le passé : le voir, le modifier).
 """
 import datetime
 import uuid
@@ -24,7 +26,7 @@ import uuid
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.db import transaction
 from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
@@ -32,6 +34,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import format_html
+from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import TabularInline
 from unfold.contrib.filters.admin import RelatedDropdownFilter
@@ -40,7 +43,7 @@ from unfold.decorators import action
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tiré de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
-from Administration.admin.base import ModelAdmin
+from Administration.admin.base import ModelAdmin, SingletonAdmin
 from Administration.admin.site import staff_admin_site
 # L'onglet « Badges » des fiches (app openbadge).
 # / The "Badges" tab of the change pages (openbadge app).
@@ -51,8 +54,15 @@ from Administration.admin.openbadge import (
 )
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from BaseBillet.models import Configuration
+from booking.bilan_benevolat import (
+    DUREE_D_UNE_JOURNEE_EN_MINUTES,
+    annee_du_bilan,
+    bilan_du_benevolat,
+    generer_csv_du_bilan,
+)
 from booking.models import (
     BesoinBenevole,
+    ConfigurationBenevolat,
     InscriptionBenevole,
     LigneDeSemaineType,
     PlanningBenevole,
@@ -585,7 +595,20 @@ class PlanningBenevoleAdmin(ModelAdmin):
 
     def get_urls(self):
         urls_standard = super().get_urls()
+        # « bilan/ » passe AVANT les routes standard : sinon « <path:object_id>/ »
+        # la prendrait pour l'identifiant d'un planning.
+        # / "bilan/" goes BEFORE the standard routes, or "<path:object_id>/" grabs it.
         urls_du_planning = [
+            path(
+                "bilan/",
+                self.admin_site.admin_view(self.bilan),
+                name="booking_planningbenevole_bilan",
+            ),
+            path(
+                "bilan/csv/",
+                self.admin_site.admin_view(self.bilan_csv),
+                name="booking_planningbenevole_bilan_csv",
+            ),
             path(
                 "<path:object_id>/repeter/",
                 self.admin_site.admin_view(self.repeter),
@@ -682,6 +705,63 @@ class PlanningBenevoleAdmin(ModelAdmin):
             "adresse_de_la_fiche": reverse("staff_admin:booking_planningbenevole_change", args=[planning.pk]),
         }
         return render(request, "admin/booking/planning_repeter.html", contexte)
+
+    def bilan(self, request):
+        """
+        Page « Bilan des heures » : les heures de bénévolat d'une année, par mois et
+        par tâche, avec le nombre de personnes. Lecture seule, aucune donnée
+        personnelle (booking/bilan_benevolat.py).
+        / "Hours report" page: one year's volunteering hours, per month and task.
+
+        L'année vient du paramètre ?annee= de l'adresse ; par défaut, l'année en cours.
+
+        :return: le gabarit admin/booking/bilan_benevolat.html
+        """
+        if not TenantAdminPermissionWithRequest(request):
+            raise PermissionDenied
+
+        annee = annee_du_bilan(request.GET.get("annee"))
+        bilan = bilan_du_benevolat(annee)
+        annee_en_cours = annee_du_bilan(None)
+
+        # Pas d'année suivante au-delà de l'année en cours : le futur n'a pas de bilan.
+        # / No "next year" link past the current year.
+        if annee < annee_en_cours:
+            annee_suivante = annee + 1
+        else:
+            annee_suivante = None
+
+        adresse_de_la_page = reverse("staff_admin:booking_planningbenevole_bilan")
+        contexte = {
+            **self.admin_site.each_context(request),
+            "title": _("Bilan des heures de bénévolat"),
+            "bilan": bilan,
+            "adresse_de_la_page": adresse_de_la_page,
+            "annee_precedente": annee - 1,
+            "annee_suivante": annee_suivante,
+            "adresse_du_csv": (
+                reverse("staff_admin:booking_planningbenevole_bilan_csv")
+                + f"?annee={annee}"
+            ),
+            "duree_d_une_journee_en_heures": DUREE_D_UNE_JOURNEE_EN_MINUTES // 60,
+        }
+        return render(request, "admin/booking/bilan_benevolat.html", contexte)
+
+    def bilan_csv(self, request):
+        """
+        Le bouton « Télécharger (CSV) » : le même bilan, même année, en CSV.
+        / The CSV download of the same report.
+        """
+        if not TenantAdminPermissionWithRequest(request):
+            raise PermissionDenied
+
+        annee = annee_du_bilan(request.GET.get("annee"))
+        bilan = bilan_du_benevolat(annee)
+        contenu, nom_du_fichier, type_du_contenu = generer_csv_du_bilan(bilan)
+
+        reponse = HttpResponse(contenu, content_type=type_du_contenu)
+        reponse["Content-Disposition"] = f'attachment; filename="{nom_du_fichier}"'
+        return reponse
 
     def has_delete_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
@@ -871,6 +951,76 @@ class InscriptionBenevoleAdmin(ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+    def has_view_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+
+@admin.register(ConfigurationBenevolat, site=staff_admin_site)
+class ConfigurationBenevolatAdmin(SingletonAdmin):
+    """
+    « Configuration du planning de bénévoles » : une seule page de réglages par lieu.
+    / Volunteer planning settings: one settings page per venue.
+
+    LOCALISATION : Administration/admin/benevolat.py
+
+    Les réglages sont lus par booking/benevolat.py (droits_sur_le_passe) : la page
+    publique du planning et chacune de ses actions (booking/views_benevolat.py).
+    / Read by booking/benevolat.py (droits_sur_le_passe): the public planning page
+      and each of its actions.
+    """
+    compressed_fields = True
+    warn_unsaved_form = True
+
+    # Mis à None : SingletonModelAdmin (django-solo) impose son propre gabarit, et
+    # celui d'Unfold n'est pas atteint sinon.
+    # / Set to None: solo's template would win over Unfold's otherwise.
+    change_form_template = None
+
+    fieldsets = (
+        (_("Les semaines passées"), {
+            "fields": (
+                "passe_visible",
+                "passe_visible_par_tout_le_monde",
+                "passe_modifiable_par_tout_le_monde",
+            ),
+            # Unfold rend la description sans retrait, alors que le titre de la section en a
+            # un (px-3 = 0,75 rem) : le paragraphe reprend ce retrait pour s'aligner dessus.
+            # format_lazy, pas format_html : la classe est lue au démarrage, et la
+            # traduction doit se faire à l'affichage, dans la langue de la personne.
+            # / Unfold renders the description flush left; the padding aligns it with
+            # the section title. format_lazy keeps the translation lazy.
+            "description": format_lazy(
+                '<p style="padding: 0 0.75rem;" data-testid="configuration-benevolat-explication">{}</p>',
+                _(
+                    "Pour que les bénévoles valorisent le temps donné : ils retrouvent leurs "
+                    "créneaux passés, et peuvent noter après coup ceux qu'ils ont vraiment tenus. "
+                    "Le bilan des heures compte ces créneaux. L'équipe du lieu peut toujours "
+                    "modifier le passé dès qu'il est visible."
+                ),
+            ),
+        }),
+    )
+
+    # Les deux réglages qui dépendent du premier n'apparaissent que lorsqu'il est coché.
+    # Le troisième demande en plus que le passé soit visible par tout le monde : on ne
+    # modifie pas ce qu'on ne voit pas (même règle que droits_sur_le_passe).
+    # / Dependent settings only show when the past is visible.
+    conditional_fields = {
+        "passe_visible_par_tout_le_monde": "passe_visible == true",
+        "passe_modifiable_par_tout_le_monde": "passe_visible == true && passe_visible_par_tout_le_monde == true",
+    }
+
+    def has_add_permission(self, request):
+        # Singleton : django-solo crée la ligne tout seul (get_or_create).
+        # / Singleton: solo creates the row itself.
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)

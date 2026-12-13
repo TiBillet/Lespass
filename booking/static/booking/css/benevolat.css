@@ -189,6 +189,11 @@
 }
 .bv-besoin--moi { background: var(--bv-signal-doux); border-color: transparent; }
 .bv-besoin--couvert { background: var(--bv-teinte); --bv-fond-pastille: var(--bv-blanc); }
+/* Créneau terminé (passé visible, ConfigurationBenevolat) : fond creux, bord pointillé.
+   Le texte garde son contraste : le mot « Terminé » porte l'information, pas la couleur.
+   / Finished slot: hollow background, dashed border; the word carries the meaning. */
+.bv-besoin--termine { background: var(--bv-teinte); border-style: dashed; border-color: var(--bv-bord-bouton); }
+.bv-badge--termine { background: var(--bv-creux); border-color: transparent; color: var(--bv-encre-douce); }
 .bv-besoin__tete { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .bv-besoin__plage { font-weight: 700; font-size: .875rem; font-variant-numeric: tabular-nums; }
 .bv-besoin__plage--sous { font-weight: 400; }

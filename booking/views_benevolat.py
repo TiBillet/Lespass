@@ -62,6 +62,7 @@ from booking.benevolat import (
     aujourd_hui_au_lieu,
     compte_d_une_personne_inscrite_par_l_equipe,
     construire_le_planning,
+    droits_sur_le_passe,
     inscription_du_jeton,
     lire_la_semaine_demandee,
     peut_s_inscrire_au_planning,
@@ -232,6 +233,10 @@ class NouveauCreneauSerializer(serializers.Serializer):
       « nouvelle_tache_nom » et « nouvelle_tache_consignes ».
     La création de la tâche se fait dans la vue, jamais ici.
     / The task comes from ONE of the two blocks: an existing task (uuid), or a new one.
+
+    Contexte : « passe_autorise » (bool). Vrai quand l'équipe peut modifier le passé
+    (droits_sur_le_passe, booking/benevolat.py) : un jour passé est alors accepté.
+    / Context "passe_autorise": a past day is accepted when the past is editable.
     """
     date = serializers.DateField(
         error_messages={"invalid": _("Ce jour n'est pas valide.")},
@@ -264,9 +269,10 @@ class NouveauCreneauSerializer(serializers.Serializer):
     def validate(self, donnees):
         erreurs = {}
 
-        # Le passé n'est jamais affiché sur le planning : on n'y ajoute rien.
-        # / The past is never shown on the planning: nothing is added there.
-        if donnees["date"] < aujourd_hui_au_lieu():
+        # Un jour passé n'est accepté que si le passé est modifiable (ConfigurationBenevolat).
+        # / A past day is only accepted when the past is editable.
+        passe_autorise = self.context.get("passe_autorise", False)
+        if donnees["date"] < aujourd_hui_au_lieu() and not passe_autorise:
             erreurs["date"] = _("Ce jour est passé.")
 
         # Mêmes règles que l'admin : les deux heures ou aucune, et pas début = fin.
@@ -369,7 +375,8 @@ class BenevolatViewSet(viewsets.ViewSet):
         / Renders the up-to-date planning zone, with an optional toast.
 
         :param semaine: la date du besoin touché : la zone montre sa semaine. Une semaine
-            déjà passée retombe sur la semaine par défaut (choisir_la_semaine).
+            déjà passée retombe sur la semaine par défaut, sauf si la personne peut voir
+            le passé (choisir_la_semaine, droits_sur_le_passe).
         """
         context = construire_le_planning(
             planning, request.user, user_est_admin=user_est_admin_du_lieu(request), semaine=semaine,
@@ -522,11 +529,17 @@ class BenevolatViewSet(viewsets.ViewSet):
         # / The name dialog posts with fenetre_nom=1; a refusal must close it.
         vient_de_la_fenetre = request.POST.get("fenetre_nom") == "1"
 
-        if besoin.est_passe():
-            return self._reponse_zone(
-                request, planning, besoin.date, toast_texte=_("Ce créneau est passé."), toast_niveau="error",
-                fermer_la_fenetre=vient_de_la_fenetre, status=422,
-            )
+        # Un créneau terminé : refusé, sauf si la personne peut modifier le passé
+        # (ConfigurationBenevolat). Cacher le bouton ne suffit pas, on revérifie ici.
+        # / A finished slot: refused unless this person may edit the past.
+        besoin_est_termine = besoin.est_passe()
+        if besoin_est_termine:
+            peut_modifier_le_passe = droits_sur_le_passe(user_est_admin_du_lieu(request))["modifier"]
+            if not peut_modifier_le_passe:
+                return self._reponse_zone(
+                    request, planning, besoin.date, toast_texte=_("Ce créneau est passé."), toast_niveau="error",
+                    fermer_la_fenetre=vient_de_la_fenetre, status=422,
+                )
 
         if not peut_s_inscrire_au_planning(request.user, planning, timezone.now()):
             return self._reponse_zone(
@@ -573,6 +586,15 @@ class BenevolatViewSet(viewsets.ViewSet):
             user=request.user,
         )
 
+        # Créneau terminé : pas de mail de confirmation, il n'y a plus de rendez-vous.
+        # / Finished slot: no confirmation email, there is no appointment anymore.
+        if besoin_est_termine:
+            return self._reponse_zone(
+                request, planning, besoin.date,
+                toast_texte=_("C'est noté, merci pour ce temps donné !"),
+                fermer_la_fenetre=vient_de_la_fenetre,
+            )
+
         if inscription_vient_d_etre_creee:
             uuid_de_l_inscription = str(inscription.pk)
             transaction.on_commit(lambda: envoyer_confirmation_benevole.delay(uuid_de_l_inscription))
@@ -614,7 +636,9 @@ class BenevolatViewSet(viewsets.ViewSet):
 
         - Avant le délai (debut() - delai_desinscription_heures) : retrait silencieux.
         - Après le délai : le retrait marche aussi, et l'équipe est prévenue par mail (P10).
-        - Besoin passé : refusé (422).
+        - Besoin passé : refusé (422), sauf si la personne peut modifier le passé
+          (ConfigurationBenevolat). Le retrait est alors une simple correction :
+          l'équipe n'est pas prévenue.
         On ne supprime que l'inscription de la personne connectée.
         / Only the logged-in person's own sign-up is deleted.
         """
@@ -626,10 +650,13 @@ class BenevolatViewSet(viewsets.ViewSet):
             pk=pk,
             planning__published=True,
         )
-        if besoin.est_passe():
-            return self._reponse_du_retrait(
-                request, besoin, toast_texte=_("Ce créneau est passé."), toast_niveau="error", status=422,
-            )
+        besoin_est_termine = besoin.est_passe()
+        if besoin_est_termine:
+            peut_modifier_le_passe = droits_sur_le_passe(user_est_admin_du_lieu(request))["modifier"]
+            if not peut_modifier_le_passe:
+                return self._reponse_du_retrait(
+                    request, besoin, toast_texte=_("Ce créneau est passé."), toast_niveau="error", status=422,
+                )
 
         inscription_de_la_personne = InscriptionBenevole.objects.filter(
             besoin=besoin, user=request.user,
@@ -638,6 +665,12 @@ class BenevolatViewSet(viewsets.ViewSet):
             # Déjà retirée (double clic, autre onglet) : on montre l'état réel.
             # / Already withdrawn: show the real state.
             return self._reponse_du_retrait(request, besoin)
+
+        if besoin_est_termine:
+            # Correction du passé : on supprime, sans mail de désistement à l'équipe.
+            # / Correcting the past: delete, no withdrawal email to the team.
+            inscription_de_la_personne.delete()
+            return self._reponse_du_retrait(request, besoin, toast_texte=_("Tu n'es plus sur ce créneau."))
 
         # Même mécanisme que le lien du mail (desistement) : booking/benevolat.py.
         # / Same mechanism as the email link.
@@ -769,7 +802,8 @@ class BenevolatViewSet(viewsets.ViewSet):
 
         FLUX DU POST :
         1. Admin du lieu, revérifié ici (403 sinon) : cacher le lien ne protège rien.
-        2. Planning publié (404), besoin pas passé (422). PAS de contrôle d'adhésion :
+        2. Planning publié (404), besoin pas passé (422) sauf passé modifiable
+           (ConfigurationBenevolat, sans mail). PAS de contrôle d'adhésion :
            l'équipe décide qui elle inscrit.
         3. Personne nouvelle : compte_d_une_personne_inscrite_par_l_equipe (booking/benevolat.py)
            la rattache au lieu (compte inactif sans mot de passe) et n'écrit prénom et nom
@@ -791,7 +825,10 @@ class BenevolatViewSet(viewsets.ViewSet):
         if request.method == "GET":
             return self._reponse_fenetre_de_l_equipe(request, besoin)
 
-        if besoin.est_passe():
+        # Créneau terminé : accepté seulement si le passé est modifiable (ConfigurationBenevolat).
+        # / Finished slot: accepted only when the past is editable.
+        besoin_est_termine = besoin.est_passe()
+        if besoin_est_termine and not droits_sur_le_passe(user_est_admin=True)["modifier"]:
             return self._reponse_zone(
                 request, besoin.planning, besoin.date, toast_texte=_("Ce créneau est passé."), toast_niveau="error",
                 fermer_la_fenetre=True, status=422,
@@ -827,7 +864,9 @@ class BenevolatViewSet(viewsets.ViewSet):
             defaults={"inscrit_par": request.user},
         )
 
-        if inscription_vient_d_etre_creee:
+        # Pas de mail pour un créneau terminé : il n'y a plus de rendez-vous.
+        # / No email for a finished slot.
+        if inscription_vient_d_etre_creee and not besoin_est_termine:
             uuid_de_l_inscription = str(inscription.pk)
             transaction.on_commit(
                 lambda: envoyer_confirmation_benevole.delay(uuid_de_l_inscription, par_l_equipe=True)
@@ -948,7 +987,8 @@ class BenevolatViewSet(viewsets.ViewSet):
         FLUX DU POST :
         1. Admin du lieu, revérifié ici (403 sinon) : cacher le bouton ne protège rien.
         2. Planning publié (404 sinon).
-        3. NouveauCreneauSerializer : jour pas passé, heures, tâche. Erreur → fenêtre en 422.
+        3. NouveauCreneauSerializer : jour pas passé (sauf passé modifiable), heures, tâche.
+           Erreur → fenêtre en 422.
         4. Nouvelle tâche : on réutilise une tâche qui porte déjà ce nom (majuscules
            ignorées), sinon on la crée avec ses consignes. Puis le besoin, sans ligne de
            semaine type : c'est un besoin ponctuel, comme ceux saisis dans l'admin.
@@ -966,7 +1006,10 @@ class BenevolatViewSet(viewsets.ViewSet):
                 return HttpResponse(status=400)
             return self._reponse_fenetre_du_creneau(request, planning, date_du_creneau)
 
-        serializer = NouveauCreneauSerializer(data=request.POST)
+        # L'équipe ajoute un créneau dans le passé seulement si le passé est modifiable.
+        # / The team adds a past slot only when the past is editable.
+        passe_autorise = droits_sur_le_passe(user_est_admin=True)["modifier"]
+        serializer = NouveauCreneauSerializer(data=request.POST, context={"passe_autorise": passe_autorise})
         if not serializer.is_valid():
             erreurs = {}
             for nom_du_champ, messages_d_erreur in serializer.errors.items():

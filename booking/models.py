@@ -25,6 +25,7 @@ from fedow_connect.utils import dround
 from root_billet.models import RootConfiguration
 from stripe import InvalidRequestError
 from stdimage import StdImageField
+from solo.models import SingletonModel
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +62,8 @@ class Resource(models.Model):
         "openbadge.Badge",
         blank=True,
         related_name="ressources",
-        verbose_name=_("Badges à donner"),
-        help_text=_("Ces badges sont donnés à la personne quand sa réservation de cette ressource est confirmée."),
+        verbose_name=_("Groupes à rejoindre"),
+        help_text=_("La personne entre dans ces groupes quand sa réservation de cette ressource est confirmée."),
     )
 
     # Image de la ressource : carte de /booking/ et en-tête de sa page.
@@ -986,8 +987,8 @@ class TacheBenevole(models.Model):
         "openbadge.Badge",
         blank=True,
         related_name="taches_benevoles",
-        verbose_name=_("Badges à donner"),
-        help_text=_("Ces badges sont donnés à la personne quand elle s'inscrit à cette tâche, sur n'importe quel planning."),
+        verbose_name=_("Groupes à rejoindre"),
+        help_text=_("La personne entre dans ces groupes quand elle s'inscrit à cette tâche, sur n'importe quel planning."),
     )
 
     class Meta:
@@ -1071,8 +1072,8 @@ class PlanningBenevole(models.Model):
         "openbadge.Badge",
         blank=True,
         related_name="plannings_benevoles",
-        verbose_name=_("Badges à donner"),
-        help_text=_("Ces badges sont donnés à la personne quand elle s'inscrit à un créneau de ce planning."),
+        verbose_name=_("Groupes à rejoindre"),
+        help_text=_("La personne entre dans ces groupes quand elle s'inscrit à un créneau de ce planning."),
     )
 
     # Vide = ouvert à tout compte connecté.
@@ -1691,3 +1692,62 @@ class InscriptionBenevole(models.Model):
 
     def __str__(self):
         return f"{self.user} — {self.besoin}"
+
+
+class ConfigurationBenevolat(SingletonModel):
+    """
+    Les réglages du planning des bénévoles : peut-on revenir sur les semaines passées,
+    qui les voit, et qui peut encore s'y inscrire ou s'en retirer.
+    / Volunteer planning settings: past weeks, who sees them, who can still edit them.
+
+    LOCALISATION : booking/models.py
+
+    Un seul objet par lieu (django-solo) : ConfigurationBenevolat.get_solo().
+    Lu par booking/benevolat.py (droits_sur_le_passe), qui en tire deux droits pour
+    la personne qui regarde le planning : VOIR le passé, et le MODIFIER.
+    / One object per venue. Read by booking/benevolat.py (droits_sur_le_passe).
+
+    Par défaut tout est décoché : le planning ne montre que l'à-venir, et un créneau
+    terminé ne se modifie plus. C'est le comportement d'origine du planning.
+    / Everything off by default: upcoming only, finished slots are frozen.
+
+    Usage : un lieu qui veut que les bénévoles valorisent le temps donné ouvre le passé.
+    Les bénévoles notent après coup les créneaux qu'ils ont vraiment tenus. Le bilan des
+    heures (booking/bilan_benevolat.py) compte ces inscriptions.
+    / Lets volunteers record the time they actually gave, counted by the hours report.
+    """
+
+    passe_visible = models.BooleanField(
+        default=False,
+        verbose_name=_("Permettre de voir le passé"),
+        help_text=_(
+            "Le planning permet de revenir sur les semaines passées. "
+            "Décoché : seules les semaines à venir s'affichent."
+        ),
+    )
+
+    passe_visible_par_tout_le_monde = models.BooleanField(
+        default=False,
+        verbose_name=_("Passé visible par tout le monde"),
+        help_text=_(
+            "Coché : tout le monde voit les semaines passées, avec les prénoms des bénévoles. "
+            "Décoché : seule l'équipe du lieu (les admins) les voit."
+        ),
+    )
+
+    passe_modifiable_par_tout_le_monde = models.BooleanField(
+        default=False,
+        verbose_name=_("Permettre à tout le monde d'éditer dans le passé"),
+        help_text=_(
+            "Coché : les bénévoles peuvent s'inscrire ou se retirer sur un créneau terminé, "
+            "pour noter le temps vraiment donné. Décoché : seule l'équipe du lieu le peut. "
+            "Demande que le passé soit visible par tout le monde."
+        ),
+    )
+
+    class Meta:
+        verbose_name = _("Configuration du planning de bénévoles")
+        verbose_name_plural = _("Configuration du planning de bénévoles")
+
+    def __str__(self):
+        return str(_("Configuration du planning de bénévoles"))

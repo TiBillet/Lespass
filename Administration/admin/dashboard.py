@@ -989,12 +989,24 @@ def _construire_sections_modules(request):
                         "link": _safe_rev("staff_admin:booking_inscriptionbenevole_changelist"),
                         "permission": admin_permission,
                     },
+                    {
+                        "title": _("Bilan des heures"),
+                        "icon": "bar_chart",
+                        "link": _safe_rev("staff_admin:booking_planningbenevole_bilan"),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Configuration du planning de bénévoles"),
+                        "icon": "settings",
+                        "link": _safe_rev("staff_admin:booking_configurationbenevolat_changelist"),
+                        "permission": admin_permission,
+                    },
                 ],
             }
         )
 
-    # --- module_openbadge : Badges et valorisation ---
-    # / --- module_openbadge: Badges ---
+    # --- module_openbadge : Groupes et reconnaissance (un Badge s'appelle « groupe » à l'écran) ---
+    # / --- module_openbadge: Groups and recognition ---
     if configuration.module_openbadge:
         navigation.append(
             {
@@ -1007,13 +1019,13 @@ def _construire_sections_modules(request):
                 "collapsible": True,
                 "items": [
                     {
-                        "title": _("Badges"),
-                        "icon": "workspace_premium",
+                        "title": _("Groupes"),
+                        "icon": "groups",
                         "link": _safe_rev("staff_admin:openbadge_badge_changelist"),
                         "permission": admin_permission,
                     },
                     {
-                        "title": _("Demandes de badge"),
+                        "title": _("Demandes de reconnaissance"),
                         "icon": "front_hand",
                         "link": _safe_rev("staff_admin:openbadge_demandedebadge_changelist"),
                         "permission": admin_permission,
@@ -1602,6 +1614,8 @@ DESCRIPTION_DES_PAGES = {
     "booking.planningbenevole": _("Les jours où vous avez besoin de bénévoles."),
     "booking.besoinbenevole": _("Tous les créneaux, à venir et passés."),
     "booking.inscriptionbenevole": _("Qui vient, et sur quel créneau."),
+    "/admin/booking/planningbenevole/bilan/": _("Les heures données, par mois et par tâche."),
+    "booking.configurationbenevolat": _("Voir et modifier les semaines passées du planning."),
     # --- Financement participatif ---
     "crowds.initiative": _("Les projets soumis au financement."),
     "crowds.crowdconfig": _("Les mots et les règles de vos campagnes."),
@@ -1679,6 +1693,8 @@ CATEGORIE_DES_PAGES = {
     "booking.planningbenevole": "gerer",
     "booking.besoinbenevole": "gerer",
     "booking.inscriptionbenevole": "gerer",
+    "/admin/booking/planningbenevole/bilan/": "analyser",
+    "booking.configurationbenevolat": "configurer",
     # --- Financement participatif ---
     "crowds.initiative": "gerer",
     "crowds.crowdconfig": "configurer",
@@ -1715,7 +1731,7 @@ NOMBRE_DE_PAGES_SANS_ONGLETS = 2
 # pages. Chaque ligne garde la couleur de sa catégorie. Lu par page_de_module()
 # et get_tabs().
 # / Modules shown as a single list, without tabs, whatever their page count.
-MODULES_EN_UNE_SEULE_LISTE = {"caisse"}
+MODULES_EN_UNE_SEULE_LISTE = {"caisse", "benevolat"}
 
 
 def page_de_module(request, slug):
@@ -2568,9 +2584,9 @@ MODULE_FIELDS = {
         "slug": "benevolat",  # module correspondant dans la sidebar
     },
     "module_openbadge": {
-        "name": _("Badges et valorisation"),
+        "name": _("Groupes et reconnaissance"),
         "description": _(
-            "Donner des badges aux personnes (cuisinier, stagiaire, adhérent) et leur écrire par groupe."
+            "Ranger les personnes en groupes (cuisinier, stagiaire, adhérent), reconnaître leur engagement et leur écrire par groupe."
         ),
         "testid": "dashboard-card-openbadge",
         "domaine": "lespass",  # groupe du tableau de bord / dashboard group

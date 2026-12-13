@@ -4,20 +4,21 @@
 <!--
 LOCALISATION : pages/templates/pages/classic/vues/compte/openbadges.html
 
-Mes badges — les badges reçus, et ceux que je peux demander (app openbadge).
-/ My badges — badges received, and those I can request (openbadge app).
+Mes groupes — les groupes rejoints, et ceux où je peux demander une reconnaissance
+(app openbadge : un Badge s'appelle « groupe » à l'écran).
+/ My groups — groups joined, and those where I can ask for recognition (openbadge app).
 
 Flux / Flow : GET /my_account/openbadges/ (MyAccount.openbadges, BaseBillet/views.py)
 La liste est dans openbadge/templates/openbadge/partials/mes_badges.html.
 -->
 
-{% block title %}{% translate "Mes badges" %}{% endblock %}
+{% block title %}{% translate "Mes groupes" %}{% endblock %}
 
 {% block account_page %}
     <section class="card pt-3 mb-3">
         <div class="card-body">
-            <h1 class="card-title">{% translate "Mes badges" %}</h1>
-            <p class="lead">{% translate "Les badges reconnaissent ce que tu fais avec le lieu : bénévolat, formations, adhésion." %}</p>
+            <h1 class="card-title">{% translate "Mes groupes" %}</h1>
+            <p class="lead">{% translate "Tes groupes reconnaissent ce que tu fais avec le lieu : bénévolat, formations, adhésion." %}</p>
         </div>
     </section>
 

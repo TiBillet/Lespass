@@ -814,13 +814,14 @@ class Configuration(SingletonModel):
         verbose_name=_("Module bénévolat"),
         help_text=_("Active les plannings de bénévoles : besoins, inscriptions, rappels."),
     )
-    # Module « Badges et valorisation » (app openbadge) : les badges du lieu, donnés à la
-    # main, après une action ou sur demande. Éteint par défaut.
-    # / "Badges" module (openbadge app). Off by default.
+    # Module « Groupes et reconnaissance » (app openbadge : un Badge s'appelle « groupe » à
+    # l'écran) : les groupes du lieu, rejoints à la main, après une action ou sur demande de
+    # reconnaissance. Éteint par défaut.
+    # / "Groups and recognition" module (openbadge app). Off by default.
     module_openbadge = models.BooleanField(
         default=False,
-        verbose_name=_("Module badges et valorisation"),
-        help_text=_("Active les badges : création, attribution, demandes, listes Brevo et étiquettes Ghost."),
+        verbose_name=_("Module groupes et reconnaissance"),
+        help_text=_("Active les groupes : création, ajout des personnes, demandes de reconnaissance, listes Brevo et étiquettes Ghost."),
     )
     # Module kiosk / borne libre-service — bornes de paiement en autonomie (Stripe Terminal)
     # / Kiosk / self-service module — unattended payment terminals (Stripe Terminal)
@@ -1327,8 +1328,8 @@ class Product(models.Model):
         "openbadge.Badge",
         blank=True,
         related_name="produits",
-        verbose_name=_("Badges à donner"),
-        help_text=_("Ces badges sont donnés à la personne quand elle achète ce billet ou prend cette adhésion."),
+        verbose_name=_("Groupes à rejoindre"),
+        help_text=_("La personne entre dans ces groupes quand elle achète ce billet ou prend cette adhésion."),
     )
 
     option_generale_radio = models.ManyToManyField(
@@ -2702,8 +2703,8 @@ class Event(models.Model):
         "openbadge.Badge",
         blank=True,
         related_name="evenements",
-        verbose_name=_("Badges à donner"),
-        help_text=_("Ces badges sont donnés à la personne quand elle réserve pour cet événement."),
+        verbose_name=_("Groupes à rejoindre"),
+        help_text=_("La personne entre dans ces groupes quand elle réserve pour cet événement."),
     )
 
     thematique = models.ForeignKey(
@@ -6945,7 +6946,7 @@ class BrevoConfig(SingletonModel):
     # Chez Brevo, une liste doit être dans un dossier. Vide = pas encore créé.
     # / The "TiBillet" Brevo folder holding the badge lists. Empty = not created yet.
     brevo_folder_id = models.PositiveIntegerField(
-        null=True, blank=True, editable=False, verbose_name=_("Dossier Brevo des badges"))
+        null=True, blank=True, editable=False, verbose_name=_("Dossier Brevo des groupes"))
 
     def get_api_key(self):
         return fernet_decrypt(self.api_key) if self.api_key else None

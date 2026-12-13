@@ -416,7 +416,7 @@ TENANT_APPS = (
     # Réseaux sociaux : annonce les événements sur Instagram et Mastodon.
     # / Social networks: announces events on Instagram and Mastodon.
     'reseaux_sociaux',
-    # Badges et valorisation : les badges qu'un lieu donne aux personnes.
+    # Groupes et reconnaissance : les groupes du lieu (« badges » dans le code).
     # / Badges: the badges a venue gives to people.
     'openbadge',
     # Alertes : les problèmes que l'admin du lieu doit régler, envoyés dans le récap.

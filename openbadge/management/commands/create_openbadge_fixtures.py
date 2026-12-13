@@ -125,14 +125,14 @@ class Command(BaseCommand):
                 nombre_de_badges_donnes, _nombre_d_envois_relances = (
                     donner_le_badge_aux_personnes_deja_concernees(badge)
                 )
-            self.stdout.write(f"  {badge.nom} : {nombre_de_badges_donnes} badge(s) donné(s)")
+            self.stdout.write(f"  {badge.nom} : {nombre_de_badges_donnes} personne(s) ajoutée(s)")
 
         self._cuisinier_donne_a_la_main_et_demande(cuisinier)
 
-        self.stdout.write(self.style.SUCCESS("Badges de démonstration créés."))
+        self.stdout.write(self.style.SUCCESS("Groupes de démonstration créés."))
 
     def _allumer_le_module(self):
-        """Allume le module « Badges et valorisation ». / Turns the badges module on."""
+        """Allume le module « Groupes et reconnaissance ». / Turns the groups module on."""
         configuration = Configuration.get_solo()
         if not configuration.module_openbadge:
             configuration.module_openbadge = True

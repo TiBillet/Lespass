@@ -1211,7 +1211,7 @@ def _rubrique_demandes_de_badge(debut, fin, domaine):
     ).select_related("user", "badge")
     return _construire_la_rubrique(
         "demandes_de_badge",
-        _("Demandes de badge"),
+        _("Demandes de reconnaissance"),
         adresse_des_demandes,
         demandes_de_la_periode,
         "created_at",

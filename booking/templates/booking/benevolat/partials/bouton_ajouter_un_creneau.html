@@ -6,13 +6,15 @@ BOUTON « + » D'UN JOUR : ajouter un créneau ce jour-là (équipe du lieu seul
 LOCALISATION : booking/templates/booking/benevolat/partials/bouton_ajouter_un_creneau.html
 
 Inclus dans l'en-tête de chaque jour par grille.html (suffixe="") et jours_mobile.html
-(suffixe="mobile-"). Contexte : jour, planning, user_est_admin (construire_le_planning).
+(suffixe="mobile-"). Contexte : jour, planning (construire_le_planning).
+jour.peut_ajouter_un_creneau : équipe du lieu, et jour pas passé (ou passé modifiable,
+droits_sur_le_passe dans booking/benevolat.py).
 Ouvre la fenêtre « Ajouter un créneau » (BenevolatViewSet.ajouter_un_creneau).
 La vue revérifie le droit : cacher ce bouton ne protège rien.
 hx-target explicite : la zone en pose un autre, que ce bouton hériterait sinon.
 / Opens the "Add a slot" dialog. The view re-checks the right.
 -->
-{% if user_est_admin %}
+{% if jour.peut_ajouter_un_creneau %}
     <button type="button" class="bv-jour__ajouter"
             hx-get="{% url 'benevolat-ajouter-un-creneau' slug=planning.slug %}?date={{ jour.date|date:'Y-m-d' }}"
             hx-target="#benevolat-modale-contenu" hx-swap="innerHTML"

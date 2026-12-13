@@ -31,13 +31,13 @@ class DemandeDeBadgeSerializer(serializers.Serializer):
         personne = self.context["user"]
 
         if not badge.peut_etre_reclame:
-            raise serializers.ValidationError(_("Ce badge ne se demande pas."))
+            raise serializers.ValidationError(_("Ce groupe n'est pas ouvert aux demandes de reconnaissance."))
 
         la_personne_a_deja_le_badge = AttributionDeBadge.objects.filter(
             badge=badge, user=personne
         ).exists()
         if la_personne_a_deja_le_badge:
-            raise serializers.ValidationError(_("Tu as déjà ce badge."))
+            raise serializers.ValidationError(_("Tu fais déjà partie de ce groupe."))
 
         une_demande_est_deja_en_attente = DemandeDeBadge.objects.filter(
             badge=badge, user=personne, statut=DemandeDeBadge.EN_ATTENTE
