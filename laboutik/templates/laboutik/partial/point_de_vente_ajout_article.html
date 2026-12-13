@@ -1,0 +1,79 @@
+{% load i18n %}
+{% comment %}
+MODE ÉDITION — ÉCRAN « AJOUTER UN ARTICLE » AU POINT DE VENTE
+/ Edit mode — "Add an article" to the point of sale screen
+
+LOCALISATION : laboutik/templates/laboutik/partial/point_de_vente_ajout_article.html
+STYLE : laboutik/static/css/mode_edition.css (bloc « Ajouter un article »)
+
+Rendu par ModeEditionViewSet.ajout_article_formulaire() (GET) et ajout_article()
+(POST) — laboutik/views.py. Affiché dans #article-panel.
+Ouvert par la tuile « + » de la vue « Tous » (mode_edition.js:ouvrirLAjoutDArticle).
+
+FLUX :
+1. La recherche (nom) rafraîchit la liste en HTMX après 300 ms de pause
+   (liste_seulement=1 : le serveur ne renvoie que ..._liste.html).
+2. Toucher un article envoie un POST : il entre dans ce point de vente. Sa
+   catégorie et sa TVA ne changent pas. Sa ligne se replie et disparaît, le
+   message s'affiche en bas (point_de_vente_ajout_article_reponse.html), et l'en-tête
+   HX-Trigger « articleModifieDepuisLePanneau » fait recharger la grille
+   (articles.js : la tuile apparaît).
+/ Search refreshes the list; tapping an article adds it to this POS.
+
+SYNCHRONISATION (hx-sync sur .panel-body) — INDISPENSABLE :
+la recherche est différée de 300 ms. Sans synchronisation, un toucher juste après
+la frappe envoie le POST, puis la recherche remplace la liste : le bouton touché
+quitte la page, et l'évènement « articleModifieDepuisLePanneau » de la réponse,
+déclenché sur ce bouton détaché, n'atteint jamais <body> (la grille ne se
+recharge pas). Le bouton annule donc une recherche en cours (replace), et une
+recherche lancée pendant l'ajout est abandonnée (drop).
+/ hx-sync: a tap aborts a pending search, a search during the add is dropped.
+
+Variables : point_de_vente, recherche, lignes, message_feedback, erreur_feedback
+{% endcomment %}
+{% blocktrans with nom=point_de_vente.name asvar titre %}Ajouter à {{ nom }}{% endblocktrans %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre product=None url_retour=None %}
+
+<div class="panel-body" data-loading-states data-testid="point-de-vente-ajout-article">
+    <div class="ajout-recherche">
+        <span class="material-symbols-outlined ajout-recherche-loupe" aria-hidden="true">search</span>
+        <label class="visually-hidden" for="point-de-vente-ajout-recherche">
+            {% translate "Rechercher un article" %}
+        </label>
+        <input type="search"
+               id="point-de-vente-ajout-recherche"
+               name="q"
+               class="ajout-recherche-champ"
+               value="{{ recherche }}"
+               placeholder="{% translate 'Rechercher un article' %}"
+               autocomplete="off"
+               hx-get="/laboutik/mode-edition/articles/"
+               hx-trigger="input changed delay:300ms, search"
+               hx-target="#point-de-vente-ajout-liste"
+               hx-swap="innerHTML"
+               hx-vals='{"uuid_pv": "{{ point_de_vente.uuid }}", "liste_seulement": "1"}'
+               hx-sync="closest .panel-body:drop"
+               data-testid="point-de-vente-ajout-recherche">
+    </div>
+
+    {# Zone mise à jour par la recherche : annoncée par les lecteurs d'écran. #}
+    {# / Region updated by the search: announced by screen readers.          #}
+    <div id="point-de-vente-ajout-liste" class="ajout-liste" aria-live="polite">
+        {% include "laboutik/partial/point_de_vente_ajout_article_liste.html" %}
+    </div>
+
+    <p class="panel-aide">
+        {% translate "L'article garde sa catégorie et sa TVA. Il prend sa place dans l'ordre : glissez-le ensuite où vous voulez." %}
+    </p>
+
+    {% comment %}
+    Message après un ajout, remplacé hors bande par
+    point_de_vente_ajout_article_reponse.html. Placé SOUS la liste et collé au
+    bas du panneau (mode_edition.css, .ajout-message) : il reste visible sans
+    jamais pousser les lignes. En haut, son apparition ferait redescendre toute
+    la liste.
+    / Message after an add: below the list, stuck to the panel bottom, so it
+    never pushes the rows.
+    {% endcomment %}
+    <div id="point-de-vente-ajout-message" class="ajout-message"></div>
+</div>

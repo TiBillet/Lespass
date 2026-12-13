@@ -1447,6 +1447,27 @@ class Product(models.Model):
         ),
     )
 
+    def est_vendu_en_ligne(self):
+        """
+        Vrai si ce produit se vend aussi sur le site, donc payé par Stripe :
+        billet, réservation gratuite, adhésion, ressource.
+        / True if this product is also sold on the website (paid through Stripe).
+
+        LOCALISATION : BaseBillet/models.py
+
+        Sert à la règle « pas de tarif entre 0 et 1 € » de l'admin : c'est
+        Stripe qui impose ce minimum. Un article de caisse (vente, fût,
+        consigne...) n'est vendu qu'en caisse : il peut valoir 0,50 €.
+        / Used by the admin's "no price between 0 and 1 €" rule (a Stripe minimum).
+        """
+        categories_vendues_en_ligne = [
+            Product.BILLET,
+            Product.FREERES,
+            Product.ADHESION,
+            Product.RESOURCE,
+        ]
+        return self.categorie_article in categories_vendues_en_ligne
+
     def tarifs_non_archives(self):
         """
         Les tarifs du produit qui ne sont pas archivés (« supprimés »).

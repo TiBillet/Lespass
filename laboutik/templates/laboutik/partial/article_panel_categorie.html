@@ -9,7 +9,7 @@ Rendu par ArticlePanelViewSet.categorie_detail() et categorie_choisir()
 (laboutik/views.py).
 
 FLUX :
-1. Un bouton par catégorie, avec sa couleur et son icône. La catégorie
+1. Un bouton par catégorie, avec sa couleur, son icône et sa TVA. La catégorie
    actuelle est cochée (aria-pressed="true").
 2. Un appui envoie hx-post avec categorie_uuid (vide = « Sans catégorie »).
 3. Le serveur enregistre, renvoie cet écran avec un message, et l'en-tête
@@ -37,7 +37,19 @@ Variables : product, categories, message_feedback, erreur_feedback
         {% if categorie.icon %}
         <span class="material-symbols-outlined" aria-hidden="true">{{ categorie.icon }}</span>
         {% endif %}
-        <span class="panel-choix-label">{{ categorie.name }}</span>
+        <span class="panel-choix-label">
+            {{ categorie.name }}
+            {# TVA par défaut de la catégorie. Choisir la catégorie ne change pas #}
+            {# la TVA de l'article (elle se règle dans l'administration).          #}
+            {# / Category default VAT. Choosing it does not change the article VAT. #}
+            <span class="panel-choix-detail" data-testid="panel-categorie-tva-{{ categorie.uuid }}">
+                {% if categorie.tva %}
+                    {% blocktrans with taux=categorie.tva.tva_rate|floatformat:"-2" %}TVA {{ taux }} %{% endblocktrans %}
+                {% else %}
+                    {% translate "TVA non définie" %}
+                {% endif %}
+            </span>
+        </span>
         {% if product.categorie_pos_id == categorie.uuid %}
         <span class="panel-choix-coche" aria-hidden="true">✓</span>
         {% endif %}

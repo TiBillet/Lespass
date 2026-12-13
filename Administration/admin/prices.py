@@ -167,15 +167,19 @@ class PriceChangeForm(ModelForm):
 
         return recurring_payment
 
-    def clean_prix(self):
-        cleaned_data = self.cleaned_data
+    def clean(self):
+        cleaned_data = super().clean()
+        # Pas de tarif entre 0 et 1 € pour un produit vendu en ligne : minimum
+        # imposé par Stripe. Un article vendu seulement en caisse n'a pas cette
+        # limite (Product.est_vendu_en_ligne). Le produit est celui du formulaire,
+        # sinon celui du tarif modifié.
+        # / No price between 0 and 1 € for an online product (Stripe minimum).
         prix = cleaned_data.get("prix")
-        if 0 < prix < 1:
-            raise forms.ValidationError(
-                _("A rate cannot be between 0€ and 1€"), code="invalid"
-            )
-
-        return prix
+        produit = cleaned_data.get("product") or getattr(self.instance, "product", None)
+        produit_vendu_en_ligne = produit is not None and produit.est_vendu_en_ligne()
+        if produit_vendu_en_ligne and prix is not None and 0 < prix < 1:
+            self.add_error("prix", _("A rate cannot be between 0€ and 1€"))
+        return cleaned_data
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

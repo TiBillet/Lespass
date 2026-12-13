@@ -1,6 +1,6 @@
 """
 tests/pytest/test_stock_unite_saisie_pos.py
-Panneau stock du POS (clic long) : saisie en g ou kg, en cl ou L.
+Panneau stock du POS (mode édition) : saisie en g ou kg, en cl ou L.
 / POS stock panel (long press): input in g or kg, in cl or L.
 
 Couvre / Covers:

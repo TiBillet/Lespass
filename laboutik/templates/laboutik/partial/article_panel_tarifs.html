@@ -5,8 +5,8 @@ PANNEAU ARTICLE — ÉCRAN « TARIFS » (mode gérant)
 
 LOCALISATION : laboutik/templates/laboutik/partial/article_panel_tarifs.html
 
-Rendu par ArticlePanelViewSet.tarifs_detail() et tarif_modifier()
-(laboutik/views.py).
+Rendu par ArticlePanelViewSet.tarifs_detail(), tarif_modifier() et
+tarif_creer() (laboutik/views.py).
 
 FLUX :
 1. Un petit formulaire par tarif actif (non archivé) : nom, montant, bouton.
@@ -14,10 +14,17 @@ FLUX :
 3. Le serveur valide (PanneauArticleTarifSerializer), enregistre, renvoie cet
    écran avec un message, et l'en-tête HX-Trigger
    « articleModifieDepuisLePanneau » : articles.js recharge la grille.
-On ne modifie que le montant. Créer ou archiver un tarif : dans l'admin.
-/ One small form per active price; only the amount can change here.
+4. En bas, « Nouveau tarif » : un montant en euros et « prix libre » oui/non.
+   Le serveur fabrique le nom (« 3,50 € » ou « Prix libre »).
+   Article vendu au poids ou au volume (nouveau_tarif_au_poids_ou_au_volume) :
+   « Nouveau tarif €/L » (ou €/kg), pas de case « prix libre » ; le serveur crée
+   un tarif au poids ou au volume, nommé « 3,50 €/L ».
+On ne modifie que le montant. Un tarif plus complet (nom, points, poids,
+contenance...) se crée dans l'admin ; archiver aussi.
+/ One small form per active price; a minimal "new price" form at the bottom.
 
 Variables : product, lignes_tarifs (tarif, unite, suffixe), tarif_en_erreur,
+nouveau_tarif_en_erreur, nouveau_tarif_au_poids_ou_au_volume, suffixe_poids_mesure,
 message_feedback, erreur_feedback
 {% endcomment %}
 {% translate "Tarifs" as titre %}
@@ -59,7 +66,58 @@ message_feedback, erreur_feedback
     <p class="panel-aide">{% translate "Aucun tarif actif." %}</p>
     {% endfor %}
 
+    {% comment %}
+    NOUVEAU TARIF — en euros, montant + « prix libre ». tarif_creer() (POST sur
+    l'URL de l'écran). Cet écran n'existe que pour un article de vente
+    (ArticlePanelViewSet.initial) : jamais pour une adhésion ni un billet.
+    / New price: euro amount + "open price". Sale articles only.
+    {% endcomment %}
+    <form class="panel-tarif-ligne panel-tarif-nouveau{% if nouveau_tarif_en_erreur %} panel-tarif-ligne-erreur{% endif %}"
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/tarifs/"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-tarif-nouveau">
+        <label class="panel-tarif-nom" for="panel-tarif-nouveau-prix">
+            {% if nouveau_tarif_au_poids_ou_au_volume %}
+                {% blocktrans with unite=suffixe_poids_mesure %}Nouveau tarif €{{ unite }}{% endblocktrans %}
+                <small>{% translate "le client paie la quantité servie, saisie à chaque vente" %}</small>
+            {% else %}
+                {% translate "Nouveau tarif" %}
+            {% endif %}
+        </label>
+        <div class="panel-tarif-saisie">
+            <input type="text"
+                   inputmode="decimal"
+                   id="panel-tarif-nouveau-prix"
+                   name="prix"
+                   class="stock-form-input"
+                   placeholder="0,00"
+                   autocomplete="off"
+                   required
+                   data-testid="panel-tarif-nouveau-prix">
+            <span class="stock-form-unit" data-testid="panel-tarif-nouveau-unite">€{% if nouveau_tarif_au_poids_ou_au_volume %}{{ suffixe_poids_mesure }}{% endif %}</span>
+            <button type="submit"
+                    class="panel-tarif-enregistrer"
+                    data-loading-disable
+                    data-testid="panel-tarif-nouveau-creer">
+                {% translate "Ajouter" %}
+            </button>
+        </div>
+        {% if not nouveau_tarif_au_poids_ou_au_volume %}
+        <label class="panel-case-a-cocher" data-testid="panel-tarif-nouveau-prix-libre">
+            <input type="checkbox" name="free_price" value="true">
+            <span>
+                {% translate "Prix libre" %}
+                <small>{% translate "le client choisit le montant ; celui saisi est le minimum" %}</small>
+            </span>
+        </label>
+        {% endif %}
+    </form>
+
     <p class="panel-aide">
-        {% translate "Les ventes déjà faites gardent leur prix. Un article déjà dans le panier affiche encore l'ancien prix, mais il est encaissé au nouveau. Pour créer ou archiver un tarif, passez par l'administration." %}
+        {% translate "Les ventes déjà faites gardent leur prix. Un article déjà dans le panier affiche encore l'ancien prix, mais il est encaissé au nouveau." %}
+    </p>
+    <p class="panel-aide" data-testid="panel-tarifs-aide-admin">
+        {% translate "Ici, un tarif se crée en euros : montant fixe, prix libre, ou prix au kilo ou au litre pour un article vendu au poids ou au volume. Pour aller plus loin (nom du tarif, points ou temps, vente au poids, contenance, réservé aux adhérents, archivage), passez par l'administration." %}
     </p>
 </div>

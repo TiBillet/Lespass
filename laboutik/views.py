@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib.auth import login
 from django.db import transaction as db_transaction
+from django.template.defaultfilters import floatformat
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -92,6 +93,7 @@ from BaseBillet.models import (
     SaleOrigin,
     PaymentMethod,
     Ticket,
+    Tva,
 )
 from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.permissions import HasLaBoutikAccess, HasLaBoutikTerminalAccess
@@ -164,7 +166,18 @@ from laboutik.affichage_des_ventes import (
     reglements_pour_l_affichage,
 )
 from laboutik.printing.formatters import formatter_ticket_cloture, formatter_ticket_x
-from laboutik.plan_comptable import taux_de_tva_du_produit
+from laboutik.historique_admin import (
+    AJOUT,
+    noter_dans_l_historique_de_l_admin,
+)
+from laboutik.plan_comptable import (
+    METHODES_CAISSE_DES_RECHARGES,
+    CompteComptableManquant,
+    ConsigneRembourseeManquante,
+    compte_pour_produit,
+    comptes_du_plan_par_defaut_du_lieu,
+    taux_de_tva_du_produit,
+)
 from laboutik.printing.tasks import imprimer_async
 from laboutik.serializers import (
     ClientIdentificationSerializer,
@@ -180,12 +193,18 @@ from laboutik.serializers import (
     PanneauArticleNouveauPointDeVenteSerializer,
     PanneauArticleNouvelleCategorieSerializer,
     PanneauArticleTarifSerializer,
+    PanneauArticleNouveauTarifSerializer,
     PanneauQuantiteCompteeSerializer,
     RechargeMontantLibreSerializer,
     SaisieQuantiteStockSerializer,
     TYPES_DE_STOCK_DU_PANNEAU,
     UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK,
     categories_proposees_dans_le_panneau,
+    AjoutArticleAuPointDeVenteSerializer,
+    filtre_des_articles_modifiables_depuis_la_caisse,
+    l_article_se_modifie_depuis_la_caisse,
+    CategorieModifierSerializer,
+    articles_ajoutables_au_point_de_vente,
     OrdreDesCategoriesSerializer,
     OrdreDesProduitsSerializer,
 )
@@ -1051,6 +1070,11 @@ def _construire_donnees_articles(
             # because they are not euros but gift/time currency units.
             "est_recharge_gratuite": product.methode_caisse
             in METHODES_RECHARGE_GRATUITES,
+            # Mode édition : la tuile se glisse et ouvre le panneau article
+            # seulement pour un article de vente. Sinon, elle est fixe et son
+            # panneau renvoie à l'administration (cotton/articles.html).
+            # / Edit mode: only sale articles are draggable and editable.
+            "modifiable_en_caisse": l_article_se_modifie_depuis_la_caisse(product),
         }
 
         # --- Données stock pour l'affichage dans la tuile POS ---
@@ -1523,10 +1547,10 @@ def _responsable_en_mode_gerant(request):
 
     Le droit vient de la case « Mode gérant » du responsable de caisse
     (ResponsableCaisse.edit_mode), lue EN BASE via la session.
-    Il ouvre le panneau article (clic long) et tous ses écrans : Stock,
+    Il ouvre le mode édition, le panneau article et tous ses écrans : Stock,
     Catégorie, Points de vente, Tarifs, Apparence.
     / The right comes from ResponsableCaisse.edit_mode, read from the database.
-    / It opens the article panel (long press) and all its screens.
+    / It opens edit mode, the article panel and all its screens.
 
     Utilise par / Used by : ArticlePanelViewSet._verifier_mode_gerant()
 
@@ -4064,6 +4088,10 @@ class CaisseViewSet(viewsets.ViewSet):
         categories = _construire_donnees_categories(
             pv, articles, events_billetterie=events_billetterie
         )
+        # Mode gérant : TVA et compte comptable de chaque tuile, affichés en mode
+        # édition. / Manager mode: VAT and account of each tile, shown in edit mode.
+        if responsable.edit_mode:
+            _ajouter_la_tva_et_le_compte_aux_tuiles(articles)
 
         # --- Construire le state (enrichi avec PV + responsable) ---
         # --- Build state (enriched with POS + manager) ---
@@ -16580,15 +16608,15 @@ class CommandeViewSet(viewsets.ViewSet):
 class ArticlePanelViewSet(viewsets.ViewSet):
     """
     Panel contextuel article POS — menu d'actions et ses écrans.
-    Ouvert par un long press sur une tuile article.
+    Ouvert par un toucher sur une tuile, en mode édition (mode_edition.js).
     / Article context panel for POS — actions menu and its screens.
-    Opened by a long press on an article tile.
+    Opened by a tap on a tile, in edit mode.
 
     LOCALISATION : laboutik/views.py
 
     DROITS : tout le panneau est réservé au responsable de caisse en MODE GÉRANT.
     Chaque méthode appelle _verifier_mode_gerant() (403 sinon). La caisse ne
-    branche le clic long que pour lui (common_user_interface.html).
+    propose le mode édition qu'à lui (common_user_interface.html).
     / The whole panel is manager mode only: every method checks it (403 otherwise).
 
     URLS (voir laboutik/urls.py) :
@@ -16618,6 +16646,26 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             return reponse_caisse_fermee
         return super().handle_exception(exc)
 
+    def initial(self, request, *args, **kwargs):
+        """
+        GARDE CENTRALE — seuls les articles de vente se modifient depuis la caisse
+        (l_article_se_modifie_depuis_la_caisse : jamais une adhésion, un billet,
+        une recharge ni un produit technique). INDISPENSABLE : elle couvre TOUS
+        les écrans et toutes les actions du panneau, y compris un POST forgé,
+        sans dépendre de chaque méthode. Seul le menu (« panel ») passe : pour un
+        autre article, il affiche « se modifie dans l'administration ».
+        / Central guard: only sale articles; covers every screen and action.
+
+        Lancée par DRF avant la méthode, après les permissions (initial()).
+        """
+        super().initial(request, *args, **kwargs)
+        uuid_de_l_article = kwargs.get("product_uuid")
+        if uuid_de_l_article is None or self.action == "panel":
+            return
+        product = get_object_or_404(Product, uuid=uuid_de_l_article)
+        if not l_article_se_modifie_depuis_la_caisse(product):
+            raise PermissionDenied(_("Cet article se modifie dans l'administration."))
+
     ACTIONS_AUTORISEES = ["reception", "perte", "ajustement"]
 
     # Mapping action URL → TypeMouvement / URL action → movement type mapping
@@ -16633,15 +16681,66 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         / GET — Main menu of the context panel.
         """
         self._verifier_mode_gerant(request)
-        product = get_object_or_404(Product, uuid=product_uuid)
+        product = get_object_or_404(
+            Product.objects.select_related(
+                "categorie_pos__tva", *RELATIONS_POUR_LA_TVA_ET_LE_COMPTE
+            ),
+            uuid=product_uuid,
+        )
+        # Adhésion, billet, recharge, produit technique : pas de menu, un renvoi
+        # vers l'administration (voir initial()).
+        # / Not a sale article: no menu, a pointer to the admin.
+        if not l_article_se_modifie_depuis_la_caisse(product):
+            nature_de_l_article = "autre"
+            if product.categorie_article == Product.ADHESION:
+                nature_de_l_article = "adhesion"
+            elif product.categorie_article in [Product.BILLET, Product.FREERES]:
+                nature_de_l_article = "billet"
+            return render(
+                request,
+                "laboutik/partial/article_panel_admin_seulement.html",
+                {"product": product, "nature_de_l_article": nature_de_l_article},
+            )
         # Le bouton Stock est toujours actif : son écran porte l'interrupteur du
-        # suivi. Le badge « non suivi » signale un article sans stock suivi.
-        # / The Stock button is always active: its screen holds the tracking switch.
-        le_stock_est_suivi = Stock.objects.filter(product=product, actif=True).exists()
+        # suivi. Stock suivi : le bouton montre ce qui reste (même texte et mêmes
+        # couleurs que la pastille des tuiles). Sinon : « non suivi ».
+        # / The Stock button is always active. Tracked stock: the button shows
+        #   what is left. Otherwise: "non suivi".
+        stock_suivi = stock_suivi_du_produit_ou_none(product)
+        le_stock_est_suivi = stock_suivi is not None
+        stock_restant = None
+        if le_stock_est_suivi:
+            stock_restant = {
+                "quantite_lisible": _formater_stock_lisible(
+                    stock_suivi.quantite, stock_suivi.unite
+                ),
+                "en_alerte": stock_suivi.est_en_alerte(),
+                "en_rupture": stock_suivi.est_en_rupture(),
+            }
+
+        # Bouton « Points de vente » : les noms des points de vente visibles qui
+        # proposent l'article. / The visible points of sale offering the article.
+        noms_des_points_de_vente = list(
+            product.points_de_vente.filter(hidden=False)
+            .order_by("name")
+            .values_list("name", flat=True)
+        )
 
         context = {
             "product": product,
             "le_stock_est_suivi": le_stock_est_suivi,
+            "stock_restant": stock_restant,
+            "noms_des_points_de_vente": noms_des_points_de_vente,
+            # Fiche en tête du menu : mini-tuile, catégorie, TVA de l'article.
+            # / Card at the top of the menu: mini tile, category, VAT.
+            "apparence": apparence_de_l_article(product),
+            # TVA et compte comptable que la vente prendra (règles de l'export).
+            # / VAT and account the sale will use (export rules).
+            "compta": tva_et_compte_de_l_article(
+                product,
+                comptes_du_plan_par_defaut_du_lieu(),
+                Configuration.get_solo().vat_taxe,
+            ),
         }
         return render(request, "laboutik/partial/article_panel.html", context)
 
@@ -16768,6 +16867,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         }
         quantite_lisible = _formater_stock_lisible(stock.quantite, stock.unite)
         message = f"{label_action[action]} effectuée. Stock : {quantite_lisible}"
+        noter_dans_l_historique_de_l_admin(request, product, message)
 
         context = _build_stock_context(
             product, stock, message_feedback=message, unite_choisie=unite_choisie
@@ -16796,6 +16896,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             _("autorisée") if stock.autoriser_vente_hors_stock else _("bloquée")
         )
         message = f"{_('Vente hors stock')} : {etat_label}"
+        noter_dans_l_historique_de_l_admin(request, product, message)
 
         context = _build_stock_context(product, stock, message_feedback=message)
         response = render(request, "laboutik/partial/article_panel_stock.html", context)
@@ -16865,14 +16966,11 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             unite_du_stock = UniteStock.UN
             if type_de_stock_choisi in TYPES_DE_STOCK_DU_PANNEAU:
                 unite_du_stock = type_de_stock_choisi
-            libelles_des_types = {
-                UniteStock.UN: _("Unité"),
-                UniteStock.GR: _("Poids"),
-                UniteStock.CL: _("Volume"),
-            }
+            # Libellés du modèle (Unité, Poids, Volume), les mêmes que dans l'admin.
+            # / Model labels, the same as in the admin.
             for code_du_type in TYPES_DE_STOCK_DU_PANNEAU:
                 types_de_stock.append(
-                    {"code": code_du_type, "libelle": libelles_des_types[code_du_type]}
+                    {"code": code_du_type, "libelle": UniteStock(code_du_type).label}
                 )
             derniere_quantite_lisible = ""
             url_du_formulaire = (
@@ -17072,8 +17170,8 @@ class ArticlePanelViewSet(viewsets.ViewSet):
     def _verifier_mode_gerant(self, request):
         """
         Refuse la requête si le responsable de la caisse n'est pas en mode gérant.
-        Sans mode gérant, la caisse ne branche pas le clic long : seule une requête
-        forgée arrive ici. Le mode gérant est LU EN BASE, jamais envoyé par le
+        Sans mode gérant, la caisse ne propose pas le mode édition : seule une
+        requête forgée arrive ici. Le mode gérant est LU EN BASE, jamais envoyé par le
         navigateur.
         / Refuses the request outside manager mode (read from the database).
         """
@@ -17082,9 +17180,22 @@ class ArticlePanelViewSet(viewsets.ViewSet):
 
     def _repondre_avec_rechargement_de_la_grille(self, request, template_name, context):
         """
-        Rend l'écran, et demande à la caisse de recharger ses tuiles.
-        / Renders the screen and asks the POS to reload its tiles.
+        Rend l'écran, demande à la caisse de recharger ses tuiles, et note la
+        modification dans l'historique admin de l'article (bouton « Historique »
+        de sa fiche, laboutik/historique_admin.py).
+        / Renders the screen, asks the POS to reload, logs into the admin history.
+
+        Appelée seulement APRÈS un enregistrement réussi. Le message de
+        l'historique est context["message_pour_l_historique"] s'il existe (plus
+        précis : « avant → après »), sinon le message affiché au gérant.
+        / Called only after a successful save.
         """
+        message_pour_l_historique = context.get(
+            "message_pour_l_historique"
+        ) or context.get("message_feedback")
+        noter_dans_l_historique_de_l_admin(
+            request, context["product"], str(message_pour_l_historique)
+        )
         response = render(request, template_name, context)
         response["HX-Trigger"] = "articleModifieDepuisLePanneau"
         return response
@@ -17121,9 +17232,21 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         """
         POST — Change la catégorie de l'article. Vide = sans catégorie.
         / POST — Changes the article category. Empty = no category.
+
+        TVA : si la nouvelle catégorie a une TVA différente de celle de l'article,
+        rien n'est enregistré au premier POST. L'écran de confirmation
+        (article_panel_categorie_tva.html) demande au gérant de prendre la TVA de
+        la catégorie, ou de garder celle de l'article ; sa réponse revient dans
+        un second POST (tva_de_la_categorie). Une catégorie sans TVA ne pose pas
+        la question : l'article garde la sienne. La vente prend toujours la TVA
+        de l'ARTICLE (taux_de_tva_du_produit), jamais celle de la catégorie.
+        / VAT: if the new category's VAT differs, a confirmation screen asks to
+        take it or keep the article's; the answer comes in a second POST.
         """
         self._verifier_mode_gerant(request)
-        product = get_object_or_404(Product, uuid=product_uuid)
+        product = get_object_or_404(
+            Product.objects.select_related("tva"), uuid=product_uuid
+        )
 
         serializer = PanneauArticleCategorieSerializer(data=request.POST)
         if not serializer.is_valid():
@@ -17135,15 +17258,70 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             )
 
         nouvelle_categorie = serializer.validated_data["categorie"]
+        choix_de_la_tva = serializer.validated_data.get("tva_de_la_categorie")
+        la_tva_de_la_categorie_differe = (
+            nouvelle_categorie is not None
+            and nouvelle_categorie.tva_id is not None
+            and nouvelle_categorie.tva_id != product.tva_id
+        )
+
+        # TVA différente et pas encore de réponse : on pose la question.
+        # / Different VAT and no answer yet: ask.
+        if la_tva_de_la_categorie_differe and choix_de_la_tva is None:
+            context = {
+                "product": product,
+                "nouvelle_categorie": nouvelle_categorie,
+                "url_retour": f"/laboutik/article-panel/{product.uuid}/categorie/",
+            }
+            return render(
+                request, "laboutik/partial/article_panel_categorie_tva.html", context
+            )
+
+        # Pour l'historique : la catégorie et la TVA AVANT le changement.
+        # / For the history: category and VAT BEFORE the change.
+        nom_de_l_ancienne_categorie = (
+            product.categorie_pos.name if product.categorie_pos else _("aucune")
+        )
+        ancienne_tva_lisible = (
+            floatformat(product.tva.tva_rate, "-2") if product.tva else _("aucune")
+        )
+
         product.categorie_pos = nouvelle_categorie
-        product.save(update_fields=["categorie_pos"])
+        champs_modifies = ["categorie_pos"]
+        l_article_prend_la_tva_de_la_categorie = (
+            la_tva_de_la_categorie_differe
+            and choix_de_la_tva == PanneauArticleCategorieSerializer.TVA_PRENDRE
+        )
+        if l_article_prend_la_tva_de_la_categorie:
+            product.tva = nouvelle_categorie.tva
+            champs_modifies.append("tva")
+        product.save(update_fields=champs_modifies)
 
         if nouvelle_categorie is None:
             message = _("Catégorie : aucune")
         else:
             message = _("Catégorie : %(nom)s") % {"nom": nouvelle_categorie.name}
+        if l_article_prend_la_tva_de_la_categorie:
+            message = message + " · " + _("TVA %(taux)s %%") % {
+                "taux": floatformat(product.tva.tva_rate, "-2")
+            }
 
         context = self._contexte_categorie(product, message_feedback=message)
+        nom_de_la_nouvelle_categorie = (
+            nouvelle_categorie.name if nouvelle_categorie else _("aucune")
+        )
+        message_pour_l_historique = _("catégorie : %(avant)s → %(apres)s") % {
+            "avant": nom_de_l_ancienne_categorie,
+            "apres": nom_de_la_nouvelle_categorie,
+        }
+        if l_article_prend_la_tva_de_la_categorie:
+            message_pour_l_historique += " ; " + _(
+                "TVA : %(avant)s → %(apres)s %%"
+            ) % {
+                "avant": ancienne_tva_lisible,
+                "apres": floatformat(product.tva.tva_rate, "-2"),
+            }
+        context["message_pour_l_historique"] = message_pour_l_historique
         return self._repondre_avec_rechargement_de_la_grille(
             request, "laboutik/partial/article_panel_categorie.html", context
         )
@@ -17225,6 +17403,12 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             product.save(update_fields=["categorie_pos"])
 
         message = _("Catégorie « %(nom)s » créée") % {"nom": nouvelle_categorie.name}
+        noter_dans_l_historique_de_l_admin(
+            request,
+            nouvelle_categorie,
+            _("créée pour l'article « %(article)s »") % {"article": product.name},
+            action=AJOUT,
+        )
         context = self._contexte_categorie(product, message_feedback=message)
         return self._repondre_avec_rechargement_de_la_grille(
             request, "laboutik/partial/article_panel_categorie.html", context
@@ -17409,6 +17593,13 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         message = _("Point de vente « %(nom)s » créé") % {
             "nom": nouveau_point_de_vente.name
         }
+        noter_dans_l_historique_de_l_admin(
+            request,
+            nouveau_point_de_vente,
+            _("créé avec l'article « %(article)s »") % {"article": product.name},
+            action=AJOUT,
+        )
+        noter_dans_l_historique_de_l_admin(request, product, message)
         context = self._contexte_points_de_vente(
             request, product, message_feedback=message
         )
@@ -17418,8 +17609,39 @@ class ArticlePanelViewSet(viewsets.ViewSet):
 
     # --- Tarifs / Prices -------------------------------------------------- #
 
+    def _l_article_se_vend_au_poids_ou_au_volume(self, product):
+        """
+        Vrai si un nouveau tarif de cet article doit être au poids ou au volume
+        (Price.poids_mesure : prix au kg ou au litre, quantité saisie à la vente).
+        / True if a new price of this article must be per kg or per litre.
+
+        - un fût (Product.FUT) se vend toujours au volume : l'admin force
+          poids_mesure sur tous ses tarifs (FutProductAdmin.save_related) ;
+        - sinon, l'article a déjà un tarif au poids ou au volume (non archivé).
+        / A keg always; otherwise when the article already has such a price.
+        """
+        if product.categorie_article == Product.FUT:
+            return True
+        return product.prices.filter(poids_mesure=True, archived=False).exists()
+
+    def _suffixe_poids_mesure(self, product):
+        """
+        « /L » si le stock de l'article est en centilitres, sinon « /kg ».
+        Même règle que la tuile (_construire_donnees_articles) : sans stock, kg.
+        / "/L" for a centilitre stock, else "/kg" (same rule as the tile).
+        """
+        stock_de_l_article = Stock.objects.filter(product=product).first()
+        if stock_de_l_article is not None and stock_de_l_article.unite == "CL":
+            return "/L"
+        return "/kg"
+
     def _contexte_tarifs(
-        self, product, message_feedback=None, erreur_feedback=None, tarif_en_erreur=None
+        self,
+        product,
+        message_feedback=None,
+        erreur_feedback=None,
+        tarif_en_erreur=None,
+        nouveau_tarif_en_erreur=False,
     ):
         """
         Contexte de l'écran « Tarifs » : les tarifs que la tuile de caisse propose,
@@ -17441,10 +17663,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         # Un tarif au poids ou au volume est un prix au kg ou au litre.
         # L'unité vient du stock de l'article (GR → kg, CL → L).
         # / A weight/volume price is per kg or per litre, from the stock unit.
-        stock_de_l_article = Stock.objects.filter(product=product).first()
-        suffixe_poids_mesure = "/kg"
-        if stock_de_l_article is not None and stock_de_l_article.unite == "CL":
-            suffixe_poids_mesure = "/L"
+        suffixe_poids_mesure = self._suffixe_poids_mesure(product)
 
         lignes_tarifs = []
         for tarif in tarifs_actifs:
@@ -17465,6 +17684,14 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             "message_feedback": message_feedback,
             "erreur_feedback": erreur_feedback,
             "tarif_en_erreur": tarif_en_erreur,
+            "nouveau_tarif_en_erreur": nouveau_tarif_en_erreur,
+            # Le formulaire « Nouveau tarif » : €/L ou €/kg et pas de prix libre
+            # pour un article vendu au poids ou au volume.
+            # / New price form: €/L or €/kg and no open price for such articles.
+            "nouveau_tarif_au_poids_ou_au_volume": (
+                self._l_article_se_vend_au_poids_ou_au_volume(product)
+            ),
+            "suffixe_poids_mesure": suffixe_poids_mesure,
         }
 
     def tarifs_detail(self, request, product_uuid):
@@ -17502,6 +17729,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             )
             return render(request, "laboutik/partial/article_panel_tarifs.html", context)
 
+        ancien_prix_lisible = f"{tarif.prix:.2f}".replace(".", ",")
         tarif.prix = serializer.validated_data["prix"]
         tarif.save(update_fields=["prix"])
 
@@ -17510,6 +17738,94 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             "prix": f"{tarif.prix:.2f}".replace(".", ","),
             "unite": _unite_du_tarif(tarif),
         }
+        context = self._contexte_tarifs(product, message_feedback=message)
+        context["message_pour_l_historique"] = _(
+            "tarif « %(nom)s » : %(avant)s → %(apres)s %(unite)s"
+        ) % {
+            "nom": tarif.name,
+            "avant": ancien_prix_lisible,
+            "apres": f"{tarif.prix:.2f}".replace(".", ","),
+            "unite": _unite_du_tarif(tarif),
+        }
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_tarifs.html", context
+        )
+
+    def tarif_creer(self, request, product_uuid):
+        """
+        POST — Crée un tarif en euros : un montant, et « prix libre » oui/non.
+        / POST — Creates a euro price: an amount and "open price" yes/no.
+
+        Le nom est fabriqué : « 3,50 € », ou « Prix libre » (le montant est alors
+        le minimum). Le tarif est publié, en euros, sans contenance : exactement
+        ce que _tarifs_vendables_a_la_caisse() vend, il apparaît donc sur la
+        tuile. Il se place après les tarifs existants (plus grand « order » + 1).
+        Le reste (nom, points, contenance...) : dans l'administration.
+        / The name is built; the price is published, in euros, placed last.
+
+        ARTICLE AU POIDS OU AU VOLUME (_l_article_se_vend_au_poids_ou_au_volume) :
+        le tarif créé est un prix au kg ou au litre (poids_mesure=True), nommé
+        « 3,50 €/L ». Le serveur le décide, pas le formulaire. Il refuse le prix
+        libre, comme l'admin (PriceInlineChangeForm.clean) : la caisse ne sait
+        pas demander à la fois un poids et un montant.
+        / Weight/volume article: per-kg or per-litre price; open price refused.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleNouveauTarifSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_tarifs(
+                product,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                nouveau_tarif_en_erreur=True,
+            )
+            return render(request, "laboutik/partial/article_panel_tarifs.html", context)
+
+        prix_saisi = serializer.validated_data["prix"]
+        est_un_prix_libre = serializer.validated_data["free_price"]
+        est_au_poids_ou_au_volume = self._l_article_se_vend_au_poids_ou_au_volume(
+            product
+        )
+        if est_au_poids_ou_au_volume and est_un_prix_libre:
+            context = self._contexte_tarifs(
+                product,
+                erreur_feedback=_(
+                    "Un tarif au poids ou au volume ne peut pas être en prix libre."
+                ),
+                nouveau_tarif_en_erreur=True,
+            )
+            return render(request, "laboutik/partial/article_panel_tarifs.html", context)
+
+        prix_lisible = f"{prix_saisi:.2f}".replace(".", ",")
+        if est_au_poids_ou_au_volume:
+            nom_du_tarif = f"{prix_lisible} €{self._suffixe_poids_mesure(product)}"
+        elif est_un_prix_libre:
+            nom_du_tarif = _("Prix libre")
+        else:
+            nom_du_tarif = f"{prix_lisible} €"
+
+        with db_transaction.atomic():
+            plus_grand_ordre = product.prices.aggregate(plus_grand=Max("order"))[
+                "plus_grand"
+            ]
+            ordre_du_nouveau_tarif = (plus_grand_ordre or 0) + 1
+            nouveau_tarif = Price.objects.create(
+                product=product,
+                name=nom_du_tarif,
+                prix=prix_saisi,
+                free_price=est_un_prix_libre,
+                poids_mesure=est_au_poids_ou_au_volume,
+                order=ordre_du_nouveau_tarif,
+            )
+
+        if est_un_prix_libre:
+            message = _("Tarif « %(nom)s » créé : %(prix)s € minimum") % {
+                "nom": nouveau_tarif.name,
+                "prix": prix_lisible,
+            }
+        else:
+            message = _("Tarif « %(nom)s » créé") % {"nom": nouveau_tarif.name}
         context = self._contexte_tarifs(product, message_feedback=message)
         return self._repondre_avec_rechargement_de_la_grille(
             request, "laboutik/partial/article_panel_tarifs.html", context
@@ -17780,6 +18096,147 @@ class LaBoutikAuthBridgeView(APIView):
         return HttpResponseRedirect("/laboutik/caisse?type_app=" + type_app)
 
 
+def apparence_de_l_article(product):
+    """
+    La couleur de fond, la couleur du texte et l'icône que la tuile de l'article
+    affiche vraiment : celles de l'article, sinon celles de sa catégorie.
+    / The background, text color and icon the article's tile really shows.
+
+    LOCALISATION : laboutik/views.py
+
+    Même règle que _construire_donnees_articles() (tuiles de la caisse) et
+    ArticlePanelViewSet.apparence_detail(). Sert aux mini-tuiles du mode édition :
+    liste « Ajouter un article » et fiche du panneau article.
+    / Same rule as the POS tiles. Used by edit-mode mini tiles.
+
+    :param product: Product, avec categorie_pos chargée (select_related)
+    :return: dict {couleur_fond, couleur_texte, icone}
+    """
+    categorie = product.categorie_pos
+    couleur_fond_de_la_categorie = categorie.couleur_fond if categorie else None
+    couleur_texte_de_la_categorie = categorie.couleur_texte if categorie else None
+    icone_de_la_categorie = categorie.icon if categorie else None
+    return {
+        "couleur_fond": product.couleur_fond_pos or couleur_fond_de_la_categorie or "#17a2b8",
+        "couleur_texte": product.couleur_texte_pos or couleur_texte_de_la_categorie or "#333333",
+        "icone": product.icon_pos or icone_de_la_categorie or "",
+    }
+
+
+
+# Les relations lues par tva_et_compte_de_l_article() : à passer à select_related()
+# pour ne pas faire une requête par article.
+# / Relations read by tva_et_compte_de_l_article(), for select_related().
+RELATIONS_POUR_LA_TVA_ET_LE_COMPTE = [
+    "tva",
+    "categorie_pos__compte_comptable",
+    "consigne_remboursee__tva",
+    "consigne_remboursee__categorie_pos__compte_comptable",
+]
+
+
+def tva_et_compte_de_l_article(product, comptes_du_plan_par_defaut, taux_du_lieu):
+    """
+    La TVA et le compte comptable qu'une vente de cet article prendra vraiment.
+    / The VAT and the accounting code a sale of this article will really use.
+
+    LOCALISATION : laboutik/views.py
+
+    Aucune règle n'est réécrite ici : ce sont celles de la vente et de l'export
+    comptable (laboutik/plan_comptable.py).
+    - TVA : taux_de_tva_du_produit() : celle de l'article, sinon le taux par
+      défaut du lieu (jamais celle de la catégorie) ; 0 pour une recharge ; celle
+      du gobelet pour un retour de consigne.
+    - Compte : compte_pour_produit() : en général celui de la catégorie de caisse.
+    Sert au mode édition : pastille des tuiles (_ajouter_la_tva_et_le_compte_aux_tuiles)
+    et fiche du panneau article.
+    / Uses the sale and export rules as they are. For edit mode tiles and card.
+
+    :param product: Product, chargé avec RELATIONS_POUR_LA_TVA_ET_LE_COMPTE
+    :param comptes_du_plan_par_defaut: comptes_du_plan_par_defaut_du_lieu(), lu une fois
+    :param taux_du_lieu: Configuration.vat_taxe, lu une fois
+    :return: dict
+        - taux_de_tva : Decimal, ou None si inconnu (retour de consigne sans gobelet)
+        - tva_du_lieu : True si l'article n'a pas de TVA propre : le taux par défaut
+          du lieu s'applique (à vérifier)
+        - numero_de_compte, libelle_du_compte : "" si aucune règle ne donne de compte
+          (l'export comptable le signalera)
+    """
+    try:
+        taux_de_tva = taux_de_tva_du_produit(product, taux_du_lieu=taux_du_lieu)
+    except ConsigneRembourseeManquante:
+        taux_de_tva = None
+
+    # Le produit qui porte la TVA : le gobelet pour un retour de consigne.
+    # / The product carrying the VAT: the cup for a deposit return.
+    produit_qui_porte_la_tva = product
+    if product.methode_caisse == Product.RETOUR_CONSIGNE:
+        produit_qui_porte_la_tva = product.consigne_remboursee
+    est_une_recharge = product.methode_caisse in METHODES_CAISSE_DES_RECHARGES
+    tva_du_lieu = (
+        not est_une_recharge
+        and produit_qui_porte_la_tva is not None
+        and produit_qui_porte_la_tva.tva_id is None
+    )
+
+    try:
+        compte = compte_pour_produit(
+            product, comptes_du_plan_par_defaut=comptes_du_plan_par_defaut
+        )
+        numero_de_compte = compte.numero_de_compte
+        libelle_du_compte = compte.libelle_du_compte
+    except CompteComptableManquant:
+        numero_de_compte = ""
+        libelle_du_compte = ""
+
+    return {
+        "taux_de_tva": taux_de_tva,
+        "tva_du_lieu": tva_du_lieu,
+        "numero_de_compte": numero_de_compte,
+        "libelle_du_compte": libelle_du_compte,
+    }
+
+
+def _ajouter_la_tva_et_le_compte_aux_tuiles(articles):
+    """
+    Mode gérant : ajoute à chaque tuile d'article la clé « compta »
+    (tva_et_compte_de_l_article). La tuile l'affiche en mode édition
+    (cotton/articles.html, .article-compta).
+    / Manager mode: adds the "compta" key to each article tile.
+
+    LOCALISATION : laboutik/views.py
+
+    Trois requêtes en tout, quel que soit le nombre de tuiles : les produits avec
+    leurs relations, les comptes du plan par défaut, la configuration du lieu.
+    Les tuiles billet (PV Billetterie, clé « event ») sont écartées : leur id est
+    « <uuid de l'évènement>__<uuid du tarif> », pas l'uuid d'un produit, et le
+    filtre uuid__in le refuserait (ValidationError). Elles n'ont pas de clé « compta ».
+    / Ticket tiles (key "event") are skipped: their id is not a product uuid.
+
+    :param articles: la liste rendue par _construire_donnees_articles() (modifiée)
+    """
+    identifiants_des_tuiles = []
+    for article in articles:
+        la_tuile_est_un_billet = "event" in article
+        if not la_tuile_est_un_billet:
+            identifiants_des_tuiles.append(article["id"])
+    produits_par_identifiant = {}
+    for produit in Product.objects.filter(uuid__in=identifiants_des_tuiles).select_related(
+        *RELATIONS_POUR_LA_TVA_ET_LE_COMPTE
+    ):
+        produits_par_identifiant[str(produit.uuid)] = produit
+
+    comptes_du_plan_par_defaut = comptes_du_plan_par_defaut_du_lieu()
+    taux_du_lieu = Configuration.get_solo().vat_taxe
+    for article in articles:
+        produit = produits_par_identifiant.get(article["id"])
+        if produit is None:
+            continue
+        article["compta"] = tva_et_compte_de_l_article(
+            produit, comptes_du_plan_par_defaut, taux_du_lieu
+        )
+
+
 class ModeEditionViewSet(viewsets.ViewSet):
     """
     Mode édition de la caisse : enregistre l'ordre des tuiles et des catégories.
@@ -17862,3 +18319,367 @@ class ModeEditionViewSet(viewsets.ViewSet):
             serializer.validated_data["categories"]
         )
         return HttpResponse(status=204)
+
+    # --- Ajouter un article au point de vente (vue « Tous ») --------------- #
+    # --- Add an article to the point of sale ("All" view) ---------------- #
+
+    NOMBRE_MAXIMUM_D_ARTICLES_PROPOSES = 30
+
+    def _point_de_vente_du_responsable_ou_404(self, request, uuid_pv_recu):
+        """
+        Le point de vente de la caisse, s'il est visible, ouvrable par le
+        responsable, et pas de type Billetterie (ses tuiles sont les billets des
+        évènements). INDISPENSABLE : ce queryset VALIDE l'uuid reçu. Un gérant
+        n'ajoute jamais un article à un point de vente qu'il ne peut pas ouvrir.
+        / The register's POS: visible, openable by the manager, not ticketing.
+        """
+        try:
+            uuid_du_point_de_vente = uuid_module.UUID(str(uuid_pv_recu))
+        except ValueError:
+            raise Http404()
+        responsable = responsable_de_la_session(request)
+        points_de_vente_autorises = responsable.points_de_vente.filter(
+            hidden=False
+        ).exclude(comportement=PointDeVente.BILLETTERIE)
+        return get_object_or_404(points_de_vente_autorises, uuid=uuid_du_point_de_vente)
+
+    def _contexte_ajout_article(
+        self, point_de_vente, recherche="", message_feedback=None, erreur_feedback=None
+    ):
+        """
+        Contexte de l'écran « Ajouter un article » : au plus 30 articles absents
+        de ce point de vente, triés par nom, filtrés par la recherche. Pour chacun :
+        sa mini-tuile (apparence_de_l_article), sa catégorie, sa TVA, et s'il a un
+        tarif vendable en caisse (même règle que les tuiles).
+        / Context of the "Add an article" screen.
+
+        Gabarits : point_de_vente_ajout_article.html et ..._liste.html
+        """
+        articles_proposes = articles_ajoutables_au_point_de_vente(point_de_vente).annotate(
+            a_un_tarif_vendable=Exists(
+                _tarifs_vendables_a_la_caisse().filter(product=OuterRef("pk"))
+            )
+        )
+        recherche_nettoyee = recherche.strip()
+        if recherche_nettoyee:
+            articles_proposes = articles_proposes.filter(
+                name__icontains=recherche_nettoyee
+            )
+        articles_proposes = articles_proposes.order_by("name")[
+            : self.NOMBRE_MAXIMUM_D_ARTICLES_PROPOSES
+        ]
+
+        lignes = []
+        for produit in articles_proposes:
+            lignes.append(
+                {
+                    "produit": produit,
+                    "apparence": apparence_de_l_article(produit),
+                    "a_un_tarif_vendable": produit.a_un_tarif_vendable,
+                }
+            )
+
+        return {
+            "point_de_vente": point_de_vente,
+            "recherche": recherche_nettoyee,
+            "lignes": lignes,
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def ajout_article_formulaire(self, request):
+        """
+        GET — Écran « Ajouter un article à <point de vente> ».
+        Avec liste_seulement=1 (recherche HTMX), seule la liste est rendue.
+        / GET — "Add an article" screen; only the list for a search request.
+        """
+        self._verifier_mode_gerant(request)
+        point_de_vente = self._point_de_vente_du_responsable_ou_404(
+            request, request.GET.get("uuid_pv", "")
+        )
+        context = self._contexte_ajout_article(
+            point_de_vente, recherche=request.GET.get("q", "")
+        )
+        if request.GET.get("liste_seulement"):
+            return render(
+                request, "laboutik/partial/point_de_vente_ajout_article_liste.html", context
+            )
+        return render(
+            request, "laboutik/partial/point_de_vente_ajout_article.html", context
+        )
+
+    def ajout_article(self, request):
+        """
+        POST — Ajoute l'article à ce point de vente. Sa catégorie, sa TVA et son
+        poids ne changent pas : il garde sa famille et sa place dans l'ordre global
+        (le gérant le déplace ensuite au glisser-déposer).
+        / POST — Adds the article to this POS. Category, VAT and weight unchanged.
+
+        La ligne touchée se retire seule côté navigateur (hx-swap="delete"). La
+        réponse ne porte que des morceaux hors bande : le message, et la liste si
+        elle est désormais vide (point_de_vente_ajout_article_reponse.html).
+        Un refus (article déjà dans ce point de vente, ou non ajoutable) répond
+        aussi en 200 : la ligne disparaît, ce qui est juste, et l'erreur s'affiche.
+        htmx n'appliquerait pas une réponse 4xx.
+        / The row removes itself; the response only holds out-of-band parts.
+        """
+        self._verifier_mode_gerant(request)
+        point_de_vente = self._point_de_vente_du_responsable_ou_404(
+            request, request.POST.get("uuid_pv", "")
+        )
+        # La recherche en cours (envoyée par hx-include) : pour savoir si la liste
+        # affichée est vide après l'ajout.
+        # / The current search: to know whether the shown list is now empty.
+        recherche_en_cours = request.POST.get("q", "")
+
+        serializer = AjoutArticleAuPointDeVenteSerializer(
+            data=request.POST, context={"point_de_vente": point_de_vente}
+        )
+        if not serializer.is_valid():
+            context = self._contexte_ajout_article(
+                point_de_vente,
+                recherche=recherche_en_cours,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(
+                request,
+                "laboutik/partial/point_de_vente_ajout_article_reponse.html",
+                context,
+            )
+
+        produit = serializer.validated_data["produit"]
+        point_de_vente.products.add(produit)
+        noter_dans_l_historique_de_l_admin(
+            request,
+            produit,
+            _("ajouté au point de vente « %(nom)s »") % {"nom": point_de_vente.name},
+        )
+
+        message = _("« %(article)s » ajouté à %(point_de_vente)s.") % {
+            "article": produit.name,
+            "point_de_vente": point_de_vente.name,
+        }
+        l_article_a_un_tarif_vendable = (
+            _tarifs_vendables_a_la_caisse().filter(product=produit).exists()
+        )
+        if not l_article_a_un_tarif_vendable:
+            message = message + " " + _(
+                "Il n'a pas de tarif vendable en caisse : il n'aura pas de tuile."
+            )
+
+        context = self._contexte_ajout_article(
+            point_de_vente, recherche=recherche_en_cours, message_feedback=message
+        )
+        response = render(
+            request, "laboutik/partial/point_de_vente_ajout_article_reponse.html", context
+        )
+        response["HX-Trigger"] = "articleModifieDepuisLePanneau"
+        return response
+
+
+    # --- Couleur, icône et TVA d'une catégorie (crayon du menu de gauche) ------ #
+    # --- Category color, icon and VAT (left menu pencil) ----------------------- #
+
+    def _contexte_categorie(
+        self, categorie, valeurs_saisies, message_feedback=None, erreur_feedback=None
+    ):
+        """
+        Contexte de l'écran « Catégorie <nom> » : valeurs saisies, palette pastel,
+        icônes de l'admin, taux de TVA du lieu, nombre d'articles de la catégorie.
+        / Context of the category screen.
+
+        Gabarit : laboutik/templates/laboutik/partial/categorie_panel.html
+
+        couleur_hors_palette : la couleur actuelle de la catégorie quand elle n'est
+        pas dans la palette (choisie dans l'admin, ou par les fixtures). Le gabarit
+        la propose cochée : sans elle, enregistrer effacerait la couleur.
+        / Current out-of-palette color, offered checked so saving keeps it.
+        """
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Local import: circular import.
+        from Administration.admin.products import (
+            ICON_POS,
+            PALETTE_PASTEL_CAISSE,
+            codes_de_la_palette_pastel_caisse,
+        )
+
+        couleur_hors_palette = ""
+        couleur_actuelle = categorie.couleur_fond or ""
+        if couleur_actuelle:
+            la_couleur_est_dans_la_palette = (
+                couleur_actuelle.lower() in codes_de_la_palette_pastel_caisse()
+            )
+            if not la_couleur_est_dans_la_palette:
+                couleur_hors_palette = couleur_actuelle
+
+        return {
+            "categorie": categorie,
+            "valeurs_saisies": valeurs_saisies,
+            "couleur_hors_palette": couleur_hors_palette,
+            "groupes_de_couleurs": PALETTE_PASTEL_CAISSE,
+            "icones": ICON_POS,
+            "taux_de_tva": Tva.objects.order_by("tva_rate"),
+            # Les articles de vente de la catégorie : ceux que « Appliquer ce taux »
+            # touchera. / The category's sale articles, those "apply" will change.
+            "nombre_d_articles_de_la_categorie": Product.objects.filter(
+                categorie_pos=categorie
+            )
+            .filter(filtre_des_articles_modifiables_depuis_la_caisse())
+            .count(),
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def _valeurs_actuelles_de_la_categorie(self, categorie):
+        """Les valeurs enregistrées, pour pré-remplir l'écran.
+        / Saved values, to pre-fill the screen."""
+        return {
+            "couleur_fond": categorie.couleur_fond or "",
+            "icon": categorie.icon or "",
+            "tva_uuid": str(categorie.tva_id) if categorie.tva_id else "",
+        }
+
+    def categorie_formulaire(self, request, categorie_uuid):
+        """
+        GET — Écran « Catégorie <nom> » : couleur, icône, TVA.
+        Ouvert par le crayon de la catégorie active (cotton/categories.html).
+        INDISPENSABLE : le queryset de categories_proposees_dans_le_panneau()
+        VALIDE l'uuid (la catégorie du financement participatif → 404).
+        / GET — Category screen, opened by the menu pencil.
+        """
+        self._verifier_mode_gerant(request)
+        categorie = get_object_or_404(
+            categories_proposees_dans_le_panneau(), uuid=categorie_uuid
+        )
+        context = self._contexte_categorie(
+            categorie, self._valeurs_actuelles_de_la_categorie(categorie)
+        )
+        return render(request, "laboutik/partial/categorie_panel.html", context)
+
+    def categorie_modifier(self, request, categorie_uuid):
+        """
+        POST — Enregistre la couleur, l'icône et la TVA de la catégorie.
+        Case « appliquer » cochée : tous les articles de la catégorie prennent ce
+        taux, comme le bouton « Synchroniser la TVA » de l'admin. Les ventes
+        passées gardent leur TVA (chaque ligne de vente la stocke).
+        Réponse : l'écran avec un message, et HX-Trigger
+        « articleModifieDepuisLePanneau » (articles.js recharge la grille et le
+        menu : le liseré et les tuiles sans couleur propre suivent).
+        / POST — Saves color, icon and VAT; optionally applies the VAT to articles.
+        """
+        from Administration.admin.products import couleur_de_texte_pour_un_fond_pastel
+
+        self._verifier_mode_gerant(request)
+        categorie = get_object_or_404(
+            categories_proposees_dans_le_panneau(), uuid=categorie_uuid
+        )
+
+        serializer = CategorieModifierSerializer(
+            data=request.POST, context={"categorie": categorie}
+        )
+        if not serializer.is_valid():
+            context = self._contexte_categorie(
+                categorie,
+                valeurs_saisies=serializer.data,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(request, "laboutik/partial/categorie_panel.html", context)
+
+        couleur_de_fond = serializer.validated_data["couleur_fond"]
+        # Pour l'historique : les valeurs AVANT l'enregistrement.
+        # / For the history: values BEFORE saving.
+        ancienne_couleur = categorie.couleur_fond or _("aucune")
+        ancienne_icone = categorie.icon or _("aucune")
+        ancienne_tva_lisible = (
+            floatformat(categorie.tva.tva_rate, "-2") if categorie.tva else _("aucune")
+        )
+        with db_transaction.atomic():
+            categorie.couleur_fond = couleur_de_fond or None
+            categorie.couleur_texte = couleur_de_texte_pour_un_fond_pastel(
+                couleur_de_fond, categorie.couleur_texte
+            )
+            categorie.icon = serializer.validated_data["icon"] or None
+            categorie.tva = serializer.validated_data["tva"]
+            categorie.save(
+                update_fields=["couleur_fond", "couleur_texte", "icon", "tva"]
+            )
+
+            # Une ligne d'historique pour la catégorie, avec ce qui a changé.
+            # / One history line for the category, with what changed.
+            nouvelle_couleur = categorie.couleur_fond or _("aucune")
+            nouvelle_icone = categorie.icon or _("aucune")
+            nouvelle_tva_lisible = (
+                floatformat(categorie.tva.tva_rate, "-2") if categorie.tva else _("aucune")
+            )
+            changements = []
+            if nouvelle_couleur != ancienne_couleur:
+                changements.append(
+                    _("couleur : %(avant)s → %(apres)s")
+                    % {"avant": ancienne_couleur, "apres": nouvelle_couleur}
+                )
+            if nouvelle_icone != ancienne_icone:
+                changements.append(
+                    _("icône : %(avant)s → %(apres)s")
+                    % {"avant": ancienne_icone, "apres": nouvelle_icone}
+                )
+            if nouvelle_tva_lisible != ancienne_tva_lisible:
+                changements.append(
+                    _("TVA : %(avant)s → %(apres)s %%")
+                    % {"avant": ancienne_tva_lisible, "apres": nouvelle_tva_lisible}
+                )
+            if changements:
+                noter_dans_l_historique_de_l_admin(
+                    request, categorie, " ; ".join(changements)
+                )
+
+            message = _("Catégorie « %(nom)s » enregistrée.") % {"nom": categorie.name}
+            if serializer.validated_data["appliquer_la_tva_aux_articles"]:
+                # Les articles de vente seulement : la TVA d'une adhésion ou d'un
+                # billet se règle dans l'administration.
+                # / Sale articles only.
+                articles_a_mettre_a_jour = (
+                    Product.objects.filter(categorie_pos=categorie)
+                    .filter(filtre_des_articles_modifiables_depuis_la_caisse())
+                    .select_related("tva")
+                )
+                # Historique de chaque article dont la TVA change vraiment.
+                # / History of each article whose VAT really changes.
+                for article in articles_a_mettre_a_jour:
+                    if article.tva_id == categorie.tva_id:
+                        continue
+                    ancienne_tva_lisible = (
+                        floatformat(article.tva.tva_rate, "-2")
+                        if article.tva
+                        else _("aucune")
+                    )
+                    noter_dans_l_historique_de_l_admin(
+                        request,
+                        article,
+                        _(
+                            "TVA : %(avant)s → %(apres)s %% (appliquée depuis la "
+                            "catégorie « %(categorie)s »)"
+                        )
+                        % {
+                            "avant": ancienne_tva_lisible,
+                            "apres": floatformat(categorie.tva.tva_rate, "-2"),
+                            "categorie": categorie.name,
+                        },
+                    )
+                nombre_d_articles_mis_a_jour = articles_a_mettre_a_jour.update(
+                    tva=categorie.tva
+                )
+                message = message + " " + _(
+                    "TVA de %(taux)s %% appliquée à %(nombre)s articles."
+                ) % {
+                    "taux": floatformat(categorie.tva.tva_rate, "-2"),
+                    "nombre": nombre_d_articles_mis_a_jour,
+                }
+
+        context = self._contexte_categorie(
+            categorie,
+            self._valeurs_actuelles_de_la_categorie(categorie),
+            message_feedback=message,
+        )
+        response = render(request, "laboutik/partial/categorie_panel.html", context)
+        response["HX-Trigger"] = "articleModifieDepuisLePanneau"
+        return response

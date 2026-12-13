@@ -528,7 +528,7 @@ class TestFlowPaiementStock(FastTenantTestCase):
         assert 'data-testid="alerte-stock-negatif"' in contenu
         assert "Cacahuetes flow" in contenu
         assert "-49800" in contenu  # 200 - 50000 = -49800
-        assert "clic long" in contenu  # Le hint mainteneur
+        assert "bouton Modifier" in contenu  # Le hint mainteneur
 
         # La LigneArticle est bien creee
         # / LigneArticle is created

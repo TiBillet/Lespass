@@ -173,8 +173,13 @@ new Sortable(document.querySelector('#products'), {
 })
 ```
 
-Les réglages tactiles (`delay`, `touchStartThreshold`, `supportPointer`) sont **à confirmer par
-les tests tactiles** (§7) ; la spec sera ajustée aux valeurs retenues.
+Résultat des tests tactiles (émulation Pixel 7, 2026-12-12) :
+- `delay: 250` **est nécessaire** : avec `delay: 0`, un glissé direct déplace une tuile au lieu de
+  faire défiler (test E2E 9 en échec).
+- `supportPointer: false` **n'est pas départagé par l'émulation** : les tests passent aussi avec
+  `true`. Il est gardé par construction : avec `touchmove` non passif, SortableJS appelle
+  `preventDefault()` pendant le glissé (`_onTouchMove`), ce qui bloque le défilement ; sur un
+  `pointermove`, `preventDefault()` ne le bloque pas. À confirmer sur un Sunmi réel.
 
 `#products` et `#categories` ne sont jamais remplacés, seulement leur contenu : les instances
 survivent aux rechargements.
@@ -192,6 +197,14 @@ survivent aux rechargements.
    instances. En cas d'erreur, le DOM montrait un ordre refusé : le rechargement le corrige.
 
 Pas de logique métier en JS : il envoie une liste, le serveur décide des places.
+
+**Clic après le lâcher** (constaté par le mainteneur, 2026-12-13) : un « click » peut suivre le
+lâcher et ouvrir le panneau article, ou sélectionner la catégorie déposée. SortableJS 1.15.6 ne
+l'avale que si l'élément n'a pas changé de place (`ignoreNextClick` remis à `false` dès qu'il
+bouge), et jamais sous Chrome Android. `onEnd` appelle donc `avalerLeClicQuiSuitLeLacher()` :
+un écouteur `click` en capture sur `window`, à usage unique, retiré après 400 ms. `onEnd` n'est
+appelé qu'après un vrai glissé : un toucher normal n'est jamais avalé. Tests E2E avec
+`clic_parasite_au_lacher=True`.
 
 ### 5.5 Rechargement sans perdre la catégorie active
 
@@ -272,4 +285,4 @@ Sunmi réel : test manuel (fiche CHANGELOG).
 ## 9. Hors chantier
 
 - Diffusion en direct aux autres caisses : elles voient l'ordre à leur prochain chargement.
-- Panneau catégorie, catégories vides : chantier 02. Ajout d'articles : chantier 03.
+- Panneau catégorie, catégories vides : chantier 02, retiré (D12). Ajout d'articles au point de vente : chantier 03.

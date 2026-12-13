@@ -7,6 +7,99 @@ Source : extraits de `tests/README.md` + ajouts session cascade multi-asset (202
 
 ---
 
+## Sommaire
+
+**Ce fichier est long : ne le lisez pas d'une traite.** Reperez le theme ci-dessous, puis lisez
+seulement la section utile. Pour chercher un mot-cle :
+
+```bash
+grep -n '^### ' tests/PIEGES.md              # tous les titres de section, avec leur ligne
+grep -n -i 'schema_context' tests/PIEGES.md  # un mot-cle
+```
+
+Le fichier est range par date d'ajout, pas par theme : un meme theme a des sections a plusieurs
+endroits. **Un nouveau piege s'ajoute en fin de fichier ET dans ce sommaire, sous son theme.**
+
+#### Multi-tenant, schemas de test, isolation entre tests
+- [Django multi-tenant](#django-multi-tenant) — `schema_context` vs `tenant_context`, FakeTenant
+- [Piege 68 : signal post_save Asset et schema public](#piege-68--signal-post_save-asset-et-schema-public--undefinedtable)
+- [Baseline tests verts + fixes proxys](#session-baseline-tests-verts--fixes-proxys-2026-06-11)
+- [Un merge de branches peut reveler une fuite de schema](#piege--un-merge-de-branches-peut-reveler-une-fuite-de-schema-sans-rien-casser-lui-meme)
+- [Un teardown qui echoue en silence](#piege--un-teardown-qui-echoue-en-silence-et-le-test-qui-casse-six-mois-plus-tard)
+- [Schemas de test clones](#schémas-de-test-clonés-2026-10-05)
+- [Schema de connexion perime apres une annulation](#schéma-de-connexion-périmé-après-une-annulation-2026-10-06)
+- [Une vente de test restee dans `lespass` bloque la vraie journee](#une-vente-de-test-restée-dans-lespass-bloque-la-vraie-journée-2026-10-16)
+
+#### Modeles, signaux, serializers, cache
+- [Modeles et signaux](#modeles-et-signaux)
+- [Serializers et vues](#serializers-et-vues)
+- [Piege 62 : `stock.save()` apres `ajuster_inventaire()` ecrase la quantite](#piege-62--stocksave-apres-stockserviceajuster_inventaire-ecrase-la-quantite)
+- [Le cache d'un SingletonModel et un champ neuf](#le-cache-dun-singletonmodel-et-un-champ-neuf--ce-qui-se-passe-vraiment)
+
+#### Stripe, panier, remboursements
+- [Mock Stripe](#mock-stripe)
+- [Panier multi-events](#panier-multi-events-sessions-01-06-2026-04-17)
+- [Piege 66 : lignes panier a montant variable](#piege-66--lignes-panier-a-montant-variable--suffixe---n-obligatoire)
+- [Piege 67 : `custom_amount` rejete si `free_price=False`](#piege-67--custom_amount-rejete-si-free_pricefalse--aussi-valide-pour-poids_mesure)
+- [Remboursements et Stripe reel](#remboursements-et-stripe-reel-2026-09-21)
+- [Panier : tests et parite avec / sans panier](#panier--tests-et-parité-avec--sans-panier-2026-09-21)
+
+#### Monnaie, Fedow, cartes NFC
+- [Cascade multi-asset NFC](#cascade-multi-asset-nfc-session-29-2026-04-08)
+- [Piege 74 : `Asset.federated_with` vs `Federation.tenants`](#piege-74--assetfederated_with-vs-federationtenants--3-chemins-dacceptation)
+- [Chantier Cartes NFC admin](#pieges-chantier-cartes-nfc-admin-sessions-2026-04-1314)
+- [Recharge FED V2](#session-31--recharge-fed-v2-2026-04-20)
+- [Visualisation tirelire V2](#session-32--visualisation-tirelire-v2-2026-04-20)
+- [Historique des transactions V2](#session-33--visualisation-historique-transactions-v2-2026-04-20)
+- [Scan QR carte V2](#session-34--scan-qr-carte-v2-2026-04-21)
+- [Deux moteurs de monnaie qui ne se voient pas](#deux-moteurs-de-monnaie-qui-ne-se-voient-pas-e2e-argent-2026-07-22)
+- [Rapatriement des cartes depuis l'ancien Fedow](#rapatriement-des-cartes-depuis-lancien-fedow-2026-10-12)
+
+#### Caisse LaBoutik, clotures, impression, tireuses
+- [Flow identification client unifie](#flow-identification-client-unifie-session-05)
+- [Billetterie POS](#billetterie-pos-session-07)
+- [Impression](#pieges-impression-sessions-10-11-12)
+- [Chainage HMAC et integrite LNE](#chainage-hmac-et-integrite-lne-session-12)
+- [Clotures enrichies](#clotures-enrichies-session-13)
+- [Mentions legales et tracabilite des impressions](#mentions-legales-et-tracabilite-impressions-session-14)
+- [Menu Ventes — Ticket X + liste](#menu-ventes--ticket-x--liste-session-16)
+- [Fond de caisse, sortie de caisse](#corrections-fond-de-caisse-sortie-de-caisse-session-17)
+- [Piege 61 : dedupliquer les broadcasts du panier](#piege-61--dedupliquer-les-broadcasts-quand-le-panier-a-n-fois-le-meme-article)
+- [Piege 64 : `#articles-zone` n'existe pas](#piege-64--articles-zone-nexiste-pas--le-conteneur-est-products)
+- [Controlvanne / tireuses connectees](#controlvanne--tireuses-connectees-session-controlvanne-avril-2026)
+
+#### Authentification
+- [Auth hardware TermUser](#auth-hardware-termuser-session-30-avril-2026)
+- [Connexion par code et guichet commun](#connexion-par-code-et-guichet-commun-chantier-auth-2026-10-20)
+
+#### HTMX, WebSocket, JavaScript, templates
+- [WebSocket et Django Channels](#websocket-et-django-channels)
+- [Float Django dans les attributs CSS style (`USE_L10N`)](#float-django-dans-les-attributs-css-style--piege-use_l10n)
+- [Piege 58 : HTMX double submit](#piege-58--htmx-double-submit--boutons-dans-un-form-avec-hx-target)
+- [Piege 59 : OOB swap `innerHTML` vs `outerHTML`](#piege-59--oob-swap-innerhtml-vs-outerhtml--les-attributs-ne-sont-pas-mis-a-jour)
+- [Piege 60 : HTMX WebSocket n'execute pas les `<script>`](#piege-60--htmx-websocket-nexecute-pas-les-script-dans-les-messages)
+- [Piege 63 : Daphne ne hot-reload pas les consumers WebSocket](#piege-63--daphne-ne-hot-reload-pas-les-consumers-websocket)
+- [Piege 71 : locale francaise et DecimalField dans le JS](#piege-71--locale-francaise-et-decimalfield-dans-les-templates-js)
+- [Piege 72 : `safe` + `escapejs` dans les templates email](#piege-72---safe--escapejs-dans-les-templates-email)
+- [Piege 73 : spinner JS manuel vs loading-states HTMX](#piege-73--spinner-js-manuel-vs-loading-states-htmx)
+- [Piege 75 : animer `max-height` avec `scrollHeight`](#piege-75--animer-max-height-avec-scrollheight-en-js--hack-fragile)
+- [Piege 76 : commentaires Django multi-ligne](#piege-76--commentaires-django----multi-ligne--dom-fantome-avec-id-parasites)
+- [Widget carte adresse + leaflet-geosearch](#widget-carte-adresse--leaflet-geosearch-onboard-wizard-mai-2026)
+
+#### Admin Unfold
+- [Piege 56 : `AutocompleteSelect` dans un formulaire custom](#piege-56--autocompleteselect-dans-un-formulaire-custom-unfold)
+- [Piege 57 : `@display(label=...)` avec label complet](#piege-57--unfold-displaylabel-avec-label-complet)
+- [Piege 65 : `conditional_fields` ne fonctionne pas dans les inlines](#piege-65--conditional_fields-unfold-ne-fonctionne-pas-dans-les-inlines)
+- [Rien ne s'affiche au clic dans un panneau d'admin](#piege--rien-ne-saffiche-au-clic-dans-un-panneau-dadmin--regardez-la-console-pas-htmx)
+- [Les `django.messages` ne s'affichent pas sur la page de modification](#piege--les-djangomessages-ne-saffichent-pas-sur-la-page-de-modification-de-ladmin)
+- [Un `<form>` dans un `change_form_before_template` soumet le formulaire de l'admin](#piege--un-form-dans-un-change_form_before_template-soumet-le-formulaire-de-ladmin)
+
+#### E2E Playwright, onboarding
+- [E2E Playwright](#e2e-playwright)
+- [Onboarding wizard + cron pool](#onboarding-wizard--cron-pool-session-2026-05-17)
+
+---
+
 ### Django multi-tenant
 
 **9.1 — `schema_context` vs `tenant_context` (FakeTenant).**

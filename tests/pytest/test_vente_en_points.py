@@ -1350,15 +1350,16 @@ class TestVenteEnPoints(FastTenantTestCase):
 
         assert formset.is_valid(), formset.errors
 
-    def test_un_tarif_en_euros_a_cinquante_centimes_reste_refuse(self):
-        """0,50 € : toujours refuse pour un tarif en euros.
-        / 0.50 €: still refused for a euro price."""
+    def test_un_tarif_en_euros_a_cinquante_centimes_est_accepte_en_caisse(self):
+        """0,50 € : accepte pour un article vendu seulement en caisse. Le minimum
+        de 1 € est une regle de Stripe : il ne vaut que pour un produit vendu en
+        ligne (voir tests/pytest/test_admin_tarif_entre_0_et_1_euro.py).
+        / 0.50 €: accepted for a POS-only article (the 1 € minimum is Stripe's)."""
         formset = self._formset_des_tarifs(
             self.vin, prix="0.50", case_non_fiduciaire=False, asset=None
         )
 
-        assert not formset.is_valid()
-        assert "prix" in formset.forms[0].errors, formset.errors
+        assert formset.is_valid(), formset.errors
 
     def test_un_tarif_en_points_a_prix_libre_est_refuse(self):
         """Un tarif en points n'est pas a prix libre.

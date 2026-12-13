@@ -5,6 +5,19 @@
 
 / Chantier 02 — Category panel: name, color, icon, creation from the menu.
 
+> **RÉDUIT le 2026-12-13, avant commit (décisions D12 et D14 de l'[INDEX](INDEX.md)).**
+> Ce qui reste : le **crayon** de la catégorie active, en mode édition, ouvre l'écran
+> « Catégorie <nom> » (`categorie_panel.html`, `ModeEditionViewSet.categorie_formulaire` /
+> `categorie_modifier`, URL `/laboutik/mode-edition/categories/<uuid>/`) : **TVA** (pastilles +
+> « Appliquer ce taux aux N articles »), **couleur** (avec la pastille « Actuelle » pour une
+> couleur hors palette), **icône**. `CategorieModifierSerializer` ne porte plus le nom.
+> Ce qui est retiré : modification du nom, case « + » de création, catégories vides
+> (« vide ici ») dans le menu, noms figés, catégories système filtrées par nom (la validation
+> passe par `categories_proposees_dans_le_panneau()`, qui exclut le financement participatif).
+> Les §1 à §7 ci-dessous décrivent la première version, pour l'historique.
+> / REDUCED: the pencil only edits color, icon and VAT; name, creation and empty
+> categories are gone.
+
 ---
 
 ## 1. Ce que voit le gérant (mode édition)
@@ -75,7 +88,7 @@ couleur actuelle de la catégorie en plus de la palette.
 
 | Méthode | URL | Action |
 |---|---|---|
-| GET | `/laboutik/categorie-panel/<uuid>/` | formulaire de modification |
+| GET | `/laboutik/categorie-panel/<uuid>/` | formulaire de modification (méthode `afficher` : jamais `detail`, DRF pose `self.detail = None` sur chaque ViewSet) |
 | POST | `/laboutik/categorie-panel/<uuid>/` | enregistre nom, couleur, icône ; recalcule `couleur_texte` |
 | GET | `/laboutik/categorie-panel/nouvelle/` | formulaire de création |
 | POST | `/laboutik/categorie-panel/nouvelle/` | crée la catégorie, `poid_liste = max + 1` |
@@ -117,3 +130,16 @@ Textes en français : « Modifier la catégorie », « Nouvelle catégorie », �
 `categorie-bouton-nouvelle`.
 
 Hors périmètre : supprimer ou archiver une catégorie (reste dans l'admin).
+
+## 7. Constaté pendant le codage (2026-12-12)
+
+- **Catégorie active perdue au rechargement** : htmx pose les attributs définitifs des éléments
+  à id (`#category-all`) au « settle », ~20 ms APRÈS la résolution de la promesse de
+  `htmx.ajax`. La remise de la catégorie active doit attendre `htmx:afterSettle`
+  (`articles.js:remplacerLeContenuEtAttendre`). Ce défaut touchait aussi le chantier 01.
+- **Le bandeau recouvrait le bas du menu** : la case « + » et les dernières catégories
+  n'étaient pas touchables. `#categories` a désormais la même marge basse que `#products`
+  en mode édition.
+- **Pastille « Actuelle »** : la grille passe de 12 à 13 colonnes (`panel-pastilles-grille--avec-actuelle`),
+  sinon la dernière teinte passe à la ligne.
+- Vérifié en largeur téléphone dans Chrome : crayon, « + », panneau, pastille « Actuelle ».

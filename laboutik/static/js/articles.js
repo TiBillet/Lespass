@@ -227,6 +227,24 @@ function manageKey(event) {
 		return
 	}
 
+	// MODE ÉDITION (mode_edition.js) : un toucher ouvre le panneau article, il
+	// n'ajoute jamais au panier. Cette branche passe AVANT la garde du stock
+	// bloquant et la branche « Vider carte » : une tuile « Épuisé » doit s'ouvrir
+	// (on y reçoit du stock). Une tuile billet n'a pas de panneau : rien.
+	// / Edit mode: a tap opens the article panel, never adds to cart. Must stay
+	// before the blocking-stock guard. Ticket tiles have no panel.
+	if (document.body.classList.contains('mode-edition')) {
+		// Article de vente : le panneau de modification. Adhésion, recharge... :
+		// le même panneau, qui renvoie à l'administration (le serveur décide).
+		// / Sale article: the edit panel. Others: the panel points to the admin.
+		const laTuileEstUnArticle = ele.classList.contains('article-deplacable')
+			|| ele.classList.contains('article-admin-seulement')
+		if (laTuileEstUnArticle) {
+			ouvrirLePanneauArticle(ele.dataset.uuid)
+		}
+		return
+	}
+
 	if (ele.classList.contains('article-container')) {
 		const methodeCaisse = ele?.dataset?.methodeCaisse
 		// RE = recharge monnaie / RC = recharge cadeau / TM = recharge temps / VT = vente (service direct)
@@ -455,6 +473,25 @@ function syncStockBloquantApresWebSocket() {
 }
 
 /**
+ * Ouvre le panneau article (mode gérant) d'un produit
+ * / Opens the article panel (manager mode) of a product
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * Appelée par manageKey() quand la caisse est en mode édition.
+ * Le serveur (ArticlePanelViewSet.panel) refuse hors mode gérant.
+ * / Called by manageKey() in edit mode. The server refuses outside manager mode.
+ *
+ * @param {string} uuidDuProduit - data-uuid de la tuile
+ */
+function ouvrirLePanneauArticle(uuidDuProduit) {
+	htmx.ajax('GET', '/laboutik/article-panel/' + uuidDuProduit + '/panel/', {
+		target: '#article-panel',
+		swap: 'innerHTML'
+	})
+}
+
+/**
  * Ferme le panel contextuel article (vide son contenu).
  * Appelé par les boutons [✕] dans les partials du panel.
  * / Closes the article context panel (empties its content).
@@ -511,32 +548,141 @@ function remettreLesBadgesDuPanier() {
  * FLUX : écran du mode gérant du panneau article (catégorie, points de vente,
  * tarifs, apparence) -> ArticlePanelViewSet (laboutik/views.py) -> en-tête
  * HX-Trigger -> htmx émet l'événement -> CETTE FONCTION.
+ * Appelée aussi par mode_edition.js après l'envoi d'un nouvel ordre.
  *
  * On redemande la page du point de vente (même URL), puis on ne garde que
  * l'INTÉRIEUR de #products et de #categories (option select de htmx).
- * Les conteneurs eux-mêmes restent en place : leurs écouteurs (clic, clic long,
- * catégories) sont posés sur eux, ils ne sont donc pas perdus.
+ * Les conteneurs eux-mêmes restent en place : leurs écouteurs (clic, catégories)
+ * et les instances SortableJS du mode édition sont posés sur eux, ils ne sont
+ * donc pas perdus.
  * Le panier (#addition) n'est pas touché : la vente en cours est gardée.
  * Les nouvelles tuiles arrivent avec un badge à 0 : remettreLesBadgesDuPanier()
  * les recalcule ensuite depuis le panier. INDISPENSABLE : addArticle() lit la
  * quantité sur le badge. Un badge à 0 ferait repasser une ligne de 3 à 1.
  * Le script de categories.html est hors de #categories : il n'est pas rejoué.
+ *
+ * La catégorie active est gardée : on la lit AVANT (data-sel, ou « cat-all »
+ * pour « Tous », qui n'a pas de data-sel), on attend les DEUX requêtes, puis on
+ * la remet active et on réapplique le filtre. Sans ça, le menu rechargé
+ * repartirait sur « Tous » et la grille réafficherait toutes les tuiles.
+ *
+ * @return {Promise} résolue quand grille et menu sont rechargés
+ *   (mode_edition.js attend cette promesse pour réactiver SortableJS).
  * / Re-fetches the POS page and swaps only the children of #products and
  * #categories, so listeners and the current cart are kept. Badges are then
  * rebuilt from the cart, because addArticle() reads the quantity from the badge.
+ * The active category is restored once both requests are done.
  */
 function rechargerLaGrilleDArticles() {
 	const urlDuPointDeVente = window.location.href
-	htmx.ajax('GET', urlDuPointDeVente, {
-		target: '#products',
-		select: '#products > *',
-		swap: 'innerHTML'
-	}).then(remettreLesBadgesDuPanier)
-	htmx.ajax('GET', urlDuPointDeVente, {
-		target: '#categories',
-		select: '#categories > *',
-		swap: 'innerHTML'
+	const categorieActiveAvantLeRechargement = lireLaCategorieActive()
+
+	const rechargementDeLaGrille = remplacerLeContenuEtAttendre('#products', urlDuPointDeVente)
+		.then(remettreLesBadgesDuPanier)
+	const rechargementDuMenu = remplacerLeContenuEtAttendre('#categories', urlDuPointDeVente)
+
+	return Promise.all([rechargementDeLaGrille, rechargementDuMenu]).then(() => {
+		remettreLaCategorieActive(categorieActiveAvantLeRechargement)
+		// Prévient les autres scripts (mode_edition.js : tuile « + »).
+		// / Notifies other scripts (mode_edition.js: "+" tile).
+		document.body.dispatchEvent(new CustomEvent('grilleRechargee'))
 	})
+}
+
+/**
+ * Remplace le contenu d'un conteneur par celui de la page, et attend la FIN
+ * / Replaces a container's content from the page, and waits for the END
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * On attend « htmx:afterSettle », pas la promesse de htmx.ajax : htmx pose les
+ * attributs définitifs des éléments qui ont un id (ex. #category-all) au
+ * « settle », environ 20 ms APRÈS la résolution de la promesse. Une classe posée
+ * avant serait écrasée. Une requête en échec termine aussi l'attente, pour ne
+ * jamais bloquer la caisse.
+ * / Waits for htmx:afterSettle (attributes are applied at settle time, after
+ * the ajax promise). A failed request also ends the wait.
+ *
+ * @param {string} selecteurDuConteneur - ex. '#products'
+ * @param {string} url - la page du point de vente
+ * @return {Promise}
+ */
+function remplacerLeContenuEtAttendre(selecteurDuConteneur, url) {
+	const conteneur = document.querySelector(selecteurDuConteneur)
+	return new Promise((terminer) => {
+		function quandLaRequeteEstFinie(evenement) {
+			if (evenement.target !== conteneur) {
+				return
+			}
+			if (evenement.type === 'htmx:afterSettle' || !evenement.detail.successful) {
+				conteneur.removeEventListener('htmx:afterSettle', quandLaRequeteEstFinie)
+				conteneur.removeEventListener('htmx:afterRequest', quandLaRequeteEstFinie)
+				terminer()
+			}
+		}
+		conteneur.addEventListener('htmx:afterSettle', quandLaRequeteEstFinie)
+		conteneur.addEventListener('htmx:afterRequest', quandLaRequeteEstFinie)
+		htmx.ajax('GET', url, {
+			target: selecteurDuConteneur,
+			select: selecteurDuConteneur + ' > *',
+			swap: 'innerHTML'
+		})
+	})
+}
+
+/**
+ * Lit la catégorie active du menu de gauche
+ * / Reads the active category of the left menu
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * @return {string} le data-sel de la catégorie active (« cat-<id> »),
+ *   ou « cat-all » si c'est « Tous » (#category-all n'a pas de data-sel).
+ */
+function lireLaCategorieActive() {
+	const categorieActive = document.querySelector('#categories .category-item-active')
+	if (!categorieActive) {
+		return 'cat-all'
+	}
+	const selecteurDeLaCategorie = categorieActive.getAttribute('data-sel')
+	if (!selecteurDeLaCategorie) {
+		return 'cat-all'
+	}
+	return selecteurDeLaCategorie
+}
+
+/**
+ * Remet une catégorie active et réapplique son filtre sur la grille
+ * / Re-activates a category and re-applies its filter on the grid
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * Si la catégorie n'existe plus (plus aucun article), on revient sur « Tous ».
+ * Même effet qu'un toucher dans le menu (categories.html:manageCategories).
+ * / If the category is gone, falls back to "All".
+ *
+ * @param {string} selecteurDeLaCategorie - « cat-<id> » ou « cat-all »
+ */
+function remettreLaCategorieActive(selecteurDeLaCategorie) {
+	let elementDuMenu = null
+	if (selecteurDeLaCategorie !== 'cat-all') {
+		elementDuMenu = document.querySelector(
+			'#categories .category-item[data-sel="' + selecteurDeLaCategorie + '"]'
+		)
+	}
+	if (!elementDuMenu) {
+		elementDuMenu = document.querySelector('#category-all')
+		selecteurDeLaCategorie = 'cat-all'
+	}
+	if (!elementDuMenu) {
+		return
+	}
+
+	for (const categorie of document.querySelectorAll('#categories .category-item')) {
+		categorie.classList.remove('category-item-active')
+	}
+	elementDuMenu.classList.add('category-item-active')
+	articlesDisplayCategory({ detail: { category: selecteurDeLaCategorie } })
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -554,15 +700,4 @@ document.addEventListener('DOMContentLoaded', () => {
 	// Un écran du mode gérant (panneau article) a modifié l'article : on recharge
 	// les tuiles de cette caisse. / A manager screen changed the article: reload tiles.
 	document.body.addEventListener('articleModifieDepuisLePanneau', rechargerLaGrilleDArticles)
-
-	// Long press sur un article → charger le panel contextuel via HTMX
-	// / Long press on article → load contextual panel via HTMX
-	document.querySelector('#products').addEventListener('longpress', function (e) {
-		const uuid = e.detail.productUuid
-		if (!uuid) return
-		htmx.ajax('GET', '/laboutik/article-panel/' + uuid + '/panel/', {
-			target: '#article-panel',
-			swap: 'innerHTML'
-		})
-	})
 })

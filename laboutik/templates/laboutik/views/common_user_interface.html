@@ -54,7 +54,9 @@ HEADER - BARRE DE NAVIGATION
 Composant Cotton : templates/cotton/header.html
 Contient : Logo TiBillet, titre du point de vente, menu burger (navigation)
 -->
-  <c-header :title="title" />
+  {# bouton_modifier : seul l'écran de vente montre le bouton « Modifier » (mode édition). #}
+  {# / Only the sales screen shows the "Modifier" (edit mode) button.                    #}
+  <c-header :title="title" bouton_modifier="True" />
   <!--
 CONNEXION WEBSOCKET — push serveur vers navigateur
 / WebSocket connection — server push to browser
@@ -115,38 +117,44 @@ Structure en 3 colonnes sur desktop :
     <div id="article-panel-backdrop"></div>
 
     {% comment %}
-    CLIC LONG SUR UNE TUILE : réservé au responsable en mode gérant.
-    / Long press on a tile: manager mode only.
+    MODE ÉDITION : réservé au responsable en mode gérant.
+    / Edit mode: manager mode only.
+
     card.mode_gerant = ResponsableCaisse.edit_mode, lu en base
-    (_construire_card_dict, laboutik/views.py). Sans mode gérant, longpress.js
-    n'est pas chargé : un appui long reste un appui normal (ajout au panier).
-    Le serveur refuse aussi le panneau hors mode gérant (ArticlePanelViewSet).
-    / Without manager mode, longpress.js is not loaded; the server refuses too.
+    (_construire_card_dict, laboutik/views.py). Sans mode gérant, ni le bandeau,
+    ni SortableJS, ni mode_edition.js ne sont dans la page. Le serveur refuse
+    aussi le panneau article et l'enregistrement de l'ordre hors mode gérant.
+
+    Le bandeau est caché par CSS hors du mode (mode_edition.css : il n'apparaît
+    que sous body.mode-edition). Il recouvre les boutons VALIDER.
+    / Without manager mode, none of this is in the page; the server refuses too.
     {% endcomment %}
     {% if card.mode_gerant %}
-    <script src="{% static 'js/longpress.js' %}"></script>
+    <link rel="stylesheet" href="{% static 'css/mode_edition.css' %}" />
+    <div id="bandeau-mode-edition"
+         role="status"
+         aria-live="polite"
+         data-testid="caisse-bandeau-mode-edition">
+      <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+      <span class="bandeau-mode-edition-texte">
+        {% translate "Mode édition : touchez une tuile pour la modifier, appuyez puis glissez pour la déplacer." %}
+      </span>
+      <button type="button"
+              class="bandeau-mode-edition-terminer"
+              onclick="sortirDuModeEdition()"
+              data-testid="caisse-bouton-terminer">
+        {% translate "Terminer" %}
+      </button>
+    </div>
+    <script src="{% static 'js/ext/Sortable.min.js' %}"></script>
+    <script src="{% static 'js/mode_edition.js' %}"></script>
     {% endif %}
     <script>
 			// ajoute dans state les data du fichier de conf stoké dans localStorage
 			const configFile = localStorage.getItem("configFile")
 			state['configFile'] = JSON.parse(configFile)
-	
-			document.addEventListener('DOMContentLoaded', () => {
-				{% if card.mode_gerant %}
-				// Long press sur les tuiles article → ouvre le panel contextuel.
-				// Les tuiles billet sont exclues : leur data-uuid est composite
-				// (<event>__<tarif>), le panel ne les connaît pas. Un appui long
-				// sur un billet reste un appui normal.
-				// / Long press on article tiles → opens contextual panel.
-				// Ticket tiles are excluded (composite data-uuid).
-				initLongPress({
-					container: document.querySelector('#products'),
-					selector: '.article-container:not(.billet-tuile)',
-					delay: 600,
-					moveThreshold: 10
-				})
-				{% endif %}
 
+			document.addEventListener('DOMContentLoaded', () => {
 				// Fermeture du panel via le backdrop
 				// / Close panel via backdrop click
 				document.getElementById('article-panel-backdrop').addEventListener('click', function() {

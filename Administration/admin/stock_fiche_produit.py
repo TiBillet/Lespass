@@ -132,8 +132,8 @@ class ChampsStockFicheProduitMixin(forms.Form):
     stock_unite = forms.ChoiceField(
         required=False,
         choices=UniteStock.choices,
-        label=_("Unité"),
-        help_text=_("Unité de mesure du stock"),
+        label=_("Type de stock"),
+        help_text=_("Unité : compté en pièces. Poids : en grammes. Volume : en centilitres."),
         widget=UnfoldAdminSelectWidget(),
     )
 
@@ -211,6 +211,8 @@ def panneau_operations_stock(produit):
     dont csrfmiddlewaretoken : Django l'accepte.
     / No request here: the CSRF token comes from the enclosing product form.
     """
+    from laboutik.serializers import UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK
+
     stock = stock_du_produit_ou_none(produit)
     if stock is None:
         return "—"
@@ -227,6 +229,11 @@ def panneau_operations_stock(produit):
         "stock": stock,
         "product_name": produit.name,
         "derniers_mouvements": derniers_mouvements,
+        # Choix g/kg ou cl/L du champ quantité (aucun pour un stock à l'unité)
+        # / g/kg or cl/L choice of the quantity field
+        "choix_unites_saisie": list(
+            UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK.get(stock.unite, {})
+        ),
         "stock_action_url": reverse(
             "staff_admin:inventaire_stock_action", args=[stock.pk]
         ),

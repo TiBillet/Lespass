@@ -1,0 +1,85 @@
+{% load i18n %}
+{% comment %}
+MODE ÉDITION — ÉCRAN « CATÉGORIE <nom> » : COULEUR, ICÔNE, TVA
+/ Edit mode — category screen: color, icon, VAT
+
+LOCALISATION : laboutik/templates/laboutik/partial/categorie_panel.html
+STYLE : laboutik/static/css/mode_edition.css (pastilles TVA, case « appliquer »,
+bouton collant) et articles.css (pastilles de couleur, icônes).
+
+Rendu par ModeEditionViewSet.categorie_formulaire() (GET) et categorie_modifier()
+(POST) — laboutik/views.py. Ouvert par le crayon de la catégorie active du menu
+de gauche (cotton/categories.html), dans #article-panel.
+
+FLUX :
+1. Le gérant choisit la TVA, la couleur, l'icône, puis « Enregistrer ».
+2. Le serveur enregistre et renvoie cet écran avec un message, et l'en-tête
+   HX-Trigger « articleModifieDepuisLePanneau » : articles.js recharge la grille
+   et le menu (le liseré et les tuiles sans couleur propre suivent).
+/ Choose VAT, color, icon, then save; the POS grid and menu reload.
+
+Le nom ne se modifie pas ici : il se change dans l'administration.
+La TVA est en premier : les grilles de couleurs et d'icônes sont longues.
+/ The name is changed in the admin. VAT first: the grids are long.
+
+Variables : categorie, valeurs_saisies (couleur_fond, icon, tva_uuid),
+couleur_hors_palette, groupes_de_couleurs, icones, taux_de_tva,
+nombre_d_articles_de_la_categorie, message_feedback, erreur_feedback
+{% endcomment %}
+{% blocktrans with nom=categorie.name asvar titre %}Catégorie {{ nom }}{% endblocktrans %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre product=None url_retour=None %}
+
+<div class="panel-body" data-loading-states data-testid="categorie-panel">
+    <form class="panel-formulaire"
+          hx-post="/laboutik/mode-edition/categories/{{ categorie.uuid }}/"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="categorie-panel-formulaire">
+
+        <div class="stock-form-label" id="categorie-panel-tva-titre">{% translate "TVA" %}</div>
+        <div class="tva-choix" role="radiogroup" aria-labelledby="categorie-panel-tva-titre">
+            <input type="radio" class="panel-radio-cache" name="tva_uuid" value=""
+                   id="categorie-tva-aucune" {% if not valeurs_saisies.tva_uuid %}checked{% endif %}>
+            <label for="categorie-tva-aucune" class="tva-puce" data-testid="categorie-tva-aucune">
+                {% translate "Aucune" %}
+            </label>
+            {% for taux in taux_de_tva %}
+            <input type="radio" class="panel-radio-cache" name="tva_uuid" value="{{ taux.uuid }}"
+                   id="categorie-tva-{{ taux.uuid }}"
+                   {% if valeurs_saisies.tva_uuid == taux.uuid|stringformat:"s" %}checked{% endif %}>
+            <label for="categorie-tva-{{ taux.uuid }}" class="tva-puce"
+                   data-testid="categorie-tva-{{ taux.tva_rate|floatformat:'-2' }}">
+                {{ taux.tva_rate|floatformat:"-2" }} %
+            </label>
+            {% endfor %}
+        </div>
+
+        {% if nombre_d_articles_de_la_categorie %}
+        <label class="tva-appliquer" data-testid="categorie-tva-appliquer">
+            <input type="checkbox" name="appliquer_la_tva_aux_articles" value="true">
+            <span>
+                {% blocktrans count nombre=nombre_d_articles_de_la_categorie %}Appliquer ce taux à l'article de la catégorie{% plural %}Appliquer ce taux aux {{ nombre }} articles de la catégorie{% endblocktrans %}
+            </span>
+        </label>
+        {% endif %}
+
+        <div class="stock-form-label">{% translate "Couleur" %}</div>
+        {% translate "Aucune couleur" as libelle_couleur_aucune %}
+        {% include "laboutik/partial/article_panel_choix_couleur.html" with nom_du_champ="couleur_fond" couleur_actuelle=valeurs_saisies.couleur_fond libelle_aucune=libelle_couleur_aucune couleur_hors_palette=couleur_hors_palette %}
+
+        <div class="stock-form-label">{% translate "Icône" %}</div>
+        {% translate "Aucune icône" as libelle_icone_aucune %}
+        {% include "laboutik/partial/article_panel_choix_icone.html" with nom_du_champ="icon" icone_actuelle=valeurs_saisies.icon libelle_aucune=libelle_icone_aucune %}
+
+        <button type="submit"
+                class="stock-action-btn stock-action-btn-reception bouton-collant"
+                data-loading-disable
+                data-testid="categorie-panel-enregistrer">
+            {% translate "Enregistrer" %}
+        </button>
+    </form>
+
+    <p class="panel-aide">
+        {% translate "Sans la case cochée, les articles gardent leur TVA : c'est la TVA de l'article qui compte à la vente. Le nom de la catégorie se change dans l'administration." %}
+    </p>
+</div>

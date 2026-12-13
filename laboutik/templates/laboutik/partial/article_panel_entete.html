@@ -12,9 +12,15 @@ apparence) avec : {% include "..." with titre=... %}
 (laboutik/static/js/articles.js).
 / Back reloads the panel menu, or url_retour when given.
 
+Sans article ni url_retour (écrans « Ajouter à <point de vente> » et
+« Catégorie <nom> » : point_de_vente_ajout_article.html, categorie_panel.html),
+il n'y a pas de « ← Retour » : l'écran n'a pas de parent.
+/ No back button without a product nor url_retour (add-article, category).
+
 Variables : product, titre, url_retour (optionnelle)
 {% endcomment %}
 <div class="panel-header" data-loading-states>
+    {% if url_retour or product %}
     <button class="panel-back-btn"
             hx-get="{% if url_retour %}{{ url_retour }}{% else %}/laboutik/article-panel/{{ product.uuid }}/panel/{% endif %}"
             hx-target="#article-panel"
@@ -23,6 +29,9 @@ Variables : product, titre, url_retour (optionnelle)
             data-testid="panel-back">
         ← {% translate "Retour" %}
     </button>
+    {% else %}
+    <span></span>
+    {% endif %}
     <span class="panel-title" style="text-align: right;">{{ titre }}</span>
     <button class="panel-close-btn"
             onclick="closeArticlePanel()"

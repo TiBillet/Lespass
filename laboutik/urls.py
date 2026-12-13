@@ -29,13 +29,15 @@
 #   /laboutik/article-panel/<uuid>/points-de-vente/nouveau/ → GET formulaire, POST point_de_vente_nouveau
 #   /laboutik/article-panel/<uuid>/points-de-vente/    → points_de_vente_detail (GET)
 #   /laboutik/article-panel/<uuid>/points-de-vente/<pdv_uuid>/ → point_de_vente_basculer (POST)
-#   /laboutik/article-panel/<uuid>/tarifs/             → tarifs_detail (GET)
+#   /laboutik/article-panel/<uuid>/tarifs/             → tarifs_detail (GET), tarif_creer (POST)
 #   /laboutik/article-panel/<uuid>/tarifs/<price_uuid>/ → tarif_modifier (POST)
 #   /laboutik/article-panel/<uuid>/apparence/          → apparence_detail (GET)
 #   /laboutik/article-panel/<uuid>/apparence/couleur/  → apparence_couleur (POST)
 #   /laboutik/article-panel/<uuid>/apparence/icone/    → apparence_icone (POST)
 #   /laboutik/mode-edition/ordre-des-articles/   → ModeEditionViewSet.ordre_des_articles (POST)
 #   /laboutik/mode-edition/ordre-des-categories/ → ModeEditionViewSet.ordre_des_categories (POST)
+#   /laboutik/mode-edition/articles/ → ModeEditionViewSet : GET ajout_article_formulaire, POST ajout_article
+#   /laboutik/mode-edition/categories/<uuid>/ → ModeEditionViewSet : GET categorie_formulaire, POST categorie_modifier
 
 from django.urls import path
 from rest_framework import routers
@@ -79,7 +81,9 @@ _point_de_vente_nouveau = ArticlePanelViewSet.as_view(
 _point_de_vente_basculer = ArticlePanelViewSet.as_view(
     {"post": "point_de_vente_basculer"}
 )
-_tarifs_detail = ArticlePanelViewSet.as_view({"get": "tarifs_detail"})
+_tarifs_detail = ArticlePanelViewSet.as_view(
+    {"get": "tarifs_detail", "post": "tarif_creer"}
+)
 _tarif_modifier = ArticlePanelViewSet.as_view({"post": "tarif_modifier"})
 _apparence_detail = ArticlePanelViewSet.as_view({"get": "apparence_detail"})
 _apparence_couleur = ArticlePanelViewSet.as_view({"post": "apparence_couleur"})
@@ -89,6 +93,18 @@ _apparence_icone = ArticlePanelViewSet.as_view({"post": "apparence_icone"})
 # / POS edit mode: tile and category order (POST only)
 _ordre_des_articles = ModeEditionViewSet.as_view({"post": "ordre_des_articles"})
 _ordre_des_categories = ModeEditionViewSet.as_view({"post": "ordre_des_categories"})
+
+# Ajouter un article au point de vente (vue « Tous » du mode édition)
+# / Add an article to the point of sale (edit mode "All" view)
+_ajout_article_au_point_de_vente = ModeEditionViewSet.as_view(
+    {"get": "ajout_article_formulaire", "post": "ajout_article"}
+)
+
+# Couleur, icône et TVA d'une catégorie (crayon du menu, mode édition)
+# / Category color, icon and VAT (menu pencil, edit mode)
+_categorie_du_mode_edition = ModeEditionViewSet.as_view(
+    {"get": "categorie_formulaire", "post": "categorie_modifier"}
+)
 
 urlpatterns = [
     path(
@@ -195,5 +211,15 @@ urlpatterns = [
         "mode-edition/ordre-des-categories/",
         _ordre_des_categories,
         name="laboutik-mode-edition-ordre-des-categories",
+    ),
+    path(
+        "mode-edition/articles/",
+        _ajout_article_au_point_de_vente,
+        name="laboutik-mode-edition-articles",
+    ),
+    path(
+        "mode-edition/categories/<uuid:categorie_uuid>/",
+        _categorie_du_mode_edition,
+        name="laboutik-mode-edition-categorie",
     ),
 ] + router.urls

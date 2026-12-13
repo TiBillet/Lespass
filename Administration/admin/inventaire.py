@@ -93,7 +93,7 @@ def display_stock_quantite(obj):
     return _formater_quantite_lisible(obj.quantite, obj.unite)
 
 
-@display(description=_("Unité"))
+@display(description=_("Type de stock"))
 def display_stock_unite(obj):
     return obj.get_unite_display()
 
@@ -295,6 +295,13 @@ class StockAdmin(ModelAdmin):
             )
             extra_context["stock"] = stock
             extra_context["product_name"] = stock.product.name
+            # Choix g/kg ou cl/L du champ quantité (aucun pour un stock à l'unité)
+            # / g/kg or cl/L choice of the quantity field
+            from laboutik.serializers import UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK
+
+            extra_context["choix_unites_saisie"] = list(
+                UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK.get(stock.unite, {})
+            )
             extra_context["derniers_mouvements"] = derniers_mouvements
             from django.urls import reverse
 

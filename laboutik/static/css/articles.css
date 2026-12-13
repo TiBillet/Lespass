@@ -552,6 +552,43 @@
     color: var(--text-faint);
 }
 
+/* Stock restant : chiffres alignés ; en alerte ou en rupture, les couleurs de la
+   pastille des tuiles (.article-stock-badge-alerte / -rupture, plus bas).
+   / Stock left: tabular digits; tile badge colors when low or out. */
+.panel-menu-badge-stock {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* .panel-menu-badge est déclaré APRÈS .article-stock-badge-* : sans ces deux
+   règles plus précises, son fond gris écraserait l'orange et le rouge.
+   Mêmes couleurs que .article-stock-badge-alerte / -rupture.
+   / Needed: .panel-menu-badge comes later and would override the colors. */
+.panel-menu-badge.article-stock-badge-alerte {
+    background-color: rgba(245, 158, 11, 0.9);
+    color: #000;
+}
+
+.panel-menu-badge.article-stock-badge-rupture {
+    background-color: rgba(239, 68, 68, 0.9);
+    color: #fff;
+}
+
+/* Ligne d'info sous le libellé d'un bouton du menu (catégorie, points de vente).
+   / Info line under a menu button label. */
+.panel-menu-detail {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.8rem;
+    color: var(--text-faint);
+    font-variant-numeric: tabular-nums;
+}
+
+.panel-menu-detail-alerte {
+    color: #f5b14c;
+}
+
 /* Bouton retour / Back button */
 .panel-back-btn {
     display: flex;
@@ -808,6 +845,16 @@
     line-height: 1.5;
 }
 
+/* Question posée au gérant avant un choix (ex. : quelle TVA garder).
+   / Question asked before a choice (e.g. which VAT to keep). */
+.panel-question {
+    margin: 0 0 4px;
+    font-size: 1rem;
+    line-height: 1.5;
+    color: var(--text);
+    text-wrap: pretty;
+}
+
 /* Bouton de choix (catégorie). La couleur vient de la catégorie
    (--choix-fond, --choix-texte posés dans le gabarit).
    / Choice button (category). Colors come from the category. */
@@ -840,6 +887,17 @@
 
 .panel-choix-label {
     flex: 1;
+}
+
+/* Ligne secondaire sous le nom (TVA de la catégorie). Même encre que le bouton,
+   atténuée : lisible sur toutes les couleurs de catégorie.
+   / Secondary line under the name (category VAT), dimmed button ink. */
+.panel-choix-detail {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 400;
+    opacity: 0.75;
+    font-variant-numeric: tabular-nums;
 }
 
 .panel-choix-coche {
@@ -946,6 +1004,42 @@
     transform: scale(0.98);
 }
 
+/* Nouveau tarif : séparé de la liste par un trait pointillé.
+   / New price form: dashed separation from the list. */
+.panel-tarif-nouveau {
+    margin-top: 6px;
+    background: transparent;
+    border: 2px dashed var(--wash-2);
+}
+
+.panel-tarif-nouveau.panel-tarif-ligne-erreur {
+    border-style: solid;
+    border-color: var(--danger);
+}
+
+/* Case à cocher sur toute la largeur, cible tactile confortable.
+   / Full-width checkbox, comfortable touch target. */
+.panel-case-a-cocher {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.panel-case-a-cocher input {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    accent-color: var(--valid);
+}
+
+.panel-case-a-cocher small {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--text-faint);
+}
+
 /* Apparence : aperçu de la tuile / Appearance: tile preview */
 .panel-apercu-tuile {
     display: flex;
@@ -986,6 +1080,13 @@
     grid-template-columns: repeat(12, minmax(0, 1fr));
     align-items: start;
     gap: 6px;
+}
+
+/* Avec la pastille « Actuelle » (couleur hors palette, écran catégorie) :
+   une colonne de plus, sinon la dernière teinte passe à la ligne.
+   / With the "Actuelle" swatch: one more column. */
+.panel-pastilles-grille--avec-actuelle {
+    grid-template-columns: repeat(13, minmax(0, 1fr));
 }
 
 .panel-pastilles-colonne {

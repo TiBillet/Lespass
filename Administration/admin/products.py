@@ -516,9 +516,13 @@ class IconPickerWidget(forms.Widget):
 
 class BasePriceInlineForm(ModelForm):
     """Formulaire de base pour les tarifs inline (TabularInline).
-    Validation commune : prix entre 0 et 1 EUR interdit.
-    / Base form for inline prices (TabularInline).
-    Common validation: price between 0 and 1 EUR forbidden."""
+    Validation commune : prix entre 0 et 1 EUR interdit. C'est un minimum de
+    Stripe : il ne vaut que pour un produit vendu en ligne. Les inlines des
+    billets, adhésions, ressources et pass le gardent ; ceux de la caisse
+    (POSPriceInlineForm) et des fûts (FutPriceInlineForm) le lèvent ou le
+    jugent selon le produit (Product.est_vendu_en_ligne).
+    / Base form for inline prices. "Not between 0 and 1 €" is a Stripe minimum:
+    online products only."""
 
     class Meta:
         model = Price
@@ -866,9 +870,11 @@ class POSPriceInlineForm(BasePriceInlineForm):
     """
 
     def clean_prix(self):
-        # La regle « pas entre 0 et 1 » ne vaut que pour les euros : elle est
-        # jugee dans clean(), qui connait la case « non fiduciaire ».
-        # / The "not between 0 and 1" rule only applies to euros: see clean().
+        # La regle « pas entre 0 et 1 € » est un minimum de Stripe : elle ne vaut
+        # que pour un produit vendu en ligne, et seul le formset connait le
+        # produit (POSPriceInlineFormSet.clean). Un article de caisse peut donc
+        # valoir 0,50 €.
+        # / The "not between 0 and 1 €" Stripe rule is judged by the formset.
         return self.cleaned_data.get("prix")
 
     def clean(self):
@@ -878,8 +884,6 @@ class POSPriceInlineForm(BasePriceInlineForm):
 
         if not tarif_en_points:
             cleaned["asset"] = None
-            if prix is not None and 0 < prix < 1:
-                self.add_error("prix", _("A rate cannot be between 0€ and 1€"))
             return cleaned
 
         if cleaned.get("asset") is None:
@@ -924,6 +928,25 @@ class POSPriceInlineFormSet(PaginationInlineFormSet):
         super().clean()
 
         produit = self.instance
+
+        # Un produit aussi vendu en ligne (adhésion vendue en caisse) : pas de
+        # tarif en euros entre 0 et 1 €, minimum imposé par Stripe. Un article
+        # vendu seulement en caisse n'a pas cette limite.
+        # / Product also sold online: no euro price between 0 and 1 € (Stripe).
+        if produit.est_vendu_en_ligne():
+            for formulaire_du_tarif in self.forms:
+                if not hasattr(formulaire_du_tarif, "cleaned_data"):
+                    continue
+                if formulaire_du_tarif.cleaned_data.get("DELETE"):
+                    continue
+                if formulaire_du_tarif.cleaned_data.get("non_fiduciaire"):
+                    continue
+                prix = formulaire_du_tarif.cleaned_data.get("prix")
+                if prix is not None and 0 < prix < 1:
+                    formulaire_du_tarif.add_error(
+                        "prix", _("A rate cannot be between 0€ and 1€")
+                    )
+
         produit_est_une_vente = produit.methode_caisse == Product.VENTE
         produit_est_une_adhesion = produit.categorie_article == Product.ADHESION
         if produit_est_une_vente or produit_est_une_adhesion:
@@ -2941,6 +2964,11 @@ class FutPriceInlineForm(BasePriceInlineForm):
     """Formulaire d'un tarif de fût : le prix saisi est un prix au litre.
     / Keg price form: the price entered is a price per liter.
     LOCALISATION : Administration/admin/products.py"""
+
+    def clean_prix(self):
+        # Un fût n'est vendu qu'en caisse : pas de minimum Stripe (0 à 1 €).
+        # / A keg is POS-only: no Stripe minimum.
+        return self.cleaned_data.get("prix")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

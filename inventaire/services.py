@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import F
 
 from inventaire.models import (
+    SYMBOLE_DE_L_UNITE_DE_BASE,
     MouvementStock,
     Stock,
     TypeMouvement,
@@ -83,7 +84,7 @@ class StockService:
 
         logger.info(
             f"Stock décrémenté : {stock.product.name} "
-            f"-{delta} {stock.get_unite_display()} "
+            f"-{delta} {SYMBOLE_DE_L_UNITE_DE_BASE[stock.unite]} "
             f"(avant={stock_avant})"
         )
 
@@ -127,7 +128,7 @@ class StockService:
 
         logger.info(
             f"Mouvement stock {type_mouvement} : {stock.product.name} "
-            f"{'+' if delta > 0 else ''}{delta} {stock.get_unite_display()} "
+            f"{'+' if delta > 0 else ''}{delta} {SYMBOLE_DE_L_UNITE_DE_BASE[stock.unite]} "
             f"motif='{motif}'"
         )
 

@@ -108,9 +108,7 @@ def redistribuer_les_places_des_produits(uuids_des_produits_dans_le_nouvel_ordre
     Range les tuiles : redistribue les `Product.poids` des produits reçus.
     / Orders tiles: redistributes the given products' `Product.poids`.
     """
-    _redistribuer_les_places(
-        Product, "poids", uuids_des_produits_dans_le_nouvel_ordre
-    )
+    _redistribuer_les_places(Product, "poids", uuids_des_produits_dans_le_nouvel_ordre)
 
 
 def redistribuer_les_places_des_categories(uuids_des_categories_dans_le_nouvel_ordre):
