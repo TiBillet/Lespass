@@ -1095,8 +1095,8 @@ def test_rapport_quantites_en_kg_et_articles_au_cout_inconnu(lieu):
     """
     350 g de comté à 12,90 €/kg (stock en grammes), SANS prix d'achat (0 = inconnu),
     payés en espèces. Le rapport de cette seule vente :
-    - détail des ventes par produit : la quantité du comté est 0,350 avec l'unité
-      « kg » (pas « 1 », le nombre de pesées) ;
+    - détail des ventes (un tableau par catégorie) : la quantité vendue du comté est
+      0,350 avec l'unité « kg » (pas « 1 », le nombre de pesées) ;
     - marge brute : la pesée sans prix d'achat compte pour 1 article au coût inconnu
       (une pesée = un article, pas 0,350 article arrondi à 0).
     / Report of this single sale: comté quantity 0.350 "kg"; the weighing without
@@ -1113,26 +1113,25 @@ def test_rapport_quantites_en_kg_et_articles_au_cout_inconnu(lieu):
     vente = parcours.vente
     rapport = rapport_de_l_instant_de_la_vente(vente)
 
-    # Le détail affiché : la ligne du comté dans « Ventes par produit ».
-    # / The displayed detail: the comté row of "Sales by product".
+    # Le détail affiché : la ligne du comté dans le tableau de sa catégorie
+    # (colonnes : article, quantité vendue, …).
+    # / The displayed detail: the comté row in its category table.
     sections_affichees = sections_pour_affichage(
         {
             "chiffre_affaires": rapport.section_chiffre_affaires(),
             "detail": rapport.section_detail(),
         }
     )
-    tableau_par_produit = None
+    lignes_du_comte = []
     for section in sections_affichees:
         for tableau in section["tableaux"]:
-            if tableau["testid"] == "detail-ventes-par-produit":
-                tableau_par_produit = tableau
-    assert tableau_par_produit is not None, "Le tableau « Ventes par produit » manque."
-    lignes_du_comte = []
-    for ligne_du_tableau in tableau_par_produit["lignes"]:
-        if ligne_du_tableau[1]["texte"] == comte.produit.name:
-            lignes_du_comte.append(ligne_du_tableau)
-    assert len(lignes_du_comte) == 1
-    cellule_de_la_quantite = lignes_du_comte[0][2]
+            if not tableau["testid"].startswith("detail-categorie-"):
+                continue
+            for ligne_du_tableau in tableau["lignes"]:
+                if ligne_du_tableau[0]["texte"] == comte.produit.name:
+                    lignes_du_comte.append(ligne_du_tableau)
+    assert len(lignes_du_comte) == 1, "La ligne du comté manque dans le détail."
+    cellule_de_la_quantite = lignes_du_comte[0][1]
     quantite_lue, unite_lue = quantite_et_unite(
         texte_normalise(cellule_de_la_quantite["texte"])
     )

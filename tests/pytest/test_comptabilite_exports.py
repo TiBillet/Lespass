@@ -119,18 +119,21 @@ ESPACE_INSECABLE = "\u00a0"
 
 # Les titres des sections d'une J, dans l'ordre de la fiche F §2.
 # / The section titles of a J, in the order of sheet F §2.
+# Les titres des sections d'une J, dans l'ordre du chantier 08. L'annexe des points
+# n'existe que s'il y a des ventes en points (aucune dans le scénario).
+# / A J's section titles in chantier 08 order.
 TITRES_DES_SECTIONS_D_UNE_J = [
     "En-tête",
     "Chiffre d'affaires",
-    "Règlements",
+    "Indicateurs",
+    "Encaissements par moyen",
     "Caisse espèces",
-    "Réconciliation",
     "Offerts",
-    "Annexe : avoirs, recharges, écarts, corrections",
-    "Points",
-    "Marge brute",
     "Détail des ventes",
-    "Intégrité",
+    "Marge brute (hors taxes)",
+    "Annexe — Réconciliation",
+    "Annexe — Avoirs, recharges, écarts, corrections",
+    "Annexe — Contrôle",
 ]
 
 
@@ -653,11 +656,10 @@ class TestComptabiliteExports(FastTenantTestCase):
 
         lignes = self._lignes_du_csv(cloture)
 
-        # La monnaie apparaît aussi dans les règlements (« hors argent ») : on lit la
-        # ligne de la section « Points », après son titre.
-        # / The currency also shows in the payments: read the "Points" section's row.
+        # On lit la ligne de l'annexe des points, après son titre.
+        # / Read the row of the points appendix, after its title.
         position_de_la_section_des_points = self._position_de_la_ligne_qui_contient(
-            lignes, "[Points]"
+            lignes, "[Annexe — Ventes en points ou en temps]"
         )
         lignes_de_la_section_des_points = lignes[position_de_la_section_des_points:]
         ligne_de_la_monnaie = self._ligne_qui_commence_par(
@@ -674,8 +676,9 @@ class TestComptabiliteExports(FastTenantTestCase):
     def test_csv_liste_les_offerts_avec_leurs_valeurs(self):
         """
         Une J qui ne contient que deux vins à 5,00 € offerts (bouton OFFRIR) : la
-        section « Offerts » du CSV donne la quantité offerte (2), la valeur catalogue
-        offerte (10,00 €), et la ligne du vin (2, 10,00 €).
+        section « Offerts » du CSV donne la valeur catalogue offerte (10,00 €) et la
+        ligne du vin (2, 10,00 €). La quantité totale offerte, tous articles
+        confondus, n'est plus écrite (chantier 08).
         / A J with two gifted wines: the CSV "Offerts" section gives quantity 2, value
         10.00 €, and the wine's row.
         """
@@ -705,7 +708,11 @@ class TestComptabiliteExports(FastTenantTestCase):
 
         lignes = self._lignes_du_csv(cloture)
 
-        assert self._ligne_qui_commence_par(lignes, "Quantité offerte")[1] == "2"
+        premieres_cellules = []
+        for ligne in lignes:
+            if len(ligne) > 0:
+                premieres_cellules.append(ligne[0])
+        assert "Quantité offerte" not in premieres_cellules
         assert self._ligne_qui_commence_par(lignes, "Valeur catalogue offerte")[
             1
         ] == euros("10,00")

@@ -1,11 +1,12 @@
 """
 tests/pytest/test_asset_recharge_signal.py — Tests du signal post_save Asset.
 Verifie que la creation d'un Asset TLF/TNF/TIM cree automatiquement
-un Product de recharge avec 4 Prices et l'attache aux PV CASHLESS.
+un Product de recharge avec 4 Prices. Le Product n'est rattache a aucun
+point de vente : le bouton « check carte » propose les recharges partout.
 
 / Tests for Asset post_save signal.
 Verifies that creating a TLF/TNF/TIM Asset auto-creates a top-up
-Product with 4 Prices and attaches it to CASHLESS POS.
+Product with 4 Prices, attached to no POS ("check card" offers top-ups everywhere).
 
 Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_asset_recharge_signal.py -v
@@ -66,14 +67,16 @@ def wallet_lieu(tenant):
 
 @pytest.fixture(scope="module")
 def pv_cashless():
-    """Point de vente CASHLESS pour verifier l'auto-attachement.
-    / CASHLESS POS to verify auto-attachment."""
+    """Ancien point de vente CASHLESS (cache), pour verifier que le signal n'y
+    rattache plus rien.
+    / Old (hidden) CASHLESS POS, to check the signal no longer attaches anything."""
     with schema_context(TENANT_SCHEMA):
         pv, _ = PointDeVente.objects.get_or_create(
             name="[test_signal] PV Cashless",
             defaults={
                 "comportement": PointDeVente.CASHLESS,
                 "service_direct": True,
+                "hidden": True,
             },
         )
         return pv
@@ -107,8 +110,11 @@ def test_creation_asset_tlf_cree_product_recharge(tenant, wallet_lieu, pv_cashle
         assert prices[2].prix == Decimal("10.00")
         assert prices[3].free_price is True
 
-        assert pv_cashless.products.filter(pk=produit.pk).exists(), (
-            "Le Product n'a pas ete ajoute au PV CASHLESS"
+        # Le type Cashless n'est plus utilise : le signal ne rattache plus le
+        # Product aux points de vente Cashless (fedow_core/signals.py).
+        # / The signal no longer attaches the Product to Cashless POS.
+        assert not pv_cashless.products.filter(pk=produit.pk).exists(), (
+            "Le Product ne doit plus etre ajoute au PV CASHLESS"
         )
 
         _nettoyer_product_et_asset(produit, asset_tlf)

@@ -9,18 +9,24 @@ Maquette : TEMP-tibillet-laboutik-main/caisse/Laboutik.js, renderCardModal
 (card-modes, card-amounts, card-clavier, card-confirm).
 Style : overlay.css, bloc « POPUP CENTREE V2 ».
 
-La zone avance par etapes. Chaque clic fait un hx-get vers
+La zone avance par etapes. Chaque clic fait un hx-post vers
 recharge_carte() qui renvoie CETTE zone recalculee (outerHTML sur
 #card-recharge-zone). Aucun etat cote JS.
-/ Step by step. Each tap hx-gets recharge_carte(), which returns this zone
-re-rendered. No JS state.
+Toujours hx-post avec hx-vals, jamais hx-get : le tag de la carte du client
+ne doit pas passer dans une URL (journaux d'acces, Sentry).
+/ Step by step. Each tap hx-posts recharge_carte(), which returns this zone
+re-rendered. No JS state. Always POST: the card tag must never be in a URL.
 
 ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
 1. QUOI    : une tuile par produit de recharge du lieu (tous les PV).
              La zone n'existe que si la carte primaire est en mode recharge
              (voir retour_carte dans laboutik/views.py).
              Toucher la tuile deja choisie la deselectionne.
-2. COMBIEN : les tarifs du produit choisi (1, 5, 10, Libre...).
+2. COMBIEN : « +1 », « +5 », « +10 » (les tarifs fixes du produit choisi),
+             et « Montant libre ». Chaque appui ajoute son montant au cumul :
+             le bouton envoie la liste des appuis (ajouts), le serveur
+             recalcule le total. « Effacer » remet le cumul a zero. Un appui
+             sur le cumul (valider_le_cumul) passe a l'etape 4.
 3. LIBRE   : pave numerique (cotton/numpad.html) si le tarif est libre.
 4. CONFIRMER : montant, solde apres recharge, puis
    - recharge payante (RE) : tuiles de paiement → popup de confirmation
@@ -41,9 +47,9 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
     <div class="card-modes-row" role="group" aria-labelledby="card-recharge-titre">
       {% for produit in recharge.produits %}
         {% if produit.est_choisi %}
-          <c-V2.bt.paiement name="{{ produit.nom }}" icon="{{ produit.icone }}" pressed="true" hx-get="{{ url_recharge }}?tag_id={{ recharge.tag_id|urlencode }}&uuid_pv={{ recharge.uuid_pv }}" hx-target="#card-recharge-zone" hx-swap="outerHTML" data-testid="recharge-produit-{{ forloop.counter }}" />
+          <c-V2.bt.paiement name="{{ produit.nom }}" icon="{{ produit.icone }}" pressed="true" hx-post="{{ url_recharge }}" hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}"}' hx-target="#card-recharge-zone" hx-swap="outerHTML" data-testid="recharge-produit-{{ forloop.counter }}" />
         {% else %}
-          <c-V2.bt.paiement name="{{ produit.nom }}" icon="{{ produit.icone }}" pressed="false" hx-get="{{ url_recharge }}?tag_id={{ recharge.tag_id|urlencode }}&uuid_pv={{ recharge.uuid_pv }}&produit={{ produit.uuid }}" hx-target="#card-recharge-zone" hx-swap="outerHTML" data-testid="recharge-produit-{{ forloop.counter }}" />
+          <c-V2.bt.paiement name="{{ produit.nom }}" icon="{{ produit.icone }}" pressed="false" hx-post="{{ url_recharge }}" hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}"}' hx-target="#card-recharge-zone" hx-swap="outerHTML" data-testid="recharge-produit-{{ forloop.counter }}" />
         {% endif %}
       {% endfor %}
     </div>
@@ -52,25 +58,54 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
       {% with produit=recharge.produit_choisi %}
 
       {# --- ETAPE 2 : COMBIEN / STEP 2: HOW MUCH --- #}
-      {% if not recharge.tarif_choisi %}
+      {# « +5 » envoie la liste des appuis deja faits, plus le sien (ajouts_apres_cet_appui). #}
+      {# Le serveur recalcule le cumul : le total affiche ne vient jamais du navigateur.       #}
+      {# hx-sync « drop » : un appui pendant qu'une requete est en route est ignore. Sinon il #}
+      {# partirait avec l'ancienne liste et effacerait l'appui precedent.                     #}
+      {# / "+5" sends the taps so far plus its own; the server recomputes the sum. "drop":    #}
+      {# a tap while a request is in flight is ignored (it would carry the stale list).       #}
+      {% if not recharge.montant_a_saisir and not recharge.montant_centimes %}
         <div class="card-amounts" role="group" aria-label="{% translate 'Montant' %}">
           {% for tarif in recharge.tarifs %}
             {% if tarif.est_libre %}
               <button type="button" class="card-amount card-amount-libre"
-                      hx-get="{{ url_recharge }}?tag_id={{ recharge.tag_id|urlencode }}&uuid_pv={{ recharge.uuid_pv }}&produit={{ produit.uuid }}&prix={{ tarif.uuid }}"
+                      hx-post="{{ url_recharge }}"
+                      hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}", "prix": "{{ tarif.uuid }}"}'
                       hx-target="#card-recharge-zone" hx-swap="outerHTML"
                       data-testid="recharge-montant-libre">
                 {% translate "Montant libre" %}
               </button>
             {% else %}
               <button type="button" class="card-amount"
-                      hx-get="{{ url_recharge }}?tag_id={{ recharge.tag_id|urlencode }}&uuid_pv={{ recharge.uuid_pv }}&produit={{ produit.uuid }}&prix={{ tarif.uuid }}"
+                      hx-post="{{ url_recharge }}"
+                      hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}", "ajouts": "{{ tarif.ajouts_apres_cet_appui }}"}'
                       hx-target="#card-recharge-zone" hx-swap="outerHTML"
+                      hx-sync="#card-recharge-zone:drop"
                       data-testid="recharge-montant-{{ forloop.counter }}">
-                {{ tarif.prix_euros|floatformat:"-2" }}{% if not produit.est_offert %} {{ currency_data.symbol }}{% endif %}
+                +{{ tarif.prix_euros|floatformat:"-2" }}{% if not produit.est_offert %} {{ currency_data.symbol }}{% endif %}
               </button>
             {% endif %}
           {% endfor %}
+        </div>
+
+        {# Le cumul : un appui passe a la confirmation. « Effacer » remet a zero. #}
+        {# / The sum: a tap goes to confirmation. "Clear" resets it.             #}
+        <div class="card-confirm-acts">
+          {% if recharge.cumul_centimes %}
+            <button type="button" class="card-confirm-cancel"
+                    hx-post="{{ url_recharge }}"
+                    hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}"}'
+                    hx-target="#card-recharge-zone" hx-swap="outerHTML"
+                    data-testid="recharge-btn-effacer">{% translate "Effacer" %}</button>
+          {% endif %}
+          <button type="button" class="card-valider"
+                  hx-post="{{ url_recharge }}"
+                  hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}", "ajouts": "{{ recharge.ajouts_csv }}", "valider_le_cumul": "1"}'
+                  hx-target="#card-recharge-zone" hx-swap="outerHTML"
+                  {% if not recharge.cumul_centimes %}disabled{% endif %}
+                  data-testid="recharge-btn-cumul">
+            {% translate "Recharger" %}<span class="card-valider-montant" data-testid="recharge-cumul"> · {% if produit.est_offert %}{{ recharge.cumul_centimes|divide_by:100|floatformat:"-2" }}{% else %}{{ recharge.cumul_centimes|euros }}{% endif %}</span>
+          </button>
         </div>
 
       {# --- ETAPE 3 : MONTANT LIBRE / STEP 3: FREE AMOUNT --- #}
@@ -82,7 +117,7 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
       {# hidden "montant" field; the server then validates it.                              #}
       {% elif recharge.montant_a_saisir %}
         <form id="card-recharge-montant-form" class="card-clavier"
-              hx-get="{{ url_recharge }}"
+              hx-post="{{ url_recharge }}"
               hx-target="#card-recharge-zone" hx-swap="outerHTML"
               data-testid="recharge-form-montant-libre">
           <input type="hidden" name="tag_id" value="{{ recharge.tag_id }}" />
@@ -96,7 +131,8 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
             <span id="card-recharge-montant-titre">{% translate "Montant libre" %}</span>
             <button type="button" class="card-clavier-close"
                     aria-label="{% translate 'Retour aux montants' %}"
-                    hx-get="{{ url_recharge }}?tag_id={{ recharge.tag_id|urlencode }}&uuid_pv={{ recharge.uuid_pv }}&produit={{ produit.uuid }}"
+                    hx-post="{{ url_recharge }}"
+                    hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}"}'
                     hx-target="#card-recharge-zone" hx-swap="outerHTML">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5.6 4.2 12 10.6l6.4-6.4L20.2 6 13.8 12.4l6.4 6.4-1.8 1.8-6.4-6.4-6.4 6.4-1.8-1.8 6.4-6.4-6.4-6.4z"/></svg>
             </button>
@@ -196,10 +232,14 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
             {# Cle d'idempotence : un double envoi ne recharge qu'une fois (payer) #}
             {# / Idempotency key: a double submit tops up once                    #}
             <input type="hidden" name="cle_idempotence_paiement" value="{{ recharge.cle_idempotence_paiement }}" />
-            <input type="hidden" name="repid-{{ produit.uuid }}--{{ recharge.tarif_choisi.uuid }}" value="1" />
-            {% if recharge.tarif_choisi.est_libre %}
-              <input type="hidden" name="custom-{{ produit.uuid }}--{{ recharge.tarif_choisi.uuid }}" value="{{ recharge.montant_centimes }}" />
-            {% endif %}
+            {# Une ligne par tarif : « +5 » appuye deux fois = quantite 2 du tarif « 5 ». #}
+            {# / One line per price: "+5" tapped twice = quantity 2 of the "5" price.    #}
+            {% for ligne in recharge.lignes_du_formulaire %}
+              <input type="hidden" name="repid-{{ produit.uuid }}--{{ ligne.uuid_du_tarif }}" value="{{ ligne.quantite }}" />
+              {% if ligne.montant_libre_centimes %}
+                <input type="hidden" name="custom-{{ produit.uuid }}--{{ ligne.uuid_du_tarif }}" value="{{ ligne.montant_libre_centimes }}" />
+              {% endif %}
+            {% endfor %}
           </form>
 
           {% if produit.est_offert %}
@@ -207,7 +247,8 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
             {# / Free top-up: identifier_client() credits right away (RC/TM short-circuit)       #}
             <div class="card-confirm-acts">
               <button type="button" class="card-confirm-cancel"
-                      hx-get="{{ url_recharge }}?tag_id={{ recharge.tag_id|urlencode }}&uuid_pv={{ recharge.uuid_pv }}&produit={{ produit.uuid }}"
+                      hx-post="{{ url_recharge }}"
+                      hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}", "ajouts": "{{ recharge.ajouts_csv }}"}'
                       hx-target="#card-recharge-zone" hx-swap="outerHTML"
                       data-testid="recharge-btn-annuler">{% translate "Annuler" %}</button>
               <button type="button" class="card-valider"
@@ -251,7 +292,8 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
               }
             </script>
             <button type="button" class="card-confirm-cancel"
-                    hx-get="{{ url_recharge }}?tag_id={{ recharge.tag_id|urlencode }}&uuid_pv={{ recharge.uuid_pv }}&produit={{ produit.uuid }}"
+                    hx-post="{{ url_recharge }}"
+                      hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}", "ajouts": "{{ recharge.ajouts_csv }}"}'
                     hx-target="#card-recharge-zone" hx-swap="outerHTML"
                     data-testid="recharge-btn-annuler">{% translate "Annuler" %}</button>
           {% endif %}

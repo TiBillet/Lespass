@@ -1442,9 +1442,17 @@ class RapportDesVentes:
           Elle est donc sur sa propre ligne ;
         - sorties : Σ des retraits (`SortieCaisse`) faits dans la période, même borne
           que les ventes (`debut <= datetime < fin`), en positif ;
-        - solde théorique = fond + reçues + rendues + corrections − sorties.
+        - solde théorique = fond + reçues + rendues + corrections − sorties ;
+        - recharges en espèces : les recharges cashless payées en espèces, DÉJÀ
+          comptées dans « espèces reçues ». C'est le montant « Espèces » des
+          recharges encaissées de l'annexe (`_recharges_par_moyen`), recopié ici pour
+          que l'affichage du tiroir (`presentation.lignes_du_tiroir`) sépare les
+          ventes des recharges sans lire l'annexe. Aucun filtre « point de vente » :
+          une recharge payée en espèces n'est écrite que par la caisse (l'API v2
+          offre, l'admin vend billets et adhésions, le web passe par Stripe).
         / Signed sums; corrections on their own line; balance = cash float + received
-        + given back + corrections − withdrawals.
+        + given back + corrections − withdrawals. Cash top-ups: already inside cash
+        received, copied from the appendix so the drawer display can split them.
         """
         ventes_passees_par_le_tiroir = self._ventes_en_euros().filter(
             point_de_vente__isnull=False
@@ -1479,6 +1487,15 @@ class RapportDesVentes:
             fond_de_caisse + especes_recues + especes_rendues + corrections - sorties
         )
 
+        recharges_par_moyen = self._recharges_par_moyen(
+            self._articles_de_recharge_encaissees()
+        )
+        recharges_en_especes = 0
+        if PaymentMethod.CASH in recharges_par_moyen:
+            recharges_en_especes = recharges_par_moyen[PaymentMethod.CASH][
+                "total_en_centimes"
+            ]
+
         return {
             "fond_de_caisse_en_centimes": fond_de_caisse,
             "especes_recues_en_centimes": especes_recues,
@@ -1486,6 +1503,7 @@ class RapportDesVentes:
             "corrections_en_centimes": corrections,
             "sorties_en_centimes": sorties,
             "solde_theorique_en_centimes": solde_theorique,
+            "recharges_en_especes_en_centimes": recharges_en_especes,
         }
 
     # ------------------------------------------------------------------
@@ -2160,6 +2178,19 @@ class RapportDesVentes:
         donne deux lignes (`_cle_et_unite_d_une_ligne_par_produit`).
         / All revenue items by product and unit; the lines add up exactly to the
         revenue; a product sold by weight and by piece gives two rows.
+
+        POUR LE TABLEAU « FAÇON V1 » (comptabilite/presentation.py `_section_detail`) :
+        - `quantite_offerte` : la quantité des articles du bouton OFFRIR. Un article
+          offert l'est toujours en entier : la quantité vendue est donc
+          `quantite` − `quantite_offerte` ;
+        - `quantite_au_cout_connu` : la quantité des articles qui ont un coût d'achat
+          (`cout_achat` renseigné) ; l'achat unitaire moyen = coût ÷ cette quantité ;
+        - `au_cout_inconnu` : vrai si au moins un article VENDU n'a pas de prix d'achat
+          (même règle que `section_marge_brute`) : sa marge ne peut pas être calculée.
+        Le total catalogue (TTC + offert) et la TVA (TTC − HT) se déduisent des clés
+        existantes : ils ne sont pas stockés.
+        / For the V1-like table: offered quantity, quantity with a known cost, and
+        whether a sold item has no purchase price.
         """
         sommes_par_produit = (
             articles_du_chiffre_d_affaires.annotate(
@@ -2180,6 +2211,31 @@ class RapportDesVentes:
                 total_ht_en_centimes=Coalesce(Sum("total_ht"), 0),
                 offert_en_centimes=Coalesce(Sum("part_offerte"), 0),
                 cout_achat_en_centimes=Coalesce(Sum("cout_achat"), 0),
+                # Le zéro a six décimales, comme la colonne `qty` : une quantité
+                # s'écrit toujours « 0.000000 » dans le rapport, jamais « 0 ».
+                # / Zero with six decimals, like the qty column.
+                quantite_offerte=Coalesce(
+                    Sum(
+                        "qty",
+                        filter=Q(source_offert=LigneArticle.SourceOffert.OFFRIR),
+                    ),
+                    Decimal("0.000000"),
+                    output_field=DecimalField(max_digits=12, decimal_places=6),
+                ),
+                quantite_au_cout_connu=Coalesce(
+                    Sum("qty", filter=Q(cout_achat__isnull=False)),
+                    Decimal("0.000000"),
+                    output_field=DecimalField(max_digits=12, decimal_places=6),
+                ),
+                nombre_d_articles_vendus_au_cout_inconnu=Count(
+                    "pk",
+                    filter=Q(
+                        vente__nature=Vente.Nature.VENTE,
+                        qty__gt=0,
+                        cout_achat__isnull=True,
+                    )
+                    & ~Q(total_catalogue=0),
+                ),
             )
             .order_by(
                 "pricesold__productsold__product__name",
@@ -2208,6 +2264,13 @@ class RapportDesVentes:
                 "total_ht_en_centimes": sommes_du_produit["total_ht_en_centimes"],
                 "offert_en_centimes": sommes_du_produit["offert_en_centimes"],
                 "cout_achat_en_centimes": sommes_du_produit["cout_achat_en_centimes"],
+                "quantite_offerte": str(sommes_du_produit["quantite_offerte"]),
+                "quantite_au_cout_connu": str(
+                    sommes_du_produit["quantite_au_cout_connu"]
+                ),
+                "au_cout_inconnu": (
+                    sommes_du_produit["nombre_d_articles_vendus_au_cout_inconnu"] > 0
+                ),
             }
         return ventes_par_produit
 
@@ -2258,6 +2321,71 @@ class RapportDesVentes:
     # / X report — Card habits and operators (never in the stored Z)
     # ------------------------------------------------------------------
 
+    def _cartes_nfc_des_ventes(self):
+        """
+        Les cartes NFC des ventes VENTE en euros de la période : celle de la vente
+        (`Vente.carte`), et celle de chaque règlement cashless (`Reglement.carte` : un
+        paiement à deux cartes met la seconde sur son règlement, pas sur la vente).
+        Une carte qui est aux deux endroits est comptée une fois. Un vidage n'y entre
+        pas.
+        / NFC cards of the period's VENTE euro sales: the sale's card and each cashless
+        payment's card, counted once.
+
+        APPELÉE PAR : `section_indicateurs` (Z et X) et `section_habitus_cartes` (X).
+        """
+        ventes_de_nature_vente = self._ventes_en_euros().filter(
+            nature=Vente.Nature.VENTE
+        )
+        ventes_avec_une_carte = ventes_de_nature_vente.filter(carte__isnull=False)
+        reglements_cashless_avec_une_carte = Reglement.objects.filter(
+            vente__in=ventes_de_nature_vente,
+            moyen__in=MOYENS_CASHLESS,
+            carte__isnull=False,
+        )
+        return CarteCashless.objects.filter(
+            Q(pk__in=ventes_avec_une_carte.values("carte"))
+            | Q(pk__in=reglements_cashless_avec_une_carte.values("carte"))
+        )
+
+    def section_indicateurs(self):
+        """
+        Les indicateurs de gestion de la période, pour le Z (J, H, M, A) et le X :
+        - panier : le chiffre d'affaires TTC d'une vente de nature VENTE (ses
+          articles du chiffre d'affaires : une recharge n'en fait pas partie). Une
+          vente dont ce montant vaut 0 (recharge seule, vente offerte, billet
+          gratuit) n'est pas un panier ;
+        - nombre de paniers, panier moyen (Σ ÷ nombre, centimes arrondis demi-haut),
+          panier médian ;
+        - cartes NFC utilisées : `_cartes_nfc_des_ventes`.
+        / Management indicators: basket = revenue of a VENTE sale (top-ups excluded),
+        zero baskets skipped; count, average, median; NFC cards used.
+        """
+        chiffre_d_affaires_par_vente = (
+            self._articles_du_chiffre_d_affaires()
+            .filter(vente__nature=Vente.Nature.VENTE)
+            .values("vente")
+            .annotate(total_en_centimes=Sum("total_ttc"))
+            .order_by("vente")
+        )
+        montants_des_paniers = []
+        total_des_paniers = 0
+        for chiffre_d_affaires_de_la_vente in chiffre_d_affaires_par_vente:
+            montant_du_panier = chiffre_d_affaires_de_la_vente["total_en_centimes"]
+            if montant_du_panier <= 0:
+                continue
+            montants_des_paniers.append(montant_du_panier)
+            total_des_paniers += montant_du_panier
+
+        nombre_de_paniers = len(montants_des_paniers)
+        return {
+            "nombre_de_paniers": nombre_de_paniers,
+            "panier_moyen_en_centimes": _moyenne_en_centimes(
+                total_des_paniers, nombre_de_paniers
+            ),
+            "panier_median_en_centimes": _mediane_en_centimes(montants_des_paniers),
+            "nombre_de_cartes_nfc": self._cartes_nfc_des_ventes().count(),
+        }
+
     def section_habitus_cartes(self):
         """
         L'habitus des cartes NFC, pour le rapport X seulement (temps réel, jamais
@@ -2300,14 +2428,7 @@ class RapportDesVentes:
             carte__isnull=False,
         )
 
-        # Les cartes : celle de la vente, et celle de chaque règlement cashless (un
-        # paiement à deux cartes met la seconde sur son règlement, pas sur la vente).
-        # Une carte qui est aux deux endroits est comptée une fois.
-        # / Cards: the sale's card and each cashless payment's card, counted once.
-        cartes_de_la_periode = CarteCashless.objects.filter(
-            Q(pk__in=ventes_avec_une_carte.values("carte"))
-            | Q(pk__in=reglements_cashless_avec_une_carte.values("carte"))
-        )
+        cartes_de_la_periode = self._cartes_nfc_des_ventes()
         nombre_de_cartes = cartes_de_la_periode.count()
 
         # La dépense est rangée par la carte du RÈGLEMENT.
@@ -2478,6 +2599,7 @@ class RapportDesVentes:
         return {
             "en_tete": self.section_en_tete(),
             "chiffre_affaires": self.section_chiffre_affaires(),
+            "indicateurs": self.section_indicateurs(),
             "reglements": self.section_reglements(),
             "caisse_especes": self.section_caisse_especes(),
             "reconciliation": self.section_reconciliation(),
@@ -2501,6 +2623,7 @@ class RapportDesVentes:
         return {
             "en_tete": self.section_en_tete(),
             "chiffre_affaires": self.section_chiffre_affaires(),
+            "indicateurs": self.section_indicateurs(),
             "reglements": self.section_reglements(),
             "caisse_especes": self.section_caisse_especes(),
             "reconciliation": self.section_reconciliation(),

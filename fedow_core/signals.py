@@ -56,11 +56,14 @@ COULEURS_PAR_CATEGORIE = {
 def creer_ou_mettre_a_jour_product_recharge(sender, instance, created, **kwargs):
     """
     Signal post_save sur Asset.
-    - Creation (TLF/TNF/TIM) : cree un Product + 4 Prices + attache aux PV CASHLESS.
+    - Creation (TLF/TNF/TIM) : cree un Product + 4 Prices. Le produit n'est
+      rattache a aucun point de vente : le bouton « check carte » propose les
+      recharges sur tous les points de vente (laboutik/views.py,
+      _produits_de_recharge_du_lieu).
     - Modification : propage archivage et renommage.
 
     / post_save signal on Asset.
-    - Creation (TLF/TNF/TIM): creates Product + 4 Prices + attaches to CASHLESS POS.
+    - Creation (TLF/TNF/TIM): creates Product + 4 Prices, attached to no POS.
     - Modification: propagates archiving and renaming.
     """
     # Import ici pour eviter les imports circulaires
@@ -68,7 +71,10 @@ def creer_ou_mettre_a_jour_product_recharge(sender, instance, created, **kwargs)
     from django.db import connection
 
     from BaseBillet.models import CategorieProduct, Price, Product
-    from laboutik.models import PointDeVente
+
+    # Import en sommeil avec le rattachement aux points de vente Cashless (plus bas).
+    # / Dormant import, with the Cashless POS attachment below.
+    # from laboutik.models import PointDeVente
 
     # Les tables Product, Price, CategorieProduct, PointDeVente sont dans TENANT_APPS.
     # Elles n'existent pas dans le schema public.
@@ -154,21 +160,29 @@ def creer_ou_mettre_a_jour_product_recharge(sender, instance, created, **kwargs)
                     order=tarif["order"],
                 )
 
+        # EN SOMMEIL : rattachement du produit aux points de vente Cashless.
+        # Le type Cashless n'est plus utilise : les recharges passent par le bouton
+        # « check carte », sur tous les points de vente. Ce code est garde : il
+        # pourra servir a vendre des recharges dans le panier, par exemple une
+        # recharge et une adhesion ensemble.
+        # / DORMANT: attaching the product to Cashless POS. Top-ups go through the
+        #   "check card" button. Kept to sell top-ups in the cart later.
+        #
         # Ajouter le Product a tous les PV CASHLESS du tenant.
         # .add() est idempotent sur un M2M : pas de doublon si deja attache.
         # / Add the Product to all CASHLESS POS of the tenant.
         # .add() is idempotent on M2M: no duplicate if already attached.
-        pvs_cashless = PointDeVente.objects.filter(
-            comportement=PointDeVente.CASHLESS,
-        )
-        for pv in pvs_cashless:
-            pv.products.add(produit)
+        # pvs_cashless = PointDeVente.objects.filter(
+        #     comportement=PointDeVente.CASHLESS,
+        # )
+        # for pv in pvs_cashless:
+        #     pv.products.add(produit)
 
         action_label = "cree" if produit_nouveau else "reutilise (orphelin)"
         logger.info(
             f"Product de recharge {action_label} : '{produit.name}' "
             f"(methode={methode_caisse}) pour Asset '{instance.name}' "
-            f"({instance.category}), attache a {pvs_cashless.count()} PV CASHLESS"
+            f"({instance.category})"
         )
 
     else:

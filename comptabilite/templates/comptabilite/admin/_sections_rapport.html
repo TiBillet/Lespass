@@ -9,14 +9,13 @@ LOCALISATION : comptabilite/templates/comptabilite/admin/_sections_rapport.html
 Inclus depuis change_form_before.html (fiche d'une clôture : le rapport stocké) et
 views/rapport_temps_reel.html (le rapport X).
 Reçoit `sections` : la liste préparée par comptabilite/presentation.py
-`sections_pour_affichage`, déjà dans l'ordre de la fiche F §2. L'essentiel est ouvert
-(une carte Unfold par section) ; l'annexe, les points, la marge brute, le détail,
-l'intégrité (et, au rapport X, l'habitus des cartes et les opérateurs) sont repliés
-dans un <details>.
+`sections_pour_affichage`, déjà dans l'ordre (chantier 08). Toutes les sections sont
+ouvertes, une carte Unfold par section, annexes comprises. Seules les sections du
+rapport X (habitus des cartes, opérateurs) sont repliées dans un <details>.
 Admin Unfold : styles inline seulement (les classes Tailwind maison ne sont pas dans le
 paquet d'Unfold).
-/ Included by the closure page and the real-time report. Essentials open, the rest
-folded in <details>. Inline styles only.
+/ Included by the closure page and the real-time report. All sections open, except
+the X report ones. Inline styles only.
 {% endcomment %}
 
 <div style="display: flex; flex-direction: column; gap: 16px;" data-testid="comptabilite-sections-rapport">

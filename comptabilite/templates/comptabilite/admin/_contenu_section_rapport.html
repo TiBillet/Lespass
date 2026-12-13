@@ -12,8 +12,25 @@ Une phrase « en alerte » (marge incomplète, anomalies) et un tableau « en al
 Alignement : le titre d'une colonne et ses cases suivent `a_droite`, calculé par
 presentation.py `_tableau` (colonne de nombres à droite, sinon à gauche).
 Styles inline seulement (admin Unfold).
+L'aide (`section.aide`, des phrases FALC) est repliée en tête de section : on ne
+l'ouvre que si on en a besoin.
 / Included for each section. Alerts in red. Header and cells follow `a_droite`.
+The reading help is folded at the top of the section.
 {% endcomment %}
+
+{% if section.aide %}
+    <details data-testid="comptabilite-aide-{{ section.testid }}"
+             style="margin: 0 0 12px 0; font-size: 13px;">
+        <summary style="cursor: pointer; font-weight: 600;">
+            <span aria-hidden="true">?</span> {% translate "Comment lire cette section ?" %}
+        </summary>
+        <div style="margin-top: 6px;">
+            {% for paragraphe in section.aide %}
+                <p style="margin: 0 0 6px 0;">{{ paragraphe }}</p>
+            {% endfor %}
+        </div>
+    </details>
+{% endif %}
 
 {% if section.phrase %}
     <p data-testid="comptabilite-phrase-{{ section.testid }}"

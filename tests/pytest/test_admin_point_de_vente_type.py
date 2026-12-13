@@ -5,9 +5,10 @@ Tests du champ « Type de caisse » dans l'admin des points de vente.
 LOCALISATION : tests/pytest/test_admin_point_de_vente_type.py
 
 Le champ est une liste de boutons radio. Chaque choix porte sa description.
-Seuls Direct, Cashless et Billetterie sont proposes.
+Seuls Direct et Billetterie sont proposes. Les points de vente Cashless
+n'apparaissent plus dans l'admin : le bouton « check carte » les remplace.
 / The field is a radio list. Each choice carries its description.
-Only Direct, Cashless and Ticketing are offered.
+Only Direct and Ticketing are offered. Cashless POS are hidden from the admin.
 
 Aucun test n'ecrit en base : les points de vente « existants » sont des
 instances non enregistrees, marquees comme deja en base.
@@ -38,9 +39,9 @@ def _point_de_vente_deja_en_base(comportement):
     return point_de_vente
 
 
-def test_creation_propose_seulement_direct_cashless_billetterie(tenant):
-    """A la creation, ni Adhesions, ni Avance, ni Tireuse ne sont proposes.
-    / On creation, neither Memberships, Advanced nor Tap are offered."""
+def test_creation_propose_seulement_direct_et_billetterie(tenant):
+    """A la creation, ni Cashless, ni Adhesions, ni Avance, ni Tireuse ne sont proposes.
+    / On creation, neither Cashless, Memberships, Advanced nor Tap are offered."""
     with tenant_context(tenant):
         formulaire = PointDeVenteForm()
 
@@ -48,7 +49,6 @@ def test_creation_propose_seulement_direct_cashless_billetterie(tenant):
 
     assert valeurs_proposees == [
         PointDeVente.DIRECT,
-        PointDeVente.CASHLESS,
         PointDeVente.BILLETTERIE,
     ]
 
@@ -77,12 +77,12 @@ def test_chaque_choix_affiche_sa_description_reliee_au_bouton(tenant):
     assert 'type="radio"' in html_du_champ
     assert 'aria-describedby="id_comportement_1-description"' in html_du_champ
     assert 'id="id_comportement_1-description"' in html_du_champ
-    assert "la caisse demande la carte du client avant le paiement" in html_du_champ
+    assert "Les tarifs des événements à venir" in html_du_champ
 
 
 def test_page_d_ajout_affiche_les_boutons_radio(admin_client, tenant):
-    """La page d'ajout de l'admin s'affiche avec les trois boutons radio.
-    / The admin add page renders with the three radio buttons."""
+    """La page d'ajout de l'admin s'affiche avec les deux boutons radio.
+    / The admin add page renders with the two radio buttons."""
     with tenant_context(tenant):
         adresse_de_la_page_d_ajout = reverse("staff_admin:laboutik_pointdevente_add")
 
@@ -91,6 +91,52 @@ def test_page_d_ajout_affiche_les_boutons_radio(admin_client, tenant):
     assert reponse.status_code == 200
     contenu = reponse.content.decode()
     assert 'data-testid="radio-choix-D"' in contenu
-    assert 'data-testid="radio-choix-C"' in contenu
+    assert 'data-testid="radio-choix-C"' not in contenu
     assert 'data-testid="radio-choix-T"' in contenu
     assert 'data-testid="radio-choix-I"' not in contenu
+
+
+def test_un_point_de_vente_cashless_n_apparait_plus_dans_l_admin(admin_client, tenant):
+    """Un ancien point de vente Cashless n'est ni dans la liste des points de vente,
+    ni dans le choix des points de vente d'un responsable de caisse.
+    / An old Cashless POS is neither in the POS list nor in a manager's POS choice.
+
+    Ce test ecrit en base (un point de vente cache), puis le supprime.
+    / This test writes to the DB (a hidden POS), then deletes it.
+    """
+    nom_du_point_de_vente_cashless = "[test_admin_type] PV Cashless"
+    nom_du_point_de_vente_direct = "[test_admin_type] PV Direct"
+    with tenant_context(tenant):
+        point_de_vente_cashless = PointDeVente.objects.create(
+            name=nom_du_point_de_vente_cashless,
+            comportement=PointDeVente.CASHLESS,
+            hidden=True,
+        )
+        point_de_vente_direct = PointDeVente.objects.create(
+            name=nom_du_point_de_vente_direct,
+            comportement=PointDeVente.DIRECT,
+            hidden=True,
+        )
+        adresse_de_la_liste = reverse("staff_admin:laboutik_pointdevente_changelist")
+        adresse_d_ajout_d_un_responsable = reverse(
+            "staff_admin:laboutik_responsablecaisse_add"
+        )
+    try:
+        contenu_de_la_liste = admin_client.get(
+            adresse_de_la_liste, {"q": "[test_admin_type]"}
+        ).content.decode()
+        contenu_de_l_ajout = admin_client.get(
+            adresse_d_ajout_d_un_responsable
+        ).content.decode()
+    finally:
+        with tenant_context(tenant):
+            point_de_vente_cashless.delete()
+            point_de_vente_direct.delete()
+
+    # Le point de vente Direct sert de temoin : la recherche et le formulaire
+    # affichent bien les points de vente.
+    # / The Direct POS is the control: search and form do show POS.
+    assert nom_du_point_de_vente_direct in contenu_de_la_liste
+    assert nom_du_point_de_vente_cashless not in contenu_de_la_liste
+    assert nom_du_point_de_vente_direct in contenu_de_l_ajout
+    assert nom_du_point_de_vente_cashless not in contenu_de_l_ajout

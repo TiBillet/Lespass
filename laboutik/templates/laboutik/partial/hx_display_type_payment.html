@@ -11,7 +11,8 @@ LOCALISATION : laboutik/templates/laboutik/partial/hx_display_type_payment.html
 FLUX :
 1. L'utilisateur clique VALIDER dans l'addition
 2. #addition-form poste vers moyens_paiement() (swap outerHTML sur #messages)
-3. Si comportement "C" (point de vente cashless) : attente carte NFC
+3. (En sommeil) Si comportement "C" (point de vente cashless) : attente carte NFC.
+   Branche en commentaire, voir plus bas.
 4. Si client_identifie (rendu par identifier_client apres scan ou email) :
    nom du client + detail des articles + tuiles de paiement.
    CASHLESS paie avec la carte deja scannee. Panier a 0 € : un seul VALIDER.
@@ -45,6 +46,19 @@ Chaque affichage des moyens de paiement donne une nouvelle cle. Un double appui 
        value="{{ cle_idempotence_paiement }}"
        hx-swap-oob="true" />
 <div id="messages">
+  {% comment %}
+  POINT DE VENTE CASHLESS (comportement « C ») : BRANCHE EN SOMMEIL
+  / CASHLESS POINT OF SALE (behaviour "C"): DORMANT BRANCH
+
+  Le type Cashless n'est plus utilise : les recharges et le vidage de carte se font
+  depuis le bouton « check carte ». Les points de vente Cashless sont caches
+  (migration laboutik 0009). Ce code est garde : il pourra servir a vendre des
+  recharges dans le panier, par exemple une recharge et une adhesion ensemble.
+  Pour la reactiver : retirer la balise « comment » au-dessus de ce texte, la
+  balise « endcomment » juste apres le « else » plus bas, et les balises
+  « comment » qui entourent le « endif » en fin de fichier.
+  / Kept to sell top-ups in the cart later (e.g. top-up + membership together).
+
   {% if comportement == "C" %}
     <script>
       /**
@@ -120,6 +134,7 @@ Chaque affichage des moyens de paiement donne une nouvelle cle. Un double appui 
 		})	
   </script>
   {% else %}
+  {% endcomment %}
   <div data-testid="paiement-moyens" aria-live="polite">
     <div class="card-modal" role="dialog" aria-modal="true" aria-labelledby="payment-modal-total">
       {# Toucher le fond ferme la popup, comme la croix / Tapping the backdrop closes the popup #}
@@ -317,5 +332,5 @@ Chaque affichage des moyens de paiement donne une nouvelle cle. Un double appui 
       </div>
     </div>
   </div>
-  {% endif %}
+  {% comment %}{% endif %} : fin de la branche Cashless en sommeil, voir plus haut.{% endcomment %}
 </div>

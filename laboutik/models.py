@@ -846,17 +846,17 @@ class PointDeVente(models.Model):
     # Type du point de vente. Tous les types affichent les articles du M2M products.
     # DIRECT : rien de plus (bar, restaurant, boutique, accueil...).
     # ADHESION : se comporte comme DIRECT. N'est plus propose dans l'admin.
-    # CASHLESS : comme DIRECT, mais la caisse demande la carte du client avant le
-    #            paiement (hx_display_type_payment.html). Une nouvelle monnaie ajoute
-    #            sa recharge au M2M de ces points de vente (fedow_core/signals.py).
-    #            Les tuiles de recharge ne s'affichent que pour une carte primaire en
-    #            « mode recharge ».
+    # CASHLESS : N'est plus propose dans l'admin. Les recharges et le vidage de
+    #            carte se font depuis le bouton « check carte », sur tous les points
+    #            de vente. Les points de vente Cashless existants sont caches
+    #            (hidden=True, migration 0009). La constante reste : des lignes « C »
+    #            existent en base.
     # BILLETTERIE : ajoute les tarifs des evenements a venir.
     # AVANCE : mode commande restaurant, pas code. N'est plus propose dans l'admin.
     # TIREUSE : cree tout seul avec une tireuse (controlvanne/signals.py).
     # / POS type. Every type shows the M2M products.
     # DIRECT: nothing more. ADHESION: same as DIRECT, no longer offered.
-    # CASHLESS: asks the client card before payment; new currencies add their top-up.
+    # CASHLESS: no longer offered, replaced by the "check card" button; hidden.
     # BILLETTERIE: adds upcoming event prices. AVANCE: not coded. TIREUSE: auto-created.
     DIRECT = 'D'
     ADHESION = 'A'

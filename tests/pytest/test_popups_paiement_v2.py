@@ -436,6 +436,24 @@ def test_complement_suit_les_moyens_du_point_de_vente(tenant_lespass):
     assert 'data-testid="btn-complement-2eme-carte"' in contenu
 
 
+def test_bouton_deuxieme_carte_poste_sans_le_tag_dans_l_url(tenant_lespass):
+    """Le bouton « 2ᵉ CARTE » fait un POST : le tag de la 1re carte vient des champs
+    cachés de #complement-form, jamais de l'URL.
+    / The "2nd CARD" button POSTs: the 1st card tag comes from hidden fields."""
+    with tenant_context(tenant_lespass):
+        contenu = render_to_string(
+            "laboutik/partial/hx_complement_paiement.html",
+            _contexte_complement(),
+        )
+
+    debut_du_bouton = contenu.index('data-testid="btn-complement-2eme-carte"')
+    bouton = contenu[contenu.rindex("<button", 0, debut_du_bouton):debut_du_bouton]
+    assert 'hx-post="/laboutik/paiement/lire_nfc_complement/"' in bouton
+    assert "hx-get" not in bouton
+    assert "A49E4F2A" not in bouton
+    assert "#complement-form [name='tag_id_carte1']" in bouton
+
+
 def test_attente_deuxieme_carte_utilise_la_popup_v2(tenant_lespass):
     with tenant_context(tenant_lespass):
         contenu = render_to_string(

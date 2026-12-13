@@ -574,6 +574,17 @@ function remettreLesBadgesDuPanier() {
  * The active category is restored once both requests are done.
  */
 function rechargerLaGrilleDArticles() {
+	// Toute demande partie après ce moment lit la base à jour : l'attente posée
+	// par un message WebSocket (chantier 05) est retirée AU DÉBUT, jamais à la
+	// fin. INDISPENSABLE : la promesse ci-dessous peut ne jamais se résoudre
+	// (requête en échec) ; un message reçu pendant le rechargement repose
+	// l'attente, et un nouveau tour aura lieu.
+	// / Clears the WebSocket "reload pending" flag at the START, never at the end.
+	const marqueurDesArticlesModifies = document.querySelector('#caisse-articles-modifies')
+	if (marqueurDesArticlesModifies) {
+		marqueurDesArticlesModifies.removeAttribute('data-en-attente')
+	}
+
 	const urlDuPointDeVente = window.location.href
 	const categorieActiveAvantLeRechargement = lireLaCategorieActive()
 
@@ -685,6 +696,183 @@ function remettreLaCategorieActive(selecteurDeLaCategorie) {
 	articlesDisplayCategory({ detail: { category: selecteurDeLaCategorie } })
 }
 
+/* ------------------------------------------------------------------------- *
+ * RECHARGEMENT DEMANDÉ PAR LES AUTRES CAISSES (chantier 05)                  *
+ * / Reload requested by the other terminals                                  *
+ * ------------------------------------------------------------------------- *
+ * LOCALISATION : laboutik/static/js/articles.js
+ * SPEC : TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/CHANTIER-05-rechargement-par-websocket.md
+ *
+ * FLUX :
+ * 1. Un gérant modifie les articles depuis une caisse. Le serveur envoie à
+ *    toutes les caisses du lieu le marqueur hors bande #caisse-articles-modifies
+ *    avec data-en-attente="true" (wsocket/broadcast.py).
+ * 2. Après chaque message WebSocket, quandUnMessageWebSocketArrive() voit un
+ *    NOUVEAU marqueur (l'ancien a été remplacé) et (re)lance le minuteur :
+ *    5 s de silence plus 0 à 3 s au hasard. Les messages rapprochés (un
+ *    rangement de 30 glissés) ne donnent qu'un seul rechargement, et vingt
+ *    caisses ne demandent pas la page à la même milliseconde.
+ * 3. Quand le minuteur sonne : si la caisse est libre (laCaisseEstLibre), on
+ *    recharge la grille et le menu (rechargerLaGrilleDArticles, jamais la page
+ *    entière). Sinon on revérifie 5 s plus tard, sans appel réseau, tant que
+ *    l'attente reste posée. Ce seul minuteur couvre toutes les fins
+ *    d'occupation : vente finie, panier vidé, popup fermée, mode édition
+ *    terminé.
+ * 4. Coupure du WebSocket : on pose l'attente nous-mêmes (un message a pu être
+ *    manqué). La caisse se recharge au prochain moment libre, connexion revenue.
+ * / One local timer, restarted by each message; reloads only when the POS is free.
+ */
+
+const DELAI_DE_SILENCE_AVANT_RECHARGEMENT_MS = 5000
+const ALEA_MAXIMUM_AVANT_RECHARGEMENT_MS = 3000
+const DELAI_DE_REVERIFICATION_MS = 5000
+
+// Le minuteur en cours (ou null), et le dernier marqueur vu : l'extension ws de
+// htmx REMPLACE le marqueur à chaque message, un nouvel élément veut donc dire
+// un nouveau message « articles modifiés ».
+// / Current timer, and last marker seen (each message replaces the marker).
+let minuteurDuRechargementDemande = null
+let dernierMarqueurDesArticlesModifiesVu = null
+
+/**
+ * Vrai si un rechargement est en attente (marqueur avec data-en-attente="true").
+ * Faux hors de l'écran de vente (pas de marqueur, ex. après « Ventes »).
+ * / True when a reload is pending.
+ */
+function unRechargementEstEnAttente() {
+	const marqueur = document.querySelector('#caisse-articles-modifies')
+	if (!marqueur) {
+		return false
+	}
+	return marqueur.getAttribute('data-en-attente') === 'true'
+}
+
+/**
+ * Vrai si la caisse est libre : on peut recharger sa grille sans gêner une
+ * vente. Toutes les conditions sont lues dans le DOM.
+ * / True when the POS is free: no sale, nothing open.
+ */
+function laCaisseEstLibre() {
+	// WebSocket ouvert (hx_ws_indicator.html) : hors ligne, la requête
+	// échouerait et l'attente serait perdue.
+	// / WebSocket open: offline, the request would fail and lose the flag.
+	if (!window.wsPublicInterface) {
+		return false
+	}
+	// Mode édition : le gérant recharge déjà après chaque modification.
+	// / Edit mode: the manager already reloads after each change.
+	if (document.body.classList.contains('mode-edition')) {
+		return false
+	}
+	// Panier vide : aucune ligne « repid- » (même source que addition.js ; le
+	// total ne suffit pas, un article peut valoir 0 €).
+	// / Empty cart: no "repid-" line.
+	if (document.querySelector('#addition-form input[name^="repid-"]')) {
+		return false
+	}
+	// Aucune popup (paiement, succès, lecture de carte), aucun choix de tarif
+	// (#tarif-overlay vit dans #products : le rechargement l'effacerait), panneau
+	// article fermé.
+	// / No popup, no price picker, article panel closed.
+	const popupDesMessages = document.querySelector('#messages')
+	if (popupDesMessages && popupDesMessages.children.length > 0) {
+		return false
+	}
+	const popupDeConfirmation = document.querySelector('#confirm')
+	if (popupDeConfirmation && popupDeConfirmation.children.length > 0) {
+		return false
+	}
+	if (document.querySelector('#tarif-overlay')) {
+		return false
+	}
+	const panneauArticle = document.querySelector('#article-panel')
+	if (panneauArticle && panneauArticle.children.length > 0) {
+		return false
+	}
+	return true
+}
+
+/**
+ * (Re)programme la vérification. Un appel annule le minuteur précédent : c'est
+ * ce qui regroupe les messages rapprochés.
+ * / (Re)schedules the check; cancels the previous timer.
+ */
+function programmerLaVerificationDuRechargement(delaiEnMillisecondes) {
+	if (minuteurDuRechargementDemande !== null) {
+		clearTimeout(minuteurDuRechargementDemande)
+	}
+	minuteurDuRechargementDemande = setTimeout(
+		verifierEtRechargerSiLaCaisseEstLibre,
+		delaiEnMillisecondes
+	)
+}
+
+/**
+ * Le minuteur sonne : recharge si la caisse est libre, sinon revérifie plus
+ * tard. Le minuteur est oublié AVANT la vérification : un message reçu pendant
+ * le rechargement reprogramme bien un tour.
+ * / Timer fires: reload if free, otherwise check again later.
+ */
+function verifierEtRechargerSiLaCaisseEstLibre() {
+	minuteurDuRechargementDemande = null
+	if (!unRechargementEstEnAttente()) {
+		return
+	}
+	if (!laCaisseEstLibre()) {
+		programmerLaVerificationDuRechargement(DELAI_DE_REVERIFICATION_MS)
+		return
+	}
+	// Annonce pour les lecteurs d'écran, posée sans attendre la fin du
+	// rechargement (sa promesse peut ne jamais se résoudre).
+	// / Screen-reader announcement, set without waiting for the reload.
+	// Vidée puis reposée au tour suivant d'affichage : un lecteur d'écran ne
+	// réannonce pas un texte identique resté en place.
+	// / Cleared then set again: screen readers skip an unchanged text.
+	const annonce = document.querySelector('#caisse-annonce-articles-mis-a-jour')
+	if (annonce) {
+		annonce.textContent = ''
+		requestAnimationFrame(() => {
+			annonce.textContent = annonce.getAttribute('data-texte')
+		})
+	}
+	rechargerLaGrilleDArticles()
+}
+
+/**
+ * Après chaque message WebSocket : un NOUVEAU marqueur en attente relance le
+ * minuteur. Les autres messages (badges de stock, jauges) ne le relancent pas.
+ * / After each WebSocket message: a new pending marker restarts the timer.
+ */
+function quandUnMessageWebSocketArrive() {
+	const marqueur = document.querySelector('#caisse-articles-modifies')
+	if (!marqueur || marqueur === dernierMarqueurDesArticlesModifiesVu) {
+		return
+	}
+	dernierMarqueurDesArticlesModifiesVu = marqueur
+	if (!unRechargementEstEnAttente()) {
+		return
+	}
+	const aleaEnMillisecondes = Math.random() * ALEA_MAXIMUM_AVANT_RECHARGEMENT_MS
+	programmerLaVerificationDuRechargement(
+		DELAI_DE_SILENCE_AVANT_RECHARGEMENT_MS + aleaEnMillisecondes
+	)
+}
+
+/**
+ * Coupure du WebSocket : un message a pu être manqué. On pose l'attente et on
+ * vérifie régulièrement ; le rechargement attend que la connexion revienne
+ * (laCaisseEstLibre) et que la caisse soit libre.
+ * / WebSocket closed: a message may be missed; set the flag, check later.
+ */
+function quandLeWebSocketSeCoupe() {
+	const marqueur = document.querySelector('#caisse-articles-modifies')
+	if (!marqueur) {
+		return
+	}
+	marqueur.setAttribute('data-en-attente', 'true')
+	programmerLaVerificationDuRechargement(DELAI_DE_REVERIFICATION_MS)
+}
+
 document.addEventListener('DOMContentLoaded', () => {
 	document.querySelector('#products').addEventListener('click', manageKey)
 	document.querySelector('#products').addEventListener('articlesRemove', articlesRemove)
@@ -700,4 +888,10 @@ document.addEventListener('DOMContentLoaded', () => {
 	// Un écran du mode gérant (panneau article) a modifié l'article : on recharge
 	// les tuiles de cette caisse. / A manager screen changed the article: reload tiles.
 	document.body.addEventListener('articleModifieDepuisLePanneau', rechargerLaGrilleDArticles)
+
+	// Les autres caisses ont modifié les articles (chantier 05) : rechargement au
+	// moment libre. La coupure du WebSocket pose aussi l'attente.
+	// / Other terminals changed the articles: reload when free; same after a disconnect.
+	document.body.addEventListener('htmx:wsAfterMessage', quandUnMessageWebSocketArrive)
+	document.body.addEventListener('htmx:wsClose', quandLeWebSocketSeCoupe)
 })

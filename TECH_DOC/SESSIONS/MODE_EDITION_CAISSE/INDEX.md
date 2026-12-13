@@ -23,7 +23,7 @@ category color, icon and VAT, adding an article to the point of sale. Edit mode 
 | D16 | (2026-12-13) Changer de catégorie quand la TVA diffère **demande une confirmation** : prendre la TVA de la catégorie, ou garder celle de l'article. |
 | D17 | (2026-12-13) Menu du panneau article : Stock montre ce qui reste, Catégorie son nom et sa TVA, Points de vente leurs noms. En mode édition, chaque tuile à stock suivi montre ce qui reste, comme la pastille d'alerte de seuil. |
 | D18 | (2026-12-13) Créer un tarif depuis le panneau article : montant en euros et « prix libre » oui/non seulement ; le reste dans l'administration (chantier 04). |
-| D19-D24 | (2026-12-13, proposées) Rechargement des autres caisses par WebSocket : voir CHANTIER-05, à valider. |
+| D19-D24 | (2026-12-13, validées) Rechargement des autres caisses par WebSocket, au moment libre : voir CHANTIER-05. |
 | D25 | (2026-12-13) Le mode édition ne modifie que les **articles de vente** ; adhésion et billetterie : administration seulement. |
 | D26 | (2026-12-13) Chaque modification faite depuis la caisse s'écrit dans l'**historique de l'admin** de la fiche. |
 | D27 | (2026-12-13) Le refus d'un tarif entre 0 et 1 € ne vaut que pour un produit vendu en ligne (minimum Stripe). |
@@ -36,7 +36,7 @@ category color, icon and VAT, adding an article to the point of sale. Edit mode 
 | 02 | Crayon de la catégorie : couleur, icône, TVA | Réduit le 2026-12-13 (D12, D14), non commité — `CHANGELOG/2026-12-13-caisse-ajout-article-et-tva.md` | [CHANTIER-02-panneau-categorie.md](CHANTIER-02-panneau-categorie.md) |
 | 03 | Ajouter un article au point de vente (vue « Tous »), TVA visible (catégories, article) | Codé 2026-12-13, non commité — `CHANGELOG/2026-12-13-caisse-ajout-article-et-tva.md` | [CHANTIER-03-articles-de-la-categorie.md](CHANTIER-03-articles-de-la-categorie.md) |
 | 04 | Créer un tarif (euros, prix libre) depuis le panneau article | Codé 2026-12-13, non commité — `CHANGELOG/2026-12-13-caisse-nouveau-tarif.md` | [CHANTIER-04-nouveau-tarif.md](CHANTIER-04-nouveau-tarif.md) |
-| 05 | Les autres caisses se rechargent par WebSocket quand le panier est vide | **Spec écrite et relue (Fable), à valider avant de coder** | [CHANTIER-05-rechargement-par-websocket.md](CHANTIER-05-rechargement-par-websocket.md) |
+| 05 | Les autres caisses se rechargent par WebSocket quand le panier est vide | Codé 2026-12-13, non commité — `CHANGELOG/2026-12-13-caisse-rechargement-websocket.md` | [CHANTIER-05-rechargement-par-websocket.md](CHANTIER-05-rechargement-par-websocket.md) |
 | 06 | Articles de vente seulement, historique admin, minimum de 1 € en ligne seulement | Codé 2026-12-13, non commité — `CHANGELOG/2026-12-13-caisse-articles-de-vente-et-historique.md` | [CHANTIER-06-articles-de-vente-et-historique.md](CHANTIER-06-articles-de-vente-et-historique.md) |
 
 Chaque chantier se livre seul (CHANGELOG, tests).

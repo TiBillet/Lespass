@@ -464,7 +464,7 @@ class TestRapportsCheque(FastTenantTestCase):
         page = reponse.content.decode()
         self.assertEqual(reponse.status_code, 200, page[:400])
         bloc_des_reglements = re.search(
-            r'data-testid="cloture-reglements".*?</section>', page, re.DOTALL
+            r'data-testid="cloture-encaissements".*?</section>', page, re.DOTALL
         )
         self.assertIsNotNone(bloc_des_reglements, "Bloc des règlements absent.")
         texte_des_reglements = bloc_des_reglements.group(0)

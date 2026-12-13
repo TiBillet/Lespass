@@ -10,7 +10,7 @@ STYLE : laboutik/static/css/ventes.css (blocs .kpi-*, .mini-table, puis bloc CLO
 Affiche l'essentiel du rapport stocke dans la J (`comptabilite.ClotureCaisse`) :
 - un bloc total a gauche (chiffre d'affaires TTC), le bouton « Imprimer un
   duplicata » a droite (CaisseViewSet.imprimer_duplicata_z) ;
-- le chiffre d'affaires, les reglements (argent, cashless, hors argent), le tiroir
+- le chiffre d'affaires, les encaissements par moyen (argent, cashless), le tiroir
   (caisse especes), chacun dans un mini-tableau ;
 - la phrase de reconciliation ;
 - un seul geste de sortie en bas : « Fermer la caisse ».
@@ -73,8 +73,8 @@ ecrits a la francaise, aucune regle d'affichage n'est recopiee ici.
       {% if section_chiffre_affaires %}
         {% include "laboutik/partial/_section_du_rapport_caisse.html" with section=section_chiffre_affaires testid="cloture-chiffre-affaires" %}
       {% endif %}
-      {% if section_reglements %}
-        {% include "laboutik/partial/_section_du_rapport_caisse.html" with section=section_reglements testid="cloture-reglements" %}
+      {% if section_encaissements %}
+        {% include "laboutik/partial/_section_du_rapport_caisse.html" with section=section_encaissements testid="cloture-encaissements" %}
       {% endif %}
       {% if section_caisse_especes %}
         {% include "laboutik/partial/_section_du_rapport_caisse.html" with section=section_caisse_especes testid="cloture-caisse-especes" %}

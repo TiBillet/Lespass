@@ -637,6 +637,7 @@ def _creer_la_cloture_d_une_periode(niveau, debut, fin):
     sections_du_rapport = {
         "en_tete": rapport_de_la_periode.section_en_tete(),
         "chiffre_affaires": rapport_de_la_periode.section_chiffre_affaires(),
+        "indicateurs": rapport_de_la_periode.section_indicateurs(),
         "reglements": rapport_de_la_periode.section_reglements(),
         "reconciliation": rapport_de_la_periode.section_reconciliation(),
         "offerts": rapport_de_la_periode.section_offerts(),

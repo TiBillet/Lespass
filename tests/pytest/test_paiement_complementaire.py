@@ -226,6 +226,32 @@ class TestPaiementComplementaire(FastTenantTestCase):
     #  Test : NFC1 + NFC2 insuffisante → STOP
     # ------------------------------------------------------------------ #
 
+    def test_lire_nfc_complement_refuse_le_get(self):
+        """L'attente de la 2e carte ne répond qu'en POST : le tag de la 1re carte
+        ne passe jamais dans une URL.
+        / The 2nd card wait is POST only: the 1st card tag never goes into a URL."""
+        reponse = self.client_http.get(
+            '/laboutik/paiement/lire_nfc_complement/',
+            {'tag_id_carte1': 'A49E4F2A', 'total_nfc_carte1': '600'},
+        )
+        assert reponse.status_code == 405
+
+    def test_lire_nfc_complement_en_post_garde_les_donnees_de_la_carte_1(self):
+        """En POST, l'écran d'attente reçoit le tag, la cascade et le total de la carte 1.
+        / In POST, the wait screen gets card 1's tag, cascade and total."""
+        reponse = self.client_http.post(
+            '/laboutik/paiement/lire_nfc_complement/',
+            {
+                'tag_id_carte1': 'A49E4F2A',
+                'cascade_carte1': '[["uuid-asset", 400]]',
+                'total_nfc_carte1': '600',
+            },
+        )
+        assert reponse.status_code == 200
+        assert reponse.context['tag_id_carte1'] == 'A49E4F2A'
+        assert reponse.context['cascade_carte1_json'] == '[["uuid-asset", 400]]'
+        assert reponse.context['total_nfc_carte1'] == '600'
+
     def test_2e_carte_nfc_insuffisante_arrete_sans_debit_ni_ligne(self):
         """3 vins (15 €), carte1 TLF 6 € + carte2 TLF 8 € → 8 < reste 9 € : STOP.
 

@@ -513,14 +513,18 @@ def test_create_test_pos_data_command(tenant):
         # The Adhesion POS loads them dynamically via categorie_article=ADHESION.
         # We verify the POS has NO products in M2M (dynamic loading).
 
-        # --- Le PV Cashless ne contient PLUS les adhesions ---
-        # / Cashless POS no longer contains memberships
-        pdv_cashless = PointDeVente.objects.filter(name='Cashless').first()
-        assert pdv_cashless is not None, "PdV 'Cashless' doit exister"
-        adhesions_dans_cashless = pdv_cashless.products.filter(
-            categorie_article=Product.ADHESION,
-        ).count()
-        assert adhesions_dans_cashless == 0, "PdV 'Cashless' ne doit PAS avoir de produits adhesion"
+        # --- Aucun point de vente Cashless visible ---
+        # Le type Cashless n'est plus utilise : les recharges passent par le bouton
+        # « check carte ». Les fixtures n'en creent plus, et la migration laboutik
+        # 0009 cache les anciens.
+        # / No visible Cashless POS: "check card" replaces it.
+        points_de_vente_cashless_visibles = PointDeVente.objects.filter(
+            comportement=PointDeVente.CASHLESS,
+            hidden=False,
+        )
+        assert not points_de_vente_cashless_visibles.exists(), (
+            "Aucun point de vente Cashless ne doit etre visible"
+        )
 
         # --- Le retour de consigne de la demo rembourse le gobelet « Consigne » ---
         # Sans ce lien, la caisse ne sait pas quel prix rendre : pas de tuile.

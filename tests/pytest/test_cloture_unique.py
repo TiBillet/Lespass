@@ -155,6 +155,7 @@ FUSEAU_UTC = ZoneInfo("UTC")
 SECTIONS_DU_RAPPORT_D_UNE_J = {
     "en_tete",
     "chiffre_affaires",
+    "indicateurs",
     "reglements",
     "caisse_especes",
     "reconciliation",

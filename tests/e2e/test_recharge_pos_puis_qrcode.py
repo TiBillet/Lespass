@@ -79,17 +79,20 @@ MONTANT_DE_LA_RECHARGE_CENTIMES = 500
 # / Stable card tag, re-attached to a FRESH member on every run. 8 chars max.
 TAG_DE_LA_CARTE_CLIENT = "E2ERECH1"
 
-# Le point de vente qui porte les produits de recharge (comportement « C »).
-# / The point of sale carrying the top-up products (behaviour « C »).
-NOM_DU_POINT_DE_VENTE = "Cashless"
+# Le point de vente ou la recharge est encaissee. La recharge passe par le bouton
+# « check carte », qui la propose sur tous les points de vente. « Mix » n'est
+# utilise par aucun autre test E2E : le ticket Z de la mesure reste propre.
+# / The POS where the top-up is cashed. "Check card" offers top-ups on every POS.
+#   No other E2E test uses "Mix": the measured Z ticket stays clean.
+NOM_DU_POINT_DE_VENTE = "Mix"
 
 # La monnaie du comptoir, nommee explicitement. Plusieurs produits de recharge
-# euros coexistent sur ce point de vente — les tests controlvanne y laissent un
-# asset « [vc_test] TLF », dont le signal post_save d'Asset cree le produit de
-# recharge et le rattache au PV. Un `.first()` sans `order_by` designerait donc
-# un produit different selon l'ordre rendu par la base (PIEGES 9.97).
-# / Name the counter currency explicitly: several euro top-up products coexist on
-# this POS, so an unordered .first() would pick a different one run to run.
+# euros coexistent dans le lieu — les tests controlvanne y laissent un asset
+# « [vc_test] TLF », dont le signal post_save d'Asset cree le produit de
+# recharge. Un `.first()` sans `order_by` designerait donc un produit different
+# selon l'ordre rendu par la base (PIEGES 9.97).
+# / Name the counter currency explicitly: several euro top-up products coexist in
+# the venue, so an unordered .first() would pick a different one run to run.
 NOM_DE_LA_MONNAIE_DU_COMPTOIR = "Monnaie locale"
 
 
@@ -186,7 +189,8 @@ def _soldes_des_deux_moteurs(django_shell, email, asset_local_uuid):
 
 @pytest.fixture(scope="module")
 def comptoir(django_shell, ensure_pos_data):
-    """Le point de vente de recharge, son produit et son tarif, tels qu'ils sont.
+    """Le point de vente ou on encaisse, le produit de recharge et son tarif, tels
+    qu'ils sont.
 
     On ne fabrique rien : le parcours doit s'appuyer sur les objets que la caisse
     utilise reellement, sinon il ne prouve rien sur son cas d'usage. C'est aussi
@@ -199,10 +203,9 @@ def comptoir(django_shell, ensure_pos_data):
         "from BaseBillet.models import Product\n"
         "from laboutik.models import PointDeVente\n"
         f"pv = PointDeVente.objects.filter(name='{NOM_DU_POINT_DE_VENTE}').first()\n"
-        "produit = (pv.products.filter(\n"
+        "produit = Product.objects.filter(\n"
         "    methode_caisse=Product.RECHARGE_EUROS,\n"
         f"    asset__name='{NOM_DE_LA_MONNAIE_DU_COMPTOIR}').first()\n"
-        "           if pv else None)\n"
         "tarif = (produit.prices.filter(\n"
         f"    publish=True, asset__isnull=True, prix={MONTANT_DE_LA_RECHARGE_CENTIMES / 100}\n"
         ").first() if produit else None)\n"
@@ -226,8 +229,8 @@ def comptoir(django_shell, ensure_pos_data):
     if not donnees["produit_uuid"] or not donnees["tarif_uuid"]:
         pytest.fail(
             f"Aucun produit de recharge en '{NOM_DE_LA_MONNAIE_DU_COMPTOIR}' a "
-            f"{MONTANT_DE_LA_RECHARGE_CENTIMES / 100} € sur le PV "
-            f"'{NOM_DU_POINT_DE_VENTE}' : la caisse n'a rien a encaisser. "
+            f"{MONTANT_DE_LA_RECHARGE_CENTIMES / 100} € dans le lieu : "
+            "la caisse n'a rien a encaisser. "
             f"Trouve : {donnees}"
         )
     if not donnees["asset_local_uuid"]:
@@ -335,14 +338,17 @@ def test_une_recharge_au_comptoir_n_est_pas_depensable_par_qrcode(
         f"L'adherent est neuf, son solde Fedow devrait etre nul : {soldes_avant}"
     )
 
-    # --- 1. La caisse affiche bien l'article de recharge ---
+    # --- 1. Le check carte propose bien la recharge ---
     #
     # On ouvre la vraie interface, et pas seulement la vue de paiement : un
-    # produit de recharge sans `Product.asset` disparait de la grille sans
-    # aucune erreur (PIEGES 9.98). Encaisser sans avoir vu la tuile laisserait
-    # passer ce cas.
-    # / Open the real interface, not just the payment view: a top-up product
-    # without `Product.asset` vanishes from the grid silently.
+    # produit de recharge sans `Product.asset` disparait sans aucune erreur
+    # (PIEGES 9.98). Encaisser sans avoir vu la tuile laisserait passer ce cas.
+    # La recharge se propose depuis le bouton « check carte », sur n'importe quel
+    # point de vente : le caissier pose la carte du client, la fiche de la carte
+    # affiche une tuile par produit de recharge du lieu.
+    # / Open the real interface: a top-up product without `Product.asset` vanishes
+    # silently. Top-ups are offered by "check card" on any POS: one tile per
+    # top-up product of the venue.
     # Le droit de recharger vient du responsable de la session (Caissier Démo,
     # mode recharge) : on ouvre la caisse en son nom.
     # / The top-up right comes from the session manager (demo cashier).
@@ -351,11 +357,24 @@ def test_une_recharge_au_comptoir_n_est_pas_depensable_par_qrcode(
     page.goto(f"/laboutik/caisse/point_de_vente/?uuid_pv={comptoir['pv_uuid']}")
     page.locator("#products").wait_for(state="visible", timeout=15_000)
 
-    tuile_de_recharge = page.locator(f'[data-uuid="{comptoir["produit_uuid"]}"]')
+    page.locator('[data-testid="addition-check-carte"]').click()
+    page.locator(".nfc-toggle-simu .touch").click()
+    saisie_du_tag = page.locator("#nfc-simu-manual-input")
+    saisie_du_tag.fill(TAG_DE_LA_CARTE_CLIENT)
+    saisie_du_tag.press("Enter")
+
+    zone_de_recharge = page.locator('[data-testid="retour-carte-recharge"]')
+    zone_de_recharge.wait_for(state="visible", timeout=15_000)
+    # La tuile affiche le nom de la monnaie : on la reconnait a l'uuid du produit
+    # dans les valeurs qu'elle poste (hx-vals).
+    # / The tile shows the currency name: find it by the product uuid in its hx-vals.
+    tuile_de_recharge = zone_de_recharge.locator(
+        f'[data-testid^="recharge-produit-"][hx-vals*="{comptoir["produit_uuid"]}"]'
+    )
     assert tuile_de_recharge.count() > 0, (
-        f"L'article '{comptoir['produit_nom']}' n'apparait pas dans la grille du "
-        f"point de vente '{NOM_DU_POINT_DE_VENTE}'. Le caissier ne peut pas le "
-        "vendre — verifier `Product.asset` et l'appartenance au point de vente."
+        f"Le check carte ne propose pas la recharge '{comptoir['produit_nom']}' sur "
+        f"le point de vente '{NOM_DU_POINT_DE_VENTE}'. Le caissier ne peut pas la "
+        "vendre — verifier `Product.asset`, et le mode recharge du responsable."
     )
 
     # --- 2. Le caissier encaisse la recharge en especes ---

@@ -17,12 +17,15 @@ FLUX :
   → gabarit `comptabilite/admin/_sections_rapport.html` ;
 - comptabilite/pdf.py, excel_export.py, csv_export.py → `sections_pour_affichage`.
 
-LES RÈGLES D'AFFICHAGE (fiche F §2) :
-- L'ordre : d'abord l'essentiel (en-tête, chiffre d'affaires, règlements, caisse
-  espèces, réconciliation, offerts), puis, repliés, l'annexe, les points, la marge brute,
-  le détail, l'intégrité (et, au rapport X, l'habitus des cartes et les opérateurs).
-  Une section absente du rapport n'est pas affichée (la caisse espèces d'une M, par
-  exemple).
+LES RÈGLES D'AFFICHAGE (fiche F §2, revue par le chantier 08) :
+- L'ordre : en-tête, chiffre d'affaires, indicateurs, encaissements par moyen, caisse
+  espèces, offerts, détail des ventes, marge brute ; puis les annexes, OUVERTES :
+  réconciliation, avoirs / recharges / écarts / corrections, ventes en points (s'il
+  y en a), contrôle (perpétuels, intégrité). Au rapport X seulement : l'habitus des
+  cartes et les opérateurs, repliés. Une section absente du rapport n'est pas
+  affichée (la caisse espèces d'une M, par exemple).
+- Une section peut porter une aide (`aide`, des phrases FALC) : repliée au-dessus de
+  la section dans l'admin, regroupée en dernière page dans le PDF.
 - Les montants du rapport sont signés (un avoir, des espèces rendues, un remboursement
   sont négatifs). Une ligne dont le libellé dit déjà que l'argent sort (avoirs,
   remboursements, espèces rendues, cartes vidées, sorties de caisse) montre le montant
@@ -50,6 +53,7 @@ LA FORME D'UNE SECTION (un dictionnaire) :
         "phrase": "",                        # une phrase à lire (réconciliation…)
         "phrase_en_alerte": False,           # True : la phrase est écrite en rouge
         "tableaux": [ tableau, ... ],
+        "aide": [ "une phrase", ... ],       # « Comment lire cette section ? »
     }
 Un tableau : {"titre", "testid", "alerte", "colonnes": [textes], "entetes": [entête],
 "lignes": [[cellule]]}. Un entête : {"texte", "a_droite"}.
@@ -59,7 +63,8 @@ si sa colonne est alignée à droite}. Le tableur écrit la valeur (un nombre qu
 additionner), les autres lecteurs écrivent le texte.
 / Shape of a section, a table and a cell.
 
-Spécification : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-05-F-rapport-unique.md (§2).
+Spécification : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-05-F-rapport-unique.md (§2) et
+CHANTIER-08-rapport-cloture-lisible.md.
 Tests : tests/pytest/test_comptabilite_admin.py, tests/pytest/test_comptabilite_exports.py
 """
 
@@ -71,6 +76,7 @@ from django.utils.translation import gettext, ngettext
 
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration, PaymentMethod
+from BaseBillet.services_vente import arrondir_au_centime_demi_haut
 from comptabilite.models import ClotureCaisse
 from comptabilite.rapport import (
     CLE_PLUSIEURS_MOYENS,
@@ -433,8 +439,16 @@ def _valeurs_triees(dictionnaire_du_rapport, noms_des_champs_de_tri):
     return valeurs_triees
 
 
-def _section(cle, titre, repliee, tableaux, phrase="", phrase_en_alerte=False):
-    """Une section prête à afficher. / A section ready to display."""
+def _section(
+    cle, titre, repliee, tableaux, phrase="", phrase_en_alerte=False, aide=None
+):
+    """
+    Une section prête à afficher. `aide` : les paragraphes de « Comment lire cette
+    section ? » (phrases courtes, FALC), vide si la section n'en a pas besoin.
+    / A section ready to display; `aide` holds the reading help paragraphs.
+    """
+    if aide is None:
+        aide = []
     return {
         "cle": cle,
         "testid": cle.replace("_", "-"),
@@ -443,6 +457,7 @@ def _section(cle, titre, repliee, tableaux, phrase="", phrase_en_alerte=False):
         "phrase": phrase,
         "phrase_en_alerte": phrase_en_alerte,
         "tableaux": tableaux,
+        "aide": aide,
     }
 
 
@@ -514,14 +529,19 @@ def _section_en_tete(rapport, fuseau_du_lieu):
     """
     Section 1 : lieu, mentions légales (stockées dans le Z le jour de la clôture),
     niveau, numéro de clôture, période, plage des ventes, opérations numérotées,
-    perpétuels. Le rapport X n'a ni niveau, ni numéro, ni perpétuel. Une mention vide
-    s'écrit « — » : on voit qu'elle manque ; une ancienne clôture sans mentions légales
-    les écrit toutes « — ».
+    total perpétuel. Le rapport X n'a ni niveau, ni numéro, ni perpétuel. Une mention
+    vide s'écrit « — » : on voit qu'elle manque ; une ancienne clôture sans mentions
+    légales les écrit toutes « — ».
     Les « opérations numérotées » sont toutes les ventes réglées de la période, quelle
-    que soit leur nature (clé `nombre_de_ventes` du rapport) : les avoirs, les cartes
-    vidées et les corrections y sont, et leurs nombres sont lus dans l'annexe.
-    / Section 1: venue, legal mentions (frozen in the Z), level, closure number, period,
-    sales range, numbered operations, perpetuals.
+    que soit leur nature (clé `nombre_de_ventes` du rapport). Le détail (avoirs,
+    cartes vidées, corrections) est dans l'annexe ; le nombre de ventes perpétuel et
+    les ventes gratuites dans l'annexe « Contrôle ».
+    Si la chaîne des ventes a des anomalies, la phrase de la section le dit, en
+    rouge : l'annexe « Contrôle » est en fin de rapport, une anomalie y passerait
+    inaperçue.
+    / Section 1: venue, legal mentions, level, closure number, period, sales range,
+    numbered operations, perpetual total; a red sentence when the sales chain has
+    anomalies.
     """
     en_tete = rapport["en_tete"]
     lignes = []
@@ -596,36 +616,6 @@ def _section_en_tete(rapport, fuseau_du_lieu):
         ]
     )
 
-    # Les avoirs, les cartes vidées et les corrections sont des opérations numérotées :
-    # leurs nombres viennent de l'annexe (section 7).
-    # / Credit notes, emptied cards and corrections are numbered operations: their
-    # counts come from the appendix.
-    annexe = rapport["annexe"]
-    lignes.append(
-        [
-            _cellule_texte(gettext("dont avoirs")),
-            _cellule_nombre(annexe["avoirs"]["nombre"]),
-        ]
-    )
-    lignes.append(
-        [
-            _cellule_texte(gettext("dont cartes vidées")),
-            _cellule_nombre(annexe["recharges_et_cartes"]["cartes_videes"]["nombre"]),
-        ]
-    )
-    lignes.append(
-        [
-            _cellule_texte(gettext("dont corrections")),
-            _cellule_nombre(annexe["corrections"]["nombre"]),
-        ]
-    )
-    lignes.append(
-        [
-            _cellule_texte(gettext("dont ventes gratuites")),
-            _cellule_nombre(en_tete.get("nombre_de_ventes_gratuites")),
-        ]
-    )
-
     if "total_perpetuel_en_centimes" in en_tete:
         lignes.append(
             [
@@ -633,18 +623,34 @@ def _section_en_tete(rapport, fuseau_du_lieu):
                 _cellule_montant(en_tete["total_perpetuel_en_centimes"]),
             ]
         )
-    if "nombre_de_ventes_perpetuel" in en_tete:
-        lignes.append(
-            [
-                _cellule_texte(gettext("Nombre de ventes perpétuel")),
-                _cellule_nombre(en_tete["nombre_de_ventes_perpetuel"]),
-            ]
-        )
 
     tableau_de_l_en_tete = _tableau(
         "", "en-tete", [gettext("Libellé"), gettext("Valeur")], lignes
     )
-    return _section("en_tete", gettext("En-tête"), False, [tableau_de_l_en_tete])
+
+    phrase_d_alerte_d_integrite = ""
+    integrite = rapport.get("integrite")
+    chaine_des_ventes_en_anomalie = (
+        integrite is not None and integrite["statut"] != STATUT_INTEGRITE_OK
+    )
+    if chaine_des_ventes_en_anomalie:
+        nombre_d_anomalies = len(integrite["anomalies"])
+        phrase_d_alerte_d_integrite = ngettext(
+            "Intégrité : %(nombre)s anomalie dans la chaîne des ventes. "
+            "Voir l'annexe « Contrôle ».",
+            "Intégrité : %(nombre)s anomalies dans la chaîne des ventes. "
+            "Voir l'annexe « Contrôle ».",
+            nombre_d_anomalies,
+        ) % {"nombre": nombre_d_anomalies}
+
+    return _section(
+        "en_tete",
+        gettext("En-tête"),
+        False,
+        [tableau_de_l_en_tete],
+        phrase=phrase_d_alerte_d_integrite,
+        phrase_en_alerte=chaine_des_ventes_en_anomalie,
+    )
 
 
 def _lignes_ttc_ht_tva(dictionnaire_par_cle, nom_du_libelle):
@@ -711,11 +717,43 @@ def codes_des_moyens_dans_l_ordre(par_moyen):
     return codes_dans_l_ordre
 
 
+def _libelle_du_moyen_avec_ses_monnaies(rapport, code_du_moyen, libelle_du_moyen):
+    """
+    Le libellé d'un moyen du chiffre d'affaires. Pour un moyen cashless, le nom de
+    ses monnaies est ajouté : « Monnaie locale — TiBeer » (plusieurs monnaies :
+    séparées par des virgules). Les noms sont lus dans les règlements du rapport
+    stocké (`reglements.cashless.par_moyen[...].par_monnaie`) : aucun calcul. Sans
+    règlement de ce moyen, le libellé reste tel quel.
+    / A revenue method label; a cashless method gets its currency names, read from
+    the stored payments.
+    """
+    if code_du_moyen not in MOYENS_CASHLESS:
+        return libelle_du_moyen
+
+    cashless_par_moyen = (
+        rapport.get("reglements", {}).get("cashless", {}).get("par_moyen", {})
+    )
+    ligne_cashless_du_moyen = cashless_par_moyen.get(code_du_moyen)
+    if ligne_cashless_du_moyen is None:
+        return libelle_du_moyen
+
+    noms_des_monnaies = []
+    monnaies_triees = _valeurs_triees(ligne_cashless_du_moyen["par_monnaie"], ["nom"])
+    for ligne_de_la_monnaie in monnaies_triees:
+        noms_des_monnaies.append(str(ligne_de_la_monnaie["nom"]))
+    if len(noms_des_monnaies) == 0:
+        return libelle_du_moyen
+
+    return f"{libelle_du_moyen} — {', '.join(noms_des_monnaies)}"
+
+
 def _section_chiffre_affaires(rapport):
     """
-    Section 2 : chiffre d'affaires TTC / HT / TVA ; par taux, par catégorie, par
-    origine, par journal.
-    / Section 2: revenue, by rate, category, origin, journal.
+    Section 2 : chiffre d'affaires TTC / HT / TVA ; par moyen (le cashless avec le
+    nom de sa monnaie, l'offert à part), par taux, par catégorie, par origine, par
+    journal.
+    / Section 2: revenue, by method (cashless with currency name, gifts aside), rate,
+    category, origin, journal.
     """
     chiffre_affaires = rapport["chiffre_affaires"]
     colonnes_ttc_ht_tva = [gettext("TTC"), gettext("HT"), gettext("TVA")]
@@ -744,10 +782,12 @@ def _section_chiffre_affaires(rapport):
     ]
 
     # Le chiffre d'affaires par moyen (absent d'une ancienne clôture), dans l'ordre
-    # des tickets (`codes_des_moyens_dans_l_ordre`). Les lignes doivent recomposer le
-    # chiffre d'affaires TTC : sinon le tableau est en alerte, avec l'écart en mots.
-    # / Revenue by method, in the tickets' order; an alert when the lines do not add
-    #   up to the revenue.
+    # des tickets (`codes_des_moyens_dans_l_ordre`). Les lignes des moyens doivent
+    # recomposer le chiffre d'affaires TTC : sinon le tableau est en alerte, avec
+    # l'écart en mots. La ligne « Offert » vient après, HORS de cette somme : l'offert
+    # vaut 0 € de chiffre d'affaires, sa valeur catalogue est donnée pour information.
+    # / Revenue by method; an alert when the method lines do not add up to the
+    #   revenue. The "Offered" line comes after, OUTSIDE that sum.
     par_moyen = chiffre_affaires.get("par_moyen")
     if par_moyen is not None:
         lignes_par_moyen = []
@@ -755,9 +795,12 @@ def _section_chiffre_affaires(rapport):
         codes_dans_l_ordre = codes_des_moyens_dans_l_ordre(par_moyen)
         for code_du_moyen in codes_dans_l_ordre:
             ligne_du_moyen = par_moyen[code_du_moyen]
+            libelle_affiche = _libelle_du_moyen_avec_ses_monnaies(
+                rapport, code_du_moyen, ligne_du_moyen["libelle"]
+            )
             lignes_par_moyen.append(
                 [
-                    _cellule_texte(ligne_du_moyen["libelle"]),
+                    _cellule_texte(libelle_affiche),
                     _cellule_montant(ligne_du_moyen["total_en_centimes"]),
                 ]
             )
@@ -772,6 +815,18 @@ def _section_chiffre_affaires(rapport):
                 "Les lignes par moyen ne recomposent pas le chiffre d'affaires TTC : "
                 "écart de %(ecart)s."
             ) % {"ecart": euros_a_la_francaise(ecart_avec_le_chiffre_d_affaires)}
+
+        offerts = rapport.get("offerts")
+        if offerts is not None and offerts["valeur_catalogue_en_centimes"] != 0:
+            lignes_par_moyen.append(
+                [
+                    _cellule_texte(
+                        gettext("Offert (non compté dans le chiffre d'affaires)")
+                    ),
+                    _cellule_montant(offerts["valeur_catalogue_en_centimes"]),
+                ]
+            )
+
         tableaux.append(
             _tableau(
                 gettext("Par moyen de paiement"),
@@ -856,15 +911,84 @@ def _section_chiffre_affaires(rapport):
             )
         )
 
-    return _section("chiffre_affaires", gettext("Chiffre d'affaires"), False, tableaux)
+    aide = [
+        gettext(
+            "Le chiffre d'affaires compte les ventes, avoirs déduits. Il ne compte "
+            "pas les recharges de cartes cashless : une recharge est de l'argent "
+            "gardé pour le client, pas une vente."
+        ),
+        gettext(
+            "Une boisson payée avec une carte rechargée compte dans le chiffre "
+            "d'affaires, sous le nom de la monnaie de la carte."
+        ),
+        gettext(
+            "Un article offert vaut 0 € de chiffre d'affaires. Sa valeur au prix de "
+            "vente est donnée à part, sur la ligne « Offert »."
+        ),
+    ]
+    return _section(
+        "chiffre_affaires", gettext("Chiffre d'affaires"), False, tableaux, aide=aide
+    )
 
 
-def _section_reglements(rapport):
+def _section_indicateurs(rapport):
     """
-    Section 3 : les règlements en trois blocs, argent (par moyen), cashless (par moyen
-    et par monnaie), hors argent (offert, points par monnaie). Sommes nettes : le signe
-    est gardé.
-    / Section 3: payments in three blocks; net sums keep their sign.
+    Les indicateurs de gestion : nombre de paniers, panier moyen, panier médian,
+    cartes NFC utilisées (`comptabilite/rapport.py` `section_indicateurs`).
+    / Management indicators: baskets, average and median basket, NFC cards used.
+    """
+    indicateurs = rapport["indicateurs"]
+    lignes = [
+        [
+            _cellule_texte(gettext("Nombre de paniers")),
+            _cellule_nombre(indicateurs["nombre_de_paniers"]),
+        ],
+        [
+            _cellule_texte(gettext("Panier moyen")),
+            _cellule_montant(indicateurs["panier_moyen_en_centimes"]),
+        ],
+        [
+            _cellule_texte(gettext("Panier médian")),
+            _cellule_montant(indicateurs["panier_median_en_centimes"]),
+        ],
+        [
+            _cellule_texte(gettext("Cartes NFC utilisées")),
+            _cellule_nombre(indicateurs["nombre_de_cartes_nfc"]),
+        ],
+    ]
+    tableau_des_indicateurs = _tableau(
+        "", "indicateurs", [gettext("Libellé"), gettext("Valeur")], lignes
+    )
+    aide = [
+        gettext(
+            "Un panier est une vente : son chiffre d'affaires TTC, recharges non "
+            "comprises. Une vente à 0 € (recharge seule, article offert, billet "
+            "gratuit) n'est pas un panier."
+        ),
+        gettext(
+            "Le panier médian est celui du milieu : la moitié des paniers sont plus "
+            "petits, l'autre moitié plus grands. Quelques très grosses ventes le "
+            "changent peu, au contraire du panier moyen."
+        ),
+        gettext(
+            "Les cartes NFC utilisées sont les cartes cashless présentées pendant les "
+            "ventes de la période. Une carte est comptée une seule fois."
+        ),
+    ]
+    return _section(
+        "indicateurs", gettext("Indicateurs"), False, [tableau_des_indicateurs], aide=aide
+    )
+
+
+def _section_encaissements(rapport):
+    """
+    Les encaissements par moyen : tout l'argent encaissé (recharges comprises) et le
+    cashless par monnaie. Lus tels quels dans les règlements stockés (natures VENTE,
+    AVOIR, CORRECTION, toutes origines ; les cartes vidées n'y sont pas). C'est le
+    tableau du rapprochement : le total « Carte bancaire » se compare au ticket du
+    terminal de paiement, et au relevé de banque. Sommes nettes : le signe est gardé.
+    / Collections by method: all money collected (top-ups included) and cashless by
+    currency, read from the stored payments. Net sums keep their sign.
     """
     reglements = rapport["reglements"]
 
@@ -906,60 +1030,41 @@ def _section_reglements(rapport):
         ]
     )
 
-    # L'offert des règlements additionne TOUS les règlements offerts (bouton OFFRIR et
-    # recharges cadeau) : ce n'est pas le même nombre que la section « Offerts », qui ne
-    # compte que le bouton OFFRIR. Le libellé le dit.
-    # / The payments' offered sum adds every offered payment (GIFT button and gift
-    # top-ups), unlike the "Offerts" section: the label says so.
-    hors_argent = reglements["hors_argent"]
-    lignes_hors_argent = [
-        [
-            _cellule_texte(gettext("Offert (bouton OFFRIR et cadeaux émis)")),
-            _cellule_montant(hors_argent["offert_en_centimes"]),
-        ]
-    ]
-
     tableaux = [
         _tableau(
             gettext("Argent"),
-            "reglements-argent",
+            "encaissements-argent",
             [gettext("Moyen"), gettext("Montant")],
             lignes_de_l_argent,
         ),
         _tableau(
             gettext("Cashless"),
-            "reglements-cashless",
+            "encaissements-cashless",
             [gettext("Moyen"), gettext("Monnaie"), gettext("Montant")],
             lignes_du_cashless,
         ),
-        _tableau(
-            gettext("Hors argent"),
-            "reglements-hors-argent",
-            [gettext("Libellé"), gettext("Montant")],
-            lignes_hors_argent,
+    ]
+    aide = [
+        gettext(
+            "Tout l'argent encaissé, par moyen de paiement, recharges comprises. "
+            "Toutes les origines sont comptées : caisse, admin et vente en ligne."
+        ),
+        gettext(
+            "Le total « Carte bancaire » se compare au ticket de fin de journée du "
+            "terminal de paiement. Les ventes déclarées dans l'admin y sont aussi."
+        ),
+        gettext(
+            "Pour les espèces, lisez plutôt « Caisse espèces » : les cartes vidées ne "
+            "sont pas comptées ici."
         ),
     ]
-
-    lignes_des_points = []
-    points_par_monnaie = _valeurs_triees(hors_argent["points_par_monnaie"], ["nom"])
-    for ligne_de_la_monnaie in points_par_monnaie:
-        lignes_des_points.append(
-            [
-                _cellule_texte(ligne_de_la_monnaie["nom"]),
-                _cellule_points(ligne_de_la_monnaie["total_en_centiemes"]),
-            ]
-        )
-    if lignes_des_points:
-        tableaux.append(
-            _tableau(
-                gettext("Points par monnaie"),
-                "reglements-points",
-                [gettext("Monnaie"), gettext("Points")],
-                lignes_des_points,
-            )
-        )
-
-    return _section("reglements", gettext("Règlements"), False, tableaux)
+    return _section(
+        "encaissements",
+        gettext("Encaissements par moyen"),
+        False,
+        tableaux,
+        aide=aide,
+    )
 
 
 def lignes_du_tiroir(section_caisse_especes):
@@ -968,10 +1073,28 @@ def lignes_du_tiroir(section_caisse_especes):
     SIGNÉ : l'argent qui sort du tiroir (espèces rendues, sorties de caisse) est
     négatif. Les lignes au-dessus du solde s'additionnent donc en solde théorique.
     C'est la seule écriture du tiroir : l'écran (section « caisse espèces », sortie
-    de caisse, récapitulatif) et les tickets X lisent ces lignes.
+    de caisse, récapitulatif) et les tickets X lisent ces lignes. La première ligne
+    est toujours le fond, la dernière le solde.
     / The cash drawer lines, in order, with a label and a SIGNED amount (money
     leaving the drawer is negative); the lines above the balance add up to it. The
-    single writing of the drawer, read by screens and tickets.
+    single writing of the drawer, read by screens and tickets. First line: the
+    float; last line: the balance.
+
+    LES LIGNES :
+    - fond de caisse ;
+    - ventes en espèces = espèces reçues + corrections − recharges en espèces. Une
+      correction de moyen de paiement corrige une vente : son net en espèces est
+      compté avec les ventes ;
+    - recharges en espèces (clé `recharges_en_especes_en_centimes`) ;
+    - espèces rendues : les remboursements (cartes vidées, avoirs), négatifs. Ce
+      n'est PAS la monnaie rendue sur un billet, qui n'est enregistrée nulle part ;
+    - sorties de caisse ;
+    - solde théorique.
+    Un rapport stocké avant la clé des recharges en espèces n'a qu'une ligne
+    « Ventes et recharges » (reçues + corrections) : le solde reste exact.
+    / Lines: float, cash sales (received + corrections − cash top-ups), cash
+    top-ups, cash refunds, withdrawals, balance. An older report without the top-up
+    key shows a single "sales and top-ups" line.
 
     APPELÉ PAR : `_section_caisse_especes` (ci-dessous) et
     `laboutik/printing/formatters.py` (`_lignes_du_tiroir_du_rapport`).
@@ -982,21 +1105,49 @@ def lignes_du_tiroir(section_caisse_especes):
         pas nuls (ticket)
     """
     sorties_en_positif = section_caisse_especes.get("sorties_en_centimes", 0)
-    return [
+    especes_recues = section_caisse_especes.get("especes_recues_en_centimes", 0)
+    corrections = section_caisse_especes.get("corrections_en_centimes", 0)
+    recharges_en_especes = section_caisse_especes.get(
+        "recharges_en_especes_en_centimes"
+    )
+
+    lignes = [
         {
             "libelle": gettext("Fond de caisse"),
             "montant_en_centimes": section_caisse_especes.get(
                 "fond_de_caisse_en_centimes", 0
             ),
             "toujours_imprimee": True,
-        },
-        {
-            "libelle": gettext("Espèces reçues"),
-            "montant_en_centimes": section_caisse_especes.get(
-                "especes_recues_en_centimes", 0
-            ),
-            "toujours_imprimee": False,
-        },
+        }
+    ]
+
+    if recharges_en_especes is None:
+        lignes.append(
+            {
+                "libelle": gettext("Ventes et recharges"),
+                "montant_en_centimes": especes_recues + corrections,
+                "toujours_imprimee": False,
+            }
+        )
+    else:
+        lignes.append(
+            {
+                "libelle": gettext("Ventes en espèces"),
+                "montant_en_centimes": especes_recues
+                + corrections
+                - recharges_en_especes,
+                "toujours_imprimee": False,
+            }
+        )
+        lignes.append(
+            {
+                "libelle": gettext("Recharges en espèces"),
+                "montant_en_centimes": recharges_en_especes,
+                "toujours_imprimee": False,
+            }
+        )
+
+    lignes.append(
         {
             # Déjà négatives dans le rapport (avoirs, vidages).
             # / Already negative in the report.
@@ -1005,29 +1156,27 @@ def lignes_du_tiroir(section_caisse_especes):
                 "especes_rendues_en_centimes", 0
             ),
             "toujours_imprimee": False,
-        },
-        {
-            "libelle": gettext("Corrections"),
-            "montant_en_centimes": section_caisse_especes.get(
-                "corrections_en_centimes", 0
-            ),
-            "toujours_imprimee": False,
-        },
+        }
+    )
+    lignes.append(
         {
             # Positives dans le rapport : elles sortent du tiroir, donc négatives ici.
             # / Positive in the report: they leave the drawer, negative here.
             "libelle": gettext("Sorties de caisse"),
             "montant_en_centimes": -sorties_en_positif,
             "toujours_imprimee": False,
-        },
+        }
+    )
+    lignes.append(
         {
             "libelle": gettext("Solde théorique"),
             "montant_en_centimes": section_caisse_especes.get(
                 "solde_theorique_en_centimes", 0
             ),
             "toujours_imprimee": True,
-        },
-    ]
+        }
+    )
+    return lignes
 
 
 def _section_caisse_especes(rapport):
@@ -1048,8 +1197,28 @@ def _section_caisse_especes(rapport):
     tableau_du_tiroir = _tableau(
         "", "caisse-especes", [gettext("Libellé"), gettext("Montant")], lignes
     )
+    aide = [
+        gettext(
+            "Ce que le tiroir devrait contenir : fond de caisse + ventes en espèces + "
+            "recharges en espèces − espèces rendues − sorties de caisse = solde "
+            "théorique. Comptez le tiroir et comparez au solde théorique."
+        ),
+        gettext(
+            "Les espèces rendues sont des remboursements (cartes vidées, avoirs). La "
+            "monnaie rendue sur un billet n'apparaît pas : la caisse enregistre le "
+            "prix payé."
+        ),
+        gettext(
+            "Seules les ventes faites à la caisse passent par le tiroir : les ventes "
+            "en espèces déclarées dans l'admin n'y sont pas."
+        ),
+    ]
     return _section(
-        "caisse_especes", gettext("Caisse espèces"), False, [tableau_du_tiroir]
+        "caisse_especes",
+        gettext("Caisse espèces"),
+        False,
+        [tableau_du_tiroir],
+        aide=aide,
     )
 
 
@@ -1131,9 +1300,9 @@ def phrase_de_reconciliation(reconciliation):
 
 def _section_reconciliation(rapport):
     """
-    Section 5 : la phrase de réconciliation, puis ses termes. Les remboursements et les
+    Annexe : la phrase de réconciliation, puis ses termes. Les remboursements et les
     cartes vidées s'écrivent en positif (ils sont retranchés), comme dans la phrase.
-    / Section 5: the sentence, then its terms; refunds and emptied cards as positive.
+    / Appendix: the sentence, then its terms; refunds and emptied cards as positive.
     """
     reconciliation = rapport["reconciliation"]
     lignes = [
@@ -1165,26 +1334,31 @@ def _section_reconciliation(rapport):
     tableau_des_termes = _tableau(
         "", "reconciliation-termes", [gettext("Libellé"), gettext("Montant")], lignes
     )
+    aide = [
+        gettext(
+            "Vérifie que l'argent reçu correspond aux ventes, aux recharges et aux "
+            "remboursements. Si les deux côtés ne sont pas égaux, il y a un problème "
+            "à regarder."
+        ),
+    ]
     return _section(
         "reconciliation",
-        gettext("Réconciliation"),
+        gettext("Annexe — Réconciliation"),
         False,
         [tableau_des_termes],
         phrase=phrase_de_reconciliation(reconciliation),
+        aide=aide,
     )
 
 
 def _section_offerts(rapport):
     """
-    Section 6 : le bouton OFFRIR, quantité, valeur catalogue, coût d'achat ; par produit.
+    Section 6 : le bouton OFFRIR, valeur catalogue, coût d'achat ; par produit (avec
+    la quantité, qui n'a de sens que produit par produit).
     / Section 6: the GIFT button; by product.
     """
     offerts = rapport["offerts"]
     lignes_des_totaux = [
-        [
-            _cellule_texte(gettext("Quantité offerte")),
-            _cellule_quantite(offerts["quantite"]),
-        ],
         [
             _cellule_texte(gettext("Valeur catalogue offerte")),
             _cellule_montant(offerts["valeur_catalogue_en_centimes"]),
@@ -1232,15 +1406,26 @@ def _section_offerts(rapport):
                 lignes_par_produit,
             )
         )
-    return _section("offerts", gettext("Offerts"), False, tableaux)
+    aide = [
+        gettext(
+            "La valeur catalogue est le prix de vente des articles offerts : ce "
+            "qu'on aurait encaissé. Le coût d'achat est ce que le lieu a payé ces "
+            "articles : la vraie perte."
+        ),
+        gettext(
+            "Exemple : 10 bières vendues 5 € et achetées 1,20 € donnent 50 € de "
+            "valeur catalogue et 12 € de coût d'achat."
+        ),
+    ]
+    return _section("offerts", gettext("Offerts"), False, tableaux, aide=aide)
 
 
 def _section_annexe(rapport):
     """
-    Section 7 : avoirs, recharges et cartes, écarts d'encaissement (en rouge s'il y en
+    Annexe : avoirs, recharges et cartes, écarts d'encaissement (en rouge s'il y en
     a), corrections (opérateur par son nom). Les avoirs, remboursements, espèces
     rendues et jetons repris s'écrivent en positif.
-    / Section 7: credit notes, top-ups and cards, gaps (red when any), corrections.
+    / Appendix: credit notes, top-ups and cards, gaps (red when any), corrections.
     """
     annexe = rapport["annexe"]
     colonnes_libelle_nombre_montant = [
@@ -1432,19 +1617,37 @@ def _section_annexe(rapport):
             )
         )
 
+    aide = [
+        gettext(
+            "Un avoir rembourse une vente. Une recharge met de l'argent sur une carte "
+            "cashless ; vider une carte rend cet argent au client."
+        ),
+        gettext(
+            "Un écart d'encaissement est une différence entre ce qui a été servi et "
+            "ce qui a été payé (une tireuse, un paiement en ligne)."
+        ),
+        gettext(
+            "Une correction change le moyen de paiement d'une vente déjà faite. Le "
+            "tableau dit qui l'a faite."
+        ),
+    ]
     return _section(
         "annexe",
-        gettext("Annexe : avoirs, recharges, écarts, corrections"),
-        True,
+        gettext("Annexe — Avoirs, recharges, écarts, corrections"),
+        False,
         tableaux,
+        aide=aide,
     )
 
 
 def _section_points(rapport):
     """
-    Section 8 : les ventes en points ou en temps, par monnaie (en points, jamais en
-    euros).
-    / Section 8: points or time sales by currency.
+    Annexe : les ventes en points ou en temps, par monnaie (en points, jamais en
+    euros). Ni dans le chiffre d'affaires ni dans le détail des ventes (ventes en
+    euros) : sans cette annexe, elles ne seraient visibles nulle part.
+    / Appendix: points or time sales by currency.
+
+    :return: la section, ou None s'il n'y a aucune vente en points (pas d'annexe vide)
     """
     lignes = []
     monnaies_triees = _valeurs_triees(rapport["points"], ["nom"])
@@ -1457,27 +1660,26 @@ def _section_points(rapport):
             ]
         )
     if len(lignes) == 0:
-        return _section(
-            "points",
-            gettext("Points"),
-            True,
-            [],
-            phrase=gettext("Aucune vente en points ou en temps."),
-        )
+        return None
     tableau_des_points = _tableau(
         "",
         "points-par-monnaie",
         [gettext("Monnaie"), gettext("Points"), gettext("dont offerts")],
         lignes,
     )
-    return _section("points", gettext("Points"), True, [tableau_des_points])
+    return _section(
+        "points",
+        gettext("Annexe — Ventes en points ou en temps"),
+        False,
+        [tableau_des_points],
+    )
 
 
 def _section_marge_brute(rapport):
     """
-    Section 9 : CA HT − coût d'achat = marge brute ; « marge incomplète » en rouge s'il
-    y a des articles vendus sans prix d'achat.
-    / Section 9: gross margin; "incomplete margin" in red when costs are missing.
+    Section 6 : CA HT − coût d'achat = marge brute, HORS TAXES ; « marge incomplète »
+    en rouge s'il y a des articles vendus sans prix d'achat.
+    / Gross margin, excluding VAT; "incomplete margin" in red when costs are missing.
     """
     marge = rapport["marge_brute"]
     lignes = [
@@ -1490,13 +1692,28 @@ def _section_marge_brute(rapport):
             _cellule_montant(marge["cout_achat_en_centimes"]),
         ],
         [
-            _cellule_texte(gettext("Marge brute")),
+            _cellule_texte(gettext("Marge brute HT")),
             _cellule_montant(marge["marge_brute_en_centimes"]),
         ],
     ]
     tableau_de_la_marge = _tableau(
         "", "marge-brute", [gettext("Libellé"), gettext("Montant")], lignes
     )
+    aide = [
+        gettext(
+            "La marge se calcule sans la TVA : chiffre d'affaires HT − coût d'achat. "
+            "La TVA n'est pas une recette du lieu, elle est reversée à l'État. "
+            "« Prix de vente TTC − prix d'achat » donnerait une marge trop haute."
+        ),
+        gettext(
+            "Le coût d'achat compte les articles vendus, offerts et vendus en points. "
+            "Le total peut donc dépasser la somme des marges du détail des ventes."
+        ),
+        gettext(
+            "Pour une marge juste, renseignez le prix d'achat de chaque produit : "
+            "hors taxes si le lieu récupère la TVA, TTC sinon."
+        ),
+    ]
 
     nombre_au_cout_inconnu = marge["nombre_d_articles_au_cout_inconnu"]
     if nombre_au_cout_inconnu > 0:
@@ -1507,13 +1724,20 @@ def _section_marge_brute(rapport):
         ) % {"nombre": nombre_au_cout_inconnu}
         return _section(
             "marge_brute",
-            gettext("Marge brute"),
-            True,
+            gettext("Marge brute (hors taxes)"),
+            False,
             [tableau_de_la_marge],
             phrase=phrase,
             phrase_en_alerte=True,
+            aide=aide,
         )
-    return _section("marge_brute", gettext("Marge brute"), True, [tableau_de_la_marge])
+    return _section(
+        "marge_brute",
+        gettext("Marge brute (hors taxes)"),
+        False,
+        [tableau_de_la_marge],
+        aide=aide,
+    )
 
 
 def _evenements_tries_par_date(billets_par_evenement):
@@ -1537,14 +1761,310 @@ def _evenements_tries_par_date(billets_par_evenement):
     return evenements_tries
 
 
+def _cellule_tiret():
+    """
+    Une case « — » : la valeur ne peut pas être calculée (prix d'achat inconnu,
+    quantité nulle, donnée absente d'une ancienne clôture). Elle ne change pas
+    l'alignement d'une colonne de nombres.
+    / A "—" cell: the value cannot be computed.
+    """
+    return _cellule_texte(MENTION_VIDE)
+
+
+def _montant_moyen_en_centimes(total_en_centimes, quantite):
+    """
+    Un montant par unité (prix moyen, achat unitaire), en centimes arrondis
+    demi-haut, ou None si la quantité vaut 0 (pas de division par zéro).
+    / An amount per unit in rounded cents, or None for a zero quantity.
+    """
+    if quantite == 0:
+        return None
+    return arrondir_au_centime_demi_haut(Decimal(total_en_centimes) / quantite)
+
+
+def _chiffres_d_un_produit_du_detail(ligne_du_produit):
+    """
+    Les chiffres d'une ligne « ventes par produit » pour le tableau façon V1. Un
+    rapport stocké avant ce tableau n'a pas `quantite_offerte` : la quantité offerte
+    et l'achat unitaire valent alors None (« — »), et la marge est calculée sans
+    savoir si un prix d'achat manque.
+    / The figures of a product line for the V1-like table; an older report lacks the
+    offered quantity, so some values are None.
+
+    :return: dict avec quantite_vendue, quantite_offerte, prix_moyen, achat_unitaire,
+        cout_achat, total_ht, total_ttc, marge (None = « — ») et au_cout_inconnu
+    """
+    quantite_totale = Decimal(str(ligne_du_produit["quantite"]))
+    total_ttc = ligne_du_produit["total_ttc_en_centimes"]
+    total_ht = ligne_du_produit["total_ht_en_centimes"]
+    cout_achat = ligne_du_produit["cout_achat_en_centimes"]
+
+    # Le total catalogue = net vendu + part offerte (contrainte de LigneArticle).
+    # / Catalogue total = net sold + offered part (LigneArticle constraint).
+    total_catalogue = total_ttc + ligne_du_produit["offert_en_centimes"]
+    prix_moyen = _montant_moyen_en_centimes(total_catalogue, quantite_totale)
+
+    le_rapport_a_le_detail_des_offerts = "quantite_offerte" in ligne_du_produit
+    if le_rapport_a_le_detail_des_offerts:
+        quantite_offerte = Decimal(str(ligne_du_produit["quantite_offerte"]))
+        quantite_vendue = quantite_totale - quantite_offerte
+        au_cout_inconnu = ligne_du_produit["au_cout_inconnu"]
+        quantite_au_cout_connu = Decimal(
+            str(ligne_du_produit["quantite_au_cout_connu"])
+        )
+        achat_unitaire = _montant_moyen_en_centimes(cout_achat, quantite_au_cout_connu)
+    else:
+        quantite_offerte = None
+        quantite_vendue = quantite_totale
+        au_cout_inconnu = False
+        achat_unitaire = None
+
+    if au_cout_inconnu:
+        achat_unitaire = None
+        marge = None
+    else:
+        marge = total_ht - cout_achat
+
+    return {
+        "quantite_vendue": quantite_vendue,
+        "quantite_offerte": quantite_offerte,
+        "prix_moyen": prix_moyen,
+        "achat_unitaire": achat_unitaire,
+        "cout_achat": cout_achat,
+        "total_ht": total_ht,
+        "total_ttc": total_ttc,
+        "marge": marge,
+        "au_cout_inconnu": au_cout_inconnu,
+    }
+
+
+def _cellule_montant_ou_tiret(montant_en_centimes):
+    """Un montant, ou « — » s'il vaut None. / An amount, or "—" for None."""
+    if montant_en_centimes is None:
+        return _cellule_tiret()
+    return _cellule_montant(montant_en_centimes)
+
+
+def _cellule_quantite_ou_tiret(quantite, unite):
+    """Une quantité, ou « — » si elle vaut None. / A quantity, or "—" for None."""
+    if quantite is None:
+        return _cellule_tiret()
+    return _cellule_quantite(str(quantite), unite)
+
+
+def _ligne_du_tableau_du_detail(libelle, chiffres, unite, avec_les_couts):
+    """
+    Une ligne du tableau façon V1 (un produit, un sous-total ou le total). Sans
+    aucun coût d'achat dans le rapport, les colonnes de coût et de marge sont
+    retirées (`avec_les_couts` faux).
+    / A row of the V1-like table; cost columns dropped when no cost exists at all.
+    """
+    ligne = [
+        _cellule_texte(libelle),
+        _cellule_quantite_ou_tiret(chiffres["quantite_vendue"], unite),
+        _cellule_quantite_ou_tiret(chiffres["quantite_offerte"], unite),
+        _cellule_montant_ou_tiret(chiffres["prix_moyen"]),
+    ]
+    if avec_les_couts:
+        ligne.append(_cellule_montant_ou_tiret(chiffres["achat_unitaire"]))
+        ligne.append(_cellule_montant(chiffres["cout_achat"]))
+    ligne.append(_cellule_montant(chiffres["total_ht"]))
+    ligne.append(_cellule_montant(chiffres["total_ttc"]))
+    if avec_les_couts:
+        ligne.append(_cellule_montant_ou_tiret(chiffres["marge"]))
+    return ligne
+
+
+def _somme_des_chiffres(liste_des_chiffres_et_unites):
+    """
+    Le sous-total (ou le total) de plusieurs produits. Les quantités ne s'additionnent
+    que si tous les produits ont la même unité (pièces, kg ou L), sinon « — ». La
+    marge vaut « — » si un produit est au coût inconnu. Prix moyen et achat unitaire
+    n'ont pas de sens pour un groupe : « — ».
+    / Subtotal of several products: quantities only for a single unit; margin "—"
+    when a product has an unknown cost.
+
+    :param liste_des_chiffres_et_unites: liste de (chiffres, unite)
+    :return: (chiffres de la somme, unité commune ou "")
+    """
+    unites_du_groupe = set()
+    quantite_vendue = Decimal("0")
+    quantite_offerte = Decimal("0")
+    les_quantites_offertes_sont_connues = True
+    cout_achat = 0
+    total_ht = 0
+    total_ttc = 0
+    un_produit_est_au_cout_inconnu = False
+    for chiffres, unite in liste_des_chiffres_et_unites:
+        unites_du_groupe.add(unite)
+        quantite_vendue += chiffres["quantite_vendue"]
+        if chiffres["quantite_offerte"] is None:
+            les_quantites_offertes_sont_connues = False
+        else:
+            quantite_offerte += chiffres["quantite_offerte"]
+        cout_achat += chiffres["cout_achat"]
+        total_ht += chiffres["total_ht"]
+        total_ttc += chiffres["total_ttc"]
+        if chiffres["au_cout_inconnu"]:
+            un_produit_est_au_cout_inconnu = True
+
+    une_seule_unite = len(unites_du_groupe) == 1
+    if not une_seule_unite:
+        quantite_vendue = None
+        quantite_offerte = None
+    if not les_quantites_offertes_sont_connues:
+        quantite_offerte = None
+
+    if un_produit_est_au_cout_inconnu:
+        marge = None
+    else:
+        marge = total_ht - cout_achat
+
+    unite_commune = ""
+    if une_seule_unite:
+        unite_commune = list(unites_du_groupe)[0]
+
+    chiffres_de_la_somme = {
+        "quantite_vendue": quantite_vendue,
+        "quantite_offerte": quantite_offerte,
+        "prix_moyen": None,
+        "achat_unitaire": None,
+        "cout_achat": cout_achat,
+        "total_ht": total_ht,
+        "total_ttc": total_ttc,
+        "marge": marge,
+        "au_cout_inconnu": un_produit_est_au_cout_inconnu,
+    }
+    return chiffres_de_la_somme, unite_commune
+
+
+def _tableaux_des_ventes_par_categorie(rapport):
+    """
+    Le détail des ventes par produit, façon LaBoutik V1 : un tableau par catégorie
+    (produits triés par nom, puis une ligne « Sous-total »), puis un tableau « Total ».
+    Colonnes : article, quantité vendue, quantité offerte, prix moyen TTC, achat
+    unitaire, coût d'achat, total HT, total TTC, marge HT. Sans aucun coût d'achat
+    dans le rapport, les trois colonnes de coût et de marge sont retirées.
+    / Sales detail by product, V1-like: one table per category with a subtotal, then
+    a total table.
+    """
+    ventes_par_produit = rapport["detail"]["ventes_par_produit"]
+    if len(ventes_par_produit) == 0:
+        return []
+    categories_du_chiffre_d_affaires = rapport["chiffre_affaires"]["par_categorie"]
+
+    # Sans aucun coût d'achat dans tout le rapport, les colonnes de coût sont vides
+    # partout : elles sont retirées.
+    # / Without any purchase cost in the whole report, cost columns are dropped.
+    avec_les_couts = False
+    for ligne_du_produit in ventes_par_produit.values():
+        if ligne_du_produit["cout_achat_en_centimes"] != 0:
+            avec_les_couts = True
+
+    colonnes = [
+        gettext("Article"),
+        gettext("Qté vendue"),
+        gettext("Qté offerte"),
+        gettext("Prix moyen TTC"),
+    ]
+    if avec_les_couts:
+        colonnes.append(gettext("Achat unitaire"))
+        colonnes.append(gettext("Coût d'achat"))
+    colonnes.append(gettext("Total HT"))
+    colonnes.append(gettext("Total TTC"))
+    if avec_les_couts:
+        colonnes.append(gettext("Marge HT"))
+
+    # Les produits, rangés par clé de catégorie.
+    # / Products grouped by category key.
+    produits_par_categorie = {}
+    for cle_de_la_ligne, ligne_du_produit in ventes_par_produit.items():
+        cle_de_la_categorie = ligne_du_produit["categorie"]
+        if cle_de_la_categorie not in produits_par_categorie:
+            produits_par_categorie[cle_de_la_categorie] = {}
+        produits_par_categorie[cle_de_la_categorie][cle_de_la_ligne] = ligne_du_produit
+
+    # Les catégories triées par nom, puis par clé (deux lectures, même ordre).
+    # / Categories sorted by name, then key.
+    categories_a_trier = []
+    for cle_de_la_categorie in produits_par_categorie:
+        categorie = categories_du_chiffre_d_affaires.get(cle_de_la_categorie)
+        if categorie is None:
+            nom_de_la_categorie = gettext("Sans catégorie")
+        else:
+            nom_de_la_categorie = str(categorie["nom"])
+        criteres_de_tri = (nom_de_la_categorie.casefold(), str(cle_de_la_categorie))
+        categories_a_trier.append(
+            (criteres_de_tri, (cle_de_la_categorie, nom_de_la_categorie))
+        )
+    categories_a_trier.sort(key=_criteres_de_tri_d_un_element)
+
+    tableaux = []
+    tous_les_chiffres_et_unites = []
+    numero_de_la_categorie = 0
+    for _criteres, (cle_de_la_categorie, nom_de_la_categorie) in categories_a_trier:
+        numero_de_la_categorie += 1
+        lignes_de_la_categorie = []
+        chiffres_et_unites_de_la_categorie = []
+        produits_tries = _valeurs_triees(
+            produits_par_categorie[cle_de_la_categorie], ["nom"]
+        )
+        for ligne_du_produit in produits_tries:
+            # Un Z stocké avant les ventes au poids en kg n'a pas d'unité.
+            # / A Z stored before kg weight sales has no unit.
+            unite = ligne_du_produit.get("unite", "")
+            chiffres = _chiffres_d_un_produit_du_detail(ligne_du_produit)
+            chiffres_et_unites_de_la_categorie.append((chiffres, unite))
+            lignes_de_la_categorie.append(
+                _ligne_du_tableau_du_detail(
+                    ligne_du_produit["nom"], chiffres, unite, avec_les_couts
+                )
+            )
+
+        chiffres_du_sous_total, unite_du_sous_total = _somme_des_chiffres(
+            chiffres_et_unites_de_la_categorie
+        )
+        lignes_de_la_categorie.append(
+            _ligne_du_tableau_du_detail(
+                gettext("Sous-total"),
+                chiffres_du_sous_total,
+                unite_du_sous_total,
+                avec_les_couts,
+            )
+        )
+        tous_les_chiffres_et_unites.extend(chiffres_et_unites_de_la_categorie)
+        tableaux.append(
+            _tableau(
+                nom_de_la_categorie,
+                f"detail-categorie-{numero_de_la_categorie}",
+                list(colonnes),
+                lignes_de_la_categorie,
+            )
+        )
+
+    chiffres_du_total, unite_du_total = _somme_des_chiffres(tous_les_chiffres_et_unites)
+    tableaux.append(
+        _tableau(
+            gettext("Total"),
+            "detail-total",
+            list(colonnes),
+            [
+                _ligne_du_tableau_du_detail(
+                    gettext("Total"), chiffres_du_total, unite_du_total, avec_les_couts
+                )
+            ],
+        )
+    )
+    return tableaux
+
+
 def _section_detail(rapport, fuseau_du_lieu):
     """
-    Section 10 : billets (par événement et tarif), adhésions, ventes par produit (avec
-    le nom de leur catégorie, lu dans la section 2).
-    / Section 10: tickets, memberships, sales by product.
+    Section 5 : billets (par événement et tarif), adhésions, puis les ventes par
+    produit façon V1 (un tableau par catégorie, sous-totaux, total).
+    / Section 5: tickets, memberships, then V1-like sales by product.
     """
     detail = rapport["detail"]
-    categories_du_chiffre_d_affaires = rapport["chiffre_affaires"]["par_categorie"]
     tableaux = []
 
     lignes_des_billets = []
@@ -1600,98 +2120,140 @@ def _section_detail(rapport, fuseau_du_lieu):
             )
         )
 
-    lignes_par_produit = []
-    ventes_par_produit = _valeurs_triees(detail["ventes_par_produit"], ["nom"])
-    for ligne_du_produit in ventes_par_produit:
-        categorie = categories_du_chiffre_d_affaires.get(ligne_du_produit["categorie"])
-        if categorie is None:
-            nom_de_la_categorie = ""
-        else:
-            nom_de_la_categorie = categorie["nom"]
-        lignes_par_produit.append(
-            [
-                _cellule_texte(nom_de_la_categorie),
-                _cellule_texte(ligne_du_produit["nom"]),
-                # Un Z stocké avant les ventes au poids en kg n'a pas d'unité.
-                # / A Z stored before kg weight sales has no unit.
-                _cellule_quantite(
-                    ligne_du_produit["quantite"], ligne_du_produit.get("unite", "")
-                ),
-                _cellule_montant(ligne_du_produit["total_ttc_en_centimes"]),
-                _cellule_montant(ligne_du_produit["total_ht_en_centimes"]),
-                _cellule_montant(ligne_du_produit["offert_en_centimes"]),
-                _cellule_montant(ligne_du_produit["cout_achat_en_centimes"]),
-            ]
-        )
-    if lignes_par_produit:
-        tableaux.append(
-            _tableau(
-                gettext("Ventes par produit"),
-                "detail-ventes-par-produit",
-                [
-                    gettext("Catégorie"),
-                    gettext("Produit"),
-                    gettext("Quantité"),
-                    gettext("TTC"),
-                    gettext("HT"),
-                    gettext("Offert"),
-                    gettext("Coût d'achat"),
-                ],
-                lignes_par_produit,
-            )
-        )
+    tableaux.extend(_tableaux_des_ventes_par_categorie(rapport))
 
     if len(tableaux) == 0:
         return _section(
             "detail",
             gettext("Détail des ventes"),
-            True,
+            False,
             [],
             phrase=gettext("Aucune vente sur cette période."),
         )
-    return _section("detail", gettext("Détail des ventes"), True, tableaux)
+
+    aide = [
+        gettext(
+            "Le prix moyen et l'achat unitaire sont des moyennes : un article peut "
+            "avoir plusieurs tarifs (demi, pinte) ou un prix libre. Pour une vente "
+            "au poids ou au volume, ils sont au kilo ou au litre."
+        ),
+        gettext(
+            "Le coût d'achat compte les articles vendus et offerts. La marge HT est "
+            "le total HT moins le coût d'achat : elle est hors taxes."
+        ),
+        gettext(
+            "« — » veut dire que la valeur ne peut pas être calculée : un prix "
+            "d'achat manque, ou la donnée n'existait pas encore à cette date."
+        ),
+    ]
+    return _section(
+        "detail", gettext("Détail des ventes"), False, tableaux, aide=aide
+    )
 
 
-def _section_integrite(rapport):
+def _section_controle(rapport):
     """
-    Section 11 : « OK », ou la liste des anomalies de la chaîne des ventes (numéro de
+    Annexe « Contrôle » (clôtures stockées seulement) : le nombre de ventes perpétuel,
+    les ventes gratuites de la période, et l'intégrité de la chaîne des ventes (une J
+    seulement : une H, M, A ne la stocke pas). « OK », ou les anomalies (numéro de
     vente, raison), en rouge.
-    / Section 11: "OK", or the list of anomalies, in red.
-    """
-    integrite = rapport["integrite"]
-    if integrite["statut"] == STATUT_INTEGRITE_OK:
-        return _section(
-            "integrite", gettext("Intégrité"), True, [], phrase=STATUT_INTEGRITE_OK
-        )
+    / "Control" appendix: perpetual sales count, free sales, sales chain integrity.
 
-    lignes_des_anomalies = []
-    for anomalie in integrite["anomalies"]:
-        lignes_des_anomalies.append(
+    :return: la section, ou None pour le rapport X (ni perpétuel ni intégrité)
+    """
+    en_tete = rapport["en_tete"]
+    integrite = rapport.get("integrite")
+    rapport_d_une_cloture = (
+        "nombre_de_ventes_perpetuel" in en_tete or integrite is not None
+    )
+    if not rapport_d_une_cloture:
+        return None
+
+    lignes = []
+    if "nombre_de_ventes_perpetuel" in en_tete:
+        lignes.append(
             [
-                _cellule_nombre(anomalie["numero"]),
-                _cellule_texte(anomalie["raison"]),
+                _cellule_texte(gettext("Nombre de ventes perpétuel")),
+                _cellule_texte(str(en_tete["nombre_de_ventes_perpetuel"])),
             ]
         )
-    nombre_d_anomalies = len(lignes_des_anomalies)
-    phrase = ngettext(
-        "%(nombre)s anomalie dans la chaîne des ventes.",
-        "%(nombre)s anomalies dans la chaîne des ventes.",
-        nombre_d_anomalies,
-    ) % {"nombre": nombre_d_anomalies}
-    tableau_des_anomalies = _tableau(
-        "",
-        "integrite-anomalies",
-        [gettext("Numéro de vente"), gettext("Raison")],
-        lignes_des_anomalies,
-        alerte=True,
+    if "nombre_de_ventes_gratuites" in en_tete:
+        lignes.append(
+            [
+                _cellule_texte(gettext("Ventes gratuites sur la période")),
+                _cellule_texte(str(en_tete["nombre_de_ventes_gratuites"])),
+            ]
+        )
+
+    tableaux = []
+    phrase = ""
+    phrase_en_alerte = False
+    if integrite is not None:
+        chaine_des_ventes_en_anomalie = integrite["statut"] != STATUT_INTEGRITE_OK
+        if chaine_des_ventes_en_anomalie:
+            nombre_d_anomalies = len(integrite["anomalies"])
+            texte_de_l_integrite = ngettext(
+                "%(nombre)s anomalie",
+                "%(nombre)s anomalies",
+                nombre_d_anomalies,
+            ) % {"nombre": nombre_d_anomalies}
+        else:
+            texte_de_l_integrite = STATUT_INTEGRITE_OK
+        lignes.append(
+            [
+                _cellule_texte(gettext("Intégrité de la chaîne des ventes")),
+                _cellule_texte(texte_de_l_integrite),
+            ]
+        )
+
+    tableaux.append(
+        _tableau("", "controle", [gettext("Libellé"), gettext("Valeur")], lignes)
     )
+
+    if integrite is not None and integrite["statut"] != STATUT_INTEGRITE_OK:
+        lignes_des_anomalies = []
+        for anomalie in integrite["anomalies"]:
+            lignes_des_anomalies.append(
+                [
+                    _cellule_nombre(anomalie["numero"]),
+                    _cellule_texte(anomalie["raison"]),
+                ]
+            )
+        nombre_d_anomalies = len(lignes_des_anomalies)
+        phrase = ngettext(
+            "%(nombre)s anomalie dans la chaîne des ventes.",
+            "%(nombre)s anomalies dans la chaîne des ventes.",
+            nombre_d_anomalies,
+        ) % {"nombre": nombre_d_anomalies}
+        phrase_en_alerte = True
+        tableaux.append(
+            _tableau(
+                gettext("Anomalies"),
+                "integrite-anomalies",
+                [gettext("Numéro de vente"), gettext("Raison")],
+                lignes_des_anomalies,
+                alerte=True,
+            )
+        )
+
+    aide = [
+        gettext(
+            "Le nombre de ventes perpétuel compte toutes les ventes depuis la mise en "
+            "service de la caisse : il ne revient jamais à zéro."
+        ),
+        gettext(
+            "L'intégrité vérifie qu'aucune vente n'a été modifiée ou supprimée après "
+            "coup. Une anomalie doit être signalée à l'équipe TiBillet."
+        ),
+    ]
     return _section(
-        "integrite",
-        gettext("Intégrité"),
-        True,
-        [tableau_des_anomalies],
+        "controle",
+        gettext("Annexe — Contrôle"),
+        False,
+        tableaux,
         phrase=phrase,
-        phrase_en_alerte=True,
+        phrase_en_alerte=phrase_en_alerte,
+        aide=aide,
     )
 
 
@@ -1712,7 +2274,7 @@ def _section_habitus_cartes(rapport):
             _cellule_montant(habitus["total_des_depenses_en_centimes"]),
         ],
         [
-            _cellule_texte(gettext("Panier moyen")),
+            _cellule_texte(gettext("Dépense moyenne par carte")),
             _cellule_montant(habitus["panier_moyen_en_centimes"]),
         ],
         [
@@ -1813,13 +2375,15 @@ def fuseau_d_affichage_du_rapport(rapport):
 
 def sections_pour_affichage(rapport):
     """
-    Les sections d'un rapport, prêtes à afficher, dans l'ordre de la fiche F §2 :
-    d'abord l'essentiel (en-tête, chiffre d'affaires, règlements, caisse espèces,
-    réconciliation, offerts), puis, repliés, l'annexe, les points, la marge brute, le
-    détail, l'intégrité, et, au rapport X, l'habitus des cartes et les opérateurs. Une
-    section absente du rapport n'est pas dans la liste.
-    / The report's sections ready to display, in the sheet's order; absent sections are
-    skipped.
+    Les sections d'un rapport, prêtes à afficher, dans l'ordre du chantier 08 :
+    en-tête, chiffre d'affaires, indicateurs, encaissements par moyen, caisse
+    espèces, offerts, détail des ventes, marge brute ; puis les annexes, ouvertes :
+    réconciliation, avoirs / recharges / écarts / corrections, ventes en points (s'il
+    y en a), contrôle (clôtures stockées) ; et, au rapport X, l'habitus des cartes et
+    les opérateurs, repliés. Une section absente du rapport n'est pas dans la liste
+    (une ancienne clôture n'a pas les indicateurs, une H n'a pas le tiroir).
+    / The report's sections ready to display, in chantier 08 order; absent sections
+    are skipped.
 
     LOCALISATION : comptabilite/presentation.py
 
@@ -1828,6 +2392,8 @@ def sections_pour_affichage(rapport):
     les comptes des opérateurs : l'appelant est dans le lieu (`tenant_context`).
     / Hours are written in the time zone frozen in the report header, otherwise the
     venue's current one; also reads the operators' accounts.
+
+    Spécification : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-08-rapport-cloture-lisible.md
 
     :param rapport: le dictionnaire du rapport (`rapport_json` d'une clôture, ou
         `RapportDesVentes.rapport_x()`)
@@ -1843,27 +2409,41 @@ def sections_pour_affichage(rapport):
         sections.append(_section_en_tete(rapport, fuseau_du_lieu))
     if "chiffre_affaires" in rapport:
         sections.append(_section_chiffre_affaires(rapport))
+    if "indicateurs" in rapport:
+        sections.append(_section_indicateurs(rapport))
     if "reglements" in rapport:
-        sections.append(_section_reglements(rapport))
+        sections.append(_section_encaissements(rapport))
     if "caisse_especes" in rapport:
         sections.append(_section_caisse_especes(rapport))
-    if "reconciliation" in rapport:
-        sections.append(_section_reconciliation(rapport))
     if "offerts" in rapport:
         sections.append(_section_offerts(rapport))
+    if "detail" in rapport:
+        sections.append(_section_detail(rapport, fuseau_du_lieu))
+    if "marge_brute" in rapport:
+        sections.append(_section_marge_brute(rapport))
+
+    # Les annexes, ouvertes.
+    # / The appendices, open.
+    if "reconciliation" in rapport:
+        sections.append(_section_reconciliation(rapport))
     if "annexe" in rapport:
         sections.append(_section_annexe(rapport))
     if "points" in rapport:
-        sections.append(_section_points(rapport))
-    if "marge_brute" in rapport:
-        sections.append(_section_marge_brute(rapport))
-    if "detail" in rapport:
-        sections.append(_section_detail(rapport, fuseau_du_lieu))
-    if "integrite" in rapport:
-        sections.append(_section_integrite(rapport))
+        section_des_points = _section_points(rapport)
+        if section_des_points is not None:
+            sections.append(section_des_points)
+    if "en_tete" in rapport:
+        section_de_controle = _section_controle(rapport)
+        if section_de_controle is not None:
+            sections.append(section_de_controle)
+
+    # Le rapport X seulement, repliés.
+    # / X report only, folded.
     if "habitus_cartes" in rapport:
         sections.append(_section_habitus_cartes(rapport))
     if "operateurs" in rapport:
         sections.append(_section_operateurs(rapport))
 
     return sections
+
+

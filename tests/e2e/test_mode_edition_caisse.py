@@ -521,3 +521,149 @@ def test_ajouter_pizza_au_point_de_vente_depuis_la_vue_tous(
     # / The "+" tile comes back at the end of the reload.
     tuile_ajouter.wait_for(state="visible")
 
+
+
+# --------------------------------------------------------------------------
+# Les autres caisses se rechargent par WebSocket (chantier 05)
+# Other terminals reload through the WebSocket
+# --------------------------------------------------------------------------
+# Deux onglets du même navigateur (même session, même responsable) : A modifie,
+# B est une autre caisse du lieu. B se recharge au moment libre : 5 s de silence
+# plus 0 à 3 s au hasard, puis revérification toutes les 5 s (articles.js).
+# / Two tabs of the same browser: A changes, B reloads when free.
+
+COULEUR_CHOISIE = "#a1d9fe"
+SECONDE_COULEUR = "#6bc4fe"
+DELAI_MAXIMUM_DU_RECHARGEMENT_MS = 20000
+ATTENTE_PLUS_LONGUE_QUE_LE_MINUTEUR_MS = 10000
+
+
+def ouvrir_la_seconde_caisse(page_a):
+    """B : un second onglet sur la même caisse, WebSocket connecté des deux côtés.
+    / B: a second tab on the same POS, both WebSockets connected."""
+    page_b = page_a.context.new_page()
+    page_b.goto(page_a.url)
+    page_b.emulate_media(reduced_motion="reduce")
+    page_b.locator("#products").wait_for(state="visible")
+    for onglet in (page_a, page_b):
+        onglet.locator("#ws-indicator.ws-connected").wait_for(timeout=10000)
+    return page_b
+
+
+def couleur_de_snacks(onglet):
+    return onglet.evaluate(
+        "[...document.querySelectorAll('#categories .category-item')]"
+        ".find(c => c.textContent.includes('Snacks'))"
+        ".style.getPropertyValue('--couleur-categorie').trim()"
+    )
+
+
+def attendre_la_couleur_de_snacks(onglet, couleur):
+    onglet.wait_for_function(
+        "couleur => [...document.querySelectorAll('#categories .category-item')]"
+        ".some(c => c.textContent.includes('Snacks')"
+        " && c.style.getPropertyValue('--couleur-categorie').trim() === couleur)",
+        arg=couleur,
+        timeout=DELAI_MAXIMUM_DU_RECHARGEMENT_MS,
+    )
+
+
+def changer_la_couleur_de_snacks_depuis(
+    page_a, couleur=COULEUR_CHOISIE, entrer_en_mode_edition_d_abord=True
+):
+    """A : mode édition, crayon de « Snacks », une pastille, Enregistrer.
+    / A: edit mode, Snacks pencil, a swatch, save."""
+    if entrer_en_mode_edition_d_abord:
+        entrer_en_mode_edition(page_a)
+    categorie_snacks = page_a.locator("#categories .category-item", has_text="Snacks")
+    categorie_snacks.click()
+    categorie_snacks.locator(".category-crayon").click()
+    page_a.locator('[data-testid="categorie-panel"]').wait_for(state="visible")
+    pastille = page_a.locator(f'label[for="panel-couleur-{couleur[1:]}"]')
+    pastille.click()
+    page_a.locator(f"#panel-couleur-{couleur[1:]}").wait_for(state="attached")
+    page_a.wait_for_function(
+        "id => document.getElementById(id).checked", arg=f"panel-couleur-{couleur[1:]}"
+    )
+    page_a.locator('[data-testid="categorie-panel-enregistrer"]').click()
+    page_a.locator('[data-testid="panel-feedback-success"]').wait_for(state="visible")
+
+
+def test_une_autre_caisse_au_panier_vide_se_recharge_seule(
+    page, pos_page, ordre_du_lieu_restaure, snacks_restauree
+):
+    """
+    B a un panier vide : la nouvelle couleur de « Snacks » y arrive seule, sans
+    rechargement de la page entière (la sentinelle posée sur window survit). Un
+    SECOND changement arrive aussi : chaque nouveau message relance l'attente.
+    / B with an empty cart gets the new color, then a second one, no full reload.
+    """
+    pos_page(page, "Bar")
+    page.emulate_media(reduced_motion="reduce")
+    page_b = ouvrir_la_seconde_caisse(page)
+    page_b.evaluate("window.sentinelle = 1")
+    assert couleur_de_snacks(page_b) != COULEUR_CHOISIE
+
+    changer_la_couleur_de_snacks_depuis(page)
+    attendre_la_couleur_de_snacks(page_b, COULEUR_CHOISIE)
+
+    page.locator('[data-testid="panel-close"]').click()
+    changer_la_couleur_de_snacks_depuis(
+        page, couleur=SECONDE_COULEUR, entrer_en_mode_edition_d_abord=False
+    )
+    # A d'abord : prouve que le second enregistrement a bien changé la couleur.
+    # / A first: proves the second save really changed the color.
+    attendre_la_couleur_de_snacks(page, SECONDE_COULEUR)
+    attendre_la_couleur_de_snacks(page_b, SECONDE_COULEUR)
+    assert page_b.evaluate("window.sentinelle") == 1
+
+
+def test_une_autre_caisse_attend_que_son_panier_soit_vide(
+    page, pos_page, ordre_du_lieu_restaure, snacks_restauree
+):
+    """
+    B a un Coca dans le panier : pas de rechargement en pleine vente. Dès que B
+    vide son panier (VIDER), la nouvelle couleur arrive.
+    / B with a full cart waits; once emptied, the new color arrives.
+    """
+    pos_page(page, "Bar")
+    page.emulate_media(reduced_motion="reduce")
+    page_b = ouvrir_la_seconde_caisse(page)
+    page_b.locator('#products .article-container[data-name="Coca"]').click()
+    page_b.locator('#addition-form input[name^="repid-"]').first.wait_for(
+        state="attached"
+    )
+
+    changer_la_couleur_de_snacks_depuis(page)
+    page_b.wait_for_timeout(ATTENTE_PLUS_LONGUE_QUE_LE_MINUTEUR_MS)
+    assert couleur_de_snacks(page_b) != COULEUR_CHOISIE
+
+    # VIDER se confirme en deux temps (addition.js:additionArmerVider).
+    # / EMPTY needs two taps.
+    bouton_vider = page_b.locator('[data-testid="addition-vider"]')
+    bouton_vider.click()
+    bouton_vider.click()
+    page_b.wait_for_function(
+        "!document.querySelector('#addition-form input[name^=\"repid-\"]')"
+    )
+    attendre_la_couleur_de_snacks(page_b, COULEUR_CHOISIE)
+
+
+def test_une_autre_caisse_en_mode_edition_attend_terminer(
+    page, pos_page, ordre_du_lieu_restaure, snacks_restauree
+):
+    """
+    B est en mode édition (un second gérant) : sa grille n'est pas remplacée en
+    plein rangement. Elle se recharge quand B touche « Terminer ».
+    / B in edit mode waits; it reloads once B taps "Terminer"."""
+    pos_page(page, "Bar")
+    page.emulate_media(reduced_motion="reduce")
+    page_b = ouvrir_la_seconde_caisse(page)
+    entrer_en_mode_edition(page_b)
+
+    changer_la_couleur_de_snacks_depuis(page)
+    page_b.wait_for_timeout(ATTENTE_PLUS_LONGUE_QUE_LE_MINUTEUR_MS)
+    assert couleur_de_snacks(page_b) != COULEUR_CHOISIE
+
+    page_b.locator('[data-testid="caisse-bouton-terminer"]').click()
+    attendre_la_couleur_de_snacks(page_b, COULEUR_CHOISIE)

@@ -2,7 +2,9 @@
 
 **Hub :** [INDEX.md](INDEX.md). **Prérequis :** chantiers 01 à 04.
 **Migration :** Non. **Dépendance ajoutée :** aucune.
-**Statut :** spécification, rien de codé.
+**Statut :** codé le 2026-12-13 (non commité), décisions D19 à D24 validées par le
+mainteneur, corrections du §7 appliquées. Voir §8 « Ce qui a été codé ».
+`CHANGELOG/2026-12-13-caisse-rechargement-websocket.md`.
 
 / Chantier 05 — Other POS terminals reload through the WebSocket, once their cart is empty.
 
@@ -19,7 +21,7 @@ leur prochain chargement ».
 
 / Today only the terminal that made the change reloads; the others need a manual reload.
 
-## Décisions proposées (à valider par le mainteneur) — voir aussi §7, relecture Fable
+## Décisions (validées le 2026-12-13) — voir aussi §7, relecture Fable
 
 | # | Décision |
 |---|---|
@@ -285,7 +287,28 @@ tarif multi-tarif ouvert pendant le swap (M6) ; pytest : `ordre_des_categories`,
 gardée (M8) ; citer la section « WebSocket et Django Channels » de `tests/PIEGES.md` (M9) ;
 coût de D24 : 2 pages par caisse à chaque coupure (M10).
 
-## Fichiers touchés
+## 8. Ce qui a été codé (2026-12-13)
+
+- Serveur conforme aux §1-§2 : `prevenir_les_caisses_que_les_articles_ont_change()`, 5
+  appels, `LaboutikConsumer.articles_modifies()`, marqueur hors bande.
+- Caisse conforme au §7 : UN minuteur dans `articles.js`. Un NOUVEAU marqueur (l'extension
+  ws remplace l'élément à chaque message ; on compare au dernier vu) relance le minuteur
+  (5 s + 0 à 3 s). Quand il sonne : caisse libre → annonce puis `rechargerLaGrilleDArticles()`,
+  sinon revérification dans 5 s. Pas d'évènement `panierVide`, rien dans `mode_edition.js`.
+  Conditions de `laCaisseEstLibre()` : WebSocket ouvert (`window.wsPublicInterface`), pas en
+  mode édition, aucun `repid-`, `#messages` et `#confirm` vides, pas de `#tarif-overlay`,
+  `#article-panel` vide.
+- `htmx:wsClose` pose l'attente et programme la revérification (D24).
+- Écarts avec le §5 : les 3 tests E2E sont dans `tests/e2e/test_mode_edition_caisse.py`
+  (fixtures `snacks_restauree` et `ordre_du_lieu_restaure` déjà là) ; pas de test E2E de la
+  coupure du WebSocket ni du compte de GET ; le correctif de `remplacerLeContenuEtAttendre`
+  (I6, `evenement.detail.target`) n'est pas fait : rien n'attend plus la promesse pour ce
+  chantier.
+- Mutations vues échouer : `on_commit`, l'erreur journalisée, l'appel dans l'ordre des
+  articles, la méthode du consumer, l'attente du marqueur ; côté caisse, l'écouteur
+  `wsAfterMessage`, la condition « panier vide », la condition « mode édition ».
+
+## Fichiers touchés (tels que codés)
 
 | Fichier | Changement |
 |---|---|
@@ -293,14 +316,26 @@ coût de D24 : 2 pages par caisse à chaque coupure (M10).
 | `wsocket/consumers.py` | + `LaboutikConsumer.articles_modifies()`, docstring |
 | `laboutik/templates/laboutik/partial/hx_articles_modifies.html` | nouveau : le marqueur hors bande |
 | `laboutik/templates/laboutik/views/common_user_interface.html` | marqueur + span d'annonce |
-| `laboutik/views.py` | 5 appels du helper ; commentaire « FLUX D'UNE MODIFICATION » |
-| `laboutik/static/js/articles.js` | `rechargerLaGrilleSiLaCaisseEstLibre()`, délai, retrait de l'attente au début de `rechargerLaGrilleDArticles()`, écouteurs, annonce |
-| `laboutik/static/js/addition.js` | `additionMajEntete()` émet `panierVide` |
-| `laboutik/static/js/mode_edition.js` | `sortirDuModeEdition()` appelle la vérification |
-| `tests/pytest/test_caisse_articles_modifies_websocket.py` | nouveau |
-| `tests/e2e/test_caisse_rechargement_websocket.py` | nouveau |
+| `laboutik/views.py` | 5 appels de l'aide ; commentaire « FLUX D'UNE MODIFICATION » |
+| `laboutik/static/js/articles.js` | `laCaisseEstLibre()`, `quandUnMessageWebSocketArrive()`, `verifierEtRechargerSiLaCaisseEstLibre()`, `quandLeWebSocketSeCoupe()`, retrait de l'attente au début de `rechargerLaGrilleDArticles()`, annonce |
+| `tests/pytest/test_caisse_articles_modifies_websocket.py` | nouveau (13 tests) |
+| `tests/e2e/test_mode_edition_caisse.py` | + 3 tests à deux onglets (dont un second message) |
 | `CHANGELOG/2026-12-13-caisse-rechargement-websocket.md` | nouveau |
 | `TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/INDEX.md` | ligne du chantier 05, décisions D19 à D24 |
+
+Pas touchés (§7, I3) : `addition.js`, `mode_edition.js`.
+
+## 9. Relecture Fable du code (2026-12-13)
+
+Verdict : prêt à commiter, aucun bloquant. Vérifié juste : un message crée bien un NOUVEL
+élément (`oobSwap` : `cloneNode` + swap `outerHTML`, pas de morph), ordre des écouteurs
+`wsClose` sans effet, reconnexion, marqueur absent, popups, 5 appels après succès,
+isolation du lieu. Suites données : test d'un second message (réarmement) ajouté ;
+annonce vidée puis reposée ; table ci-dessus alignée. Non couvert par un test, assumé :
+coupure du WebSocket (D24), conditions `#messages`, `#confirm`, `#tarif-overlay`,
+`#article-panel`, regroupement. À surveiller en production : chaque coupure du WebSocket
+coûte 2 GET par caisse libre ; après une fermeture hors codes 1006/1012/1013, pas de
+reconnexion (existant).
 
 ## Hors périmètre
 - Les modifications faites **dans l'administration** (Unfold) : le même helper pourra être

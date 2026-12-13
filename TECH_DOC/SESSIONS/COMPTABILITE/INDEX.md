@@ -18,6 +18,7 @@
 | 04 | Mélanges de caisses d'argent (tronc commun + fiches A à F : paiement réparti, HT × qty, ticket imprimé, hors argent et OFFRIR, vente en points, anti-rejeu QR et chaînage HMAC) | 📋 **SPEC RÉDIGÉE, relue Fable ×2 + Opus** (2026-09-27, ~13-14 j) | [`CHANTIER-04-melanges-argent.md`](CHANTIER-04-melanges-argent.md) |
 | 05 | Montants entiers : Vente / articles / règlements, clôture unique, plan comptable unique, FEC équilibré (tronc + fiches 0, A, A′, B à H + annexes diagnostic et machine à états + SUIVI ; remplace 04-F-2/F-3) | 📋 **SPEC RÉDIGÉE, relue Fable + Opus ×2** (2026-09-28, ~30-32 j) | [`CHANTIER-05-montants-entiers.md`](CHANTIER-05-montants-entiers.md) |
 | 07 | Seed de démo : des ventes réelles (vrai moteur de vente, 24 mois, clôtures J/H/M/A, reset sous garde-fou) | ✅ **CODÉ** (2026-11-12, non commité) | [`CHANTIER-07-seed-ventes-reelles.md`](CHANTIER-07-seed-ventes-reelles.md) |
+| 08 | Rapport de clôture lisible (en-tête allégé, tiroir avec recharges en espèces, détail façon V1 avec marge HT, annexes visibles, aide à la lecture) | 🟡 **CODÉ** (2026-12-13, non commité), spec relue Fable | [`CHANTIER-08-rapport-cloture-lisible.md`](CHANTIER-08-rapport-cloture-lisible.md) |
 | — | (futur) Versements bancaires inter-tenants + monnaies locales | 📋 SPEC EN ATTENTE Fedow V2 | [`../TODO/COMPTABILITE-inter-tenants.md`](../TODO/COMPTABILITE-inter-tenants.md) |
 
 ---

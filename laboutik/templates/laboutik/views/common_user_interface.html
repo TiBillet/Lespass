@@ -117,6 +117,22 @@ Structure en 3 colonnes sur desktop :
     <div id="article-panel-backdrop"></div>
 
     {% comment %}
+    MARQUEUR « ARTICLES MODIFIÉS » (chantier 05) — hors de #products : le
+    rechargement de la grille ne le touche pas. Un message WebSocket le remplace
+    hors bande avec data-en-attente="true" (hx_articles_modifies.html) ;
+    articles.js recharge alors la grille dès que la caisse est libre, puis retire
+    l'attente. Rendu ici SANS attente.
+    L'annonce (aria-live) dit aux lecteurs d'écran que la grille a été rechargée.
+    / OOB marker for "articles changed"; screen-reader announcement.
+    {% endcomment %}
+    <div id="caisse-articles-modifies" hidden data-testid="caisse-articles-modifies"></div>
+    <span class="visually-hidden"
+          id="caisse-annonce-articles-mis-a-jour"
+          aria-live="polite"
+          data-texte="{% translate 'Articles de la caisse mis à jour.' %}"
+          data-testid="caisse-annonce-articles-mis-a-jour"></span>
+
+    {% comment %}
     MODE ÉDITION : réservé au responsable en mode gérant.
     / Edit mode: manager mode only.
 

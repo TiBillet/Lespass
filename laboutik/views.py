@@ -233,7 +233,11 @@ from inventaire.models import (
 )
 from inventaire.serializers import MouvementRapideSerializer
 from inventaire.services import StockService
-from wsocket.broadcast import broadcast_stock_update, donnees_badge_stock
+from wsocket.broadcast import (
+    broadcast_stock_update,
+    donnees_badge_stock,
+    prevenir_les_caisses_que_les_articles_ont_change,
+)
 from laboutik.integrity import (
     calculer_hmac,
     obtenir_previous_hmac,
@@ -1530,7 +1534,8 @@ def _le_responsable_peut_recharger(request):
     through the session. Such a manager opens the register only with the card.
 
     Utilise par / Used by : PaiementViewSet.retour_carte(),
-    _extraire_articles_du_panier(), CaisseViewSet.point_de_vente()
+    PaiementViewSet.recharge_carte(), _extraire_articles_du_panier(),
+    CaisseViewSet.point_de_vente()
 
     :return: bool
     """
@@ -2982,6 +2987,8 @@ def _construire_contexte_recharge(
     uuid_produit_choisi="",
     uuid_prix_choisi="",
     montant_libre_saisi=None,
+    uuids_des_ajouts=None,
+    valider_le_cumul=False,
 ):
     """
     Prepare les donnees de la zone « Recharger » de la popup check carte.
@@ -2990,19 +2997,27 @@ def _construire_contexte_recharge(
     LOCALISATION : laboutik/views.py
 
     La zone avance par etapes. Chaque clic renvoie la zone entiere,
-    recalculee ici (HTMX, pas d'etat cote JS) :
+    recalculee ici (HTMX en POST, pas d'etat cote JS) :
     1. Choisir QUOI : une tuile par produit de recharge du lieu
        (monnaie locale RE, cadeau RC, temps TM), depuis n'importe quel PV,
-       si la carte primaire est en mode recharge (sinon retour_carte passe None).
-    2. Choisir COMBIEN : les tarifs du produit (1, 5, 10, Libre...).
+       si le responsable est en mode recharge (sinon retour_carte passe None).
+    2. Choisir COMBIEN : des boutons « +1 », « +5 », « +10 » (les tarifs fixes du
+       produit). Chaque appui ajoute son montant au cumul. Le serveur relit la
+       liste des appuis a chaque fois (uuids_des_ajouts) : le total affiche est
+       toujours calcule ici. Un bouton « Effacer » remet le cumul a zero.
+       Un appui sur le cumul (valider_le_cumul) passe a l'etape 4.
     3. Montant libre : un champ de saisie (seulement si le tarif est libre).
     4. Confirmer : le montant, le solde apres recharge, puis
        - RE (payante) : les tuiles des moyens de paiement du point de vente ;
        - RC / TM (offertes) : un bouton « Offrir ».
     La recharge elle-meme n'est PAS faite ici : les boutons de l'etape 4
     postent vers payer() ou identifier_client(), qui existent deja.
+    La vente garde le detail : une ligne par tarif, avec sa quantite
+    (deux appuis sur « +5 » = 2 x le tarif « 5 »).
     / The zone moves step by step (what, how much, free amount, confirm).
-    The top-up itself is done by the existing payer() / identifier_client().
+    "+1 / +5 / +10" taps add up; the server recomputes the total from the list
+    of taps. The top-up itself is done by the existing payer() / identifier_client().
+    The sale keeps one line per price, with its quantity.
 
     Utilise par / Used by : PaiementViewSet.retour_carte() et
     PaiementViewSet.recharge_carte() → laboutik/partial/hx_card_recharge.html
@@ -3012,10 +3027,16 @@ def _construire_contexte_recharge(
         retour_carte() passe None si le responsable n'est pas en mode recharge
         (voir _le_responsable_peut_recharger).
     :param uuid_produit_choisi: uuid (str) du produit choisi a l'etape 1
-    :param uuid_prix_choisi: uuid (str) du tarif choisi a l'etape 2
+    :param uuid_prix_choisi: uuid (str) du tarif LIBRE choisi a l'etape 2
     :param montant_libre_saisi: centimes (int) valides par le serializer, ou None
+    :param uuids_des_ajouts: liste des uuid (str) des tarifs fixes appuyes, dans
+        l'ordre. Un uuid qui n'est pas un tarif fixe du produit est ignore.
+    :param valider_le_cumul: True quand le caissier appuie sur le cumul
     :return: dict pour le template (voir les cles en bas)
     """
+    if uuids_des_ajouts is None:
+        uuids_des_ajouts = []
+
     contexte_recharge = {
         "tag_id": carte.tag_id,
         "uuid_pv": str(point_de_vente.uuid) if point_de_vente else "",
@@ -3023,8 +3044,15 @@ def _construire_contexte_recharge(
         "produit_choisi": None,
         "tarifs": [],
         "tarif_choisi": None,
+        # Le cumul des appuis sur « +1 », « +5 », « +10 » (etape 2)
+        # / The sum of the "+1 / +5 / +10" taps (step 2)
+        "ajouts_csv": "",
+        "cumul_centimes": 0,
         "montant_a_saisir": False,
         "montant_centimes": None,
+        # Les champs « repid- » du formulaire de l'etape 4 : un par tarif.
+        # / The step 4 form "repid-" fields: one per price.
+        "lignes_du_formulaire": [],
         "solde_apres_centimes": None,
         "moyens_paiement": [],
         # Cle d'idempotence du formulaire #card-recharge-form (hx_card_recharge.html).
@@ -3072,38 +3100,99 @@ def _construire_contexte_recharge(
         "est_offert": produit_est_offert,
     }
 
-    # 2. Les tarifs du produit choisi
-    # / 2. The chosen product's prices
-    tarif_choisi_en_base = None
+    # 2a. Les tarifs fixes du produit choisi, ranges par uuid, et le tarif libre choisi
+    # / 2a. The chosen product's fixed prices by uuid, and the chosen free price
+    tarifs_fixes_par_uuid = {}
+    tarif_libre_choisi_en_base = None
     for tarif in produit_choisi_en_base.prix_euros:
-        if str(tarif.uuid) == uuid_prix_choisi:
-            tarif_choisi_en_base = tarif
+        if tarif.free_price:
+            if str(tarif.uuid) == uuid_prix_choisi:
+                tarif_libre_choisi_en_base = tarif
+        else:
+            tarifs_fixes_par_uuid[str(tarif.uuid)] = tarif
+
+    # 2b. Le cumul : on relit chaque appui. Un uuid inconnu est ignore.
+    # / 2b. The sum: re-read every tap. An unknown uuid is ignored.
+    uuids_des_ajouts_valides = []
+    quantite_par_uuid_de_tarif = {}
+    cumul_centimes = 0
+    for uuid_de_l_ajout in uuids_des_ajouts:
+        tarif_de_l_ajout = tarifs_fixes_par_uuid.get(uuid_de_l_ajout)
+        if tarif_de_l_ajout is None:
+            continue
+        uuids_des_ajouts_valides.append(uuid_de_l_ajout)
+        quantite_deja_comptee = quantite_par_uuid_de_tarif.get(uuid_de_l_ajout, 0)
+        quantite_par_uuid_de_tarif[uuid_de_l_ajout] = quantite_deja_comptee + 1
+        cumul_centimes += int(round(tarif_de_l_ajout.prix * 100))
+
+    ajouts_csv = ",".join(uuids_des_ajouts_valides)
+    contexte_recharge["ajouts_csv"] = ajouts_csv
+    contexte_recharge["cumul_centimes"] = cumul_centimes
+
+    # 2c. Les boutons de l'etape 2. Chaque bouton fixe connait la liste des appuis
+    #     qu'il enverra : la liste actuelle, plus lui-meme.
+    # / 2c. Step 2 buttons. Each fixed button knows the tap list it will send.
+    for tarif in produit_choisi_en_base.prix_euros:
+        if ajouts_csv:
+            ajouts_apres_cet_appui = f"{ajouts_csv},{tarif.uuid}"
+        else:
+            ajouts_apres_cet_appui = str(tarif.uuid)
         contexte_recharge["tarifs"].append(
             {
                 "uuid": str(tarif.uuid),
                 "prix_euros": tarif.prix,
                 "est_libre": tarif.free_price,
+                "ajouts_apres_cet_appui": ajouts_apres_cet_appui,
             }
         )
 
-    if tarif_choisi_en_base is None:
-        return contexte_recharge
-
-    contexte_recharge["tarif_choisi"] = {
-        "uuid": str(tarif_choisi_en_base.uuid),
-        "est_libre": tarif_choisi_en_base.free_price,
-        "minimum_euros": tarif_choisi_en_base.prix,
-    }
-
-    # 3. Le montant : le prix du tarif, ou le montant libre saisi.
-    # / 3. The amount: the price, or the typed free amount.
-    if tarif_choisi_en_base.free_price:
+    # 3. Le montant et les lignes de la vente :
+    #    - le tarif libre choisi : une ligne, au montant saisi ;
+    #    - le cumul valide : une ligne par tarif fixe appuye, avec sa quantite.
+    # / 3. Amount and sale lines: free price (one line) or validated sum (one
+    #   line per fixed price, with its quantity).
+    articles_de_la_recharge = []
+    if tarif_libre_choisi_en_base is not None:
+        contexte_recharge["tarif_choisi"] = {
+            "uuid": str(tarif_libre_choisi_en_base.uuid),
+            "est_libre": True,
+            "minimum_euros": tarif_libre_choisi_en_base.prix,
+        }
         if montant_libre_saisi is None:
             contexte_recharge["montant_a_saisir"] = True
             return contexte_recharge
         montant_centimes = montant_libre_saisi
+        contexte_recharge["lignes_du_formulaire"].append(
+            {
+                "uuid_du_tarif": str(tarif_libre_choisi_en_base.uuid),
+                "quantite": 1,
+                "montant_libre_centimes": montant_libre_saisi,
+            }
+        )
+        articles_de_la_recharge.append(
+            {"product": produit_choisi_en_base, "price": tarif_libre_choisi_en_base, "quantite": 1}
+        )
+    elif valider_le_cumul and cumul_centimes > 0:
+        montant_centimes = cumul_centimes
+        for uuid_du_tarif, quantite in quantite_par_uuid_de_tarif.items():
+            contexte_recharge["lignes_du_formulaire"].append(
+                {
+                    "uuid_du_tarif": uuid_du_tarif,
+                    "quantite": quantite,
+                    "montant_libre_centimes": None,
+                }
+            )
+            articles_de_la_recharge.append(
+                {
+                    "product": produit_choisi_en_base,
+                    "price": tarifs_fixes_par_uuid[uuid_du_tarif],
+                    "quantite": quantite,
+                }
+            )
     else:
-        montant_centimes = int(round(tarif_choisi_en_base.prix * 100))
+        # Etape 2 : on affiche les boutons et le cumul en cours
+        # / Step 2: show the buttons and the current sum
+        return contexte_recharge
 
     contexte_recharge["montant_centimes"] = montant_centimes
 
@@ -3119,13 +3208,8 @@ def _construire_contexte_recharge(
     # sans le cashless (regle de _determiner_moyens_paiement pour RE).
     # / Payment methods for a paid top-up: the POS ones, without cashless.
     if not produit_est_offert:
-        article_recharge = {
-            "product": produit_choisi_en_base,
-            "price": tarif_choisi_en_base,
-            "quantite": 1,
-        }
         contexte_recharge["moyens_paiement"] = _determiner_moyens_paiement(
-            point_de_vente, [article_recharge]
+            point_de_vente, articles_de_la_recharge
         )
 
     return contexte_recharge
@@ -4433,7 +4517,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # --- 8. L'ecran du Z ---
         # L'essentiel du rapport stocke dans la J, mis en forme par
         # `comptabilite/presentation.py` (aucune regle d'affichage recopiee ici) :
-        # chiffre d'affaires, reglements, tiroir, phrase de reconciliation. Le Z
+        # chiffre d'affaires, encaissements par moyen, tiroir, reconciliation. Le Z
         # couvre aussi les ventes en ligne : le reste est sur la fiche de l'admin,
         # que la caisse n'ouvre pas.
         # / The Z screen: the essential sections of the J's stored report, formatted
@@ -5994,13 +6078,14 @@ def _contexte_de_l_ecran_du_z(cloture):
 
     LOCALISATION : laboutik/views.py
 
-    L'ecran montre le chiffre d'affaires, les reglements (argent, cashless, hors
-    argent : offerts et points), le tiroir (caisse especes) et la phrase de
-    reconciliation. Aucun lien vers l'admin ni aucun telechargement : ils sont
-    reserves a l'admin. Aucune regle d'affichage n'est recopiee ici : les sections
-    viennent telles quelles de `sections_pour_affichage`.
-    / Revenue, payments, cash drawer, reconciliation sentence. No admin link nor
-      download. No display rule is copied here.
+    L'ecran montre le chiffre d'affaires, les encaissements par moyen (argent et
+    cashless : le total « Carte bancaire » se compare au ticket du terminal de
+    paiement), le tiroir (caisse especes) et la phrase de reconciliation. Aucun lien
+    vers l'admin ni aucun telechargement : ils sont reserves a l'admin. Aucune regle
+    d'affichage n'est recopiee ici : les sections viennent telles quelles de
+    `sections_pour_affichage`.
+    / Revenue, collections by method, cash drawer, reconciliation sentence. No admin
+      link nor download. No display rule is copied here.
 
     :param cloture: la `comptabilite.ClotureCaisse` (J) creee par le bouton
     :return: dict de contexte
@@ -6021,7 +6106,7 @@ def _contexte_de_l_ecran_du_z(cloture):
             cloture.total_general
         ),
         "section_chiffre_affaires": sections_par_cle.get("chiffre_affaires"),
-        "section_reglements": sections_par_cle.get("reglements"),
+        "section_encaissements": sections_par_cle.get("encaissements"),
         "section_caisse_especes": sections_par_cle.get("caisse_especes"),
         "phrase_de_reconciliation": phrase_de_reconciliation,
     }
@@ -12662,23 +12747,26 @@ class PaiementViewSet(viewsets.ViewSet):
 
     @action(
         detail=False,
-        methods=["get"],
+        methods=["post"],
         url_path="lire_nfc_complement",
         url_name="lire_nfc_complement",
     )
     def lire_nfc_complement(self, request):
         """
-        GET /laboutik/paiement/lire_nfc_complement/
+        POST /laboutik/paiement/lire_nfc_complement/
         Affiche l'écran d'attente NFC pour la 2ème carte (complément).
-        Les données cascade de la carte1 sont propagées via query params.
-        / Displays the NFC wait screen for the 2nd card (complement).
-        Card1 cascade data is propagated via query params.
+        Les données de la carte 1 (tag, cascade, total) arrivent dans le corps du
+        POST, depuis les champs cachés de #complement-form (hx_complement_paiement.html).
+        POST et non GET : le tag de la carte du client ne doit jamais passer dans une
+        URL (journaux d'accès du serveur et du proxy).
+        / Displays the NFC wait screen for the 2nd card (complement). Card 1 data
+          comes in the POST body. POST, not GET: the card tag must never be in a URL.
 
         LOCALISATION : laboutik/views.py
         """
-        tag_id_carte1 = request.GET.get("tag_id_carte1", "")
-        cascade_carte1_json = request.GET.get("cascade_carte1", "[]")
-        total_nfc_carte1 = request.GET.get("total_nfc_carte1", "0")
+        tag_id_carte1 = request.POST.get("tag_id_carte1", "")
+        cascade_carte1_json = request.POST.get("cascade_carte1", "[]")
+        total_nfc_carte1 = request.POST.get("total_nfc_carte1", "0")
 
         context = {
             "tag_id_carte1": tag_id_carte1,
@@ -14522,13 +14610,13 @@ class PaiementViewSet(viewsets.ViewSet):
 
     @action(
         detail=False,
-        methods=["get"],
+        methods=["post"],
         url_path="recharge_carte",
         url_name="recharge_carte",
     )
     def recharge_carte(self, request):
         """
-        GET /laboutik/paiement/recharge_carte/
+        POST /laboutik/paiement/recharge_carte/
         Renvoie la zone « Recharger » de la popup check carte, a l'etape demandee.
         / Returns the "Top up" zone of the card check popup, at the requested step.
 
@@ -14536,18 +14624,38 @@ class PaiementViewSet(viewsets.ViewSet):
 
         FLUX :
         1. hx_card_feedback.html inclut hx_card_recharge.html (etape 1 : quoi)
-        2. Chaque tuile / bouton de la zone fait un hx-get ici avec :
-           tag_id, uuid_pv, produit, prix, montant (montant libre en euros)
+        2. Chaque tuile / bouton de la zone fait un hx-post ici avec :
+           tag_id, uuid_pv, produit, prix (tarif libre), montant (montant libre
+           en euros), ajouts (uuids des tarifs appuyes, separes par des virgules),
+           valider_le_cumul ("1" quand on appuie sur le cumul)
         3. On recalcule la zone avec _construire_contexte_recharge()
         4. Le partial remplace #card-recharge-zone (outerHTML)
         La recharge elle-meme part ensuite vers payer() (RE) ou
         identifier_client() (RC / TM) : rien n'est ecrit en base ici.
-        / Each tap re-renders the zone. Nothing is written to the DB here.
+
+        POST et non GET : le tag de la carte du client ne doit jamais passer dans
+        une URL (journaux d'acces du serveur et du proxy, Sentry).
+        Le droit de recharger (case « Mode recharge » du responsable) est verifie
+        a CHAQUE appel : la zone montre le solde de la carte du client.
+        / POST, not GET: the client card tag must never be in a URL (access logs,
+          Sentry). The top-up right is checked on EVERY call.
         """
-        tag_id_de_la_carte = request.GET.get("tag_id", "").strip().upper()
-        uuid_pv_recu = request.GET.get("uuid_pv", "").strip()
-        uuid_produit_choisi = request.GET.get("produit", "").strip()
-        uuid_prix_choisi = request.GET.get("prix", "").strip()
+        if not _le_responsable_peut_recharger(request):
+            raise PermissionDenied(_("Vous n'avez pas le droit de recharger une carte."))
+
+        tag_id_de_la_carte = request.POST.get("tag_id", "").strip().upper()
+        uuid_pv_recu = request.POST.get("uuid_pv", "").strip()
+        uuid_produit_choisi = request.POST.get("produit", "").strip()
+        uuid_prix_choisi = request.POST.get("prix", "").strip()
+        valider_le_cumul = request.POST.get("valider_le_cumul", "") == "1"
+
+        # Les appuis sur « +1 », « +5 », « +10 », separes par des virgules.
+        # / The "+1 / +5 / +10" taps, comma separated.
+        uuids_des_ajouts = []
+        for morceau in request.POST.get("ajouts", "").split(","):
+            uuid_nettoye = morceau.strip()
+            if uuid_nettoye:
+                uuids_des_ajouts.append(uuid_nettoye)
 
         carte = get_object_or_404(CarteCashless, tag_id=tag_id_de_la_carte)
 
@@ -14565,16 +14673,18 @@ class PaiementViewSet(viewsets.ViewSet):
             point_de_vente_courant,
             uuid_produit_choisi=uuid_produit_choisi,
             uuid_prix_choisi=uuid_prix_choisi,
+            uuids_des_ajouts=uuids_des_ajouts,
+            valider_le_cumul=valider_le_cumul,
         )
 
         # Montant libre envoye : on le valide (serializer), minimum = prix de base du tarif
         # / Free amount sent: validate it (serializer), minimum = base price
-        montant_libre_envoye = "montant" in request.GET
+        montant_libre_envoye = "montant" in request.POST
         tarif_choisi = contexte_recharge["tarif_choisi"]
         if montant_libre_envoye and tarif_choisi and tarif_choisi["est_libre"]:
             minimum_centimes = int(round(tarif_choisi["minimum_euros"] * 100))
             serializer_montant = RechargeMontantLibreSerializer(
-                data={"montant": request.GET.get("montant", "")},
+                data={"montant": request.POST.get("montant", "")},
                 context={"minimum_centimes": minimum_centimes},
             )
             if serializer_montant.is_valid():
@@ -14587,7 +14697,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 )
             else:
                 contexte_recharge["erreur_montant"] = serializer_montant.errors["montant"][0]
-                contexte_recharge["montant_saisi"] = request.GET.get("montant", "")
+                contexte_recharge["montant_saisi"] = request.POST.get("montant", "")
 
         return render(
             request,
@@ -17163,9 +17273,11 @@ class ArticlePanelViewSet(viewsets.ViewSet):
     #    enregistre, puis renvoie le même écran avec un message.
     # 3. L'en-tête HX-Trigger « articleModifieDepuisLePanneau » demande à
     #    articles.js de recharger la grille d'articles et les catégories
-    #    de CETTE caisse. Les autres caisses voient le changement à leur
-    #    prochain chargement.
-    # / The response header asks articles.js to reload this POS's grid.
+    #    de CETTE caisse.
+    # 4. Les AUTRES caisses du lieu reçoivent un message WebSocket
+    #    (prevenir_les_caisses_que_les_articles_ont_change, wsocket/broadcast.py) :
+    #    chacune se recharge dès qu'elle est libre (panier vide, rien d'ouvert).
+    # / This POS reloads through HX-Trigger; the others through a WebSocket message.
 
     def _verifier_mode_gerant(self, request):
         """
@@ -17196,6 +17308,9 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         noter_dans_l_historique_de_l_admin(
             request, context["product"], str(message_pour_l_historique)
         )
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
         response = render(request, template_name, context)
         response["HX-Trigger"] = "articleModifieDepuisLePanneau"
         return response
@@ -18298,6 +18413,9 @@ class ModeEditionViewSet(viewsets.ViewSet):
             return reponse_d_erreur
 
         redistribuer_les_places_des_produits(serializer.validated_data["produits"])
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
         return HttpResponse(status=204)
 
     def ordre_des_categories(self, request):
@@ -18318,6 +18436,9 @@ class ModeEditionViewSet(viewsets.ViewSet):
         redistribuer_les_places_des_categories(
             serializer.validated_data["categories"]
         )
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
         return HttpResponse(status=204)
 
     # --- Ajouter un article au point de vente (vue « Tous ») --------------- #
@@ -18470,6 +18591,9 @@ class ModeEditionViewSet(viewsets.ViewSet):
         context = self._contexte_ajout_article(
             point_de_vente, recherche=recherche_en_cours, message_feedback=message
         )
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
         response = render(
             request, "laboutik/partial/point_de_vente_ajout_article_reponse.html", context
         )
@@ -18681,5 +18805,8 @@ class ModeEditionViewSet(viewsets.ViewSet):
             message_feedback=message,
         )
         response = render(request, "laboutik/partial/categorie_panel.html", context)
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
         response["HX-Trigger"] = "articleModifieDepuisLePanneau"
         return response

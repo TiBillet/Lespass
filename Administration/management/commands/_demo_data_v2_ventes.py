@@ -446,7 +446,10 @@ def _catalogue_de_la_demo(fuseau_du_lieu, premier_jour, dernier_jour):
 
     # --- Produits de caisse (create_test_pos_data) / POS products ---
     catalogue["bar"] = PointDeVente.objects.filter(name="Bar").first()
-    catalogue["cashless"] = PointDeVente.objects.filter(name="Cashless").first()
+    # Le point de vente Cashless n'est plus utilise : les recharges se vendent au bar,
+    # depuis le bouton « check carte ».
+    # / The Cashless POS is no longer used: top-ups are sold at the bar ("check card").
+    # catalogue["cashless"] = PointDeVente.objects.filter(name="Cashless").first()
     noms_des_produits_de_caisse = {
         "biere": "Biere",
         "coca": "Coca",
@@ -655,7 +658,8 @@ def _ecrire_la_soiree_concert(jour, catalogue, fuseau_du_lieu, resultat):
             "introuvable."
         )
     else:
-        point_de_vente_des_recharges = catalogue["cashless"] or catalogue["bar"]
+        # point_de_vente_des_recharges = catalogue["cashless"] or catalogue["bar"]
+        point_de_vente_des_recharges = catalogue["bar"]
         _une_vente_reglee(
             articles=[{
                 "produit": catalogue["recharge_caisse"]["produit"],

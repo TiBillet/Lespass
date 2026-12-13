@@ -208,21 +208,27 @@ class RadioAvecDescriptionWidget(UnfoldAdminRadioSelectWidget):
 # - AVANCE : le mode commande restaurant n'est pas encore code.
 # - TIREUSE : le point de vente d'une tireuse est cree tout seul avec la tireuse
 #   (controlvanne/signals.py).
+# - CASHLESS : les recharges et le vidage de carte se font depuis le bouton
+#   « check carte », sur n'importe quel point de vente. Les points de vente
+#   Cashless existants sont caches (migration laboutik 0009) et absents de l'admin.
 # / POS types offered in the admin, with their explanation.
-#   ADHESION behaves like DIRECT, AVANCE is not coded, TIREUSE is auto-created.
+#   ADHESION behaves like DIRECT, AVANCE is not coded, TIREUSE is auto-created,
+#   CASHLESS is replaced by the "check card" button.
 DESCRIPTIONS_DES_TYPES_DE_POINT_DE_VENTE = {
     PointDeVente.DIRECT: _(
         "Vend les produits choisis dans la liste « Produits », plus bas : "
         "boissons, nourriture, adhésions… Pour un bar, une buvette, une boutique ou un accueil."
     ),
-    PointDeVente.CASHLESS: _(
-        "Comme Direct, avec deux différences. "
-        "1) Pour chaque vente, la caisse demande la carte du client avant le paiement. "
-        "2) Une nouvelle monnaie ajoute sa recharge à cette caisse. "
-        "Les recharges des monnaies plus anciennes se choisissent dans « Produits », plus bas. "
-        "Les recharges ne s'affichent que pour un caissier dont la carte primaire "
-        "est en « mode recharge »."
-    ),
+    # CASHLESS n'est plus propose : tout passe par le bouton « check carte ».
+    # / CASHLESS is no longer offered: everything goes through "check card".
+    # PointDeVente.CASHLESS: _(
+    #     "Comme Direct, avec deux différences. "
+    #     "1) Pour chaque vente, la caisse demande la carte du client avant le paiement. "
+    #     "2) Une nouvelle monnaie ajoute sa recharge à cette caisse. "
+    #     "Les recharges des monnaies plus anciennes se choisissent dans « Produits », plus bas. "
+    #     "Les recharges ne s'affichent que pour un caissier dont la carte primaire "
+    #     "est en « mode recharge »."
+    # ),
     PointDeVente.BILLETTERIE: _(
         "Pour vendre des billets sur place. Les tarifs des événements à venir "
         "s'affichent tout seuls, en plus des produits de la liste « Produits »."
@@ -325,8 +331,13 @@ class PointDeVenteAdmin(ModelAdmin):
     )
 
     def get_queryset(self, request):
-        # N'afffiche pas les points de ventes de type tireuse, elles ont leurs propres admin
-        return super().get_queryset(request).exclude(comportement=PointDeVente.TIREUSE)
+        # N'affiche pas les points de vente de type tireuse : elles ont leur propre admin.
+        # N'affiche pas non plus les points de vente Cashless : ce type n'est plus
+        # utilise, le bouton « check carte » le remplace.
+        # / Hides taps (own admin) and Cashless POS (replaced by "check card").
+        return super().get_queryset(request).exclude(
+            comportement__in=[PointDeVente.TIREUSE, PointDeVente.CASHLESS]
+        )
 
     def has_add_permission(self, request):
         return TenantAdminPermissionWithRequest(request)
@@ -1210,8 +1221,10 @@ class ResponsableCaisseAdmin(ModelAdmin):
         defaults.update(kwargs)
         form = super().get_form(request, obj, **defaults)
         champ_points_de_vente = form.base_fields["points_de_vente"]
+        # Sans les Cashless non plus : ce type n'est plus utilise (check carte).
+        # / Without Cashless POS either: no longer used (check card).
         champ_points_de_vente.queryset = PointDeVente.objects.exclude(
-            comportement=PointDeVente.TIREUSE
+            comportement__in=[PointDeVente.TIREUSE, PointDeVente.CASHLESS]
         )
 
         # Pas de menu pour créer, modifier ou voir un point de vente depuis ici :

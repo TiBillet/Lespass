@@ -112,7 +112,6 @@ def _etat_de_l_asset_en_base(django_shell, nom_de_l_asset):
         "    print(json.dumps({'existe': False}))\n"
         "else:\n"
         "    produit = Product.objects.filter(asset=asset).first()\n"
-        "    pv_cashless = PointDeVente.objects.filter(comportement=PointDeVente.CASHLESS)\n"
         "    print(json.dumps({\n"
         "        'existe': True,\n"
         "        'uuid': str(asset.uuid),\n"
@@ -126,8 +125,7 @@ def _etat_de_l_asset_en_base(django_shell, nom_de_l_asset):
         "            'methode_caisse': produit.methode_caisse,\n"
         "            'archive': produit.archive,\n"
         "            'tarifs': sorted(produit.prices.values_list('name', flat=True)),\n"
-        "            'pv_cashless_sans_le_produit': pv_cashless.exclude(products=produit).count(),\n"
-        "            'pv_cashless': pv_cashless.count(),\n"
+        "            'points_de_vente_avec_le_produit': PointDeVente.objects.filter(products=produit).count(),\n"
         "        },\n"
         "    }))\n",
     )
@@ -237,9 +235,9 @@ def test_federation_d_un_asset_fedow_core_entre_deux_lieux_v2(
         "Le lieu createur doit etre celui de l'admin (AssetAdmin.save_model)."
     )
 
-    # Le signal post_save a mis la recharge en caisse : un produit, 4 tarifs, tous les
-    # points de vente CASHLESS.
-    # / The post_save signal put the top-up in the POS: one product, 4 prices.
+    # Le signal post_save a mis la recharge en caisse : un produit, 4 tarifs, rattache
+    # a aucun point de vente (le bouton « check carte » propose les recharges partout).
+    # / The post_save signal put the top-up in the POS: one product, 4 prices, no POS.
     produit_de_recharge = etat_apres_creation["produit"]
     assert produit_de_recharge is not None, (
         "Aucun produit de recharge cree dans la caisse de `lespass` : le signal "
@@ -254,16 +252,9 @@ def test_federation_d_un_asset_fedow_core_entre_deux_lieux_v2(
         f"Tarifs du produit de recharge : {produit_de_recharge['tarifs']}, attendus "
         f"{NOMS_DES_TARIFS_DE_RECHARGE_ATTENDUS} (TARIFS_DEFAUT, fedow_core/signals.py)."
     )
-    # Sans point de vente CASHLESS, « 0 point de vente sans le produit » serait vrai
-    # par construction : on exige d'abord qu'il y en ait au moins un.
-    # / Without a CASHLESS POS, "0 POS without the product" would be trivially true.
-    assert produit_de_recharge["pv_cashless"] >= 1, (
-        "`lespass` n'a aucun point de vente CASHLESS : la verification suivante ne "
-        "prouverait rien. La demo doit en creer un."
-    )
-    assert produit_de_recharge["pv_cashless_sans_le_produit"] == 0, (
-        "Le produit de recharge doit etre dans tous les points de vente CASHLESS de "
-        f"`lespass` ({produit_de_recharge['pv_cashless']} au total)."
+    assert produit_de_recharge["points_de_vente_avec_le_produit"] == 0, (
+        "Le produit de recharge ne doit etre rattache a aucun point de vente : le "
+        "bouton « check carte » le propose sur tous les points de vente."
     )
     uuid_de_l_asset = etat_apres_creation["uuid"]
 

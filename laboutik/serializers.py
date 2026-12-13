@@ -1067,8 +1067,9 @@ class PanneauArticleNouveauPointDeVenteSerializer(serializers.Serializer):
 
     Utilise par ArticlePanelViewSet.point_de_vente_nouveau() (POST).
     - name : obligatoire, unique (sans tenir compte des majuscules).
-    - comportement : Direct ou Billetterie. Les autres types (Cashless, Tireuse,
-      Adhésions, Avancé) se créent dans l'admin.
+    - comportement : Direct ou Billetterie, comme dans l'admin. Les autres types ne
+      se créent plus à la main (Cashless, Adhésions, Avancé), ou se créent tout
+      seuls (Tireuse).
     - accepte_especes, accepte_carte_bancaire, accepte_cheque : cases à cocher.
       Une case décochée n'est pas envoyée par le navigateur : DRF la lit comme False.
     / Direct or Ticketing only; unchecked boxes are not posted and read as False.

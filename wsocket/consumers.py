@@ -9,6 +9,8 @@ et l'interface caisse (navigateur). Il est utilise pour :
 - Repondre aux pings du navigateur (mesure de latence)
 - Pousser des mises a jour de jauge billetterie (jauge_update)
 - Pousser des mises a jour de badges stock (stock_update)
+- Prevenir que les articles ont change (articles_modifies) : la caisse se
+  recharge des qu'elle est libre (laboutik/static/js/articles.js)
 - Envoyer des notifications aux caisses connectees (notification)
 
 FLUX :
@@ -147,6 +149,17 @@ class LaboutikConsumer(AsyncWebsocketConsumer):
         Reçoit une mise à jour de stock depuis le group Redis
         et la pousse au navigateur (OOB swap des badges stock).
         / Receives a stock update from the Redis group and pushes it to the browser.
+        """
+        await self.send(text_data=event["html"])
+
+    async def articles_modifies(self, event):
+        """
+        Reçoit « les articles ont changé » depuis le group du lieu et pousse au
+        navigateur le marqueur hors bande (hx_articles_modifies.html). La caisse
+        se recharge quand elle est libre (articles.js).
+        / Receives "articles changed" and pushes the OOB marker to the browser.
+
+        Envoyé par wsocket/broadcast.py:prevenir_les_caisses_que_les_articles_ont_change().
         """
         await self.send(text_data=event["html"])
 

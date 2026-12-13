@@ -1811,11 +1811,14 @@ def test_41_zone_recharger_d_un_tag_inconnu_n_interroge_jamais_fedow(lieu):
     inconnu en local répond 404, sans lire l'ancien Fedow ni créer de carte.
     / `recharge_carte` is not wired: unknown tag gives 404, no retrieve.
     """
-    client_http = client_du_caissier(lieu)
+    # La zone « Recharger » exige le mode recharge du responsable.
+    # / The "Top up" zone requires the manager's top-up mode.
+    client_http = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_pour_ce_compte(client_http, mode_recharge=True)
     tag_inconnu_en_local = tag_neuf()
 
     with ancien_fedow_simule() as fedow:
-        reponse = client_http.get(
+        reponse = client_http.post(
             URL_DE_LA_ZONE_RECHARGER, {"tag_id": tag_inconnu_en_local}
         )
 

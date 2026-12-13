@@ -1133,8 +1133,9 @@ def test_tireuse_affichee_en_litres_au_detail_au_ticket_et_au_z(lieu):
     assert "0,50 L" in texte_du_ticket, texte_du_ticket
     assert "/L" in texte_du_ticket, texte_du_ticket
 
-    # Le rapport : la ligne du fût dans « Ventes par produit ».
-    # / The report: the keg's row in "Sales by product".
+    # Le rapport : la ligne du fût dans le tableau de sa catégorie (colonnes :
+    # article, quantité vendue, …).
+    # / The report: the keg's row in its category table.
     rapport = rapport_de_l_instant_de_la_vente(vente)
     sections_affichees = sections_pour_affichage(
         {
@@ -1142,18 +1143,16 @@ def test_tireuse_affichee_en_litres_au_detail_au_ticket_et_au_z(lieu):
             "detail": rapport.section_detail(),
         }
     )
-    tableau_par_produit = None
+    lignes_du_fut = []
     for section in sections_affichees:
         for tableau in section["tableaux"]:
-            if tableau["testid"] == "detail-ventes-par-produit":
-                tableau_par_produit = tableau
-    assert tableau_par_produit is not None, "Le tableau « Ventes par produit » manque."
-    lignes_du_fut = []
-    for ligne_du_tableau in tableau_par_produit["lignes"]:
-        if ligne_du_tableau[1]["texte"] == nom_du_fut:
-            lignes_du_fut.append(ligne_du_tableau)
-    assert len(lignes_du_fut) == 1
-    cellule_de_la_quantite = lignes_du_fut[0][2]
+            if not tableau["testid"].startswith("detail-categorie-"):
+                continue
+            for ligne_du_tableau in tableau["lignes"]:
+                if ligne_du_tableau[0]["texte"] == nom_du_fut:
+                    lignes_du_fut.append(ligne_du_tableau)
+    assert len(lignes_du_fut) == 1, "La ligne du fût manque dans le détail."
+    cellule_de_la_quantite = lignes_du_fut[0][1]
     quantite_lue, unite_lue = quantite_et_unite(
         texte_normalise(cellule_de_la_quantite["texte"])
     )

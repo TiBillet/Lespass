@@ -6,7 +6,8 @@ PDF D'UNE CLÔTURE — les sections du rapport stocké, toutes dépliées
 LOCALISATION : comptabilite/templates/comptabilite/pdf/rapport_comptable.html
 
 Rendu par comptabilite/pdf.py `html_du_pdf_de_la_cloture`, imprimé par WeasyPrint.
-Reçoit `cloture` et `sections` (comptabilite/presentation.py). Styles dans le <head> :
+Reçoit `cloture` et `sections` (comptabilite/presentation.py). Les aides des sections
+sont regroupées sur une dernière page « Comment lire ce rapport ». Styles dans le <head> :
 WeasyPrint ne charge pas de feuille externe fiable. `lang` = la langue active (césure,
 lecture d'écran).
 / Rendered by html_du_pdf_de_la_cloture, printed by WeasyPrint; lang = active language.
@@ -30,6 +31,7 @@ lecture d'écran).
         /* Alignement : titre et cases d'une colonne suivent `a_droite` (presentation.py _tableau). */
         th.a-droite, td.a-droite { text-align: right; }
         td.nombre { font-family: "Courier New", monospace; white-space: nowrap; }
+        .aide-a-la-lecture { page-break-before: always; }
         .footer { margin-top: 24px; font-size: 8pt; color: #888; border-top: 1px solid #ccc; padding-top: 8px; }
         .footer code { font-family: "Courier New", monospace; font-size: 7pt; word-break: break-all; }
     </style>
@@ -69,6 +71,22 @@ lecture d'écran).
     {% empty %}
         <p>{% translate "Aucun rapport disponible." %}</p>
     {% endfor %}
+
+    {# L'aide à la lecture : un PDF ne se déplie pas, toutes les aides sont #}
+    {# regroupées sur une dernière page. / A PDF cannot unfold: all help on a last page. #}
+    {% if sections %}
+        <div class="aide-a-la-lecture">
+            <h2>{% translate "Comment lire ce rapport" %}</h2>
+            {% for section in sections %}
+                {% if section.aide %}
+                    <h3>{{ section.titre }}</h3>
+                    {% for paragraphe in section.aide %}
+                        <p class="phrase">{{ paragraphe }}</p>
+                    {% endfor %}
+                {% endif %}
+            {% endfor %}
+        </div>
+    {% endif %}
 
     <div class="footer">
         {% translate "Empreinte de la clôture" %} : <code>{{ cloture.hmac_hash|default:"—" }}</code>

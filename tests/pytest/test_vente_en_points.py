@@ -87,6 +87,7 @@ from BaseBillet.services_vente import (  # noqa: E402
 )
 import comptabilite.tasks  # noqa: E402
 from comptabilite.models import ClotureCaisse as ClotureCaisseUnique  # noqa: E402
+from comptabilite.presentation import sections_pour_affichage  # noqa: E402
 from comptabilite.rapport import RapportDesVentes  # noqa: E402
 from fedow_core.models import Asset  # noqa: E402
 from fabriques_ecran import (  # noqa: E402
@@ -1724,34 +1725,30 @@ class TestVenteEnPoints(FastTenantTestCase):
         assert "Points fidélité: 300.00" in ticket["footer"]
         assert ticket["total"]["amount"] == PRIX_VIN_CENTIMES
 
-    def test_l_ecran_de_cloture_montre_les_ventes_en_points(self):
-        """Ecran du Z, par la vraie route : les reglements de la J montrent les
-        points par monnaie, « Points fidélité » 300,00.
-        / Z screen, through the real route: the J's payments show points per
-        currency."""
+    def test_l_annexe_du_rapport_de_cloture_montre_les_ventes_en_points(self):
+        """L'annexe « Ventes en points ou en temps » du rapport de la J (fiche de
+        l'admin, PDF) montre « Points fidélité » 300,00. L'écran Z de la caisse ne
+        montre que l'essentiel en euros (chantier 08) : les points y sont absents, le
+        ticket Z les imprime (`test_le_ticket_z_imprime_mentionne_les_ventes_en_points`).
+        / The J report's points appendix shows 300.00 points; the register Z screen
+        only shows euro essentials."""
         self._vendre_un_pins_en_points_et_un_vin_en_especes()
 
-        reponse = self.navigateur.post(
-            "/laboutik/caisse/cloturer/", {"uuid_pv": str(self.point_de_vente.uuid)}
-        )
-
-        contenu = reponse.content.decode()
-        assert reponse.status_code == 200, contenu[:400]
-
-        debut_des_reglements = contenu.index('data-testid="cloture-reglements"')
-        bloc_des_reglements = contenu[debut_des_reglements:]
-        ligne_des_points = re.search(
-            r"<td[^>]*>Points fidélité</td>\s*<td[^>]*>([^<]*)</td>",
-            bloc_des_reglements,
-        )
-        assert ligne_des_points is not None, bloc_des_reglements[:800]
-        assert ligne_des_points.group(1).strip() == "300,00"
+        sections = sections_pour_affichage(self._cloture_unique_du_jour().rapport_json)
+        section_des_points = None
+        for section in sections:
+            if section["cle"] == "points":
+                section_des_points = section
+        assert section_des_points is not None, "Annexe des points absente."
+        ligne_des_points = section_des_points["tableaux"][0]["lignes"][0]
+        assert ligne_des_points[0]["texte"] == "Points fidélité"
+        assert ligne_des_points[1]["texte"] == "300,00"
 
     # La fiche d'une clôture, son PDF et le rapport temps réel de l'ancien moteur ne
     # sont plus joignables (tests/pytest/test_part_en_jetons.py, test 15), et l'ancien
     # moteur ne sait plus lire une vente de la caisse (moyen de la ligne vide, Q-H2).
-    # Les points de ces écrans sont lus sur le rapport des ventes unique : l'écran du
-    # Z (`test_l_ecran_de_cloture_montre_les_ventes_en_points`), le ticket Z et le
+    # Les points de ces écrans sont lus sur le rapport des ventes unique : l'annexe du
+    # Z (`test_l_annexe_du_rapport_de_cloture_montre_les_ventes_en_points`), le ticket Z et le
     # récapitulatif en cours (`test_l_ecran_du_ticket_x_montre_les_ventes_en_points`).
     # / The old engine's screens are unreachable and cannot read a register sale;
     # points are read on the single sales report (Z screen, Z ticket, current recap).

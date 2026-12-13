@@ -926,7 +926,7 @@ def test_une_recharge_masquee_ne_cree_pas_de_bouton(tenant):
 
         pdv = PointDeVente.objects.create(
             name=f'{TEST_PREFIX} PDV Recharge masquee',
-            comportement=PointDeVente.CASHLESS,
+            comportement=PointDeVente.DIRECT,
         )
         pdv.products.add(
             creer_article_de_caisse('Vente visible', categorie_pos=categorie_des_ventes),

@@ -1531,8 +1531,8 @@ def test_creer_un_point_de_vente_y_ajoute_l_article_et_le_donne_au_responsable(l
 
 
 def test_un_point_de_vente_cashless_ne_se_cree_pas_depuis_la_caisse(lieu):
-    """Le type Cashless se crée dans l'admin : refusé depuis la caisse.
-    / The Cashless type is created in the admin: refused from the POS."""
+    """Le type Cashless n'est plus utilisé : refusé depuis la caisse.
+    / The Cashless type is no longer used: refused from the POS."""
     article, _tarif = creer_un_article_avec_un_tarif()
     client = client_de_caisse(lieu, mode_gerant=True)
     nom = f"TEST_panneau Cashless {uuid.uuid4().hex[:6]}"

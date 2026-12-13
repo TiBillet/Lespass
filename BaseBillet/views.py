@@ -7662,7 +7662,7 @@ class EventWizard(viewsets.ViewSet):
     # and use a record to pre-fill the new place.
     # -------------------------------------------------------------------------
 
-    @action(detail=False, methods=["GET"], url_path="check-instance", url_name="check-instance")
+    @action(detail=False, methods=["POST"], url_path="check-instance", url_name="check-instance")
     def check_instance(self, request):
         """
         Détecte si l'email saisi correspond à un compte qui administre déjà une
@@ -7671,9 +7671,13 @@ class EventWizard(viewsets.ViewSet):
         / Detect whether the typed email belongs to an account that already
         manages TiBillet instance(s). Returns an invitation partial or empty.
 
+        POST et non GET : l'email ne doit jamais passer dans une URL (journaux
+        d'accès du serveur et du proxy).
+        / POST, not GET: the email must never be in a URL (access logs).
+
         LOCALISATION : BaseBillet/views.py
         """
-        email = (request.GET.get("email_proposeur") or "").strip()
+        email = (request.POST.get("email_proposeur") or "").strip()
         if not email:
             return HttpResponse("")
 

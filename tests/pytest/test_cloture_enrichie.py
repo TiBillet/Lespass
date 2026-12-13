@@ -87,6 +87,7 @@ URL_DE_LA_CLOTURE = '/laboutik/caisse/cloturer/'
 SECTIONS_DU_RAPPORT_D_UNE_J = {
     "en_tete",
     "chiffre_affaires",
+    "indicateurs",
     "reglements",
     "caisse_especes",
     "reconciliation",

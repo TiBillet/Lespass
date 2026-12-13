@@ -119,10 +119,9 @@ def produits_de_recharge(tenant_lespass):
             "produit_cadeau": produit_cadeau,
         }
 
-        # Le signal a rattache ces produits a TOUS les PV CASHLESS de la base de dev.
-        # On les retire partout, sinon ils s'affichent dans la vraie caisse.
-        # / The signal attached these products to EVERY cashless POS of the dev DB.
-        # Remove them everywhere, otherwise they show up in the real POS.
+        # Par precaution, on retire ces produits de tout point de vente : ils ne
+        # doivent pas s'afficher dans la vraie caisse.
+        # / Just in case, remove these products from every POS.
         from laboutik.models import PointDeVente
 
         for produit_de_test in (produit_local, produit_cadeau):
@@ -247,8 +246,8 @@ def point_de_vente_cashless_du_caissier(carte_caissier, point_de_vente):
         # Retire le PV du responsable : il ne doit pas rester dans la base de dev
         # / Remove the POS from the manager: it must not stay in the dev DB
         responsable.points_de_vente.remove(pv_cashless)
-        # Le signal y a rattache les produits de recharge : on les retire
-        # / The signal attached top-up products to it: remove them
+        # Vide le PV par precaution : rien ne doit rester rattache dans la base de dev
+        # / Empty the POS just in case: nothing must stay attached in the dev DB
         pv_cashless.products.clear()
 
 
@@ -369,6 +368,24 @@ def _champs_du_formulaire_de_recharge(contenu_html):
     ):
         champs[nom] = valeur
     return champs
+
+
+def _champs_de_recharge_forges_a_la_main(
+    carte_client, point_de_vente, produit, tarif, total_centimes
+):
+    """
+    Les champs de #card-recharge-form, écrits à la main : un POST forcé par un
+    responsable qui n'a pas le droit de recharger (recharge_carte lui répond 403).
+    / #card-recharge-form fields written by hand: a forged POST by a manager without
+      the top-up right (recharge_carte answers 403).
+    """
+    return {
+        "tag_id": carte_client.tag_id,
+        "uuid_pv": str(point_de_vente.uuid),
+        "total": str(total_centimes),
+        "cle_idempotence_paiement": str(uuid_module.uuid4()),
+        f"repid-{produit.uuid}--{tarif.uuid}": "1",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +535,7 @@ def test_retour_carte_inconnue_masque_les_autres_actions(tenant_lespass):
 
 
 # ---------------------------------------------------------------------------
-# 2. recharge_carte : les etapes
+# 2. recharge_carte : les etapes (POST, cumul « +1 / +5 / +10 »)
 # ---------------------------------------------------------------------------
 
 
@@ -526,7 +543,7 @@ def test_recharge_etape_combien_affiche_les_tarifs_du_produit(
     tenant_lespass, point_de_vente, carte_client, produits_de_recharge
 ):
     client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
-    reponse = client_http.get(
+    reponse = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
@@ -548,13 +565,14 @@ def test_recharge_tarif_fixe_affiche_la_confirmation_et_les_especes(
     produit_local = produits_de_recharge["produit_local"]
     tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
     client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
-    reponse = client_http.get(
+    reponse = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
             "uuid_pv": str(point_de_vente.uuid),
             "produit": str(produit_local.uuid),
-            "prix": str(tarif_5_euros.uuid),
+            "ajouts": str(tarif_5_euros.uuid),
+            "valider_le_cumul": "1",
         },
     )
     contenu = reponse.content.decode()
@@ -573,7 +591,7 @@ def test_recharge_montant_libre_invalide_affiche_une_erreur(
     produit_local = produits_de_recharge["produit_local"]
     tarif_libre = _tarif(produit_local, libre=True)
     client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
-    reponse = client_http.get(
+    reponse = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
@@ -596,7 +614,7 @@ def test_recharge_montant_libre_avec_virgule_donne_des_centimes(
     produit_local = produits_de_recharge["produit_local"]
     tarif_libre = _tarif(produit_local, libre=True)
     client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
-    reponse = client_http.get(
+    reponse = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
@@ -633,13 +651,14 @@ def test_recharge_payee_en_especes_credite_la_carte(
 
     # Etape CONFIRMER : on recupere les champs que htmx enverra
     # / CONFIRM step: get the fields htmx will send
-    reponse_confirmation = client_http.get(
+    reponse_confirmation = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
             "uuid_pv": str(point_de_vente.uuid),
             "produit": str(produit_local.uuid),
-            "prix": str(tarif_5_euros.uuid),
+            "ajouts": str(tarif_5_euros.uuid),
+            "valider_le_cumul": "1",
         },
     )
     champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
@@ -669,13 +688,14 @@ def test_recharge_tuiles_payantes_ouvrent_la_popup_de_confirmation(
     produit_local = produits_de_recharge["produit_local"]
     tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
     client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
-    reponse = client_http.get(
+    reponse = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
             "uuid_pv": str(point_de_vente.uuid),
             "produit": str(produit_local.uuid),
-            "prix": str(tarif_5_euros.uuid),
+            "ajouts": str(tarif_5_euros.uuid),
+            "valider_le_cumul": "1",
         },
     )
     contenu = reponse.content.decode()
@@ -728,13 +748,14 @@ def test_recharge_especes_avec_somme_donnee_a_virgule_credite_la_carte(
     client_http = _client_connecte_admin(tenant_lespass)
     _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
 
-    reponse_confirmation = client_http.get(
+    reponse_confirmation = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
             "uuid_pv": str(point_de_vente.uuid),
             "produit": str(produit_local.uuid),
-            "prix": str(tarif_5_euros.uuid),
+            "ajouts": str(tarif_5_euros.uuid),
+            "valider_le_cumul": "1",
         },
     )
     champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
@@ -759,13 +780,14 @@ def test_recharge_offerte_credite_la_carte_sans_paiement(
     client_http = _client_connecte_admin(tenant_lespass)
     _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
 
-    reponse_confirmation = client_http.get(
+    reponse_confirmation = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
             "uuid_pv": str(point_de_vente.uuid),
             "produit": str(produit_cadeau.uuid),
-            "prix": str(tarif_10.uuid),
+            "ajouts": str(tarif_10.uuid),
+            "valider_le_cumul": "1",
         },
     )
     contenu_confirmation = reponse_confirmation.content.decode()
@@ -805,16 +827,12 @@ def test_payer_une_recharge_sans_mode_recharge_refuse(
             pricesold__price__product=produit_local
         ).count()
 
-    reponse_confirmation = client_http.get(
-        URL_RECHARGE_CARTE,
-        {
-            "tag_id": carte_client.tag_id,
-            "uuid_pv": str(point_de_vente.uuid),
-            "produit": str(produit_local.uuid),
-            "prix": str(tarif_5_euros.uuid),
-        },
+    # Sans le droit, recharge_carte refuse : le POST vers payer() est forcé à la main,
+    # avec les champs que #card-recharge-form aurait portés.
+    # / Without the right, recharge_carte refuses: the payer() POST is forged by hand.
+    champs = _champs_de_recharge_forges_a_la_main(
+        carte_client, point_de_vente, produit_local, tarif_5_euros, total_centimes=500
     )
-    champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
     champs["moyen_paiement"] = "espece"
     reponse_paiement = client_http.post(URL_PAYER, champs)
 
@@ -844,16 +862,9 @@ def test_offrir_une_recharge_sans_mode_recharge_ne_credite_rien(
     client_http = _client_connecte_admin(tenant_lespass)
     _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
 
-    reponse_confirmation = client_http.get(
-        URL_RECHARGE_CARTE,
-        {
-            "tag_id": carte_client.tag_id,
-            "uuid_pv": str(point_de_vente.uuid),
-            "produit": str(produit_cadeau.uuid),
-            "prix": str(tarif_10.uuid),
-        },
+    champs = _champs_de_recharge_forges_a_la_main(
+        carte_client, point_de_vente, produit_cadeau, tarif_10, total_centimes=1000
     )
-    champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
     client_http.post(URL_IDENTIFIER_CLIENT, champs)
 
     with schema_context("lespass"):
@@ -875,7 +886,7 @@ def test_recharge_montant_libre_affiche_le_pave_numerique(
     produit_local = produits_de_recharge["produit_local"]
     tarif_libre = _tarif(produit_local, libre=True)
     client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
-    reponse = client_http.get(
+    reponse = client_http.post(
         URL_RECHARGE_CARTE,
         {
             "tag_id": carte_client.tag_id,
@@ -891,3 +902,171 @@ def test_recharge_montant_libre_affiche_le_pave_numerique(
     assert 'data-key="Backspace"' in contenu
     assert 'data-key="C"' not in contenu
     assert "disabled" in contenu.split('data-testid="recharge-btn-montant-ok"')[1][:40]
+
+
+def test_recharge_carte_sans_mode_recharge_refuse_la_zone(
+    tenant_lespass, point_de_vente, carte_client, produits_de_recharge
+):
+    """
+    Un responsable sans « mode recharge » n'obtient pas la zone « Recharger » :
+    elle montre le solde de la carte du client. Le droit est relu à chaque appel.
+    / A manager without top-up mode does not get the zone: 403, checked every call.
+    """
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=False)
+    reponse = client_http.post(
+        URL_RECHARGE_CARTE,
+        {
+            "tag_id": carte_client.tag_id,
+            "uuid_pv": str(point_de_vente.uuid),
+            "produit": str(produits_de_recharge["produit_local"].uuid),
+        },
+    )
+
+    assert reponse.status_code == 403
+
+
+def test_recharge_carte_refuse_le_get(
+    tenant_lespass, point_de_vente, carte_client, produits_de_recharge
+):
+    """
+    La zone « Recharger » ne répond qu'en POST : le tag de la carte du client ne
+    passe jamais dans une URL (journaux d'accès, Sentry).
+    / POST only: the client card tag never goes into a URL.
+    """
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
+    reponse = client_http.get(
+        URL_RECHARGE_CARTE,
+        {"tag_id": carte_client.tag_id, "uuid_pv": str(point_de_vente.uuid)},
+    )
+
+    assert reponse.status_code == 405
+
+
+def test_recharge_les_appuis_s_additionnent_dans_le_cumul(
+    tenant_lespass, point_de_vente, carte_client, produits_de_recharge
+):
+    """
+    « +5 », « +5 », « +1 » : le cumul affiche 11 €, la confirmation n'est pas encore
+    là, « Effacer » apparaît, et le bouton « +5 » enverra la liste plus lui-même.
+    / "+5", "+5", "+1": the sum shows 11 €, no confirmation yet, "Clear" shows up.
+    """
+    produit_local = produits_de_recharge["produit_local"]
+    tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
+    tarif_1_euro = _tarif(produit_local, montant_en_euros=1)
+    liste_des_appuis = f"{tarif_5_euros.uuid},{tarif_5_euros.uuid},{tarif_1_euro.uuid}"
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
+    reponse = client_http.post(
+        URL_RECHARGE_CARTE,
+        {
+            "tag_id": carte_client.tag_id,
+            "uuid_pv": str(point_de_vente.uuid),
+            "produit": str(produit_local.uuid),
+            "ajouts": liste_des_appuis,
+        },
+    )
+    contenu = reponse.content.decode()
+
+    assert reponse.status_code == 200
+    assert reponse.context["recharge"]["cumul_centimes"] == 1100
+    assert 'data-testid="recharge-confirmation"' not in contenu
+    assert 'data-testid="recharge-btn-effacer"' in contenu
+    assert f'"ajouts": "{liste_des_appuis},{tarif_5_euros.uuid}"' in contenu
+
+
+def test_recharge_sans_appui_le_cumul_est_desactive(
+    tenant_lespass, point_de_vente, carte_client, produits_de_recharge
+):
+    """
+    Aucun appui : le cumul vaut 0, son bouton est désactivé, pas de « Effacer ».
+    / No tap: the sum is 0, its button is disabled, no "Clear".
+    """
+    produit_local = produits_de_recharge["produit_local"]
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
+    reponse = client_http.post(
+        URL_RECHARGE_CARTE,
+        {
+            "tag_id": carte_client.tag_id,
+            "uuid_pv": str(point_de_vente.uuid),
+            "produit": str(produit_local.uuid),
+            "valider_le_cumul": "1",
+        },
+    )
+    contenu = reponse.content.decode()
+
+    assert reponse.context["recharge"]["cumul_centimes"] == 0
+    assert 'data-testid="recharge-confirmation"' not in contenu
+    assert 'data-testid="recharge-btn-effacer"' not in contenu
+    debut_du_bouton = contenu.index('data-testid="recharge-btn-cumul"')
+    bouton_du_cumul = contenu[contenu.rindex("<button", 0, debut_du_bouton):debut_du_bouton]
+    assert "disabled" in bouton_du_cumul
+
+
+def test_recharge_un_tarif_d_un_autre_produit_est_ignore_dans_le_cumul(
+    tenant_lespass, point_de_vente, carte_client, produits_de_recharge
+):
+    """
+    Un appui forgé avec le tarif d'un autre produit ne compte pas.
+    / A forged tap with another product's price does not count.
+    """
+    produit_local = produits_de_recharge["produit_local"]
+    tarif_du_cadeau = _tarif(produits_de_recharge["produit_cadeau"], montant_en_euros=10)
+    client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
+    reponse = client_http.post(
+        URL_RECHARGE_CARTE,
+        {
+            "tag_id": carte_client.tag_id,
+            "uuid_pv": str(point_de_vente.uuid),
+            "produit": str(produit_local.uuid),
+            "ajouts": str(tarif_du_cadeau.uuid),
+            "valider_le_cumul": "1",
+        },
+    )
+
+    assert reponse.context["recharge"]["cumul_centimes"] == 0
+    assert 'data-testid="recharge-confirmation"' not in reponse.content.decode()
+
+
+def test_recharge_le_cumul_valide_garde_une_ligne_par_tarif_et_credite_la_carte(
+    tenant_lespass,
+    point_de_vente,
+    carte_caissier,
+    carte_caissier_en_mode_recharge,
+    carte_client,
+    produits_de_recharge,
+):
+    """
+    « +5 », « +5 », « +1 », puis le cumul : la confirmation porte 2 x « 5 » et
+    1 x « 1 », total 11 €. Payé en espèces, la carte reçoit 11 €.
+    / "+5", "+5", "+1", then the sum: 2 x "5" and 1 x "1", 11 € credited.
+    """
+    produit_local = produits_de_recharge["produit_local"]
+    tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
+    tarif_1_euro = _tarif(produit_local, montant_en_euros=1)
+    client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
+
+    reponse_confirmation = client_http.post(
+        URL_RECHARGE_CARTE,
+        {
+            "tag_id": carte_client.tag_id,
+            "uuid_pv": str(point_de_vente.uuid),
+            "produit": str(produit_local.uuid),
+            "ajouts": f"{tarif_5_euros.uuid},{tarif_5_euros.uuid},{tarif_1_euro.uuid}",
+            "valider_le_cumul": "1",
+        },
+    )
+    champs = _champs_du_formulaire_de_recharge(reponse_confirmation.content.decode())
+
+    assert champs[f"repid-{produit_local.uuid}--{tarif_5_euros.uuid}"] == "2"
+    assert champs[f"repid-{produit_local.uuid}--{tarif_1_euro.uuid}"] == "1"
+    assert champs["total"] == "1100"
+
+    champs["moyen_paiement"] = "espece"
+    reponse_paiement = client_http.post(URL_PAYER, champs)
+
+    assert reponse_paiement.status_code == 200
+    with schema_context("lespass"):
+        solde_local = WalletService.obtenir_solde(
+            carte_client.wallet_ephemere, produits_de_recharge["asset_local"]
+        )
+    assert solde_local == 1100

@@ -565,7 +565,7 @@ class TestClotureCaisse(FastTenantTestCase):
         """
         Les deux ventes du calcul à la main, puis le bouton. L'écran du Z montre :
         - le chiffre d'affaires TTC : 15,50 € ;
-        - les règlements : espèces 10,50 €, carte bancaire 5,00 € ;
+        - les encaissements par moyen : espèces 10,50 €, carte bancaire 5,00 € ;
         - le tiroir : fond 50,00 €, solde théorique 60,50 € ;
         - la phrase de réconciliation (argent reçu 15,50 €).
         / The Z screen shows revenue, payments, cash drawer and reconciliation.
@@ -585,7 +585,7 @@ class TestClotureCaisse(FastTenantTestCase):
         )
         assert euros("15,50") in texte_du_chiffre_d_affaires
 
-        texte_des_reglements, _attributs = lire_l_element(page, "cloture-reglements")
+        texte_des_reglements, _attributs = lire_l_element(page, "cloture-encaissements")
         assert euros("10,50") in texte_des_reglements
         assert euros("5,00") in texte_des_reglements
 

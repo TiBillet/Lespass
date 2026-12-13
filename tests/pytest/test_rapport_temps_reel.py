@@ -333,9 +333,9 @@ class TestServiceEnCours(FastTenantTestCase):
         """
         Le décor du calcul à la main. Le ticket X porte une ligne espèces (700) et une
         ligne CB (500), un total de 1200 (chiffre d'affaires TTC). Son pied porte le
-        tiroir, lignes signées et non nulles : fond 50.00, espèces reçues 7.00,
-        espèces rendues −2.00, sorties −3.00, solde 52.00. Les corrections (0) ne
-        sont pas imprimées. Les lignes au-dessus du solde s'additionnent en solde :
+        tiroir, lignes signées et non nulles : fond 50.00, ventes en espèces 7.00,
+        espèces rendues −2.00, sorties −3.00, solde 52.00. Les recharges en espèces
+        (0) ne sont pas imprimées. Les lignes au-dessus du solde s'additionnent en solde :
         50 + 7 − 2 − 3 = 52.
         / X ticket: lines 700 and 500, total 1200; drawer lines 50.00, 7.00, −2.00,
         −3.00, balance 52.00, adding up.
@@ -352,7 +352,7 @@ class TestServiceEnCours(FastTenantTestCase):
         lignes_du_tiroir = self._lignes_du_tiroir_du_ticket(ticket)
         assert lignes_du_tiroir == [
             "Fond de caisse: 50.00 EUR",
-            "Espèces reçues: 7.00 EUR",
+            "Ventes en espèces: 7.00 EUR",
             "Espèces rendues: -2.00 EUR",
             "Sorties de caisse: -3.00 EUR",
             "Solde théorique: 52.00 EUR",
@@ -478,7 +478,7 @@ class TestServiceEnCours(FastTenantTestCase):
         # les textes attendus aussi.
         # / Read texts have their spaces collapsed: expected texts too.
         assert textes_des_elements(page, 'recap-mouvement-du-tiroir') == [
-            texte_sans_espaces_en_trop(f"Espèces reçues · {euros('7,00')}"),
+            texte_sans_espaces_en_trop(f"Ventes en espèces · {euros('7,00')}"),
             texte_sans_espaces_en_trop(f"Espèces rendues · {moins_euros('2,00')}"),
             texte_sans_espaces_en_trop(f"Sorties de caisse · {moins_euros('3,00')}"),
         ]
@@ -584,9 +584,9 @@ class TestServiceEnCours(FastTenantTestCase):
         )
         assert lignes_affichees == [
             ("Fond de caisse", euros("50,00")),
-            ("Espèces reçues", euros("7,00")),
+            ("Ventes en espèces", euros("7,00")),
+            ("Recharges en espèces", euros("0,00")),
             ("Espèces rendues", moins_euros("2,00")),
-            ("Corrections", euros("0,00")),
             ("Sorties de caisse", moins_euros("3,00")),
             ("Solde théorique", euros("52,00")),
         ]

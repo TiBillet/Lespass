@@ -130,21 +130,23 @@ SIGNE_MOINS = "\u2212"
 
 # Les sections d'une J, dans l'ordre de la fiche F §2 (data-testid du gabarit).
 # / The sections of a J, in the order of sheet F §2 (template data-testid).
+# Les sections d'une J, dans l'ordre du chantier 08, toutes ouvertes. L'annexe des
+# points n'existe que s'il y a des ventes en points (aucune dans ces tests).
+# / A J's sections in chantier 08 order, all open.
 SECTIONS_ESSENTIELLES_D_UNE_J = [
     "en-tete",
     "chiffre-affaires",
-    "reglements",
+    "indicateurs",
+    "encaissements",
     "caisse-especes",
-    "reconciliation",
     "offerts",
-]
-SECTIONS_REPLIEES_D_UNE_J = [
-    "annexe",
-    "points",
-    "marge-brute",
     "detail",
-    "integrite",
+    "marge-brute",
+    "reconciliation",
+    "annexe",
+    "controle",
 ]
+SECTIONS_REPLIEES_D_UNE_J = []
 
 
 def heure_de_paris(annee, mois, jour, heure, minute=0):
@@ -609,10 +611,11 @@ class TestComptabiliteAdmin(FastTenantTestCase):
 
     def test_fiche_d_une_j_sections_dans_l_ordre_de_la_fiche(self):
         """
-        La fiche d'une J montre d'abord l'essentiel (en-tête, chiffre d'affaires,
-        règlements, caisse espèces, réconciliation, offerts), puis, repliés dans des
-        `<details>`, l'annexe, les points, la marge brute, le détail et l'intégrité.
-        / A J page shows the essentials first, then folded details, in the sheet's order.
+        La fiche d'une J montre ses sections dans l'ordre du chantier 08, toutes
+        ouvertes : en-tête, chiffre d'affaires, indicateurs, encaissements, caisse
+        espèces, offerts, détail, marge brute, puis les annexes (réconciliation, avoirs
+        et recharges, contrôle).
+        / A J page shows its sections in chantier 08 order, all open.
         """
         self._vendre_des_jus_en_especes()
         cloture = self._cloturer_la_journee()
@@ -769,17 +772,23 @@ class TestComptabiliteAdmin(FastTenantTestCase):
 
     def test_integrite_ok(self):
         """
-        Une J dont la chaîne des ventes est intacte : l'intégrité dit « OK ».
-        / A J with an intact sales chain: integrity says "OK".
+        Une J dont la chaîne des ventes est intacte : l'annexe « Contrôle » dit « OK »
+        pour l'intégrité, sans phrase d'alerte ni tableau d'anomalies.
+        / A J with an intact sales chain: the control appendix says "OK".
         """
         self._vendre_des_jus_en_especes()
         cloture = self._cloturer_la_journee()
 
         sections = self._sections_en_francais(cloture.rapport_json)
-        integrite = self._section(sections, "integrite")
+        controle = self._section(sections, "controle")
+        derniere_ligne_du_controle = controle["tableaux"][0]["lignes"][-1]
 
-        assert integrite["phrase"] == "OK"
-        assert integrite["tableaux"] == []
+        assert derniere_ligne_du_controle[0]["texte"] == (
+            "Intégrité de la chaîne des ventes"
+        )
+        assert derniere_ligne_du_controle[1]["texte"] == "OK"
+        assert controle["phrase"] == ""
+        assert len(controle["tableaux"]) == 1
 
     def test_integrite_liste_les_anomalies(self):
         """
@@ -927,7 +936,7 @@ class TestComptabiliteAdmin(FastTenantTestCase):
         assert 'data-testid="comptabilite-section-chiffre-affaires"' in page
         assert euros("7,00") in page
         assert 'data-testid="comptabilite-section-caisse-especes"' not in page
-        assert 'data-testid="comptabilite-section-integrite"' not in page
+        assert "Intégrité de la chaîne des ventes" not in page
 
     # ------------------------------------------------------------------
     # Les libellés de l'en-tête et des règlements
@@ -939,8 +948,8 @@ class TestComptabiliteAdmin(FastTenantTestCase):
     ):
         """
         L'en-tête compte les opérations numérotées (toutes les ventes réglées, quelle
-        que soit leur nature), et dit combien sont des avoirs, des cartes vidées et des
-        corrections. Trois nombres différents, pour qu'une ligne ne puisse pas lire le
+        que soit leur nature). Le nombre des avoirs, des cartes vidées et des
+        corrections est dans l'annexe, plus dans l'en-tête (chantier 08). Trois nombres différents, pour qu'une ligne ne puisse pas lire le
         nombre d'une autre : une vente de deux jus ; une vente d'un jus et son avoir ;
         deux cartes vidées ; trois ventes d'un jus, chacune corrigée. Opérations :
         1 + 2 + 2 + 3 × 2 = 11, dont 1 avoir, 2 cartes vidées, 3 corrections. Le libellé
@@ -959,41 +968,47 @@ class TestComptabiliteAdmin(FastTenantTestCase):
             self._corriger_les_especes_en_cb(vente_corrigee, operateur)
         cloture = self._cloturer_la_journee()
 
-        lignes_de_l_en_tete = self._lignes_de_l_en_tete(
-            self._sections_en_francais(cloture.rapport_json)
-        )
+        sections = self._sections_en_francais(cloture.rapport_json)
+        lignes_de_l_en_tete = self._lignes_de_l_en_tete(sections)
 
         assert lignes_de_l_en_tete["Opérations numérotées"] == "11"
-        assert lignes_de_l_en_tete["dont avoirs"] == "1"
-        assert lignes_de_l_en_tete["dont cartes vidées"] == "2"
-        assert lignes_de_l_en_tete["dont corrections"] == "3"
+        assert "dont avoirs" not in lignes_de_l_en_tete
+        assert "dont cartes vidées" not in lignes_de_l_en_tete
+        assert "dont corrections" not in lignes_de_l_en_tete
         assert "Nombre de ventes" not in lignes_de_l_en_tete
 
-    def test_offert_des_reglements_dit_bouton_offrir_et_cadeaux_emis(self):
+        # Les nombres sont dans l'annexe (chantier 08).
+        # / The counts are in the appendix.
+        annexe = self._section(sections, "annexe")
+        tableau_des_avoirs = self._tableau(annexe, "annexe-avoirs")
+        assert tableau_des_avoirs["lignes"][0][1]["texte"] == "1"
+        nombres_des_recharges = {}
+        for ligne in self._tableau(annexe, "annexe-recharges-et-cartes")["lignes"]:
+            nombres_des_recharges[ligne[0]["texte"]] = ligne[1]["texte"]
+        assert nombres_des_recharges["Cartes vidées"] == "2"
+        tableau_des_corrections = self._tableau(annexe, "annexe-corrections")
+        assert len(tableau_des_corrections["lignes"]) == 3
+
+    def test_encaissements_par_moyen_argent_et_cashless_sans_hors_argent(self):
         """
-        Le bloc « hors argent » des règlements nomme son offert « Offert (bouton
-        OFFRIR et cadeaux émis) » : il additionne les règlements offerts, recharge
-        cadeau comprise, alors que la section « Offerts » ne compte que le bouton
-        OFFRIR.
-        / The payments' off-money "offered" line names what it adds up.
+        La section « Encaissements par moyen » (ex-« Règlements ») montre l'argent par
+        moyen et le cashless par monnaie. L'offert est dans le chiffre d'affaires par
+        moyen, les points en annexe : plus de tableau « hors argent » (chantier 08).
+        / Collections by method: money and cashless tables, no off-money table.
         """
         self._vendre_des_jus_en_especes()
         cloture = self._cloturer_la_journee()
 
         sections = self._sections_en_francais(cloture.rapport_json)
-        tableau_hors_argent = self._tableau(
-            self._section(sections, "reglements"), "reglements-hors-argent"
-        )
+        encaissements = self._section(sections, "encaissements")
+        testids_des_tableaux = []
+        for tableau in encaissements["tableaux"]:
+            testids_des_tableaux.append(tableau["testid"])
+        tableau_de_l_argent = self._tableau(encaissements, "encaissements-argent")
 
-        assert (
-            tableau_hors_argent["lignes"][0][0]["texte"]
-            == "Offert (bouton OFFRIR et cadeaux émis)"
-        )
-
-    # ------------------------------------------------------------------
-    # Les mentions légales, figées dans le Z
-    # / Legal mentions, frozen in the Z
-    # ------------------------------------------------------------------
+        assert testids_des_tableaux == ["encaissements-argent", "encaissements-cashless"]
+        assert tableau_de_l_argent["lignes"][0][0]["texte"] == "Espèces"
+        assert tableau_de_l_argent["lignes"][0][1]["texte"] == euros("3,50")
 
     def test_mentions_legales_affichees_et_figees_dans_le_z(self):
         """
@@ -1226,7 +1241,7 @@ class TestComptabiliteAdmin(FastTenantTestCase):
         assert "integrite" not in contexte["rapport"]
         assert 'data-testid="comptabilite-section-habitus-cartes"' in page
         assert 'data-testid="comptabilite-section-operateurs"' in page
-        assert 'data-testid="comptabilite-section-integrite"' not in page
+        assert 'data-testid="comptabilite-section-controle"' not in page
         assert operateur.email in page
 
     def test_gabarit_du_rapport_temps_reel_rendu_par_la_vue(self):
@@ -1267,4 +1282,4 @@ class TestComptabiliteAdmin(FastTenantTestCase):
         assert 'data-testid="comptabilite-section-chiffre-affaires"' in page
         assert 'data-testid="comptabilite-section-habitus-cartes"' in page
         assert 'data-testid="comptabilite-section-operateurs"' in page
-        assert 'data-testid="comptabilite-section-integrite"' not in page
+        assert 'data-testid="comptabilite-section-controle"' not in page

@@ -1092,30 +1092,37 @@ class Command(BaseCommand):
                 },
             )
 
-            # PV Cashless : charge automatiquement les recharges (type CASHLESS)
-            # Les articles du M2M sont charges en plus.
-            # / Cashless POS: auto-loads top-up products (CASHLESS type)
-            # M2M articles are loaded in addition.
-            # accepte_especes et accepte_carte_bancaire = True :
-            # les recharges euros (RE) doivent etre payees en especes ou CB.
-            # Les recharges cadeau (RC) et temps (TM) sont gratuites (auto-creditees).
-            # / accepte_especes and accepte_carte_bancaire = True:
-            # euro top-ups (RE) must be paid with cash or card.
-            # Gift (RC) and time (TM) top-ups are free (auto-credited).
-            pdv_cashless, _ = PointDeVente.objects.update_or_create(
-                name="Cashless",
-                defaults={
-                    "icon": "account_balance_wallet",
-                    "comportement": PointDeVente.CASHLESS,
-                    "service_direct": True,
-                    "afficher_les_prix": True,
-                    "accepte_especes": True,
-                    "accepte_carte_bancaire": True,
-                    "accepte_cheque": False,
-                    "accepte_commandes": False,
-                    "poid_liste": 3,
-                },
-            )
+            # EN SOMMEIL : le point de vente Cashless n'est plus cree. Les recharges
+            # et le vidage de carte se font depuis le bouton « check carte », sur
+            # tous les points de vente. Ce code est garde : il pourra servir a vendre
+            # des recharges dans le panier (par exemple recharge + adhesion).
+            # / DORMANT: the Cashless POS is no longer created ("check card" replaces
+            #   it). Kept to sell top-ups in the cart later.
+            #
+            # # PV Cashless : charge automatiquement les recharges (type CASHLESS)
+            # # Les articles du M2M sont charges en plus.
+            # # / Cashless POS: auto-loads top-up products (CASHLESS type)
+            # # M2M articles are loaded in addition.
+            # # accepte_especes et accepte_carte_bancaire = True :
+            # # les recharges euros (RE) doivent etre payees en especes ou CB.
+            # # Les recharges cadeau (RC) et temps (TM) sont gratuites (auto-creditees).
+            # # / accepte_especes and accepte_carte_bancaire = True:
+            # # euro top-ups (RE) must be paid with cash or card.
+            # # Gift (RC) and time (TM) top-ups are free (auto-credited).
+            # pdv_cashless, _ = PointDeVente.objects.update_or_create(
+            #     name="Cashless",
+            #     defaults={
+            #         "icon": "account_balance_wallet",
+            #         "comportement": PointDeVente.CASHLESS,
+            #         "service_direct": True,
+            #         "afficher_les_prix": True,
+            #         "accepte_especes": True,
+            #         "accepte_carte_bancaire": True,
+            #         "accepte_cheque": False,
+            #         "accepte_commandes": False,
+            #         "poid_liste": 3,
+            #     },
+            # )
 
             # PV Adhesion : charge automatiquement tous les produits adhesion (type ADHESION)
             # Les articles du M2M sont charges en plus.
@@ -1310,32 +1317,38 @@ class Command(BaseCommand):
             )
             pdv_terrasse.products.set(terrasse_products)
 
-            # Cashless : les produits de recharge sont crees par le signal Asset.
-            # Comme les Assets sont crees AVANT les PV, le signal n'a pas pu
-            # les attacher automatiquement. On les ajoute ici.
-            # / Cashless: top-up products are created by the Asset signal.
-            # Since Assets are created BEFORE POS, the signal couldn't
-            # auto-attach them. We add them here.
-            produits_recharge = Product.objects.filter(
-                asset__isnull=False,
-                methode_caisse__in=[
-                    Product.RECHARGE_EUROS,
-                    Product.RECHARGE_CADEAU,
-                    Product.RECHARGE_TEMPS,
-                ],
-            )
-            for produit_recharge in produits_recharge:
-                pdv_cashless.products.add(produit_recharge)
-            # Ajouter le bouton "Vider la carte" au PV Cashless
-            # / Add the "Empty card" button to Cashless POS
-            pdv_cashless.products.add(produit_vider_carte)
+            # EN SOMMEIL : les recharges ne sont plus rattachees au point de vente Cashless. Les recharges
+            # et le vidage de carte se font depuis le bouton « check carte », sur
+            # tous les points de vente. Ce code est garde : il pourra servir a vendre
+            # des recharges dans le panier (par exemple recharge + adhesion).
+            # / DORMANT: top-ups are no longer attached to the Cashless POS ("check card" replaces
+            #   it). Kept to sell top-ups in the cart later.
+            #
+            # # Cashless : les produits de recharge sont crees par le signal Asset.
+            # # Comme les Assets sont crees AVANT les PV, le signal n'a pas pu
+            # # les attacher automatiquement. On les ajoute ici.
+            # # / Cashless: top-up products are created by the Asset signal.
+            # # Since Assets are created BEFORE POS, the signal couldn't
+            # # auto-attach them. We add them here.
+            # produits_recharge = Product.objects.filter(
+            #     asset__isnull=False,
+            #     methode_caisse__in=[
+            #         Product.RECHARGE_EUROS,
+            #         Product.RECHARGE_CADEAU,
+            #         Product.RECHARGE_TEMPS,
+            #     ],
+            # )
+            # for produit_recharge in produits_recharge:
+            #     pdv_cashless.products.add(produit_recharge)
+            # # Ajouter le bouton "Vider la carte" au PV Cashless
+            # # / Add the "Empty card" button to Cashless POS
+            # pdv_cashless.products.add(produit_vider_carte)
 
             self.stdout.write(
                 f"  Points de vente : "
                 f"{pdv_bar} ({bar_products.count()} produits), "
                 f"{pdv_restaurant} ({restaurant_products.count()} produits), "
                 f"{pdv_terrasse} ({terrasse_products.count()} produits), "
-                f"{pdv_cashless} ({pdv_cashless.products.count()} produits), "
                 f"{pdv_adhesion} ({pdv_adhesion.products.count()} produits), "
                 f"{pdv_mix} ({pdv_mix.products.count()} produits), "
                 f"{pdv_festival} ({pdv_festival.products.count()} produits)"
@@ -1417,7 +1430,6 @@ class Command(BaseCommand):
                     pdv_bar,
                     pdv_restaurant,
                     pdv_terrasse,
-                    pdv_cashless,
                     pdv_adhesion,
                     pdv_mix,
                     pdv_festival,
@@ -1434,16 +1446,37 @@ class Command(BaseCommand):
             # Le caissier de démo ci-dessus est en mode recharge : il ouvre seulement
             # par sa carte (laboutik.models.responsables_choisissables_dans_la_liste).
             # Les responsables suivants couvrent les autres cas :
-            # 1. « Gérante Carte Seule » : carte NFC uniquement, absente de la liste ;
-            # 2. « Bénévole Avec Carte » : carte ET liste, sans recharge, deux PV ;
-            # 3. « Bénévole Sans Carte » : liste seulement, aucun droit, un PV ;
-            # 4. une ancienne carte primaire SANS compte : la caisse affiche
+            # 1. « Admin Gérant » : liste seulement, mode gérant SANS recharge, tous
+            #    les PV. Son prénom commence par « A » : la liste est triée par prénom
+            #    (ResponsableCaisse.Meta.ordering), il apparaît donc en premier ;
+            # 2. « Gérante Carte Seule » : carte NFC uniquement, absente de la liste ;
+            # 3. « Bénévole Avec Carte » : carte ET liste, sans recharge, deux PV ;
+            # 4. « Bénévole Sans Carte » : liste seulement, aucun droit, un PV ;
+            # 5. une ancienne carte primaire SANS compte : la caisse affiche
             #    « Carte primaire mais non liée à un responsable ».
-            # Les cartes 1, 2 et 4 existent chez l'ancien Fedow (demo_data_v2,
+            # Les cartes 2, 3 et 5 existent chez l'ancien Fedow (demo_data_v2,
             # _seed_cartes_nfc_fedow) et dans le simulateur NFC (laboutik/views.py).
-            # / The other opening cases: card only, card + list, list only, and an
-            #   old primary card without an account.
+            # / The other opening cases: manager without top-up (first in the list),
+            #   card only, card + list, list only, and an old primary card without
+            #   an account.
             cas_des_responsables_de_demo = [
+                {
+                    "tag_id": None,
+                    "email": "admin.gerant@tibillet.localhost",
+                    "prenom": "Admin",
+                    "nom": "Gérant",
+                    "edit_mode": True,
+                    "mode_recharge": False,
+                    "carte_nfc_obligatoire": False,
+                    "points_de_vente": [
+                        pdv_bar,
+                        pdv_restaurant,
+                        pdv_terrasse,
+                        pdv_adhesion,
+                        pdv_mix,
+                        pdv_festival,
+                    ],
+                },
                 {
                     "tag_id": settings.DEMO_TAGID_CM_CARTE_SEULE,
                     "email": "gerante.carte-seule@tibillet.localhost",
@@ -1452,7 +1485,7 @@ class Command(BaseCommand):
                     "edit_mode": True,
                     "mode_recharge": True,
                     "carte_nfc_obligatoire": True,
-                    "points_de_vente": [pdv_bar, pdv_restaurant, pdv_terrasse, pdv_cashless],
+                    "points_de_vente": [pdv_bar, pdv_restaurant, pdv_terrasse],
                 },
                 {
                     "tag_id": settings.DEMO_TAGID_CM_BENEVOLE,
@@ -1462,7 +1495,7 @@ class Command(BaseCommand):
                     "edit_mode": False,
                     "mode_recharge": False,
                     "carte_nfc_obligatoire": False,
-                    "points_de_vente": [pdv_bar, pdv_cashless],
+                    "points_de_vente": [pdv_bar, pdv_restaurant],
                 },
                 {
                     "tag_id": None,
