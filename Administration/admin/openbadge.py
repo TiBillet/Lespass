@@ -83,6 +83,14 @@ class BadgesADonnerInline(TabularInline):
     template_before = "admin/openbadge/badges_a_donner_before.html"
     texte_d_explication = ""
 
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        # La table de liaison est créée par Django : sa colonne vers Badge porte le nom
+        # technique « badge ». On lui donne le libellé affiché à l'écran : « Groupe ».
+        # / The auto-created through table names its column "badge": show "Groupe".
+        if db_field.name == "badge":
+            kwargs["label"] = pgettext_lazy("openbadge", "Groupe")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 

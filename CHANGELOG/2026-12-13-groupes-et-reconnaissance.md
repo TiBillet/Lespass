@@ -42,7 +42,7 @@ et une personne demande à être reconnue dans un groupe.
 | `openbadge/serializers.py`, `openbadge/tasks.py` | Messages d'erreur et e-mails |
 | `openbadge/templates/openbadge/partials/*.html` | « Mes groupes », bouton « Demander la reconnaissance » |
 | `pages/templates/pages/{V2,classic}/vues/compte/openbadges.html`, `index.html` | Titre et raccourci « Mes groupes » |
-| `Administration/admin/openbadge.py`, `Administration/templates/admin/openbadge/badges_a_donner_before.html` | Admin : onglets, colonnes, action, messages |
+| `Administration/admin/openbadge.py`, `Administration/templates/admin/openbadge/badges_a_donner_before.html` | Admin : onglets, colonnes, action, messages ; la colonne de l'onglet « Groupes » des fiches source affiche « Groupe » (au lieu du nom technique « Badge » de la table de liaison) |
 | `Administration/admin/dashboard.py` | Menu et carte du module (icône `groups` pour la liste des groupes) |
 | `Administration/recap_quotidien.py` | Rubrique « Demandes de reconnaissance » |
 | `BaseBillet/models.py`, `booking/models.py` | Libellés de `module_openbadge`, `badges_a_donner`, `brevo_folder_id` |
