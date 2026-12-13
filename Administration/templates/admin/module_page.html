@@ -47,12 +47,30 @@ de fil d'Ariane. L'onglet du navigateur, lui, doit porter le nom du module.
         {# une meme page, c'est faux pour un lecteur d'ecran. Le niveau   #}
         {# de titre ne dicte pas la taille : celle-ci vient du CSS.       #}
         {# / Unfold's header already carries the page's only <h1>.        #}
-        <h2 class="tb-entete-titre">
-            {% if icone_du_module %}
-                <span class="material-symbols-outlined" aria-hidden="true">{{ icone_du_module }}</span>
+        {# Le titre, et en face un bouton pour ouvrir l'interface du module.  #}
+        {# Aujourd'hui, seul le module Caisse en a un (page_de_module).        #}
+        {# / The title, with a button facing it to open the module's interface. #}
+        <div class="tb-entete-ligne">
+            <h2 class="tb-entete-titre">
+                {% if icone_du_module %}
+                    <span class="material-symbols-outlined" aria-hidden="true">{{ icone_du_module }}</span>
+                {% endif %}
+                {{ titre_du_module }}
+            </h2>
+
+            {% if lien_ouvrir_la_caisse %}
+                {# Nouvel onglet : l'admin reste ouverte derriere la caisse. #}
+                {# / New tab: the admin stays open behind the POS. #}
+                <a class="tb-carte-ouvrir"
+                   href="{{ lien_ouvrir_la_caisse }}"
+                   target="_blank" rel="noopener noreferrer"
+                   data-testid="module-page-ouvrir-caisse">
+                    {% translate "Ouvrir la caisse" %}
+                    <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
+                    <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">{% translate "(nouvel onglet)" %}</span>
+                </a>
             {% endif %}
-            {{ titre_du_module }}
-        </h2>
+        </div>
 
         {% if sous_titre_du_domaine %}
             <p class="tb-entete-sous-titre">{{ sous_titre_du_domaine }}</p>

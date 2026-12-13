@@ -2778,6 +2778,19 @@ class Event(models.Model):
 
     show_time = models.BooleanField(default=True, verbose_name=_("Afficher l'heure de l'évènement"))
 
+    # Lu par la page de l'événement (EventMVT.retrieve). Le bouton n'apparaît que si un
+    # planning bénévole actif a un besoin à venir le même jour (booking/benevolat.py).
+    # / Read by the event page. The button shows only if an active volunteer planning
+    # has an upcoming need on the same day.
+    afficher_invitation_benevolat = models.BooleanField(
+        default=True,
+        verbose_name=_("Afficher une invitation au planning bénévole"),
+        help_text=_(
+            "Si un planning bénévole a des créneaux le jour de l'évènement, la page de "
+            "l'évènement affiche le bouton « Je veux être bénévole sur cet évènement »."
+        ),
+    )
+
     def image_de_l_evenement_ou_de_sa_galerie(self):
         """
         Renvoie l'image principale de l'événement.

@@ -131,14 +131,17 @@ class StockAdmin(ModelAdmin):
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def get_form(self, request, obj=None, **kwargs):
-        # Retirer le lien "+" (ajout produit) du widget autocomplete.
+        # Retirer tous les liens vers le produit (ajouter, modifier, afficher)
+        # du widget autocomplete. Sans lien, Unfold n'affiche plus le menu « ⋮ ».
         # autocomplete_fields recrée le widget après formfield_for_foreignkey,
-        # donc can_add_related doit être mis ici, sur la form finale.
-        # / Remove "+" (add product) link from autocomplete widget.
+        # donc ces drapeaux doivent être mis ici, sur la form finale.
+        # / Remove every product link (add, change, view) from the autocomplete
+        # widget, so Unfold no longer shows the "⋮" menu.
         form = super().get_form(request, obj, **kwargs)
         if "product" in form.base_fields:
             form.base_fields["product"].widget.can_add_related = False
             form.base_fields["product"].widget.can_change_related = False
+            form.base_fields["product"].widget.can_view_related = False
         return form
 
     list_display = [

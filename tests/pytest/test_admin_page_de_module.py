@@ -235,3 +235,42 @@ def test_chaque_page_est_rangee_dans_exactement_une_categorie(lieu_et_superadmin
             f"Module {section['_slug']} : {nombre_range} pages rangees "
             f"pour {len(section['items'])} pages reelles."
         )
+
+
+@pytest.mark.django_db
+def test_la_page_caisse_a_le_bouton_ouvrir_la_caisse(navigateur, lieu_et_superadmin):
+    """
+    La page du module Caisse porte un bouton « Ouvrir la caisse » vers LaBoutik.
+    / The Caisse module page carries an "Open the POS" button.
+
+    Le bouton n'existe que si la caisse est active et le lieu en moteur V2.
+    Le test lit ces deux conditions sans les modifier : la base de dev est partagee.
+    / Only for an active POS on a V2 venue; both read, never changed.
+    """
+    from Customers.models import lieu_en_moteur_legacy
+
+    tenant, _domaine, _utilisateur = lieu_et_superadmin
+    with tenant_context(tenant):
+        caisse_active = Configuration.get_solo().module_caisse
+        lieu_legacy = lieu_en_moteur_legacy()
+    if not caisse_active or lieu_legacy:
+        pytest.fail("Le lieu 'lespass' doit avoir la caisse active et le moteur V2.")
+
+    reponse = navigateur.get(reverse("staff_admin:page_de_module", args=["caisse"]))
+    contenu = reponse.content.decode()
+
+    assert reponse.status_code == 200
+    assert 'data-testid="module-page-ouvrir-caisse"' in contenu
+    assert 'href="/laboutik/caisse/"' in contenu
+
+
+@pytest.mark.django_db
+def test_les_autres_modules_n_ont_pas_le_bouton_ouvrir_la_caisse(navigateur):
+    """
+    La page d'un autre module (Agenda) n'a pas le bouton « Ouvrir la caisse ».
+    / Another module's page has no "Open the POS" button.
+    """
+    reponse = navigateur.get(reverse("staff_admin:page_de_module", args=["agenda"]))
+
+    assert reponse.status_code == 200
+    assert 'data-testid="module-page-ouvrir-caisse"' not in reponse.content.decode()

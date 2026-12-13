@@ -1206,6 +1206,16 @@ html.dark .tb-carte-ouvrir:hover {
   margin-bottom: 22px;
 }
 
+/* Le titre a gauche, un bouton d'action a droite (page d'un module).
+   / Title on the left, an action button on the right (module page). */
+.tb-entete-ligne {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .tb-entete-titre {
   display: flex;
   align-items: center;

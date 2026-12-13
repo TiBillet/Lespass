@@ -4529,6 +4529,22 @@ class EventMVT(viewsets.ViewSet):
                                                          'total_value'] or 0
             template_context['inscrits'] = Ticket.objects.filter(reservation__event__parent=event).count()
 
+        # Bouton « Je veux être bénévole sur cet évènement » : un par planning bénévole
+        # actif qui a un besoin à venir le jour de l'événement. Seulement pour un événement
+        # du lieu (les plannings sont dans le schéma du lieu), module bénévolat activé,
+        # et case cochée sur la fiche de l'événement.
+        # / One "I want to volunteer" button per active planning with a need that day.
+        plannings_benevoles_de_l_evenement = []
+        invitation_benevolat_possible = (
+            event_in_this_tenant
+            and template_context["config"].module_benevolat
+            and event.afficher_invitation_benevolat
+        )
+        if invitation_benevolat_possible:
+            from booking.benevolat import plannings_qui_cherchent_du_monde_pour_l_evenement
+            plannings_benevoles_de_l_evenement = plannings_qui_cherchent_du_monde_pour_l_evenement(event)
+        template_context['plannings_benevoles_de_l_evenement'] = plannings_benevoles_de_l_evenement
+
         events_a_afficher = []
         dated_events, paginated_info, all_dates_list, all_tags_list, all_thematiques_list = EventMVT.federated_events_filter()
         for date_key, events in dated_events.items():

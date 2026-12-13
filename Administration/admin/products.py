@@ -1743,10 +1743,12 @@ class ProductAdmin(ModelAdmin):
 
         Il reste ici :
         - les produits archives ne sont jamais proposes ;
-        - Stock : uniquement les articles de vente (VT). Pas de limit_choices_to
-          sur Stock.product, car les futs (categorie U) ont aussi un stock.
+        - Stock : uniquement les articles de vente (VT) qui n'ont pas encore de
+          stock. Pas de limit_choices_to sur Stock.product, car les futs
+          (categorie U) ont aussi un stock.
         / Remaining: archived products are never offered; Stock autocomplete
-        offers sale articles only (no limit_choices_to: kegs have stock too).
+        offers sale articles without a stock yet (no limit_choices_to: kegs
+        have stock too).
         """
         queryset, use_distinct = super().get_search_results(
             request, queryset, search_term
@@ -1757,12 +1759,29 @@ class ProductAdmin(ModelAdmin):
 
         queryset = queryset.exclude(archive=True)
 
-        referer = request.headers.get("Referer", "")
-        if "inventaire/stock" in referer:
-            # Autocomplete depuis StockAdmin : uniquement articles de vente (VT)
-            # Pas les recharges, adhésions, consignes, etc.
-            # / Autocomplete from StockAdmin: only sale articles (VT)
-            queryset = queryset.filter(methode_caisse=Product.VENTE)
+        # Django nomme le champ source dans les paramètres GET de l'autocomplétion.
+        # / Django names the source field in the autocomplete GET parameters.
+        champ_source_de_l_autocompletion = (
+            request.GET.get("app_label"),
+            request.GET.get("model_name"),
+            request.GET.get("field_name"),
+        )
+        demande_par_le_champ_produit_du_stock = (
+            champ_source_de_l_autocompletion == ("inventaire", "stock", "product")
+        )
+        if demande_par_le_champ_produit_du_stock:
+            # Uniquement les articles de vente (VT) : pas les recharges,
+            # adhésions, consignes, etc.
+            # On retire aussi les articles qui ont déjà un stock : un produit
+            # n'a qu'un seul stock (OneToOne).
+            # Ce filtre ne pilote que l'affichage. La validation est faite par
+            # StockAdmin.formfield_for_foreignkey et par la contrainte OneToOne.
+            # / Sale articles without a stock yet. Display only: validation is
+            # done by StockAdmin.formfield_for_foreignkey and the OneToOne.
+            queryset = queryset.filter(
+                methode_caisse=Product.VENTE,
+                stock_inventaire__isnull=True,
+            )
 
         return queryset, use_distinct
 

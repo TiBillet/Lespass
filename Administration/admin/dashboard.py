@@ -1808,6 +1808,18 @@ def page_de_module(request, slug):
 
     domaine = DOMAINES.get(section.get("_domaine")) or {}
 
+    # Le bouton « Ouvrir la caisse », en face du titre de la page du module
+    # Caisse. Meme lien et meme regle que la carte du tableau de bord
+    # (_poser_le_lien_d_ouverture) : pas de bouton pour un lieu encore
+    # legacy, la caisse V2 le refuse et le lien menerait a un 403.
+    # Cette page n'existe que si module_caisse est actif : pas besoin de le
+    # tester ici.
+    # / "Open the POS" button on the Caisse module page, same rule as the
+    #   dashboard card: none for a still-legacy venue.
+    lien_ouvrir_la_caisse = None
+    if slug == "caisse" and not lieu_en_moteur_legacy():
+        lien_ouvrir_la_caisse = MODULE_FIELDS["module_caisse"]["link_url"]
+
     # La barre haute d'Unfold et le contenu ne doivent PAS dire la meme chose.
     # `title` alimente {% header_title %}, qui est en realite un fil d'Ariane :
     # on lui donne donc le PARENT (le domaine), et le contenu porte le titre
@@ -1832,6 +1844,7 @@ def page_de_module(request, slug):
         ),
         "onglets": onglets,
         "pages_de_l_onglet": pages_affichees,
+        "lien_ouvrir_la_caisse": lien_ouvrir_la_caisse,
     }
     return render(request, "admin/module_page.html", contexte)
 

@@ -345,6 +345,56 @@ def evenements_par_jour_de_la_semaine(lundi, fuseau_du_lieu):
     return evenements_par_jour
 
 
+def plannings_qui_cherchent_du_monde_pour_l_evenement(evenement):
+    """
+    Les plannings bénévoles qui ont un besoin à venir le jour de cet événement.
+    Sert au bouton « Je veux être bénévole sur cet évènement » de la page événement.
+    / The volunteer plannings with an upcoming need on this event's day(s).
+
+    LOCALISATION : booking/benevolat.py
+    Appelée par EventMVT.retrieve (BaseBillet/views.py).
+
+    C'est le chemin inverse de evenements_par_jour_de_la_semaine() : les jours de
+    l'événement viennent de la même règle (jours_ou_afficher_un_evenement). Un planning
+    compte s'il est actif (published) et s'il a, l'un de ces jours, un besoin pas encore
+    passé. Aucun lien en base entre un planning et un événement : seule la date compte.
+    / Reverse of evenements_par_jour_de_la_semaine(): same day rule, no DB link.
+
+    :return: une liste de dicts {"planning": PlanningBenevole, "semaine": date}, un par
+        planning, dans l'ordre du premier besoin. "semaine" est le premier jour de
+        l'événement : le lien ouvre le planning sur la semaine de l'événement.
+    """
+    fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+    debut = evenement.datetime.astimezone(fuseau_du_lieu)
+    fin = None
+    if evenement.end_datetime:
+        fin = evenement.end_datetime.astimezone(fuseau_du_lieu)
+    jours_de_l_evenement = jours_ou_afficher_un_evenement(debut, fin)
+
+    besoins_de_ces_jours = (
+        BesoinBenevole.objects.filter(
+            planning__published=True,
+            date__in=jours_de_l_evenement,
+        )
+        .select_related("planning")
+        .order_by("date", "heure_debut")
+    )
+
+    plannings_trouves = []
+    uuids_des_plannings_deja_trouves = set()
+    for besoin in besoins_de_ces_jours:
+        if besoin.planning_id in uuids_des_plannings_deja_trouves:
+            continue
+        if besoin.est_passe(fuseau_du_lieu):
+            continue
+        uuids_des_plannings_deja_trouves.add(besoin.planning_id)
+        plannings_trouves.append({
+            "planning": besoin.planning,
+            "semaine": jours_de_l_evenement[0],
+        })
+    return plannings_trouves
+
+
 def badges_des_personnes_inscrites(besoins):
     """
     Les badges de chaque personne inscrite sur ces besoins, en UNE requête :

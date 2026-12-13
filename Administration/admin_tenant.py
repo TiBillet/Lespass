@@ -4541,6 +4541,9 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 'private',
                 'archived',
                 'panier_desactive',
+                # Retiré par get_fieldsets() quand le module bénévolat est éteint.
+                # / Removed by get_fieldsets() when the volunteering module is off.
+                'afficher_invitation_benevolat',
                 # Auteur de l'event (ex : proposeur via le wizard public), en lecture seule.
                 # / Event author (e.g. public-wizard proposer), read-only.
                 'display_created_by',
@@ -5079,30 +5082,38 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
 
     def get_fieldsets(self, request, obj=None):
         """
-        Les blocs de la fiche événement. Sans le module réservation, le champ
-        « Ressource bloquée » n'a pas de sens : on le retire du bloc « Interne ».
-        / Without the booking module, the "Blocked resource" field is removed.
+        Les blocs de la fiche événement. Un champ lié à un module éteint n'a pas de
+        sens : on le retire de la fiche.
+        - Sans le module réservation : « Ressource bloquée » (bloc « Interne »).
+        - Sans le module bénévolat : « Afficher une invitation au planning bénévole ».
+        / Fields tied to a module that is off are removed from the form.
 
         LOCALISATION : Administration/admin_tenant.py
         """
         fieldsets_de_la_fiche = super().get_fieldsets(request, obj)
-        module_reservation_actif = Configuration.get_solo().module_booking
-        if module_reservation_actif:
+        config = Configuration.get_solo()
+
+        champs_a_retirer = []
+        if not config.module_booking:
+            champs_a_retirer.append("ressource_bloquee")
+        if not config.module_benevolat:
+            champs_a_retirer.append("afficher_invitation_benevolat")
+        if not champs_a_retirer:
             return fieldsets_de_la_fiche
 
         # On reconstruit la liste : `fieldsets` est un attribut de la classe, il ne
         # doit pas être modifié en place.
         # / Rebuild the list: `fieldsets` is a class attribute, never mutate it.
-        fieldsets_sans_ressource = []
+        fieldsets_sans_les_champs_retires = []
         for titre_du_bloc, options_du_bloc in fieldsets_de_la_fiche:
             champs_du_bloc = []
             for nom_du_champ in options_du_bloc["fields"]:
-                if nom_du_champ != "ressource_bloquee":
+                if nom_du_champ not in champs_a_retirer:
                     champs_du_bloc.append(nom_du_champ)
-            options_sans_ressource = dict(options_du_bloc)
-            options_sans_ressource["fields"] = tuple(champs_du_bloc)
-            fieldsets_sans_ressource.append((titre_du_bloc, options_sans_ressource))
-        return fieldsets_sans_ressource
+            options_du_bloc_filtre = dict(options_du_bloc)
+            options_du_bloc_filtre["fields"] = tuple(champs_du_bloc)
+            fieldsets_sans_les_champs_retires.append((titre_du_bloc, options_du_bloc_filtre))
+        return fieldsets_sans_les_champs_retires
 
     @display(description=_("Event start"), ordering="datetime")
     def display_datetime_with_weekday(self, instance: Event):

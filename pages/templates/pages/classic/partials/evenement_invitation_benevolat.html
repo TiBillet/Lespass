@@ -1,0 +1,42 @@
+{% load i18n %}
+{% comment %}
+INVITATION AU BÉNÉVOLAT — « Je veux être bénévole sur cet évènement »
+/ Volunteering invitation on the event page
+
+LOCALISATION : pages/templates/pages/classic/partials/evenement_invitation_benevolat.html
+Inclus par : pages/classic/vues/evenement.html, pages/V2/vues/evenement.html,
+pages/faire_festival/vues/evenement.html (juste après le bouton de réservation).
+
+Un bouton par planning bénévole actif qui a un besoin à venir le jour de l'événement.
+La liste vient de EventMVT.retrieve (BaseBillet/views.py), calculée par
+plannings_qui_cherchent_du_monde_pour_l_evenement (booking/benevolat.py). Elle est vide
+si le module bénévolat est éteint, si la case « Afficher une invitation au planning
+bénévole » de l'événement est décochée, ou si aucun besoin ne tombe ce jour-là.
+
+Le lien ouvre le planning sur la semaine de l'événement (?semaine=AAAA-MM-JJ).
+Il est montré aussi aux visiteurs non connectés : le planning est public, la connexion
+est demandée au moment de s'inscrire.
+
+Paramètres du include :
+- classes_du_conteneur : classes CSS du bloc (chaque skin a sa mise en page)
+- classes_du_bouton : classes CSS de chaque lien-bouton
+/ One button per active planning with an upcoming need that day. Opens the event's week.
+{% endcomment %}
+{% if plannings_benevoles_de_l_evenement %}
+    <div class="{{ classes_du_conteneur }}" data-testid="evenement-invitation-benevolat">
+        {% for planning_trouve in plannings_benevoles_de_l_evenement %}
+            <a class="{{ classes_du_bouton }}"
+               href="{% url 'benevolat-planning' slug=planning_trouve.planning.slug %}?semaine={{ planning_trouve.semaine|date:'Y-m-d' }}"
+               {% if embed %}target="_blank" rel="noopener"{% endif %}
+               data-testid="evenement-invitation-benevolat-{{ planning_trouve.planning.slug }}">
+                <i class="bi bi-people me-1" aria-hidden="true"></i>{% translate "Je veux être bénévole sur cet évènement" %}
+                {# Plusieurs boutons portent le même texte : le nom du planning les distingue #}
+                {# pour un lecteur d'écran. / Same text on several buttons: the name tells them apart. #}
+                <span class="visually-hidden">: {{ planning_trouve.planning.name }}</span>
+            </a>
+            {% if plannings_benevoles_de_l_evenement|length > 1 %}
+                <p class="text-secondary small mb-2" aria-hidden="true">{{ planning_trouve.planning.name }}</p>
+            {% endif %}
+        {% endfor %}
+    </div>
+{% endif %}

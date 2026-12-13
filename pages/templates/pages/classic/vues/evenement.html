@@ -144,6 +144,10 @@
         {% endif %}
         {% endblock evenement_reservation %}
 
+        {# Hors du bloc evenement_reservation : un skin qui le redéfinit garde l'invitation. #}
+        {# / Outside the booking block: a skin overriding it keeps the invitation. #}
+        {% include 'pages/classic/partials/evenement_invitation_benevolat.html' with classes_du_conteneur="mb-3" classes_du_bouton="btn btn-lg btn-secondary w-100 mt-2" %}
+
         {% block evenement_complements %}
         {% if action_total_jauge %}
             <p class="mt-2 mb-5 text-center">

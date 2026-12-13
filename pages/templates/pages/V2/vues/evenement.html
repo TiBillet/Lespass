@@ -292,6 +292,11 @@ data-testid="booking-open-panel" (dans reservation_declencheur.html).
                     {% include 'pages/V2/partials/reservation_declencheur.html' %}
                 {% endif %}
                 {% endblock evenement_reservation %}
+                {# Bouton secondaire plein de la DA (.btn--secondary), à côté de la réservation #}
+                {# (.event-hero__actions est en flex). .reservation-declencheur__bouton lui donne #}
+                {# la même taille que le bouton de réservation (V2.css, règle enfant directe). #}
+                {# / DA filled secondary button, same size as the booking one. #}
+                {% include 'pages/classic/partials/evenement_invitation_benevolat.html' with classes_du_conteneur="reservation-declencheur" classes_du_bouton="btn btn--secondary reservation-declencheur__bouton" %}
             </div>
         </div>
     </article>

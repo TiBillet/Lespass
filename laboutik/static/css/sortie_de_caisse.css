@@ -38,6 +38,10 @@
 .denom-row:last-child { border-bottom: 0; }
 .denom-label { font-size: 14px; font-weight: 700; color: var(--text); }
 .denom-stepper { display: flex; align-items: center; gap: 10px; }
+/* Ligne sans boutons (500 € et 200 €) : on reserve la place du bouton + (44 px)
+   et de l'ecart (10 px), pour aligner le champ avec ceux des autres lignes
+   / Row without buttons: reserve the + button and gap width to align the input */
+.denom-stepper-sans-boutons { padding-right: 54px; }
 .denom-btn {
 	/* 44 px : taille d'un doigt, ces boutons sont touches en continu
 	   / 44px: finger size, these buttons are pressed constantly */
@@ -299,6 +303,7 @@
 	/* Boutons +/- a 44 px : on resserre l'ecart pour garder la ligne sur 320 px
 	   / 44px +/- buttons: tighter gap to keep the row within 320px */
 	.denom-stepper { gap: 6px; }
+	.denom-stepper-sans-boutons { padding-right: 50px; }
 	/* Deux rangees : [imprimer][note] puis [total][enregistrer]
 	   / Two rows: print + note, then total + save */
 	.sortie-card { flex-direction: column; gap: 10px; padding: 12px 14px; }
