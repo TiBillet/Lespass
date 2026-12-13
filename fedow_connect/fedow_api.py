@@ -554,6 +554,43 @@ class WalletFedow():
 
         return total_fed
 
+    def get_total_fed_token_du_lieu(self, timeout: int = 5) -> int:
+        """
+        Le solde FED du portefeuille du lieu, en centimes, lu chez l'ancien Fedow.
+        / The venue wallet's FED balance, in cents, read from the old Fedow.
+
+        LOCALISATION : fedow_connect/fedow_api.py
+        APPELÉE PAR : Administration/admin/tableau_de_bord.py (tableau de bord de l'admin)
+
+        Fedow rend le portefeuille du lieu (`GET wallet/<uuid>/`, signé par la clé du
+        lieu) avec tous ses tokens. On additionne ceux de la monnaie fédérée (FED).
+        Rien n'est écrit en base : le JSON est lu tel quel, sans `WalletValidator`
+        (qui crée le `Wallet` local s'il manque).
+        / Fedow returns the venue wallet with all its tokens; FED ones are added up.
+        Nothing is written: the JSON is read as is, without WalletValidator.
+
+        `timeout` court : cet appel est fait à l'affichage d'une page. Fedow lent ou
+        injoignable lève une exception, que l'appelant affiche.
+        / Short timeout: called while rendering a page; errors are raised to the caller.
+
+        :return: le solde FED du lieu en centimes (0 si le lieu n'a aucun token FED)
+        """
+        reponse_de_fedow = _get(
+            self.fedow_config,
+            path=f"wallet/{self.fedow_config.fedow_place_wallet_uuid}",
+            timeout=timeout,
+        )
+        if reponse_de_fedow.status_code != 200:
+            raise Exception(
+                f"get_total_fed_token_du_lieu : Fedow répond {reponse_de_fedow.status_code}"
+            )
+
+        total_fed_en_centimes = 0
+        for token in reponse_de_fedow.json()["tokens"]:
+            if token["asset_category"] == AssetFedowPublic.STRIPE_FED_FIAT:
+                total_fed_en_centimes += token["value"]
+        return total_fed_en_centimes
+
     def cached_retrieve_by_signature(self, user):
         if not user.wallet:
             wallet = self.get_or_create_wallet(user)

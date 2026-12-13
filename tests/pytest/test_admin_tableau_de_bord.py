@@ -37,6 +37,23 @@ from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration
 from Customers.models import Client
 
+# Le module du tableau de bord, importé à part (le nom `dashboard` est le module du
+# menu et des modules). / The dashboard figures module.
+from Administration.admin import tableau_de_bord
+
+
+@pytest.fixture(autouse=True)
+def _pas_d_appel_au_vrai_fedow():
+    """
+    L'accueil de l'admin lit le solde FED du lieu chez l'ancien Fedow
+    (Administration/admin/tableau_de_bord.py). Ici, un faux client Fedow rend 0 :
+    aucun test de ce fichier n'appelle le vrai Fedow.
+    / The admin home reads the FED balance from Fedow; a fake client returns 0 here.
+    """
+    with patch.object(tableau_de_bord, "FedowAPI") as faux_fedow:
+        faux_fedow.return_value.wallet.get_total_fed_token_du_lieu.return_value = 0
+        yield faux_fedow
+
 
 @pytest.fixture(scope="session")
 def django_db_setup():
@@ -71,10 +88,14 @@ def navigateur(lieu_et_superadmin):
     return client
 
 
-def _contexte_du_tableau_de_bord(tenant):
-    """Le contexte que le gabarit recoit. / The context the template receives."""
+def _contexte_de_la_page_des_modules(tenant):
+    """
+    Le contexte des cartes que le gabarit de la page « Modules » recoit.
+    / The card context the "Modules" page template receives.
+    """
     with tenant_context(tenant):
-        return dashboard.dashboard_callback(RequestFactory().get("/admin/"), {})
+        requete = RequestFactory().get("/admin/modules/")
+        return {"groupes_de_domaines": dashboard.groupes_de_domaines_des_modules(requete)}
 
 
 # --------------------------------------------------------------------------- #
@@ -89,6 +110,48 @@ def test_le_tableau_de_bord_repond(navigateur):
 
 
 @pytest.mark.django_db
+def test_la_page_des_modules_repond_avec_les_cartes(navigateur):
+    """
+    La page « Modules » s'affiche et porte le bloc des cartes de module.
+    / The "Modules" page loads and carries the module cards block.
+    """
+    reponse = navigateur.get("/admin/modules/")
+    assert reponse.status_code == 200
+    contenu = reponse.content.decode()
+    assert 'data-testid="page-des-modules"' in contenu
+    assert 'id="dashboard-modules"' in contenu
+    assert 'id="module-modal-container"' in contenu
+
+
+@pytest.mark.django_db
+def test_l_entree_modules_suit_parametres_dans_configuration_generale(lieu_et_superadmin):
+    """
+    Dans le menu, « Modules » est dans « Configuration générale », juste sous
+    « Paramètres », et mene a la page des modules.
+    / In the sidebar, "Modules" sits right below "Settings" in "General configuration".
+    """
+    from Administration.admin.dashboard import get_sidebar_navigation
+
+    tenant, _domaine, _utilisateur = lieu_et_superadmin
+    with tenant_context(tenant):
+        navigation = get_sidebar_navigation(RequestFactory().get("/admin/"))
+        lien_de_la_configuration = reverse(
+            "staff_admin:BaseBillet_configuration_changelist"
+        )
+        lien_des_modules = reverse("staff_admin:page_des_modules")
+
+    groupe_configuration_generale = None
+    for groupe in navigation:
+        if str(groupe.get("title", "")) == "Configuration générale":
+            groupe_configuration_generale = groupe
+    assert groupe_configuration_generale is not None
+
+    liens_du_groupe = [str(item["link"]) for item in groupe_configuration_generale["items"]]
+    position_des_parametres = liens_du_groupe.index(lien_de_la_configuration)
+    assert liens_du_groupe[position_des_parametres + 1] == lien_des_modules
+
+
+@pytest.mark.django_db
 def test_aucune_carte_de_module_ne_disparait(lieu_et_superadmin):
     """
     LE test important : chaque module declare doit avoir sa carte.
@@ -98,7 +161,7 @@ def test_aucune_carte_de_module_ne_disparait(lieu_et_superadmin):
     / A lost card is a module nobody can enable any more, silently.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     testids_affiches = {
         carte["testid"]
@@ -119,7 +182,7 @@ def test_aucune_carte_de_module_ne_disparait(lieu_et_superadmin):
 def test_chaque_module_est_range_dans_un_domaine_connu(lieu_et_superadmin):
     """Aucune carte ne doit atterrir dans un domaine invente."""
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     for groupe in contexte["groupes_de_domaines"]:
         assert groupe["cle"] in dashboard.DOMAINES
@@ -136,7 +199,7 @@ def test_les_compteurs_disent_vrai(lieu_et_superadmin):
     / The total counts real modules only.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     for groupe in contexte["groupes_de_domaines"]:
         cartes_reelles = [c for c in groupe["cartes"] if c["type"] != "coming_soon"]
@@ -196,7 +259,7 @@ def test_une_carte_eteinte_ne_mene_nulle_part(lieu_et_superadmin):
     / A switched-off module has no admin page, so its card must not link.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     for groupe in contexte["groupes_de_domaines"]:
         for carte in groupe["cartes"]:
@@ -220,12 +283,11 @@ def test_l_encart_d_aide_invite_a_proposer_une_idee(navigateur):
 
 
 @pytest.mark.django_db
-def test_l_encart_des_taches_reste_hors_du_bloc_des_modules(navigateur):
+def test_l_encart_des_taches_est_sur_le_tableau_de_bord_sans_les_modules(navigateur):
     """
-    L'encart « Ce qu'il reste à faire » doit s'afficher meme sans module,
-    puisque c'est justement la qu'il sert le plus. Il est donc rendu AVANT
-    le bloc des modules.
-    / The SEO notice must render before the modules block.
+    L'encart « Ce qu'il reste à faire » est sur le tableau de bord, et les cartes
+    des modules n'y sont plus : elles ont leur page (« Modules »).
+    / The SEO notice is on the dashboard; module cards have their own page.
 
     L'encart n'apparait que s'il manque une information au lieu. Le test en
     fournit une lui-meme : le lieu de reference est complet, et vider sa
@@ -248,7 +310,7 @@ def test_l_encart_des_taches_reste_hors_du_bloc_des_modules(navigateur):
         contenu = navigateur.get("/admin/").content.decode()
 
     assert 'data-testid="dashboard-taches-referencement"' in contenu
-    assert contenu.index('dashboard-taches-referencement') < contenu.index('id="dashboard-modules"')
+    assert 'id="dashboard-modules"' not in contenu
 
 
 def _configuration_complete(**champs_modifies):
@@ -431,7 +493,7 @@ def test_la_page_de_domaine_montre_les_memes_cartes_que_le_tableau_de_bord(
     / Both screens share one source of truth.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     for groupe in contexte["groupes_de_domaines"]:
         adresse = reverse("staff_admin:page_de_domaine", args=[groupe["cle"]])
@@ -542,7 +604,7 @@ def test_l_encart_beta_n_a_plus_de_style_inline(navigateur):
     basse qu'il imposait restait, et le violet contredisait le vert.
     / Inline styles cannot be overridden from the project stylesheet.
     """
-    contenu = navigateur.get("/admin/").content.decode()
+    contenu = navigateur.get("/admin/modules/").content.decode()
     assert "124,58,237" not in contenu, "Le violet d'Unfold traîne encore."
 
 
@@ -588,7 +650,12 @@ def test_une_seule_balise_h1_par_page(navigateur):
     """
     import re
 
-    for adresse in ["/admin/", "/admin/domaine/lespass/", "/admin/module/agenda/"]:
+    for adresse in [
+        "/admin/",
+        "/admin/modules/",
+        "/admin/domaine/lespass/",
+        "/admin/module/agenda/",
+    ]:
         contenu = navigateur.get(adresse).content.decode()
         titres = re.findall(r"<h1[^>]*>", contenu)
         assert len(titres) == 1, f"{adresse} a {len(titres)} <h1> au lieu d'un seul."
@@ -628,6 +695,7 @@ def test_le_nom_du_lieu_apparait_sur_tous_les_types_de_page(navigateur):
     """
     for adresse in [
         "/admin/",
+        "/admin/modules/",
         "/admin/domaine/lespass/",
         "/admin/module/agenda/",
         "/admin/BaseBillet/event/",
@@ -876,6 +944,7 @@ def test_le_menu_du_lieu_est_le_meme_partout(navigateur):
     reference = None
     for adresse in [
         "/admin/",
+        "/admin/modules/",
         "/admin/domaine/lespass/",
         "/admin/module/agenda/",
         "/admin/BaseBillet/event/",
@@ -971,9 +1040,9 @@ def test_la_caisse_active_affiche_son_lien_d_ouverture(lieu_avec_admin):
 
     import re
 
-    contenu = navigateur_admin.get("/admin/").content.decode()
+    contenu = navigateur_admin.get("/admin/modules/").content.decode()
     assert 'data-testid="dashboard-card-pos-open-link"' in contenu, (
-        "Le lien d'ouverture de la caisse a disparu du tableau de bord."
+        "Le lien d'ouverture de la caisse a disparu de la page des modules."
     )
 
     # Un lien mort passerait un simple test de presence.
@@ -1165,8 +1234,8 @@ def test_seules_les_cartes_eteintes_sont_grisees_dans_le_html(lieu_et_superadmin
     / `tb-carte-off` greys a card: it must follow the module state only.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
-    html = navigateur.get("/admin/").content.decode()
+    contexte = _contexte_de_la_page_des_modules(tenant)
+    html = navigateur.get("/admin/modules/").content.decode()
 
     toutes_les_cartes = [
         carte
@@ -1192,5 +1261,5 @@ def test_le_repli_des_modules_eteints_a_disparu(navigateur):
     Plus d'interrupteur « Découvrir plus de modules » : tout est affiche.
     / The "discover more modules" switch is gone: everything is shown.
     """
-    html = navigateur.get("/admin/").content.decode()
+    html = navigateur.get("/admin/modules/").content.decode()
     assert 'data-testid="dashboard-decouvrir"' not in html

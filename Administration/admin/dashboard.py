@@ -271,6 +271,14 @@ def _construire_sections_modules(request):
                     ),
                     "permission": admin_permission,
                 },
+                # Les cartes des modules du lieu, avec leur interrupteur
+                # (page_des_modules). / The venue's module cards and switches.
+                {
+                    "title": _("Modules"),
+                    "icon": "extension",
+                    "link": _safe_rev("staff_admin:page_des_modules"),
+                    "permission": admin_permission,
+                },
                 {
                     "title": _("User accounts"),
                     "icon": "person_add",
@@ -3243,17 +3251,78 @@ def _build_taches_referencement_context(configuration, le_recap_a_des_destinatai
     }
 
 
+def groupes_de_domaines_des_modules(request):
+    """
+    Les cartes de module, rangees par domaine, avec le lien de chaque carte allumee.
+    / Module cards grouped by domain, with each lit card's link.
+
+    LOCALISATION : Administration/admin/dashboard.py
+    Lue par page_des_modules (gabarit admin/dashboard.html).
+
+    C'est la structure de la maquette : un bloc par domaine, avec son compteur.
+    La newsletter et les reseaux sociaux sont de la communication qui sort du
+    lieu : ils vivent dans le domaine Reseau (« lerezo »).
+    / The mockup's structure: one block per domain, with its counter.
+
+    :param request: objet Request Django
+    :return: liste de groupes de domaine (voir _grouper_les_cartes_par_domaine)
+    """
+    configuration = Configuration.get_solo()
+    groupes_de_domaines = _grouper_les_cartes_par_domaine(
+        _build_modules_context(configuration)
+    )
+    _poser_les_liens_des_modules(request, groupes_de_domaines)
+    return groupes_de_domaines
+
+
+def page_des_modules(request):
+    """
+    La page « Modules » : toutes les cartes de module du lieu, avec leur interrupteur.
+    / The "Modules" page: every module card of the venue, with its switch.
+
+    LOCALISATION : Administration/admin/dashboard.py
+    Routee par StaffAdminSite.get_urls() sur /admin/modules/.
+    Entree de menu : « Configuration generale » > « Modules ».
+
+    Les interrupteurs marchent ici comme partout : la modale et le POST de
+    ConfigurationAdmin.module_toggle renvoient un HX-Refresh, qui recharge la page.
+    / Switches work here as anywhere: module_toggle answers with HX-Refresh.
+
+    :param request: objet Request Django
+    :return: HttpResponse
+    """
+    from django.shortcuts import render
+
+    from Administration.admin.site import staff_admin_site
+
+    contexte = {
+        **staff_admin_site.each_context(request),
+        "title": _("Modules"),
+        "groupes_de_domaines": groupes_de_domaines_des_modules(request),
+    }
+    return render(request, "admin/modules_page.html", contexte)
+
+
 def dashboard_callback(request, context):
+    """
+    Le contexte du tableau de bord (page d'accueil de l'admin), en lecture seule.
+    / The dashboard context (admin landing page), read-only.
+
+    LOCALISATION : Administration/admin/dashboard.py
+    Appelee par Unfold via UNFOLD["DASHBOARD_CALLBACK"] ; gabarit admin/index.html.
+
+    Les cartes des modules ne sont pas ici : elles ont leur page (page_des_modules).
+    / Module cards are not here: they have their own page.
+    """
+    # Import local : tableau_de_bord importe comptabilite.tasks (Celery, mails),
+    # inutile au chargement de l'admin.
+    # / Local import: tableau_de_bord pulls comptabilite.tasks, not needed at load.
+    from Administration.admin.tableau_de_bord import chiffres_du_tableau_de_bord
 
     configuration = Configuration.get_solo()
     le_recap_a_des_destinataires = (
         ConfigurationDesRapports.get_solo().destinataires.exists()
     )
-
-    groupes_de_domaines = _grouper_les_cartes_par_domaine(
-        _build_modules_context(configuration)
-    )
-    _poser_les_liens_des_modules(request, groupes_de_domaines)
 
     context.update(
         {
@@ -3263,15 +3332,10 @@ def dashboard_callback(request, context):
             "taches_referencement": _build_taches_referencement_context(
                 configuration, le_recap_a_des_destinataires
             ),
-            # Les cartes de module, rangees par domaine — c'est la structure de
-            # la maquette : un bloc par domaine, avec son compteur.
-            # La section « Outils externes » a disparu : la newsletter et les
-            # reseaux sociaux sont de la communication qui sort du lieu, ils
-            # vivent donc dans le domaine Reseau (« lerezo »).
-            # / The "external tools" section is gone: newsletter and social
-            #   networks are outgoing communication, so they live in the
-            #   Network domain ("lerezo").
-            "groupes_de_domaines": groupes_de_domaines,
+            # Le chiffre d'affaires des trois dernieres journees, par app, et
+            # les trois prochains evenements.
+            # / Revenue of the last three days by app, and the next three events.
+            "chiffres": chiffres_du_tableau_de_bord(),
         }
     )
 

@@ -2438,7 +2438,7 @@ class TestAffichageDuVerrou(FastTenantTestCase):
     def test_total_du_domaine_compte_les_cartes_fermees(self):
         """
         Tous les modules éteints, lu dans le contexte du tableau de bord
-        (`dashboard_callback`) :
+        (`groupes_de_domaines_des_modules`, page « Modules ») :
         - lieu legacy retenu par sa monnaie legacy : le domaine Laboutik (la caisse) et le
           domaine Lémachines (kiosk, tireuse) affichent 0 / N, N = leurs cartes réelles (hors « bientôt
           disponible »), comme en v2 : ces modules existent, même fermés.
@@ -2447,9 +2447,13 @@ class TestAffichageDuVerrou(FastTenantTestCase):
         configuration = self.configuration_en_memoire([])
 
         def contexte_du_tableau_de_bord():
-            requete = RequestFactory().get("/admin/")
+            requete = RequestFactory().get("/admin/modules/")
             with patch.object(Configuration, "get_solo", return_value=configuration):
-                return dashboard.dashboard_callback(requete, {})
+                return {
+                    "groupes_de_domaines": dashboard.groupes_de_domaines_des_modules(
+                        requete
+                    )
+                }
 
         def groupes_par_cle(contexte):
             groupes_trouves = {}
@@ -2493,13 +2497,13 @@ class TestAffichageDuVerrou(FastTenantTestCase):
 
     def test_assets_legacy_lus_une_fois_par_requete(self):
         """
-        Le tableau de bord de l'admin d'un lieu legacy sans fédération (seul cas où la
+        La page « Modules » de l'admin d'un lieu legacy sans fédération (seul cas où la
         question se pose : un lieu v2 ne la pose plus, une porte par moteur), par le
         client HTTP du lieu, connecté comme gestionnaire : le menu latéral, les onglets et
         le rail construisent les sections plusieurs fois par page, mais la requête « le
         lieu a des assets legacy » (table `fedow_public_assetfedowpublic`) n'est faite
         qu'une fois. On compte les requêtes SQL de la page qui lisent cette table.
-        Le tableau de bord d'un lieu legacy calcule aussi, une fois par affichage, les
+        La page « Modules » d'un lieu legacy calcule aussi, une fois par affichage, les
         raisons qui le retiennent sur l'ancien Fedow (spec §5.8), qui lisent la même
         table : on compte les requêtes d'UN calcul des raisons, et la page doit en faire
         exactement 1 + ce nombre.
@@ -2537,7 +2541,7 @@ class TestAffichageDuVerrou(FastTenantTestCase):
         with patch.object(Configuration, "get_solo", return_value=configuration):
             with patch.object(Configuration, "save", autospec=True):
                 with CaptureQueriesContext(connection) as requetes_de_la_page:
-                    reponse = navigateur.get(reverse("staff_admin:index"))
+                    reponse = navigateur.get(reverse("staff_admin:page_des_modules"))
         assert reponse.status_code == 200
 
         requetes_des_assets_legacy = []

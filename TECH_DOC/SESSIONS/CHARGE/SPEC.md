@@ -725,6 +725,19 @@ On mesure le temps de chaque étape, et le délai jusqu'au mail.
 par l'ancien Fedow sur le faux Stripe → paiement → webhook vers l'ancien Fedow → retour sur
 Lespass → FED visible sur la carte.
 
+**S9 — Gestionnaires dans l'admin** (ajouté le 2026-12-13, coupé par défaut). Un
+utilisateur Locust = un gestionnaire d'un festival (`admin-<schema>@<domaine du banc>`,
+admin du lieu). Connexion par code une fois, puis, au rythme
+`--pages-admin-par-minute` (2 par défaut) : `GET /admin/` (tableau de bord : chiffre
+d'affaires de trois journées, prochains événements), `GET
+/admin/comptabilite/cloturecaisse/rapport-temps-reel/` (rapport X), `GET
+/admin/BaseBillet/vente/` (liste des ventes), en proportion 3 / 2 / 2. Ces pages lisent
+beaucoup de lignes en base sans passer par l'ancien Fedow : c'est le scénario qui montre
+le coût du pilote psycopg (`TECH_DOC/SESSIONS/POSTGRES/CHANTIER-03-psycopg-binaire.md`).
+Activé par `make bench ARGS="--admins N"`. Pas de seuil p95 tant que le mainteneur n'en a
+pas fixé : les lignes S9 s'affichent mais ne comptent pas dans le verdict « tout tient ».
+Pas encore pris en charge par le générateur externe (banc distant).
+
 **Mix festival.** S1 à S5, S7 et S8 en même temps : c'est la vraie journée.
 
 ---

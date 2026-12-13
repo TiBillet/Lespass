@@ -18,6 +18,10 @@ Scenarios de cette version (TECH_DOC/SESSIONS/CHARGE/SPEC.md §7.3) :
   son ecran (ecran_tireuse.py) : ligne « tireuse ecran (pour_update) », le temps entre
   l'envoi d'un pour_update et l'arrivee du message a l'ecran (type ECRAN).
 - S6 billetterie anonyme : un utilisateur = un visiteur qui lit des pages publiques.
+- S9 admin (BANC_ADMINS > 0) : un utilisateur = un gestionnaire d'un festival, connecte
+  par code comme une personne (admin-<schema>@<domaine du banc>). Il lit le tableau de
+  bord, le rapport temps reel et la liste des ventes : des pages qui lisent beaucoup de
+  lignes en base, sans passer par l'ancien Fedow.
 Pas encore dans cette version : S2 (WebSockets des caisses ; ceux des ecrans de tireuse
 sont mesures dans S5), S3 bornes, S4 scans, S7 achat de billet,
 S8 recharge en ligne pendant la mesure (elle sert deja au temps 2, construire_argent.py).
@@ -30,7 +34,9 @@ RYTHMES (variables d'environnement, posees par mesurer.sh) :
 - BANC_TIREUSES : 1 pour faire servir les tireuses, 0 sinon ;
 - BANC_ECRANS_TIREUSES : 1 pour ouvrir l'ecran (WebSocket) de chaque tireuse, 0 sinon ;
 - BANC_VISITEURS_WEB : nombre de visiteurs anonymes ; BANC_PAGES_PAR_MINUTE : pages par
-  minute et par visiteur.
+  minute et par visiteur ;
+- BANC_ADMINS : nombre de gestionnaires connectes a l'admin (0 par defaut : S9 coupe) ;
+  BANC_PAGES_ADMIN_PAR_MINUTE : pages par minute et par gestionnaire.
 Rythme FIXE par appareil (constant_pacing) : le debit atteint est compare au debit vise
 dans le resultat (SPEC §7.2). Les terminaux de vente ont un alea de +/-20 % sur chaque
 intervalle (rythme_fixe_avec_alea, depuis le 2026-12-01) : sans lui, ils se calent en
@@ -67,6 +73,8 @@ TIREUSES_ACTIVES = os.environ.get("BANC_TIREUSES", "1") == "1"
 ECRANS_DES_TIREUSES = os.environ.get("BANC_ECRANS_TIREUSES", "1") == "1"
 NOMBRE_DE_VISITEURS_WEB = int(os.environ.get("BANC_VISITEURS_WEB", "10"))
 PAGES_PAR_MINUTE = float(os.environ.get("BANC_PAGES_PAR_MINUTE", "6"))
+NOMBRE_D_ADMINS = int(os.environ.get("BANC_ADMINS", "0"))
+PAGES_ADMIN_PAR_MINUTE = float(os.environ.get("BANC_PAGES_ADMIN_PAR_MINUTE", "2"))
 PART_DES_VENTES_EN_ESPECES = 0.10
 PART_DES_CARTES_FED = 0.80
 
@@ -102,6 +110,7 @@ compteur_des_terminaux = itertools.count()
 compteur_des_terminaux_de_recharge = itertools.count()
 compteur_des_tireuses = itertools.count()
 compteur_des_visiteurs = itertools.count()
+compteur_des_admins = itertools.count()
 
 # Aléa du rythme des terminaux de vente : chaque intervalle entre deux ventes est tiré
 # entre 80 % et 120 % de l'intervalle moyen.
@@ -489,10 +498,72 @@ class VisiteurAnonyme(HttpUser):
         )
 
 
+class GestionnaireDansL_admin(HttpUser):
+    """
+    S9 — un gestionnaire de festival qui suit sa soiree dans l'admin.
+    / A festival manager following the evening in the admin.
+
+    Connexion par code une fois, au demarrage (commun.se_connecter_par_code, code lu dans
+    mailpit). Le compte est cree par preparer_banc_de_charge :
+    admin-<schema>@<domaine du banc>, admin du lieu (client_admin).
+    Ensuite, au rythme BANC_PAGES_ADMIN_PAR_MINUTE, il lit :
+    - le tableau de bord (chiffre d'affaires des trois journees, prochains evenements) ;
+    - le rapport temps reel (rapport X du service en cours) ;
+    - la liste des ventes.
+    Ces pages lisent beaucoup de lignes en base : c'est ici que le pilote psycopg se voit
+    (TECH_DOC/SESSIONS/POSTGRES/CHANTIER-03-psycopg-binaire.md).
+    / Logs in by code once, then reads the dashboard, the live report and the sales list.
+    """
+
+    fixed_count = NOMBRE_D_ADMINS
+    wait_time = (
+        constant_pacing(60.0 / PAGES_ADMIN_PAR_MINUTE)
+        if PAGES_ADMIN_PAR_MINUTE > 0
+        else constant(3600)
+    )
+    host = f"https://{commun.DOMAINE_DU_BANC}"
+
+    def on_start(self):
+        numero = next(compteur_des_admins)
+        commun.preparer_une_session(
+            self.client, commun.ip_d_un_appareil(40000 + numero)
+        )
+        self.festival = FESTIVALS[numero % len(FESTIVALS)]
+        self.adresse_du_lieu = f"https://{self.festival['domaine']}"
+        email_du_gestionnaire = (
+            f"admin-{self.festival['schema']}@{commun.DOMAINE_DU_BANC}"
+        )
+        commun.se_connecter_par_code(
+            self.client, self.adresse_du_lieu, email_du_gestionnaire, "admin"
+        )
+        gevent.sleep(random.uniform(0, 60.0 / max(PAGES_ADMIN_PAR_MINUTE, 0.1)))
+
+    @task(3)
+    def tableau_de_bord(self):
+        self.client.get(
+            f"{self.adresse_du_lieu}/admin/", name="admin tableau de bord"
+        )
+
+    @task(2)
+    def rapport_temps_reel(self):
+        self.client.get(
+            f"{self.adresse_du_lieu}/admin/comptabilite/cloturecaisse/rapport-temps-reel/",
+            name="admin rapport temps reel",
+        )
+
+    @task(2)
+    def liste_des_ventes(self):
+        self.client.get(
+            f"{self.adresse_du_lieu}/admin/BaseBillet/vente/",
+            name="admin liste des ventes",
+        )
+
+
 @events.init.add_listener
 def afficher_le_plan(environment, **_arguments):
     print(
         f"Banc : {len(TERMINAUX_DE_VENTE)} terminaux a {VENTES_PAR_MINUTE} ventes/min, "
-        f"{TireuseConnectee.fixed_count} tireuses, {NOMBRE_DE_VISITEURS_WEB} visiteurs a {PAGES_PAR_MINUTE} pages/min",
+        f"{TireuseConnectee.fixed_count} tireuses, {NOMBRE_DE_VISITEURS_WEB} visiteurs a {PAGES_PAR_MINUTE} pages/min, "
+        f"{NOMBRE_D_ADMINS} gestionnaires a {PAGES_ADMIN_PAR_MINUTE} pages/min",
         flush=True,
     )
