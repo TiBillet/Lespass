@@ -131,8 +131,6 @@ from laboutik.models import (
     PointDeVente,
     CartePrimaire,
     Table,
-    CommandeSauvegarde,
-    ArticleCommandeSauvegarde,
     CorrectionPaiement,
     ImpressionLog,
     SortieCaisse,
@@ -143,19 +141,18 @@ from laboutik.services_table import (
     AdditionModifiee,
     TableAvecUnSoldeDu,
     TableDefinitive,
-    ajouter_le_panier_a_la_table,
     articles_panier_de_l_addition,
     cloturer_l_addition,
     envois_a_reimprimer_de_la_table,
     l_envoi_demande_une_preparation,
     noms_des_imprimantes_desactivees,
+    ouvrir_l_addition_de_la_table,
     produit_demande_une_preparation,
     raison_du_refus_d_un_article_de_table,
     reprendre_la_vente_de_l_addition,
     resume_de_l_addition,
     supprimer_la_table,
     vente_de_l_addition_de_la_table,
-    ventes_reglees_de_l_addition_de_la_table,
     montants_du_partage_de_la_vente,
     additions_de_tables_non_encaissees,
     abandonner_les_additions_ouvertes,
@@ -171,7 +168,6 @@ from laboutik.services_addition_partagee import (
     articles_du_partage_de_la_vente,
     articles_du_partage_du_panier,
     articles_panier_de_la_vente,
-    cloturer_l_addition_sans_table,
     enregistrer_les_unites_payees,
     montant_des_unites_choisies,
     ouvrir_l_addition_du_panier,
@@ -210,8 +206,6 @@ from laboutik.serializers import (
     ClientIdentificationSerializer,
     CartePrimaireSerializer,
     PanierSerializer,
-    CommandeSerializer,
-    ArticleCommandeSerializer,
     ClotureSerializer,
     RechargeMontantLibreSerializer,
 )
@@ -3968,9 +3962,8 @@ class CaisseViewSet(viewsets.ViewSet):
         3. Tables OCCUPEE/SERVIE → LIBRE, sauf celles qui ont une vente EN_ATTENTE
            (`Vente.table`) : une table a pu commander apres les controles de la
            cloture, son addition reste a encaisser.
-           Commandes OPEN restantes → CANCEL, sauf celles d'une vente EN_ATTENTE.
         / 3. Tables → FREE, except those with a pending sale (it may have arrived after
-        the closure's checks). Remaining OPEN orders → CANCEL, same exception.
+        the closure's checks).
 
         Appelee par / Called by : cloturer()
 
@@ -3998,12 +3991,6 @@ class CaisseViewSet(viewsets.ViewSet):
         ).exclude(
             pk__in=tables_qui_ont_une_addition_en_attente,
         ).update(statut=Table.LIBRE)
-
-        CommandeSauvegarde.objects.filter(
-            statut=CommandeSauvegarde.OPEN,
-        ).exclude(
-            vente__statut=Vente.Statut.EN_ATTENTE,
-        ).update(statut=CommandeSauvegarde.CANCEL)
 
     @action(detail=False, methods=["post"], url_path="cloturer", url_name="cloturer")
     def cloturer(self, request):
@@ -7708,7 +7695,7 @@ def _creer_lignes_articles(
 
     for article in articles_panier:
         # Article deja sur l'addition d'une table : sa ligne est dans la vente depuis
-        # « Ajouter et envoyer » (_ecrire_les_lignes_de_la_commande), son stock est deja
+        # « Ajouter et envoyer » (_ecrire_les_lignes_dans_la_vente), son stock est deja
         # reserve. La reecrire doublerait la vente.
         # Especes, CB, cheque : rien a changer sur la ligne, le reglement suffit.
         # OFFRIR : la ligne deja ecrite devient entierement offerte (TVA 0, reglement
@@ -9288,38 +9275,6 @@ CODE_DES_LIGNES_D_UNE_COMMANDE_DE_TABLE = "espece"
 MOYENS_D_UNE_ADDITION_DE_TABLE = ("espece", "carte_bancaire", "CH", "nfc", "gift")
 
 
-def _ecrire_les_lignes_de_la_commande(commande, articles_du_panier, point_de_vente):
-    """
-    Ecrit dans la vente de l'addition les lignes d'une commande qui vient d'y entrer.
-    / Writes into the bill's sale the lines of an order that just joined it.
-
-    LOCALISATION : laboutik/views.py
-
-    A appeler DANS la transaction qui cree la commande
-    (services_table.ajouter_le_panier_a_la_table). Une ligne par article, au prix
-    fige de la commande, au statut O (creee).
-    `uuid_transaction` = l'uuid de la commande : on retrouve les lignes d'un envoi.
-    Le paiement ne les reecrit pas (articles `deja_commande`, sautes par
-    _creer_lignes_articles).
-
-    LE STOCK NE SORT PAS ICI : il est seulement reserve, et sort a l'encaissement
-    (laboutik/validation_des_lignes.py). Les pastilles des caisses sont mises a jour
-    apres le commit, pour montrer le stock reserve.
-    / Stock is only reserved here; it goes out at settlement. Tile badges are refreshed
-    after commit to show the reserved stock.
-
-    Appelee par / Called by : CommandeViewSet._ajouter_le_panier_et_envoyer,
-    PartageViewSet._payer_une_part (1re part d'une addition du comptoir)
-
-    :param commande: la `CommandeSauvegarde` creee, rattachee a sa vente EN_ATTENTE
-    :param articles_du_panier: liste de dicts au format du panier
-    :param point_de_vente: `PointDeVente` de la caisse
-    """
-    _ecrire_les_lignes_dans_la_vente(
-        commande.vente, articles_du_panier, point_de_vente, commande.uuid
-    )
-
-
 def _ecrire_les_lignes_dans_la_vente(
     vente, articles_du_panier, point_de_vente, uuid_de_l_envoi
 ):
@@ -9337,7 +9292,8 @@ def _ecrire_les_lignes_dans_la_vente(
 
     A appeler DANS la transaction qui a ouvert ou verrouille la vente.
 
-    Appelee par / Called by : _ecrire_les_lignes_de_la_commande (table, partage),
+    Appelee par / Called by : CommandeViewSet._ajouter_le_panier_et_envoyer (table),
+    PartageViewSet._payer_une_part (1re part d'une addition du comptoir),
     VentesEnPauseViewSet.mettre_en_pause (pause)
 
     :param vente: `Vente` EN_ATTENTE
@@ -9736,8 +9692,8 @@ def _bandeau_de_table_hors_bande(request, table, donnees_post):
 
 def _cloturer_l_addition_payee(request, reponse_du_paiement, cle_du_paiement=None):
     """
-    Apres un paiement : si l'addition de la table est reglee, on la cloture.
-    / After a payment: if the table bill is settled, close it.
+    Apres un paiement : si l'addition de la table est reglee, on libere la table.
+    / After a payment: if the table bill is settled, the table is freed.
 
     LOCALISATION : laboutik/views.py
 
@@ -9746,24 +9702,21 @@ def _cloturer_l_addition_payee(request, reponse_du_paiement, cle_du_paiement=Non
     fin de la premiere requete (paiement ET cloture), puis voit « deja enregistre ».
     / Called under the same idempotency lock as the payment.
 
-    La vente de l'addition est REGLEE seulement si le paiement a reussi : un
-    refus, un ecran « fonds insuffisants » ou une popup laissent la table telle
-    quelle.
+    L'addition est reglee si la table, encore occupee, n'a plus de vente en attente :
+    le paiement a encaisse sa vente (lignes en V). Un refus, un ecran « fonds
+    insuffisants » ou une popup laissent la vente en attente, et la table telle quelle.
+    Le panier en cours a ete ecrit dans la vente par le paiement lui-meme
+    (views.py:_creer_lignes_articles) : rien a y rattacher ici.
+    / Settled = the occupied table has no pending sale left.
 
-    FLUX (une seule transaction) :
-    1. Chaque vente REGLEE dont des commandes de la table restent a payer est cloturee.
-    2. Le panier en cours devient une derniere commande de la vente, SEULEMENT si
-       c'est CE paiement qui a regle la vente (`idempotency_key` = cle du paiement).
-       Une vente reglee par une autre requete (cloture interrompue, par exemple
-       quand le processus s'est arrete entre le paiement et la cloture) est
-       cloturee sans le panier : ce panier n'a pas ete paye avec elle.
-    3. `cloturer_l_addition` : commandes PAID, table LIBRE.
-    4. Le bandeau de table a jour est ajoute a la reponse (swap hors bande).
+    FLUX :
+    1. `cloturer_l_addition` : table LIBRE.
+    2. Le bandeau de table a jour est ajoute a la reponse (swap hors bande).
 
     :param request: la requete du paiement (POST de #addition-form)
     :param reponse_du_paiement: la reponse HTML du flux de paiement
-    :param cle_du_paiement: la cle d'idempotence du paiement (uuid), ou None
-        (ancien client sans cle : le panier rejoint la vente reglee, comme avant)
+    :param cle_du_paiement: la cle d'idempotence du paiement (non lue : gardee pour
+        les appelants)
     :return: la meme reponse, avec le bandeau a jour si la table a ete payee
     """
     id_table = request.POST.get("id_table", "")
@@ -9774,37 +9727,12 @@ def _cloturer_l_addition_payee(request, reponse_du_paiement, cle_du_paiement=Non
     except (Table.DoesNotExist, ValueError, DjangoValidationError):
         return reponse_du_paiement
 
-    ventes_reglees_a_cloturer = ventes_reglees_de_l_addition_de_la_table(table)
-    if not ventes_reglees_a_cloturer:
+    la_table_est_occupee = table.statut != Table.LIBRE
+    l_addition_est_reglee = vente_de_l_addition_de_la_table(table) is None
+    if not (la_table_est_occupee and l_addition_est_reglee):
         return reponse_du_paiement
 
-    try:
-        point_de_vente = PointDeVente.objects.get(uuid=request.POST.get("uuid_pv"))
-        articles_du_panier = _extraire_articles_du_panier(request.POST, point_de_vente)
-    except (PointDeVente.DoesNotExist, ValueError, DjangoValidationError):
-        point_de_vente = None
-        articles_du_panier = []
-
-    with db_transaction.atomic():
-        for vente_reglee in ventes_reglees_a_cloturer:
-            if cle_du_paiement is None:
-                ce_paiement_a_regle_la_vente = True
-            else:
-                ce_paiement_a_regle_la_vente = (
-                    vente_reglee.idempotency_key == str(cle_du_paiement)
-                )
-
-            if articles_du_panier and ce_paiement_a_regle_la_vente:
-                ajouter_le_panier_a_la_table(
-                    table,
-                    point_de_vente,
-                    articles_du_panier,
-                    _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
-                    vente_de_l_addition=vente_reglee,
-                )
-                # Le panier n'est rattache qu'une fois. / The cart is attached once.
-                articles_du_panier = []
-            cloturer_l_addition(table, vente_reglee)
+    cloturer_l_addition(table)
 
     reponse_du_paiement.content = (
         reponse_du_paiement.content.decode()
@@ -16454,15 +16382,13 @@ class PartageViewSet(viewsets.ViewSet):
                 # / Its lines are written right away, like "Add and send".
                 vente = addition["vente"]
                 if vente is None:
-                    commande_du_panier = ouvrir_l_addition_du_panier(
-                        point_de_vente, addition["articles_du_panier"], operateur
-                    )
-                    _ecrire_les_lignes_de_la_commande(
-                        commande_du_panier,
+                    vente = ouvrir_l_addition_du_panier(point_de_vente, operateur)
+                    _ecrire_les_lignes_dans_la_vente(
+                        vente,
                         addition["articles_du_panier"],
                         point_de_vente,
+                        uuid_module.uuid4(),
                     )
-                    vente = commande_du_panier.vente
 
                 # b. Verrous : la table, puis la vente. Meme ordre que les paiements
                 # de table (services_table.reprendre_la_vente_de_l_addition).
@@ -16537,9 +16463,7 @@ class PartageViewSet(viewsets.ViewSet):
                     # / Lines become VALID and take their stock out at settlement.
                     vente, produits_stock_negatif = encaisser_et_valider(vente)
                     if addition["table"] is not None:
-                        cloturer_l_addition(addition["table"], vente)
-                    else:
-                        cloturer_l_addition_sans_table(vente)
+                        cloturer_l_addition(addition["table"])
 
                 addition["vente"] = vente
         except PartRefusee as refus:
@@ -16854,478 +16778,21 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
 
 class CommandeViewSet(viewsets.ViewSet):
     """
-    Gestion des commandes de restaurant (mode table).
-    Restaurant order management (table mode).
+    Les commandes de restaurant : l'addition d'une table, ses tables temporaires.
+    / Restaurant orders: a table's bill, its temporary tables.
 
     LOCALISATION : laboutik/views.py
+    REGLES : laboutik/services_table.py (en-tete).
 
     Flux / Flow :
-    1. ouvrir_commande()    → crée une commande pour une table / creates order for a table
-    2. ajouter_articles()   → ajoute des articles a une commande OPEN / adds articles to an OPEN order
-    3. marquer_servie()     → passe la commande en SERVED / marks order as SERVED
-    4. payer_commande()     → réutilise les méthodes de paiement existantes / reuses existing payment methods
-    5. annuler_commande()   → annule la commande / cancels the order
+    1. ajouter_a_la_table() / envoyer_en_preparation() → les lignes O du panier dans
+       la vente de l'addition, puis les tickets de preparation.
+    2. reimprimer() → renvoie les tickets des envois de l'addition.
+    3. ajouter_table() / supprimer_table() → tables temporaires de la caisse.
+    Le paiement passe par PaiementViewSet (id_table), le partage par PartageViewSet.
     """
 
     permission_classes = [HasLaBoutikTerminalAccess]
-
-    # ----------------------------------------------------------------------- #
-    #  Garde commune : ces routes ne touchent jamais une addition de table     #
-    #  Shared guard: these routes never touch a table bill                     #
-    # ----------------------------------------------------------------------- #
-
-    # REGLE : une table porte soit des commandes de ces routes (sans vente), soit
-    # une addition (services_table.py : commandes rattachees a une vente, lignes
-    # ecrites des la commande). Jamais les deux. Ces routes n'ecrivent aucune ligne
-    # de vente : si elles touchaient une addition, la somme des reglements ne
-    # vaudrait plus la somme des lignes, et `encaisser_vente` refuserait tout
-    # paiement de la table (EgaliteDeVenteRompue).
-    # / RULE: a table holds either orders from these routes (no sale) or a bill
-    # (orders tied to a sale). Never both, or the bill can no longer be paid.
-
-    def _refus_si_commande_d_une_addition(self, request, commande):
-        """
-        Refuse une commande rattachee a l'addition d'une table.
-        / Refuses an order tied to a table bill.
-
-        LOCALISATION : laboutik/views.py
-
-        Une commande de l'addition porte une vente (`ajouter_le_panier_a_la_table`).
-        Elle se paie, s'annule et se complete depuis la caisse, avec toute l'addition.
-
-        Appelee par / Called by : ajouter_articles(), payer_commande(), annuler_commande()
-
-        :param request: la requete
-        :param commande: la `CommandeSauvegarde` visee
-        :return: reponse 400, ou None si la commande n'appartient a aucune addition
-        """
-        commande_rattachee_a_une_addition = commande.vente_id is not None
-        if not commande_rattachee_a_une_addition:
-            return None
-        context_erreur = {
-            "msg_type": "warning",
-            "msg_content": _(
-                "Cette commande fait partie de l'addition de la table : "
-                "gérez-la depuis la caisse."
-            ),
-            "selector_bt_retour": "#messages",
-        }
-        return render(
-            request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-        )
-
-    # ----------------------------------------------------------------------- #
-    #  1. Ouvrir une commande                                                  #
-    #  1. Open an order                                                        #
-    # ----------------------------------------------------------------------- #
-
-    @action(detail=False, methods=["post"], url_path="ouvrir", url_name="ouvrir")
-    def ouvrir_commande(self, request):
-        """
-        POST /laboutik/commande/ouvrir/
-        Crée une nouvelle commande pour une table.
-        Creates a new order for a table.
-
-        Corps attendu (JSON) / Expected body (JSON) :
-        {
-            "table_uuid": "uuid-de-la-table",
-            "uuid_pv": "uuid-du-point-de-vente",
-            "articles": [
-                {"product_uuid": "...", "price_uuid": "...", "qty": 2},
-                ...
-            ]
-        }
-        """
-        serializer = CommandeSerializer(data=request.data)
-        if not serializer.is_valid():
-            premiere_erreur = next(iter(serializer.errors.values()))
-            if isinstance(premiere_erreur, list):
-                premiere_erreur = premiere_erreur[0]
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": str(premiere_erreur),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        donnees = serializer.validated_data
-        table_uuid = donnees.get("table_uuid")
-        uuid_pv = donnees["uuid_pv"]
-        articles_data = donnees["articles"]
-
-        # Charger le point de vente
-        # Load the point of sale
-        try:
-            point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
-        except PointDeVente.DoesNotExist:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Point de vente introuvable"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=404
-            )
-
-        # Charger la table (si fournie)
-        # Load the table (if provided)
-        table_obj = None
-        if table_uuid is not None:
-            try:
-                table_obj = Table.objects.get(uuid=table_uuid)
-            except Table.DoesNotExist:
-                context_erreur = {
-                    "msg_type": "warning",
-                    "msg_content": _("Table introuvable"),
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request,
-                    "laboutik/partial/hx_messages.html",
-                    context_erreur,
-                    status=404,
-                )
-
-        # Une table qui a une addition (commandes rattachees a une vente) ne recoit
-        # pas de commande sans vente : voir la REGLE en tete de classe.
-        # / A table with a bill gets no sale-less order: see the RULE above.
-        if table_obj is not None:
-            la_table_a_une_addition = (
-                vente_de_l_addition_de_la_table(table_obj) is not None
-            )
-            if la_table_a_une_addition:
-                context_erreur = {
-                    "msg_type": "warning",
-                    "msg_content": _(
-                        "Cette table a une addition en cours : "
-                        "ajoutez la commande depuis la caisse."
-                    ),
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request,
-                    "laboutik/partial/hx_messages.html",
-                    context_erreur,
-                    status=400,
-                )
-
-        # Charger les produits autorisés du PV (en une seule requête)
-        # Load authorized PV products (single query)
-        produits_autorises = {
-            str(p.uuid): p
-            for p in point_de_vente.products.filter(methode_caisse__isnull=False)
-        }
-
-        # Préparer les articles validés
-        # Prepare validated articles
-        articles_valides = []
-        for article_data in articles_data:
-            product_uuid_str = str(article_data["product_uuid"])
-            produit = produits_autorises.get(product_uuid_str)
-            if produit is None:
-                logger.warning(
-                    f"ouvrir_commande: produit {product_uuid_str} non autorisé dans PV {point_de_vente.name}"
-                )
-                continue
-
-            try:
-                prix = Price.objects.get(
-                    uuid=article_data["price_uuid"], product=produit, archived=False
-                )
-            except Price.DoesNotExist:
-                logger.warning(
-                    f"ouvrir_commande: prix {article_data['price_uuid']} non trouvé pour {produit.name}"
-                )
-                continue
-
-            # Un tarif en points se paie par la carte du client, au comptoir :
-            # une commande de table ne sait pas l'encaisser.
-            # / A points price is paid by card at the counter, never via an order.
-            if _tarif_est_en_points(prix):
-                context_erreur = {
-                    "msg_type": "warning",
-                    "msg_content": _(
-                        "Un tarif en points ou en temps ne passe pas par une "
-                        "commande de table : encaissez-le au comptoir."
-                    ),
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request,
-                    "laboutik/partial/hx_messages.html",
-                    context_erreur,
-                    status=400,
-                )
-
-            # Un retour de consigne rend de l'argent au client : il se regle seul,
-            # au comptoir. Une commande de table ne sait pas le payer
-            # (payer_commande le refuse) : il ne doit donc jamais y entrer, sinon
-            # il part en preparation et la commande reste impayable.
-            # / A deposit return is settled at the counter, never via an order.
-            if produit.methode_caisse == Product.RETOUR_CONSIGNE:
-                context_erreur = {
-                    "msg_type": "warning",
-                    "msg_content": _(
-                        "Un retour de consigne se règle au comptoir, pas depuis une commande."
-                    ),
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request,
-                    "laboutik/partial/hx_messages.html",
-                    context_erreur,
-                    status=400,
-                )
-
-            # Un tarif au poids, au volume ou à prix libre a besoin d'une saisie (le
-            # poids, le montant) qu'une commande de table ne porte pas : refus.
-            # / A weight / volume / free price needs an input an order does not carry.
-            if prix.poids_mesure or prix.free_price:
-                context_erreur = {
-                    "msg_type": "warning",
-                    "msg_content": _(
-                        "Un tarif au poids, au volume ou à prix libre ne passe pas "
-                        "par une commande de table : encaissez-le au comptoir."
-                    ),
-                    "selector_bt_retour": "#messages",
-                }
-                return render(
-                    request,
-                    "laboutik/partial/hx_messages.html",
-                    context_erreur,
-                    status=400,
-                )
-
-            articles_valides.append(
-                {
-                    "product": produit,
-                    "price": prix,
-                    "qty": article_data["qty"],
-                }
-            )
-
-        if not articles_valides:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Aucun article valide dans la commande"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # Bloc atomique : table → commande → articles
-        # Atomic block: table → order → articles
-        with db_transaction.atomic():
-            # Marquer la table comme occupée
-            # Mark table as occupied
-            if table_obj is not None:
-                table_obj.statut = Table.OCCUPEE
-                table_obj.save(update_fields=["statut"])
-
-            # Créer la commande
-            # Create the order
-            commande = CommandeSauvegarde.objects.create(
-                table=table_obj,
-                statut=CommandeSauvegarde.OPEN,
-                responsable=request.user if request.user.is_authenticated else None,
-                commentaire="",
-            )
-
-            # Créer les articles de la commande
-            # Create order articles
-            for article in articles_valides:
-                prix_centimes = int(round(article["price"].prix * 100))
-                ArticleCommandeSauvegarde.objects.create(
-                    commande=commande,
-                    product=article["product"],
-                    price=article["price"],
-                    qty=article["qty"],
-                    reste_a_payer=prix_centimes * article["qty"],
-                    reste_a_servir=article["qty"],
-                    statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-                )
-
-        context = {
-            "msg_type": "success",
-            "msg_content": _("Commande créée"),
-            "selector_bt_retour": "#messages",
-        }
-        return render(request, "laboutik/partial/hx_messages.html", context, status=201)
-
-    # ----------------------------------------------------------------------- #
-    #  2. Ajouter des articles à une commande existante                        #
-    #  2. Add articles to an existing order                                    #
-    # ----------------------------------------------------------------------- #
-
-    @action(
-        detail=False,
-        methods=["post"],
-        url_path="ajouter/(?P<commande_uuid>[^/.]+)",
-        url_name="ajouter",
-    )
-    def ajouter_articles(self, request, commande_uuid=None):
-        """
-        POST /laboutik/commande/ajouter/<commande_uuid>/
-        Ajoute des articles a une commande OPEN existante.
-        Adds articles to an existing OPEN order.
-        """
-        # Charger la commande
-        # Load the order
-        try:
-            commande = CommandeSauvegarde.objects.get(uuid=commande_uuid)
-        except (CommandeSauvegarde.DoesNotExist, ValueError):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Commande introuvable"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=404
-            )
-
-        # Vérifier que la commande est encore ouverte
-        # Check that the order is still open
-        if commande.statut != CommandeSauvegarde.OPEN:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Cette commande n'est plus ouverte"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # Un article ajoute ici n'aurait pas de ligne dans la vente de l'addition.
-        # / An article added here would have no line in the bill's sale.
-        refus_addition = self._refus_si_commande_d_une_addition(request, commande)
-        if refus_addition is not None:
-            return refus_addition
-
-        # Valider les articles
-        # Validate articles
-        serializer = ArticleCommandeSerializer(data=request.data, many=True)
-        if not serializer.is_valid():
-            premiere_erreur = next(iter(serializer.errors))
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": str(premiere_erreur),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        articles_data = serializer.validated_data
-
-        if not articles_data:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Aucun article fourni"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # Un tarif en points se paie par la carte du client, au comptoir : une
-        # commande de table ne sait pas l'encaisser. Refus AVANT toute ecriture.
-        # / A points price is never added to an order: refused before any write.
-        uuids_des_tarifs_demandes = []
-        for article_data in articles_data:
-            uuids_des_tarifs_demandes.append(article_data["price_uuid"])
-        un_tarif_est_en_points = Price.objects.filter(
-            Q(asset__isnull=False) | Q(non_fiduciaire=True),
-            uuid__in=uuids_des_tarifs_demandes,
-        ).exists()
-        if un_tarif_est_en_points:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _(
-                    "Un tarif en points ou en temps ne passe pas par une "
-                    "commande de table : encaissez-le au comptoir."
-                ),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # Un retour de consigne se regle seul, au comptoir : une commande de table
-        # ne sait pas le payer (payer_commande le refuse). Refus AVANT toute ecriture,
-        # sinon il part en preparation et la commande reste impayable.
-        # / A deposit return never enters an order: refused before any write.
-        uuids_des_produits_demandes = []
-        for article_data in articles_data:
-            uuids_des_produits_demandes.append(article_data["product_uuid"])
-        un_produit_est_un_retour_de_consigne = Product.objects.filter(
-            uuid__in=uuids_des_produits_demandes,
-            methode_caisse=Product.RETOUR_CONSIGNE,
-        ).exists()
-        if un_produit_est_un_retour_de_consigne:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _(
-                    "Un retour de consigne se règle au comptoir, pas depuis une commande."
-                ),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # Un tarif au poids, au volume ou à prix libre a besoin d'une saisie (le poids,
-        # le montant) qu'une commande de table ne porte pas : refus AVANT toute
-        # écriture, comme à l'ouverture de la commande.
-        # / A weight / volume / free price needs an input an order does not carry.
-        un_tarif_demande_une_saisie = Price.objects.filter(
-            Q(poids_mesure=True) | Q(free_price=True),
-            uuid__in=uuids_des_tarifs_demandes,
-        ).exists()
-        if un_tarif_demande_une_saisie:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _(
-                    "Un tarif au poids, au volume ou à prix libre ne passe pas "
-                    "par une commande de table : encaissez-le au comptoir."
-                ),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # Créer les articles dans un bloc atomique
-        # Create articles in an atomic block
-        with db_transaction.atomic():
-            for article_data in articles_data:
-                try:
-                    produit = Product.objects.get(uuid=article_data["product_uuid"])
-                    prix = Price.objects.get(
-                        uuid=article_data["price_uuid"], product=produit, archived=False
-                    )
-                except (Product.DoesNotExist, Price.DoesNotExist):
-                    continue
-
-                prix_centimes = int(round(prix.prix * 100))
-                ArticleCommandeSauvegarde.objects.create(
-                    commande=commande,
-                    product=produit,
-                    price=prix,
-                    qty=article_data["qty"],
-                    reste_a_payer=prix_centimes * article_data["qty"],
-                    reste_a_servir=article_data["qty"],
-                    statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-                )
-
-        context = {
-            "msg_type": "success",
-            "msg_content": _("Articles ajoutés"),
-            "selector_bt_retour": "#messages",
-        }
-        return render(request, "laboutik/partial/hx_messages.html", context)
 
     # ----------------------------------------------------------------------- #
     #  2 bis. Ajouter le panier de la caisse a l'addition d'une table          #
@@ -17516,10 +16983,10 @@ class CommandeViewSet(viewsets.ViewSet):
         1. _lire_la_table_et_le_panier : PV, carte primaire, table, panier, refus.
         2. Panier vide → message, rien ne change : tout ce qui est sur l'addition a
            deja ete envoye (une ligne n'existe que si elle a ete envoyee).
-        3. services_table.ajouter_le_panier_a_la_table (Vente EN_ATTENTE ouverte au
-           1er envoi, avec sa table ; une commande ; table OCCUPEE), puis les lignes
-           de l'envoi dans la vente (_ecrire_les_lignes_de_la_commande), au statut O :
-           leur stock est reserve, il sortira a l'encaissement.
+        3. services_table.ouvrir_l_addition_de_la_table (Vente EN_ATTENTE ouverte au
+           1er envoi, avec sa table ; table OCCUPEE), puis les lignes de l'envoi dans
+           la vente (_ecrire_les_lignes_dans_la_vente), au statut O, avec un nouvel
+           uuid d'envoi : leur stock est reserve, il sortira a l'encaissement.
         4. Apres le commit : les tickets de l'envoi, decoupes par imprimante de
            categorie du point de vente (printing/tasks.py:imprimer_commande).
            Une categorie sans imprimante pour ce point de vente ne produit pas de
@@ -17552,18 +17019,17 @@ class CommandeViewSet(viewsets.ViewSet):
             )
 
         with db_transaction.atomic():
-            commande_ajoutee = ajouter_le_panier_a_la_table(
+            vente_de_l_addition = ouvrir_l_addition_de_la_table(
                 table,
                 point_de_vente,
-                articles_du_panier,
                 _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
             )
-            _ecrire_les_lignes_de_la_commande(
-                commande_ajoutee, articles_du_panier, point_de_vente
+            # Les lignes d'un envoi partagent son uuid (uuid_transaction).
+            # / A send's lines share its uuid.
+            uuid_de_l_envoi = str(uuid_module.uuid4())
+            _ecrire_les_lignes_dans_la_vente(
+                vente_de_l_addition, articles_du_panier, point_de_vente, uuid_de_l_envoi
             )
-            # Les lignes de l'envoi portent l'uuid de la commande (uuid_transaction).
-            # / The send's lines carry the order's uuid.
-            uuid_de_l_envoi = str(commande_ajoutee.uuid)
             l_envoi_part_en_preparation = l_envoi_demande_une_preparation(
                 uuid_de_l_envoi
             )
@@ -17746,542 +17212,6 @@ class CommandeViewSet(viewsets.ViewSet):
             request.POST.get("type_app", "unknown"),
         )
         return reponse
-
-    # ----------------------------------------------------------------------- #
-    #  3. Marquer une commande comme servie                                    #
-    #  3. Mark an order as served                                              #
-    # ----------------------------------------------------------------------- #
-
-    @action(
-        detail=False,
-        methods=["post"],
-        url_path="servir/(?P<commande_uuid>[^/.]+)",
-        url_name="servir",
-    )
-    def marquer_servie(self, request, commande_uuid=None):
-        """
-        POST /laboutik/commande/servir/<commande_uuid>/
-        Passe la commande en SERVED et ses articles PRET en SERVI.
-        Marks the order as SERVED and its READY articles as SERVED.
-        """
-        try:
-            commande = CommandeSauvegarde.objects.get(uuid=commande_uuid)
-        except (CommandeSauvegarde.DoesNotExist, ValueError):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Commande introuvable"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=404
-            )
-
-        if commande.statut not in (CommandeSauvegarde.OPEN, CommandeSauvegarde.SERVED):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _(
-                    "Cette commande ne peut pas être marquée comme servie"
-                ),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        with db_transaction.atomic():
-            # Marquer les articles PRET ou EN_ATTENTE comme SERVI
-            # Mark READY or WAITING articles as SERVED
-            commande.articles.filter(
-                statut__in=[
-                    ArticleCommandeSauvegarde.PRET,
-                    ArticleCommandeSauvegarde.EN_ATTENTE,
-                    ArticleCommandeSauvegarde.EN_COURS,
-                ],
-            ).update(
-                statut=ArticleCommandeSauvegarde.SERVI,
-                reste_a_servir=0,
-            )
-
-            commande.statut = CommandeSauvegarde.SERVED
-            commande.save(update_fields=["statut"])
-
-            # Mettre à jour le statut de la table
-            # Update table status
-            if commande.table is not None:
-                commande.table.statut = Table.SERVIE
-                commande.table.save(update_fields=["statut"])
-
-        context = {
-            "msg_type": "success",
-            "msg_content": _("Commande servie"),
-            "selector_bt_retour": "#messages",
-        }
-        return render(request, "laboutik/partial/hx_messages.html", context)
-
-    # ----------------------------------------------------------------------- #
-    #  4. Payer une commande                                                   #
-    #  4. Pay for an order                                                     #
-    # ----------------------------------------------------------------------- #
-
-    @action(
-        detail=False,
-        methods=["post"],
-        url_path="payer/(?P<commande_uuid>[^/.]+)",
-        url_name="payer",
-    )
-    def payer_commande(self, request, commande_uuid=None):
-        """
-        POST /laboutik/commande/payer/<commande_uuid>/
-        Paie la commande en réutilisant le flux de paiement existant.
-        Pays the order by reusing the existing payment flow.
-
-        Corps attendu (POST form) / Expected body (POST form) :
-        - moyen_paiement : code du moyen ("espece", "carte_bancaire", "CH", "nfc")
-        - uuid_pv : UUID du point de vente
-        - given_sum : somme donnée (espèces, optionnel)
-        - tag_id : tag NFC du client (cashless, optionnel)
-
-        Les articles sont chargés depuis la commande (pas du POST).
-        Articles are loaded from the order (not from POST).
-        """
-        try:
-            commande = CommandeSauvegarde.objects.select_related("table").get(
-                uuid=commande_uuid
-            )
-        except (CommandeSauvegarde.DoesNotExist, ValueError):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Commande introuvable"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=404
-            )
-
-        if commande.statut not in (CommandeSauvegarde.OPEN, CommandeSauvegarde.SERVED):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Cette commande ne peut pas être payée"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # Une commande rattachee a l'addition d'une table (services_table.py) se
-        # paie avec toute l'addition, depuis la caisse. La payer seule encaisserait
-        # la vente de l'addition avec ses seuls articles : les autres commandes de
-        # la table pointeraient alors vers une vente reglee sans eux.
-        # / An order on a table bill is paid with the whole bill, from the POS.
-        refus_addition = self._refus_si_commande_d_une_addition(request, commande)
-        if refus_addition is not None:
-            return refus_addition
-
-        # Charger le PV
-        # Load the PV
-        uuid_pv = request.POST.get("uuid_pv")
-        try:
-            point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
-        except (PointDeVente.DoesNotExist, ValueError):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Point de vente introuvable"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=404
-            )
-
-        # Construire articles_panier depuis les articles de la commande
-        # Build articles_panier from order articles
-        articles_commande = commande.articles.filter(
-            statut__in=[
-                ArticleCommandeSauvegarde.EN_ATTENTE,
-                ArticleCommandeSauvegarde.EN_COURS,
-                ArticleCommandeSauvegarde.PRET,
-                ArticleCommandeSauvegarde.SERVI,
-            ],
-        ).select_related("product", "price")
-
-        articles_panier = []
-        for article_cmd in articles_commande:
-            prix_centimes = int(round(article_cmd.price.prix * 100))
-            articles_panier.append(
-                {
-                    "product": article_cmd.product,
-                    "price": article_cmd.price,
-                    "quantite": article_cmd.qty,
-                    "prix_centimes": prix_centimes,
-                }
-            )
-
-        # Un retour de consigne ne se règle pas depuis une commande de table.
-        # Ce chemin construit son propre panier et appelle directement les flux de
-        # paiement : les gardes de `payer()` ne s'y appliquent pas. Or la cascade de
-        # débit NFC s'arrête sans rien écrire sur un montant négatif — le caissier
-        # verrait un écran de succès sans qu'aucune ligne ni aucun crédit n'existe — et
-        # un règlement en carte ou en chèque produirait une ligne négative estampillée
-        # d'un moyen qu'on ne rembourse pas.
-        # / A deposit return is not settled from a table order: this path builds its own
-        #   cart and bypasses payer()'s guards, where the NFC cascade would show success
-        #   without writing anything.
-        if _panier_contient_retour_consigne(articles_panier):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _(
-                    "Un retour de consigne se règle au comptoir, pas depuis une commande."
-                ),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request,
-                "laboutik/partial/hx_messages.html",
-                context_erreur,
-                status=400,
-            )
-
-        # Filet de securite : une commande ne contient jamais de tarif en points
-        # (ouvrir_commande et ajouter_articles les refusent). Si une commande en
-        # contient quand meme, elle ne se paie pas : ce chemin appelle les flux
-        # de paiement sans passer par les gardes de `payer()`.
-        # / Safety net: an order never holds a points price; if it does, refused.
-        if _panier_est_en_points(articles_panier):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _(
-                    "Un tarif en points ou en temps ne passe pas par une "
-                    "commande de table : encaissez-le au comptoir."
-                ),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request,
-                "laboutik/partial/hx_messages.html",
-                context_erreur,
-                status=400,
-            )
-
-        if not articles_panier:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Aucun article à payer dans cette commande"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        total_centimes = _calculer_total_panier_centimes(articles_panier)
-        total_en_euros = total_centimes / 100
-
-        state = _construire_state(point_de_vente, user=request.user)
-
-        donnees_paiement = request.POST.dict()
-        donnees_paiement["total"] = total_centimes
-        somme_donnee_brute = donnees_paiement.get("given_sum", "")
-        if somme_donnee_brute == "":
-            donnees_paiement["given_sum"] = 0
-        else:
-            # Le JS envoie « somme en euros x 100 ». Ce calcul peut donner
-            # un nombre a virgule (ex : 329.99999999999994). int() planterait :
-            # on arrondit d'abord, comme dans payer_complementaire.
-            # / The JS sends "euros x 100", which can be a float: round first.
-            try:
-                donnees_paiement["given_sum"] = int(round(float(somme_donnee_brute)))
-            except (ValueError, TypeError):
-                donnees_paiement["given_sum"] = 0
-        donnees_paiement["missing"] = 0
-
-        moyen_paiement_code = donnees_paiement.get("moyen_paiement", "")
-        logger.info(
-            f"payer_commande: commande={commande_uuid}, moyen={moyen_paiement_code}, "
-            f"total={total_centimes}cts, articles={len(articles_panier)}"
-        )
-
-        # Liste blanche des moyens d'une commande de table. Le moyen poste est
-        # transmis tel quel aux fonctions de paiement : sans cette garde, un POST
-        # « gift » enregistrerait la commande comme offerte, sans mode gerant.
-        # / Allowed methods for a table order: the posted method is passed as-is
-        #   to the payment functions; without this guard a "gift" POST would
-        #   record the order as gifted.
-        moyens_autorises_pour_une_commande = ("nfc", "espece", "carte_bancaire", "CH")
-        if moyen_paiement_code not in moyens_autorises_pour_une_commande:
-            return render(
-                request,
-                "laboutik/partial/hx_messages.html",
-                {
-                    "msg_type": "warning",
-                    "msg_content": _("Moyen de paiement non accepte pour une commande"),
-                    "selector_bt_retour": "#messages",
-                },
-                status=400,
-            )
-
-        # --- Aiguillage NFC / non-NFC ---
-        # --- NFC / non-NFC routing ---
-        #
-        # NFC : _payer_par_nfc() a son propre bloc atomic (savepoint imbriqué).
-        #   On l'appelle dans un bloc atomic externe pour garantir l'atomicité
-        #   entre le paiement fedow_core et la mise à jour de la commande/table.
-        #   Détection du succès : on cherche 'paiement-succes' dans le HTML retourné.
-        #   render() retourne HttpResponse (pas TemplateResponse), donc template_name
-        #   n'est pas disponible — on utilise le contenu HTML directement.
-        # NFC: _payer_par_nfc() has its own atomic block (nested savepoint).
-        #   We wrap it in an outer atomic to guarantee atomicity between
-        #   the fedow_core payment and the order/table update.
-        #   Success detection: we look for 'paiement-succes' in the returned HTML.
-
-        # L'identifiant du paiement : posé sur chaque ligne, et clé d'idempotence de
-        # la vente. En NFC, il est passé à `_payer_par_nfc`, qui écrit la vente sous
-        # cette clé : c'est par elle que la commande retrouve sa vente.
-        # / The payment id: set on every line, and the sale's idempotency key. In NFC,
-        # passed to _payer_par_nfc; the order finds its sale through it.
-        uuid_transaction = uuid_module.uuid4()
-
-        if moyen_paiement_code == "nfc":
-            with db_transaction.atomic():
-                paiement_vs = PaiementViewSet()
-                response_nfc = paiement_vs._payer_par_nfc(
-                    request,
-                    state,
-                    donnees_paiement,
-                    articles_panier,
-                    total_en_euros,
-                    total_centimes,
-                    False,
-                    moyen_paiement_code,
-                    point_de_vente,
-                    uuid_transaction_impose=uuid_transaction,
-                )
-
-                # Détecter le succès NFC via le data-testid dans le HTML
-                # Detect NFC success via data-testid in the HTML
-                nfc_paiement_reussi = b"paiement-succes" in response_nfc.content
-
-                if not nfc_paiement_reussi:
-                    # Fonds insuffisants, carte inconnue, etc.
-                    # Le savepoint interne a déjà rollback.
-                    # Insufficient funds, unknown card, etc.
-                    # The inner savepoint already rolled back.
-                    return response_nfc
-
-                # La vente écrite par le paiement NFC, retrouvée par sa clé.
-                # Une commande payée a TOUJOURS sa vente. Si elle est introuvable
-                # après un succès, l'exception sort de ce bloc atomic : il annule le
-                # paiement NFC et le statut de la commande, qui reste à payer.
-                # / The sale written by the NFC payment, found by its key. A paid
-                # order ALWAYS has its sale: if missing, the exception leaves this
-                # atomic block, which rolls back the payment and the order status.
-                vente_du_paiement_nfc = Vente.objects.filter(
-                    idempotency_key=str(uuid_transaction),
-                ).first()
-                if vente_du_paiement_nfc is None:
-                    raise RuntimeError(
-                        f"payer_commande : paiement NFC réussi sans vente pour la clé "
-                        f"{uuid_transaction} (commande {commande.uuid})"
-                    )
-
-                # NFC réussi → mettre à jour commande + table
-                # NFC succeeded → update order + table
-                commande.statut = CommandeSauvegarde.PAID
-                commande.vente = vente_du_paiement_nfc
-                commande.save(update_fields=["statut", "vente"])
-
-                commande.articles.exclude(
-                    statut=ArticleCommandeSauvegarde.ANNULE,
-                ).update(
-                    statut=ArticleCommandeSauvegarde.SERVI,
-                    reste_a_payer=0,
-                    reste_a_servir=0,
-                )
-
-                if commande.table is not None:
-                    autres_commandes_ouvertes = (
-                        CommandeSauvegarde.objects.filter(
-                            table=commande.table,
-                            statut__in=[
-                                CommandeSauvegarde.OPEN,
-                                CommandeSauvegarde.SERVED,
-                            ],
-                        )
-                        .exclude(uuid=commande.uuid)
-                        .exists()
-                    )
-                    if not autres_commandes_ouvertes:
-                        commande.table.statut = Table.LIBRE
-                        commande.table.save(update_fields=["statut"])
-
-            return response_nfc
-
-        # --- Paiement non-NFC (espèces, CB, chèque) ---
-        # --- Non-NFC payment (cash, CC, check) ---
-        with db_transaction.atomic():
-            # La vente de la commande : ouverte en premier, encaissée avant le
-            # changement de statut, dans la MÊME transaction que les lignes et la
-            # commande. Pas de consigne (refusée plus haut), pas de carte client.
-            # / The order's sale: opened first, settled before the status change,
-            # in the SAME transaction as the lines and the order.
-            vente = _ouvrir_la_vente_de_caisse(
-                request,
-                point_de_vente,
-                uuid_transaction,
-                consigne_dans_panier=False,
-                carte_client=None,
-                adherent=None,
-                articles_panier=articles_panier,
-            )
-
-            _creer_lignes_articles(
-                articles_panier,
-                moyen_paiement_code,
-                uuid_transaction=uuid_transaction,
-                point_de_vente=point_de_vente,
-                vente=vente,
-            )
-
-            # Un règlement du moyen, du montant encaissé, puis l'encaissement.
-            # / One payment of the method, of the collected amount, then settle.
-            _regler_et_encaisser_la_vente_de_caisse(
-                vente, articles_panier, moyen_paiement_code
-            )
-
-            # Marquer la commande comme payée, avec sa vente
-            # Mark order as paid, with its sale
-            commande.statut = CommandeSauvegarde.PAID
-            commande.vente = vente
-            commande.save(update_fields=["statut", "vente"])
-
-            # Marquer tous les articles comme servis
-            # Mark all articles as served
-            commande.articles.exclude(
-                statut=ArticleCommandeSauvegarde.ANNULE,
-            ).update(
-                statut=ArticleCommandeSauvegarde.SERVI,
-                reste_a_payer=0,
-                reste_a_servir=0,
-            )
-
-            # Libérer la table si pas d'autre commande ouverte dessus
-            # Free the table if no other open order on it
-            if commande.table is not None:
-                autres_commandes_ouvertes = (
-                    CommandeSauvegarde.objects.filter(
-                        table=commande.table,
-                        statut__in=[CommandeSauvegarde.OPEN, CommandeSauvegarde.SERVED],
-                    )
-                    .exclude(uuid=commande.uuid)
-                    .exists()
-                )
-
-                if not autres_commandes_ouvertes:
-                    commande.table.statut = Table.LIBRE
-                    commande.table.save(update_fields=["statut"])
-
-        # Construire la réponse succès pour espèces/CB/chèque
-        # Build success response for cash/CC/check
-        donnees_paiement["give_back"] = 0
-        if (
-            moyen_paiement_code == "espece"
-            and donnees_paiement["given_sum"] > total_centimes
-        ):
-            donnees_paiement["give_back"] = (
-                donnees_paiement["given_sum"] - total_centimes
-            ) / 100
-
-        context = {
-            "currency_data": CURRENCY_DATA,
-            "payment": donnees_paiement,
-            "monnaie_name": state["place"]["monnaie_name"],
-            "moyen_paiement": PAYMENT_METHOD_TRANSLATIONS.get(moyen_paiement_code, ""),
-            "deposit_is_present": False,
-            "total": total_en_euros,
-            "state": state,
-            "original_payment": None,
-        }
-        return render(
-            request, "laboutik/partial/hx_return_payment_success.html", context
-        )
-
-    # ----------------------------------------------------------------------- #
-    #  5. Annuler une commande                                                 #
-    #  5. Cancel an order                                                      #
-    # ----------------------------------------------------------------------- #
-
-    @action(
-        detail=False,
-        methods=["post"],
-        url_path="annuler/(?P<commande_uuid>[^/.]+)",
-        url_name="annuler",
-    )
-    def annuler_commande(self, request, commande_uuid=None):
-        """
-        POST /laboutik/commande/annuler/<commande_uuid>/
-        Annule la commande et libère la table si nécessaire.
-        Cancels the order and frees the table if needed.
-        """
-        try:
-            commande = CommandeSauvegarde.objects.select_related("table").get(
-                uuid=commande_uuid
-            )
-        except (CommandeSauvegarde.DoesNotExist, ValueError):
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Commande introuvable"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=404
-            )
-
-        if commande.statut == CommandeSauvegarde.PAID:
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _("Une commande payée ne peut pas être annulée"),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # Annuler ici laisserait les lignes de la commande dans la vente de
-        # l'addition, et son stock reserve.
-        # / Cancelling here would leave the order's lines in the bill's sale.
-        refus_addition = self._refus_si_commande_d_une_addition(request, commande)
-        if refus_addition is not None:
-            return refus_addition
-
-        with db_transaction.atomic():
-            # Annuler la commande et ses articles
-            # Cancel the order and its articles
-            commande.statut = CommandeSauvegarde.CANCEL
-            commande.save(update_fields=["statut"])
-
-            commande.articles.exclude(
-                statut=ArticleCommandeSauvegarde.ANNULE,
-            ).update(statut=ArticleCommandeSauvegarde.ANNULE)
-
-            # Libérer la table si pas d'autre commande ouverte dessus
-            # Free the table if no other open order on it
-            if commande.table is not None:
-                autres_commandes_ouvertes = (
-                    CommandeSauvegarde.objects.filter(
-                        table=commande.table,
-                        statut__in=[CommandeSauvegarde.OPEN, CommandeSauvegarde.SERVED],
-                    )
-                    .exclude(uuid=commande.uuid)
-                    .exists()
-                )
-
-                if not autres_commandes_ouvertes:
-                    commande.table.statut = Table.LIBRE
-                    commande.table.save(update_fields=["statut"])
-
-        context = {
-            "msg_type": "success",
-            "msg_content": _("Commande annulée"),
-            "selector_bt_retour": "#messages",
-        }
-        return render(request, "laboutik/partial/hx_messages.html", context)
 
 
 class ArticlePanelViewSet(viewsets.ViewSet):

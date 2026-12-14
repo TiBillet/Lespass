@@ -1,6 +1,6 @@
 """
-Administration des modeles LaBoutik (caisse, points de vente, imprimantes, tables, commandes).
-/ Admin for LaBoutik models (POS, points of sale, printers, tables, orders).
+Administration des modeles LaBoutik (caisse, points de vente, imprimantes, tables).
+/ Admin for LaBoutik models (POS, points of sale, printers, tables).
 
 LOCALISATION : Administration/admin/laboutik.py
 """
@@ -44,7 +44,6 @@ from laboutik.models import (
     Terminal,
     TPEBancaire,
     PointDeVente, CartePrimaire, CategorieTable, Table,
-    CommandeSauvegarde, ArticleCommandeSauvegarde,
     ClotureCaisse,
     ImpressionLog,
     JournalOperation,
@@ -1185,53 +1184,6 @@ class TableAdmin(ModelAdmin):
         if obj is not None and _la_table_a_deja_eu_une_vente(obj):
             return False
         return True
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-
-# --- Commandes de restaurant (Phase 4) ---
-# --- Restaurant orders (Phase 4) ---
-
-class ArticleCommandeSauvegardeInline(TabularInline):
-    """Inline lecture seule pour les articles d'une commande.
-    Read-only inline for order articles.
-    LOCALISATION : Administration/admin/laboutik.py"""
-    model = ArticleCommandeSauvegarde
-    extra = 0
-    fields = ('product', 'price', 'qty', 'reste_a_payer', 'reste_a_servir', 'statut')
-    readonly_fields = ('product', 'price', 'qty', 'reste_a_payer', 'reste_a_servir', 'statut')
-
-    def has_add_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-
-@admin.register(CommandeSauvegarde, site=staff_admin_site)
-class CommandeSauvegardeAdmin(ModelAdmin):
-    """Admin lecture seule pour l'historique des commandes de restaurant.
-    Read-only admin for restaurant order history.
-    LOCALISATION : Administration/admin/laboutik.py"""
-    list_display = ('uuid', 'table', 'point_de_vente', 'statut', 'responsable', 'datetime', 'archive')
-    list_filter = ['statut', 'archive']
-    search_fields = ['uuid', 'commentaire']
-    ordering = ('-datetime',)
-    readonly_fields = (
-        'uuid', 'service', 'responsable', 'table', 'point_de_vente', 'datetime',
-        'statut', 'commentaire', 'archive',
-    )
-    inlines = [ArticleCommandeSauvegardeInline]
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)

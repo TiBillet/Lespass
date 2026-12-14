@@ -61,8 +61,8 @@ CODE PARCOURU / CODE EXERCISED
 - laboutik/views.py — PaiementViewSet.payer_complementaire,
   _executer_paiement_complementaire (la carte ne suffit pas : le reste en espèces, en
   CB ou par une deuxième carte, la monnaie du réseau pouvant en payer une partie) ;
-- laboutik/views.py — CommandeViewSet.payer_commande (commande de table payée en
-  espèces, en CB, en chèque ou par la carte NFC du client) ;
+- laboutik/views.py — PaiementViewSet.payer avec id_table (addition de table payée
+  en espèces, en CB, en chèque ou par la carte NFC du client) ;
 - laboutik/views.py — PaiementViewSet.corriger_moyen_paiement (correction du moyen
   de paiement d'une vente déjà encaissée : une vente `CORRECTION` liée, la vente
   d'origine ne change pas) ;
@@ -124,9 +124,7 @@ from fedow_core.services import AssetService, WalletService
 from laboutik.archivage import generer_fichiers_archive
 from laboutik.integrity import verifier_chaine_ventes
 from laboutik.models import (
-    ArticleCommandeSauvegarde,
     CartePrimaire,
-    CommandeSauvegarde,
     CorrectionPaiement,
     LaboutikConfiguration,
     Table,
@@ -136,8 +134,8 @@ from test_caracterisation_caisse import (
     creer_un_point_de_vente,
     creer_une_carte_nfc_chargee,
     payer_a_la_caisse,
-    statuts_des_articles_de_la_commande,
 )
+from laboutik.services_table import vente_de_l_addition_de_la_table
 from test_caracterisation_en_ligne import creer_un_administrateur_du_lieu
 
 pytestmark = pytest.mark.django_db
@@ -4031,69 +4029,76 @@ def test_archive_lne_ligne_ordinaire_inchangee(lieu):
 
 
 # ==========================================================================
-# COMMANDE DE TABLE : le paiement écrit la vente, et la commande la garde
-# / TABLE ORDER: the payment writes the sale, and the order keeps it
+# ADDITION DE TABLE : le paiement encaisse la vente de l'addition
+# / TABLE BILL: the payment settles the bill's sale
 # ==========================================================================
 #
-# Une commande de table se paie par sa propre route (`payer_commande`). Le panier vient
-# des articles de la commande, jamais du formulaire. Le paiement écrit une vente, comme
-# au comptoir, et la commande garde cette vente dans `CommandeSauvegarde.vente`.
-# Le reste ne change pas : commande payée, articles servis, table libérée.
-# La clé du paiement est choisie par la caisse, pas par le test : la vente est lue
-# sur la commande, et les lignes du tarif créé pour le test doivent lui appartenir.
-# / A table order is paid through its own route. The payment writes a sale, and the
-# order keeps it. The rest is unchanged. The sale is read on the order; the test's
-# own price lines must belong to it.
-
-URL_DU_PAIEMENT_D_UNE_COMMANDE = "/laboutik/commande/payer/{uuid_de_la_commande}/"
+# « Ajouter à la table » écrit les lignes de l'envoi (statut O) dans la vente EN_ATTENTE
+# de la table. Le paiement (PaiementViewSet.payer, avec id_table et un panier vide)
+# reprend CETTE vente : il pose ses règlements, l'encaisse, passe les lignes en V et
+# libère la table. La clé de la vente devient la clé du paiement.
+# / "Add to table" writes the send's lines into the table's pending sale. The payment
+# settles THAT sale: payments, lines VALID, table freed; the key is the payment key.
 
 
-def creer_une_table_occupee_avec_sa_commande(article, quantite):
+def creer_une_table_avec_son_addition(client_du_caissier, point_de_vente, articles):
     """
-    ÉTAT DE DÉPART : une table occupée, qui porte une commande ouverte (`OP`) d'un
-    article en attente. Rend un objet avec `table` et `commande`.
-    / STARTING STATE: an occupied table holding an open order of one waiting article.
+    ÉTAT DE DÉPART : une table, et son addition envoyée par « Ajouter à la table ».
+    `articles` = liste de (article, quantité). Rend un objet avec `table` et `vente`.
+    / STARTING STATE: a table and its bill, sent through "Add to table".
     """
-    table = Table.objects.create(
-        name=f"{PREFIXE_DES_TESTS} table {identifiant_unique()}",
-        statut=Table.OCCUPEE,
+    table = Table.objects.create(name=f"{PREFIXE_DES_TESTS} table {identifiant_unique()}")
+    donnees_du_formulaire = {
+        "uuid_pv": str(point_de_vente.uuid),
+        "id_table": str(table.uuid),
+        "tag_id_cm": "",
+        "type_app": "unknown",
+    }
+    for article, quantite in articles:
+        cle_du_panier = f"repid-{article.produit.uuid}--{article.tarif.uuid}"
+        donnees_du_formulaire[cle_du_panier] = str(quantite)
+    reponse = client_du_caissier.post(
+        "/laboutik/commande/ajouter_a_la_table/", donnees_du_formulaire
     )
-    commande = CommandeSauvegarde.objects.create(
-        table=table,
-        statut=CommandeSauvegarde.OPEN,
-    )
-    ArticleCommandeSauvegarde.objects.create(
-        commande=commande,
-        product=article.produit,
-        price=article.tarif,
-        qty=quantite,
-        statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-    )
-    return SimpleNamespace(table=table, commande=commande)
+    assert reponse.status_code == 200, reponse.content.decode()[:400]
+    vente_de_l_addition = vente_de_l_addition_de_la_table(table)
+    assert vente_de_l_addition is not None, "L'envoi n'a pas ouvert d'addition."
+    return SimpleNamespace(table=table, vente=vente_de_l_addition)
 
 
-def payer_la_commande_de_table(
-    client_du_caissier, point_de_vente, commande, moyen_de_paiement, autres_champs=None
+def payer_l_addition_de_la_table(
+    client_du_caissier,
+    point_de_vente,
+    table,
+    total_de_l_addition,
+    moyen_de_paiement,
+    autres_champs=None,
 ):
     """
-    Le caissier paie une commande de table, par la vraie route de la caisse.
-    Seuls le point de vente et le moyen de paiement sont envoyés : les articles sont
-    lus dans la commande.
-    / The cashier pays a table order through the real route. Items come from the order.
+    Le caissier paie toute l'addition de la table, par la vraie route de la caisse :
+    la table, un panier vide, le total lu à l'écran.
+    / The cashier pays the whole table bill through the real route.
 
     `moyen_de_paiement` : "espece", "carte_bancaire", "CH" ou "nfc".
     `autres_champs` : champs en plus (somme donnée, tag de la carte du client…).
+    :return: tuple (réponse, clé du paiement)
     """
+    cle_du_paiement = str(uuid.uuid4())
     donnees_du_formulaire = {
         "uuid_pv": str(point_de_vente.uuid),
+        "id_table": str(table.uuid),
+        "tag_id_cm": "",
+        "type_app": "unknown",
         "moyen_paiement": moyen_de_paiement,
+        "total": "",
+        "given_sum": "",
+        "total_attendu_addition": str(total_de_l_addition),
+        "cle_idempotence_paiement": cle_du_paiement,
     }
     if autres_champs is not None:
         donnees_du_formulaire.update(autres_champs)
-    adresse_du_paiement = URL_DU_PAIEMENT_D_UNE_COMMANDE.format(
-        uuid_de_la_commande=commande.uuid
-    )
-    return client_du_caissier.post(adresse_du_paiement, donnees_du_formulaire)
+    reponse = client_du_caissier.post("/laboutik/paiement/payer/", donnees_du_formulaire)
+    return reponse, cle_du_paiement
 
 
 def vente_des_lignes_du_tarif(tarif):
@@ -4108,7 +4113,7 @@ def vente_des_lignes_du_tarif(tarif):
     for ligne in lignes_du_tarif:
         identifiants_des_ventes.add(ligne.vente_id)
     assert identifiants_des_ventes != {None}, (
-        "Les lignes de la commande n'appartiennent à aucune vente."
+        "Les lignes de l'addition n'appartiennent à aucune vente."
     )
     assert len(identifiants_des_ventes) == 1, (
         f"Attendu : une seule vente pour les lignes, trouvé : {identifiants_des_ventes}."
@@ -4116,67 +4121,62 @@ def vente_des_lignes_du_tarif(tarif):
     return Vente.objects.get(pk=lignes_du_tarif[0].vente_id)
 
 
-def verifier_que_la_commande_est_payee_et_la_table_libre(table, commande):
+def verifier_que_l_addition_est_reglee_et_la_table_libre(table, vente):
     """
-    Ce que le paiement d'une table fait aujourd'hui, et qui ne change pas : commande
-    payée (`PA`), articles servis (`SV`), table libre (`L`).
-    / What paying a table does today, unchanged: order PAID, items SERVED, table FREE.
+    Ce que le paiement d'une table fait : vente réglée, lignes validées (`V`, leur
+    stock est sorti), table libre (`L`).
+    / What paying a table does: sale settled, lines VALID, table FREE.
     """
-    commande.refresh_from_db()
+    vente.refresh_from_db()
     table.refresh_from_db()
-    assert commande.statut == CommandeSauvegarde.PAID
-    assert statuts_des_articles_de_la_commande(commande) == [
-        ArticleCommandeSauvegarde.SERVI
-    ]
+    assert vente.statut == Vente.Statut.REGLEE
+    statuts_des_lignes = set(
+        LigneArticle.objects.filter(vente=vente).values_list("status", flat=True)
+    )
+    assert statuts_des_lignes == {LigneArticle.VALID}
     assert table.statut == Table.LIBRE
 
 
 # --------------------------------------------------------------------------
-# 18 — Commande de table payée en espèces : la commande garde sa vente
-# / 18 — Table order paid in cash: the order keeps its sale
+# 18 — Addition de table payée en espèces : sa vente est encaissée
+# / 18 — Table bill paid in cash: its sale is settled
 # --------------------------------------------------------------------------
 
 
-def test_paiement_table_especes_vente_liee_a_la_commande(lieu):
+def test_paiement_table_especes_encaisse_la_vente_de_l_addition(lieu):
     """
-    Une table porte une commande ouverte de deux bières à 5,00 € (TVA 20 %). Le client
-    donne 20,00 € en espèces. Le paiement écrit une vente de la caisse, réglée et
-    numérotée : catalogue 1000, net 1000, HT 833, TVA 167, au point de vente, à
-    l'opérateur, avec pour clé l'identifiant du paiement porté par les lignes. Un seul
-    règlement espèces de 10,00 € : le montant encaissé, pas la somme donnée.
-    La commande garde cette vente. Comme aujourd'hui : commande payée, article servi,
-    table libre.
-    / Two 5.00 € beers on an open table order, 20.00 € given in cash. One settled sale
-    (1000 / 833 / 167) with the payment id as key; one cash payment of 1000, not the
-    given sum. The order keeps the sale; order paid, item served, table free.
+    Une table porte une addition de deux bières à 5,00 € (TVA 20 %). Le client donne
+    20,00 € en espèces. La vente de l'addition est réglée et numérotée : catalogue
+    1000, net 1000, HT 833, TVA 167, au point de vente, à l'opérateur, avec pour clé
+    l'identifiant du paiement. Un seul règlement espèces de 10,00 € : le montant
+    encaissé, pas la somme donnée. Lignes validées, table libre.
+    / Two 5.00 € beers on a table bill, 20.00 € given in cash. The bill's sale is
+    settled (1000 / 833 / 167) with the payment id as key; one cash payment of 1000,
+    not the given sum. Lines VALID, table free.
     """
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(biere, quantite=2)
     # L'administrateur est créé ici : le test compare l'opérateur de la vente à lui.
     # / Created here: the test compares the sale operator to this user.
     administrateur_du_lieu = creer_utilisateur(prenom="Admin", nom="Lieu")
     administrateur_du_lieu.client_admin.add(lieu.tenant)
     client_du_caissier = client_connecte(administrateur_du_lieu)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(biere, 2)]
+    )
 
-    reponse = payer_la_commande_de_table(
+    reponse, cle_du_paiement = payer_l_addition_de_la_table(
         client_du_caissier,
         point_de_vente,
-        table_et_commande.commande,
+        table_et_addition.table,
+        1000,
         moyen_de_paiement="espece",
         autres_champs={"given_sum": "2000"},
     )
 
-    assert reponse.status_code == 200
-    commande = table_et_commande.commande
-    verifier_que_la_commande_est_payee_et_la_table_libre(
-        table_et_commande.table, commande
-    )
-
-    # La commande garde la vente écrite par le paiement.
-    # / The order keeps the sale written by the payment.
-    assert commande.vente_id is not None, "La commande payée n'a pas de vente."
-    vente = commande.vente
+    assert reponse.status_code == 200, reponse.content.decode()[:400]
+    vente = table_et_addition.vente
+    verifier_que_l_addition_est_reglee_et_la_table_libre(table_et_addition.table, vente)
     assert vente_des_lignes_du_tarif(biere.tarif).pk == vente.pk
 
     assert vente.nature == Vente.Nature.VENTE
@@ -4191,11 +4191,12 @@ def test_paiement_table_especes_vente_liee_a_la_commande(lieu):
     assert vente.total_ht == 833
     assert vente.total_tva == 167
 
-    # La clé de la vente est l'identifiant du paiement, le même que sur les lignes.
-    # / The sale key is the payment id, the same as on the lines.
+    # La clé de la vente est l'identifiant du paiement. Les lignes gardent l'uuid de
+    # leur envoi (uuid_transaction).
+    # / The sale key is the payment id. Lines keep their send's uuid.
     article = seul_article_de_la_vente(vente)
     assert article.uuid_transaction is not None
-    assert vente.idempotency_key == str(article.uuid_transaction)
+    assert vente.idempotency_key == cle_du_paiement
     assert article.payment_method is None
     assert article.amount == 500
     assert article.qty == 2
@@ -4205,8 +4206,8 @@ def test_paiement_table_especes_vente_liee_a_la_commande(lieu):
 
 
 # --------------------------------------------------------------------------
-# 18b — Commande de table payée en CB ou en chèque : le règlement de ce moyen
-# / 18b — Table order paid by bank card or cheque: a payment of that method
+# 18b — Addition de table payée en CB ou en chèque : le règlement de ce moyen
+# / 18b — Table bill paid by bank card or cheque: a payment of that method
 # --------------------------------------------------------------------------
 
 
@@ -4217,36 +4218,32 @@ def test_paiement_table_especes_vente_liee_a_la_commande(lieu):
         ("CH", PaymentMethod.CHEQUE),
     ],
 )
-def test_paiement_table_cb_vente_liee_a_la_commande(
+def test_paiement_table_cb_encaisse_la_vente_de_l_addition(
     lieu, moyen_de_paiement, moyen_attendu_en_base
 ):
     """
-    La même commande de deux bières à 5,00 €, payée en CB, ou en chèque. La vente est
-    réglée par UN règlement de ce moyen, de 10,00 €, et la commande la garde. Comme
-    aujourd'hui : commande payée, article servi, table libre.
-    / The same order paid by bank card or cheque: one payment of that method (1000),
-    and the order keeps the sale.
+    La même addition de deux bières à 5,00 €, payée en CB, ou en chèque. La vente est
+    réglée par UN règlement de ce moyen, de 10,00 €. Lignes validées, table libre.
+    / The same bill paid by bank card or cheque: one payment of that method (1000).
     """
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(biere, quantite=2)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(biere, 2)]
+    )
 
-    reponse = payer_la_commande_de_table(
+    reponse, cle_du_paiement = payer_l_addition_de_la_table(
         client_du_caissier,
         point_de_vente,
-        table_et_commande.commande,
+        table_et_addition.table,
+        1000,
         moyen_de_paiement=moyen_de_paiement,
     )
 
-    assert reponse.status_code == 200
-    commande = table_et_commande.commande
-    verifier_que_la_commande_est_payee_et_la_table_libre(
-        table_et_commande.table, commande
-    )
-
-    assert commande.vente_id is not None, "La commande payée n'a pas de vente."
-    vente = commande.vente
+    assert reponse.status_code == 200, reponse.content.decode()[:400]
+    vente = table_et_addition.vente
+    verifier_que_l_addition_est_reglee_et_la_table_libre(table_et_addition.table, vente)
     assert vente_des_lignes_du_tarif(biere.tarif).pk == vente.pk
     assert vente.statut == Vente.Statut.REGLEE
     assert vente.total_catalogue == 1000
@@ -4257,53 +4254,53 @@ def test_paiement_table_cb_vente_liee_a_la_commande(
     # / The method is on the payment, never on the line (Q-H2).
     article = seul_article_de_la_vente(vente)
     assert article.payment_method is None
-    assert vente.idempotency_key == str(article.uuid_transaction)
+    assert vente.idempotency_key == cle_du_paiement
     assert reglements_de_la_vente(vente) == [(moyen_attendu_en_base, 1000)]
     verifier_egalites(vente)
 
 
 # --------------------------------------------------------------------------
-# 19 — Commande de table payée par la carte NFC : la vente du paiement NFC
-# / 19 — Table order paid by NFC card: the NFC payment's sale
+# 19 — Addition de table payée par la carte NFC
+# / 19 — Table bill paid by NFC card
 # --------------------------------------------------------------------------
 
 
-def test_paiement_table_nfc_vente_liee_a_la_commande(lieu):
+def test_paiement_table_nfc_encaisse_la_vente_de_l_addition(lieu):
     """
-    La commande de deux bières à 5,00 € est payée avec la carte NFC du client, qui
-    porte 20,00 € de monnaie locale. Le paiement NFC de la caisse écrit sa vente : un
-    règlement en monnaie locale de 10,00 €, copié de la transaction de la carte (son
-    uuid dans `fedow_transaction_uuid`). C'est CETTE vente que la commande garde.
-    Comme aujourd'hui : commande payée, article servi, table libre, carte débitée de
-    10,00 €.
-    / The order is paid by the customer's NFC card (20.00 € of local currency). The NFC
-    payment writes its sale (one local-currency payment of 1000, copied from the card
-    transaction). The order keeps THAT sale.
+    L'addition de deux bières à 5,00 € est payée avec la carte NFC du client, qui
+    porte 20,00 € de monnaie locale. La vente de l'addition reçoit un règlement en
+    monnaie locale de 10,00 €, copié de la transaction de la carte (son uuid dans
+    `fedow_transaction_uuid`). Lignes validées, table libre, carte débitée de 10,00 €.
+    / The bill is paid by the customer's NFC card (20.00 € of local currency). The
+    bill's sale gets one local-currency payment of 1000, copied from the card transaction.
     """
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(biere, quantite=2)
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=2000)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(biere, 2)]
+    )
 
-    reponse = payer_la_commande_de_table(
+    reponse, _cle_du_paiement = payer_l_addition_de_la_table(
         client_du_caissier,
         point_de_vente,
-        table_et_commande.commande,
+        table_et_addition.table,
+        1000,
         moyen_de_paiement="nfc",
         autres_champs={"tag_id": carte_du_client.tag_id},
     )
 
-    assert reponse.status_code == 200
-    commande = table_et_commande.commande
-    verifier_que_la_commande_est_payee_et_la_table_libre(
-        table_et_commande.table, commande
+    assert reponse.status_code == 200, reponse.content.decode()[:400]
+    verifier_que_l_addition_est_reglee_et_la_table_libre(
+        table_et_addition.table, table_et_addition.vente
     )
     assert solde_de_la_carte(carte_du_client, monnaie_locale_du_lieu(lieu)) == 1000
 
-    # La vente écrite par le paiement NFC : réglée par la transaction de la carte.
-    # / The sale written by the NFC payment: settled by the card transaction.
+    # La vente de l'addition : réglée par la transaction de la carte.
+    # / The bill's sale: settled by the card transaction.
     vente_du_paiement_nfc = vente_des_lignes_du_tarif(biere.tarif)
+    assert vente_du_paiement_nfc.pk == table_et_addition.vente.pk
     assert vente_du_paiement_nfc.statut == Vente.Statut.REGLEE
     assert vente_du_paiement_nfc.carte_id == carte_du_client.pk
     assert vente_du_paiement_nfc.total_catalogue == 1000
@@ -4314,59 +4311,54 @@ def test_paiement_table_nfc_vente_liee_a_la_commande(lieu):
     assert reglements_en_detail(vente_du_paiement_nfc) == [
         (PaymentMethod.LOCAL_EURO, 1000, transaction_de_la_carte.uuid)
     ]
-
-    # La commande garde CETTE vente.
-    # / The order keeps THAT sale.
-    assert commande.vente_id is not None, "La commande payée n'a pas de vente."
-    assert commande.vente_id == vente_du_paiement_nfc.pk
     verifier_egalites(vente_du_paiement_nfc)
 
 
 # --------------------------------------------------------------------------
-# 19b — Carte NFC sans assez de solde : aucune vente, la commande reste ouverte
-# / 19b — NFC card without enough balance: no sale, the order stays open
+# 19b — Carte NFC sans assez de solde : rien n'est encaissé, l'addition reste ouverte
+# / 19b — NFC card without enough balance: nothing collected, the bill stays open
 # --------------------------------------------------------------------------
 
 
-def test_paiement_table_nfc_refuse_aucune_vente_commande_ouverte(lieu):
+def test_paiement_table_nfc_refuse_l_addition_reste_ouverte(lieu):
     """
-    La commande de deux bières à 5,00 € (10,00 €) est présentée à une carte NFC
+    L'addition de deux bières à 5,00 € (10,00 €) est présentée à une carte NFC
     anonyme qui ne porte que 3,00 € de monnaie locale. La caisse propose de compléter
-    le paiement : rien n'est encaissé. Aucune ligne, aucune vente, la carte n'est pas
-    débitée ; la commande reste ouverte, sans vente, et la table reste occupée.
-    / A 10.00 € order presented to an anonymous card holding 3.00 €: nothing is
-    collected. No line, no sale, no debit; the order stays open with no sale, the table
-    stays occupied.
+    le paiement : rien n'est encaissé. La vente reste en attente, sans règlement, sa
+    ligne reste au statut O ; la carte n'est pas débitée ; la table reste occupée.
+    / A 10.00 € bill presented to an anonymous card holding 3.00 €: nothing is
+    collected. The sale stays pending with no payment, its line CREATED; no debit; the
+    table stays occupied.
     """
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(biere, quantite=2)
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(biere, 2)]
+    )
 
-    reponse = payer_la_commande_de_table(
+    reponse, _cle_du_paiement = payer_l_addition_de_la_table(
         client_du_caissier,
         point_de_vente,
-        table_et_commande.commande,
+        table_et_addition.table,
+        1000,
         moyen_de_paiement="nfc",
         autres_champs={"tag_id": carte_du_client.tag_id},
     )
 
     assert reponse.status_code == 200
     assert b"paiement-succes" not in reponse.content
-    commande = table_et_commande.commande
-    table = table_et_commande.table
-    commande.refresh_from_db()
+    vente = table_et_addition.vente
+    table = table_et_addition.table
+    vente.refresh_from_db()
     table.refresh_from_db()
-    assert commande.statut == CommandeSauvegarde.OPEN
-    assert commande.vente_id is None
-    assert statuts_des_articles_de_la_commande(commande) == [
-        ArticleCommandeSauvegarde.EN_ATTENTE
-    ]
+    assert vente.statut == Vente.Statut.EN_ATTENTE
+    assert not vente.reglements.exists()
+    assert list(
+        LigneArticle.objects.filter(vente=vente).values_list("status", flat=True)
+    ) == [LigneArticle.CREATED]
     assert table.statut == Table.OCCUPEE
-
-    assert not LigneArticle.objects.filter(pricesold__price=biere.tarif).exists()
-    assert not Vente.objects.filter(carte=carte_du_client).exists()
     assert transactions_de_vente_de_la_carte(carte_du_client) == []
     assert solde_de_la_carte(carte_du_client, monnaie_locale_du_lieu(lieu)) == 300
 

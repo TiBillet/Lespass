@@ -47,7 +47,6 @@ from BaseBillet.models import (
 from BaseBillet.models_vente import PartDesArticles, Reglement, Vente
 from BaseBillet.services_vente import EgaliteDeVenteRompue
 from laboutik.models import (
-    CommandeSauvegarde,
     PointDeVente,
     Table,
 )
@@ -483,14 +482,13 @@ class TestAdditionPartagee(FastTenantTestCase):
 
         self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
         vente = Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
-        commande = CommandeSauvegarde.objects.get(vente=vente)
-        self.assertIsNone(commande.table)
-        self.assertEqual(commande.point_de_vente, self.comptoir)
+        self.assertIsNone(vente.table)
+        self.assertEqual(vente.point_de_vente, self.comptoir)
         self.assertIn(f'value="{vente.uuid}"', reponse.content.decode())
 
     def test_service_direct_premiere_part_ecrit_les_lignes_du_panier(self):
-        """Comptoir : la 1re part ecrit les lignes du panier dans la vente, avec l'uuid
-        de la commande, comme « Ajouter et envoyer ».
+        """Comptoir : la 1re part ecrit les lignes du panier dans la vente, au statut O,
+        avec un uuid d'envoi, comme « Ajouter et envoyer ».
         / Counter: the 1st part writes the cart's lines, like "Add and send"."""
         self._payer_une_part(
             "montant",
@@ -502,9 +500,9 @@ class TestAdditionPartagee(FastTenantTestCase):
         )
 
         vente = Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
-        commande = CommandeSauvegarde.objects.get(vente=vente)
         ligne = LigneArticle.objects.get(vente=vente)
-        self.assertEqual(ligne.uuid_transaction, commande.uuid)
+        self.assertIsNotNone(ligne.uuid_transaction)
+        self.assertEqual(ligne.status, LigneArticle.CREATED)
         self.assertEqual(ligne.total_catalogue, 2800)
 
     def test_part_par_articles_liste_ses_articles(self):
@@ -612,8 +610,10 @@ class TestAdditionPartagee(FastTenantTestCase):
         self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
         vente.refresh_from_db()
         self.assertEqual(vente.statut, Vente.Statut.REGLEE)
-        commande = CommandeSauvegarde.objects.get(vente=vente)
-        self.assertEqual(commande.statut, CommandeSauvegarde.PAID)
+        statuts_des_lignes = set(
+            LigneArticle.objects.filter(vente=vente).values_list("status", flat=True)
+        )
+        self.assertEqual(statuts_des_lignes, {LigneArticle.VALID})
 
     # ------------------------------------------------------------------ #
     #  Gardes / Guards

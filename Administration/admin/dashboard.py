@@ -544,12 +544,6 @@ def _construire_sections_modules(request):
                     # branche. Les codes PIN non plus — ils s'affichent sur leur terminal.
                     # / Printers are NOT here: they are hardware, they live in "Hardware
                     # terminals" alongside the devices they plug into.
-                    # {
-                    #     "title": _("Orders"),
-                    #     "icon": "receipt",
-                    #     "link": _safe_rev("staff_admin:laboutik_commandesauvegarde_changelist"),
-                    #     "permission": admin_permission,
-                    # },
                     # Les clotures de caisse ne sont PAS ici : elles vivent dans
                     # « Ventes & comptabilite », sous le rapport des ventes.
                     # / POS closures are NOT here: they live in "Sales & accounting",

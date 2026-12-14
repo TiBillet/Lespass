@@ -6,7 +6,7 @@ LOCALISATION : tests/pytest/test_lignes_des_la_commande.py
 
 CE QUI EST COUVERT / WHAT IS COVERED :
 - « Ajouter et envoyer » ecrit les LigneArticle de la commande dans la vente EN_ATTENTE
-  de l'addition (uuid_transaction = uuid de la commande), au statut O : le stock est
+  de l'addition (uuid_transaction = uuid de l'envoi), au statut O : le stock est
   reserve, pas sorti.
 - L'encaissement passe les lignes en V et sort le stock, une seule fois
   (laboutik/validation_des_lignes.py). Une addition abandonnee ne sort rien.
@@ -49,7 +49,7 @@ from BaseBillet.models import (
 from BaseBillet.models_vente import Reglement, Vente
 from comptabilite.models import ClotureCaisse
 from inventaire.models import MouvementStock, Stock
-from laboutik.models import CommandeSauvegarde, PointDeVente, Table
+from laboutik.models import PointDeVente, Table
 from BaseBillet.models import PaymentMethod
 from BaseBillet.services_vente import ajouter_reglement
 from laboutik.integrity import calculer_hmac
@@ -207,18 +207,21 @@ class TestLignesDesLaCommande(FastTenantTestCase):
     # ------------------------------------------------------------------ #
 
     def test_ajouter_a_la_table_ecrit_les_lignes_dans_la_vente(self):
-        """2 burgers et 1 cafe : 2 lignes dans la vente en attente, avec l'uuid de
-        la commande. / 2 burgers and 1 coffee: 2 lines on the pending sale."""
+        """2 burgers et 1 cafe : 2 lignes dans la vente en attente, avec le meme uuid
+        d'envoi. / 2 burgers and 1 coffee: 2 lines on the pending sale, one send uuid."""
         self._ajouter_a_la_table(
             [(self.burger, self.prix_du_burger, 2), (self.cafe, self.prix_du_cafe, 1)]
         )
 
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-        self.assertEqual(commande.vente.statut, Vente.Statut.EN_ATTENTE)
-        lignes = LigneArticle.objects.filter(vente=commande.vente)
+        vente = vente_de_l_addition_de_la_table(self.table)
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
+        lignes = LigneArticle.objects.filter(vente=vente)
         self.assertEqual(lignes.count(), 2)
+        uuids_des_envois = set()
         for ligne in lignes:
-            self.assertEqual(ligne.uuid_transaction, commande.uuid)
+            uuids_des_envois.add(ligne.uuid_transaction)
+        self.assertEqual(len(uuids_des_envois), 1)
+        self.assertNotIn(None, uuids_des_envois)
         total_des_lignes = 0
         for ligne in lignes:
             total_des_lignes += ligne.total_catalogue
@@ -511,8 +514,6 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         self.assertEqual(vente.statut, Vente.Statut.ANNULEE)
         self.table.refresh_from_db()
         self.assertEqual(self.table.statut, Table.LIBRE)
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-        self.assertEqual(commande.statut, CommandeSauvegarde.CANCEL)
         self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant + 1)
 
     def test_cloture_forcee_refusee_pendant_un_partage(self):
@@ -593,8 +594,6 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         self.assertEqual(resultat["epargnees"], [vente])
         vente.refresh_from_db()
         self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-        self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
 
     def test_abandon_epargne_une_addition_reglee_entre_temps(self):
         """
@@ -622,10 +621,10 @@ class TestLignesDesLaCommande(FastTenantTestCase):
     def test_la_cloture_epargne_une_table_arrivee_apres_les_controles(self):
         """
         La cloture lit « aucune table ouverte », puis une table commande avant la
-        fin de service. Sa commande reste ouverte, sa vente en attente, la table
-        occupee : rien n'est orphelin.
-        / The closure reads "no open table", then a table orders: its order, its
-        pending sale and its occupied status are kept.
+        fin de service. Sa vente reste en attente, la table occupee : rien n'est
+        orphelin.
+        / The closure reads "no open table", then a table orders: its pending sale
+        and its occupied status are kept.
         """
         self._vendre_au_comptoir()
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
@@ -637,8 +636,6 @@ class TestLignesDesLaCommande(FastTenantTestCase):
             reponse = self._cloturer()
 
         self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-        self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
         vente.refresh_from_db()
         self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
         self.table.refresh_from_db()

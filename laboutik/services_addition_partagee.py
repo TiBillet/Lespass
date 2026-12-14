@@ -42,11 +42,8 @@ from django.utils.translation import gettext as _
 
 from BaseBillet.models import LigneArticle, SaleOrigin
 from BaseBillet.models_vente import PartDesArticles, Vente
-from laboutik.models import ArticleCommandeSauvegarde, CommandeSauvegarde
+from BaseBillet.services_vente import ouvrir_vente
 from laboutik.services_table import (
-    STATUTS_DES_ARTICLES_A_PAYER,
-    ajouter_le_panier_a_la_table,
-    commandes_a_payer_de_la_vente,
     montants_du_partage_de_la_vente,
     unites_payees_par_ligne,
 )
@@ -175,7 +172,6 @@ def articles_du_partage_de_la_vente(vente):
     return _groupes_tries(groupes_par_cle)
 
 
-
 def articles_du_partage_du_panier(articles_panier):
     """
     Les articles du panier de la caisse, groupes pour l'ecran de partage.
@@ -230,23 +226,29 @@ def montant_des_unites_choisies(articles_du_partage, quantites_par_cle):
     return montant_en_centimes
 
 
-def ouvrir_l_addition_du_panier(point_de_vente, articles_panier, operateur):
+def ouvrir_l_addition_du_panier(point_de_vente, operateur):
     """
     Service direct : le panier devient une addition, le temps du partage.
     / Direct service: the cart becomes a bill while it is being shared.
 
     LOCALISATION : laboutik/services_addition_partagee.py
 
-    Une `Vente` EN_ATTENTE sans table (et sa `CommandeSauvegarde`, encore ecrite), comme
-    l'addition d'une table (services_table.ajouter_le_panier_a_la_table). A appeler DANS la
-    transaction de la 1re part : si la part echoue, l'addition n'existe pas.
-    L'appelant ecrit ensuite les lignes de la commande dans la vente
-    (views.py:_ecrire_les_lignes_de_la_commande), comme « Ajouter et envoyer ».
+    Une `Vente` EN_ATTENTE sans table, comme l'addition d'une table
+    (services_table.ouvrir_l_addition_de_la_table). A appeler DANS la transaction de
+    la 1re part : si la part echoue, l'addition n'existe pas. L'appelant ecrit ensuite
+    les lignes du panier dans la vente (views.py:_ecrire_les_lignes_dans_la_vente).
+    Son 1er reglement est ecrit dans la meme transaction : apres le commit, elle n'est
+    jamais prise pour une vente en pause (services_ventes_en_pause.py).
 
-    :return: la `CommandeSauvegarde` creee (sa vente : `commande.vente`)
+    :param point_de_vente: `PointDeVente` de la caisse
+    :param operateur: l'utilisateur de la caisse, ou None
+    :return: la `Vente` EN_ATTENTE ouverte
     """
-    return ajouter_le_panier_a_la_table(
-        None, point_de_vente, articles_panier, operateur
+    return ouvrir_vente(
+        origine=SaleOrigin.LABOUTIK,
+        nature=Vente.Nature.VENTE,
+        point_de_vente=point_de_vente,
+        operateur=operateur,
     )
 
 
@@ -299,7 +301,6 @@ def enregistrer_les_unites_payees(vente, quantites_par_cle, reglement):
             )
 
 
-
 def articles_panier_de_la_vente(vente):
     """
     Les articles encore dus d'une addition, au format du panier de la caisse.
@@ -335,30 +336,6 @@ def articles_panier_de_la_vente(vente):
     for article in articles_par_cle.values():
         articles_panier.append(article)
     return articles_panier
-
-
-
-def cloturer_l_addition_sans_table(vente):
-    """
-    Termine l'addition du service direct, une fois sa vente encaissee.
-    / Closes a direct-service bill once its sale is settled.
-
-    Meme effet que services_table.cloturer_l_addition, sans table a liberer : les
-    commandes (encore ecrites) passent PAID, articles SERVI, reste a payer 0.
-
-    :param vente: la `Vente` REGLEE de l'addition
-    """
-    for commande in commandes_a_payer_de_la_vente(vente):
-        ArticleCommandeSauvegarde.objects.filter(
-            commande=commande,
-            statut__in=STATUTS_DES_ARTICLES_A_PAYER,
-        ).update(
-            statut=ArticleCommandeSauvegarde.SERVI,
-            reste_a_payer=0,
-            reste_a_servir=0,
-        )
-        commande.statut = CommandeSauvegarde.PAID
-        commande.save(update_fields=["statut"])
 
 
 def ventes_partagees_du_comptoir():
@@ -430,7 +407,6 @@ def additions_partagees_en_cours():
             }
         )
     return additions
-
 
 
 def une_addition_est_en_cours_de_partage():

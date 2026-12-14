@@ -6,15 +6,15 @@ LOCALISATION : laboutik/services_table.py
 
 Une table qui commande a UNE addition : une `Vente` EN_ATTENTE qui porte la table
 (`Vente.table`). Ses articles sont ses `LigneArticle`, ecrites a chaque envoi
-(« Ajouter a la table », laboutik/views.py:_ecrire_les_lignes_de_la_commande), au
+(« Ajouter a la table », laboutik/views.py:_ecrire_les_lignes_dans_la_vente), au
 statut O, avec `uuid_transaction` = l'identifiant de l'envoi. Leur stock est reserve,
 et sort a l'encaissement (laboutik/validation_des_lignes.py).
 
 C'EST LA VENTE ET SES LIGNES QUI DISENT CE QUE LA TABLE DOIT. Une ligne existe parce
-qu'elle a ete envoyee : il n'y a pas d'article « a envoyer ». Une `CommandeSauvegarde`
-est encore ecrite a chaque envoi, pour les ventes en pause et les routes
-historiques (CommandeViewSet), jusqu'a la suppression de ce modele. Les unites payees
-par une part « articles » sont des `PartDesArticles` (BaseBillet/models_vente.py).
+qu'elle a ete envoyee : il n'y a pas d'article « a envoyer ». Il n'y a pas d'autre
+objet « commande » : un envoi, ce sont les lignes qui partagent son `uuid_transaction`.
+Les unites payees par une part « articles » sont des `PartDesArticles`
+(BaseBillet/models_vente.py).
 / The sale and its lines say what the table owes. A line exists because it was sent.
 
 Les `Reglement` s'ecrivent au paiement, qui reprend la vente de l'addition
@@ -57,28 +57,7 @@ from BaseBillet.models import LigneArticle, Product, SaleOrigin
 from BaseBillet.models_vente import PartDesArticles, Reglement, Vente
 from BaseBillet.services_vente import annuler_vente, ouvrir_vente
 from laboutik.validation_des_lignes import prevenir_les_caisses_du_stock_libere
-from laboutik.models import (
-    ArticleCommandeSauvegarde,
-    CommandeSauvegarde,
-    ImprimanteDeCategorie,
-    Table,
-)
-
-# Une commande dans ces statuts fait encore partie de l'addition a payer.
-# / An order in these statuses is still part of the bill to pay.
-STATUTS_DES_COMMANDES_A_PAYER = (
-    CommandeSauvegarde.OPEN,
-    CommandeSauvegarde.SERVED,
-)
-
-# Un article dans ces statuts est encore du. Un article ANNULE ne se paie pas.
-# / An article in these statuses is still owed. A cancelled one is not paid.
-STATUTS_DES_ARTICLES_A_PAYER = (
-    ArticleCommandeSauvegarde.EN_ATTENTE,
-    ArticleCommandeSauvegarde.EN_COURS,
-    ArticleCommandeSauvegarde.PRET,
-    ArticleCommandeSauvegarde.SERVI,
-)
+from laboutik.models import ImprimanteDeCategorie, Table
 
 # Methodes de caisse des recharges : elles demandent la carte du client.
 # / Top-up methods: they need the customer's card.
@@ -223,7 +202,6 @@ def _imprimante_de_preparation_prevue():
     )
 
 
-
 def imprimante_de_la_categorie(categorie, point_de_vente):
     """
     L'imprimante de preparation d'une categorie, pour un point de vente.
@@ -257,46 +235,6 @@ def produit_demande_une_preparation(produit, point_de_vente):
     """
     imprimante = imprimante_de_la_categorie(produit.categorie_pos, point_de_vente)
     return imprimante is not None
-
-
-def commandes_a_payer_de_la_table(table):
-    """
-    Les commandes de la table qui ne sont pas encore payees.
-    / The table's orders not paid yet.
-
-    Les commandes sont encore ecrites a chaque envoi (ventes en pause, routes
-    historiques). Cette fonction ne sert qu'a les tenir a jour (PAID, CANCEL) : ce que
-    la table doit se lit dans sa vente (`vente_de_l_addition_de_la_table`).
-    / Orders are still written; this only keeps them up to date.
-
-    :param table: `Table`
-    :return: QuerySet de `CommandeSauvegarde`
-    """
-    return CommandeSauvegarde.objects.filter(
-        table=table,
-        statut__in=STATUTS_DES_COMMANDES_A_PAYER,
-    )
-
-
-
-def commandes_a_payer_de_la_vente(vente):
-    """
-    Les commandes non payees rattachees a la vente d'une addition.
-    / The unpaid orders attached to a bill's sale.
-
-    LOCALISATION : laboutik/services_table.py
-
-    Meme regle que `commandes_a_payer_de_la_table`, mais par vente : une addition du
-    service direct n'a pas de table (`CommandeSauvegarde.table` vide).
-    / Same rule as by table, but by sale: a direct-service bill has no table.
-
-    :param vente: `Vente` de l'addition
-    :return: QuerySet de `CommandeSauvegarde`
-    """
-    return CommandeSauvegarde.objects.filter(
-        vente=vente,
-        statut__in=STATUTS_DES_COMMANDES_A_PAYER,
-    )
 
 
 def unites_payees_par_ligne(vente):
@@ -353,7 +291,6 @@ def montants_du_partage_de_la_vente(vente):
     }
 
 
-
 def vente_de_l_addition_de_la_table(table):
     """
     La Vente EN_ATTENTE de l'addition de la table, ou None.
@@ -362,7 +299,7 @@ def vente_de_l_addition_de_la_table(table):
     LOCALISATION : laboutik/services_table.py
 
     La vente porte sa table (`Vente.table`), posee a son ouverture
-    (`ajouter_le_panier_a_la_table`). Une table n'a qu'une vente en attente : le
+    (`ouvrir_l_addition_de_la_table`). Une table n'a qu'une vente en attente : le
     verrou de la table, pris a chaque envoi, l'assure.
 
     :param table: `Table`
@@ -375,82 +312,32 @@ def vente_de_l_addition_de_la_table(table):
     )
 
 
-
-def ventes_reglees_de_l_addition_de_la_table(table):
+def ouvrir_l_addition_de_la_table(table, point_de_vente, operateur):
     """
-    Les ventes REGLEES de la table dont des commandes restent a payer.
-    / The table's SETTLED sales that still have unpaid orders.
+    La vente de l'addition de la table, ouverte si besoin, pour un nouvel envoi.
+    / The table bill's sale, opened if needed, for a new send.
 
     LOCALISATION : laboutik/services_table.py
 
-    Juste apres un paiement reussi, la vente est REGLEE mais les commandes ne
-    sont pas encore marquees payees : c'est le signe qu'il faut cloturer
-    l'addition (`cloturer_l_addition`). Une fois cloturee, plus rien a trouver.
-    Il peut y en avoir plusieurs : une cloture interrompue (processus arrete entre
-    le paiement et la cloture) laisse une ancienne vente reglee a cloturer.
-    / There may be several: an interrupted closure leaves an older settled sale.
-
-    Appele par / Called by : views.py:_cloturer_l_addition_payee
-
-    :param table: `Table`
-    :return: liste de `Vente` REGLEES, sans doublon
-    """
-    commandes_rattachees = (
-        commandes_a_payer_de_la_table(table)
-        .filter(vente__statut=Vente.Statut.REGLEE)
-        .select_related("vente")
-    )
-    ventes_reglees = []
-    cles_des_ventes_deja_vues = set()
-    for commande in commandes_rattachees:
-        if commande.vente_id in cles_des_ventes_deja_vues:
-            continue
-        cles_des_ventes_deja_vues.add(commande.vente_id)
-        ventes_reglees.append(commande.vente)
-    return ventes_reglees
-
-
-def ajouter_le_panier_a_la_table(
-    table, point_de_vente, articles_panier, operateur, vente_de_l_addition=None
-):
-    """
-    Ajoute le panier a l'addition de la table : une nouvelle commande.
-    / Adds the cart to the table bill: one new order.
-
-    LOCALISATION : laboutik/services_table.py
-
-    FLUX (une seule transaction) :
-    1. La vente de l'addition : celle donnee, sinon celle de la table,
-       sinon une Vente EN_ATTENTE ouverte ici (sans cle d'idempotence).
-    2. Une `CommandeSauvegarde` OPEN, rattachee a la table et a la vente.
-    3. Un `ArticleCommandeSauvegarde` par article du panier.
-    4. La table passe OCCUPEE.
+    FLUX (a appeler DANS la transaction qui ecrit ensuite les lignes de l'envoi,
+    views.py:_ecrire_les_lignes_dans_la_vente) :
+    1. Verrou de la table : deux terminaux qui envoient la 1re commande en meme
+       temps trouvent une seule vente.
+    2. La vente EN_ATTENTE de la table, sinon une Vente EN_ATTENTE ouverte ici (avec
+       sa table, sans cle d'idempotence).
+    3. La table passe OCCUPEE.
 
     L'appelant a deja verifie chaque article (raison_du_refus_d_un_article_de_table).
-    L'appelant ecrit ensuite les lignes de la commande dans la vente, dans la meme
-    transaction (views.py:_ecrire_les_lignes_de_la_commande).
 
-    Sans table (`table=None`) : addition du service direct, le temps d'un partage
-    (services_addition_partagee.ouvrir_l_addition_du_panier). Toujours une nouvelle
-    vente, et aucun statut de table a changer.
-    / Without a table: a direct-service bill for sharing. Always a new sale.
-
-    :param table: `Table`, ou None
+    :param table: `Table`
     :param point_de_vente: `PointDeVente` de la caisse
-    :param articles_panier: liste de dicts (product, price, quantite, prix_centimes)
     :param operateur: l'utilisateur qui prend la commande, ou None
-    :param vente_de_l_addition: vente a utiliser (paiement d'une table), ou None
-    :return: la `CommandeSauvegarde` creee
+    :return: la `Vente` EN_ATTENTE de l'addition
     """
     with transaction.atomic():
-        # Le verrou de la table garantit une seule vente d'addition, meme si deux
-        # terminaux envoient la premiere commande en meme temps.
-        # / The table lock guarantees a single bill sale across terminals.
-        if table is not None:
-            Table.objects.select_for_update().get(pk=table.pk)
+        Table.objects.select_for_update().get(pk=table.pk)
 
-        if vente_de_l_addition is None and table is not None:
-            vente_de_l_addition = vente_de_l_addition_de_la_table(table)
+        vente_de_l_addition = vente_de_l_addition_de_la_table(table)
         if vente_de_l_addition is None:
             vente_de_l_addition = ouvrir_vente(
                 origine=SaleOrigin.LABOUTIK,
@@ -460,32 +347,10 @@ def ajouter_le_panier_a_la_table(
                 table=table,
             )
 
-        commande = CommandeSauvegarde.objects.create(
-            table=table,
-            point_de_vente=point_de_vente,
-            statut=CommandeSauvegarde.OPEN,
-            responsable=operateur,
-            vente=vente_de_l_addition,
-        )
+        table.statut = Table.OCCUPEE
+        table.save(update_fields=["statut"])
 
-        for article_du_panier in articles_panier:
-            quantite = int(article_du_panier["quantite"])
-            prix_unitaire_en_centimes = article_du_panier["prix_centimes"]
-            ArticleCommandeSauvegarde.objects.create(
-                commande=commande,
-                product=article_du_panier["product"],
-                price=article_du_panier["price"],
-                qty=quantite,
-                reste_a_payer=prix_unitaire_en_centimes * quantite,
-                reste_a_servir=quantite,
-                statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-            )
-
-        if table is not None:
-            table.statut = Table.OCCUPEE
-            table.save(update_fields=["statut"])
-
-    return commande
+    return vente_de_l_addition
 
 
 def lignes_de_l_addition(vente):
@@ -564,8 +429,6 @@ def _articles_dus_de_l_addition(vente):
     return articles_dus
 
 
-
-
 def articles_panier_de_l_addition(table):
     """
     Les articles de l'addition, au format du panier de la caisse.
@@ -610,7 +473,6 @@ def articles_panier_de_l_addition(table):
     for article_du_panier in articles_par_tarif.values():
         articles_panier.append(article_du_panier)
     return articles_panier
-
 
 
 def resume_de_l_addition(table):
@@ -681,7 +543,6 @@ def resume_de_l_addition(table):
     }
 
 
-
 def l_envoi_demande_une_preparation(uuid_de_l_envoi):
     """
     Une ligne de cet envoi part-elle en preparation ?
@@ -695,7 +556,6 @@ def l_envoi_demande_une_preparation(uuid_de_l_envoi):
         .filter(_imprimante_de_preparation_prevue())
         .exists()
     )
-
 
 
 def envois_a_reimprimer_de_la_table(table):
@@ -721,7 +581,6 @@ def envois_a_reimprimer_de_la_table(table):
         if ligne.uuid_transaction not in envois:
             envois.append(ligne.uuid_transaction)
     return envois
-
 
 
 def noms_des_imprimantes_desactivees(uuids_des_envois):
@@ -751,7 +610,6 @@ def noms_des_imprimantes_desactivees(uuids_des_envois):
     return sorted(set(noms_trouves))
 
 
-
 def reprendre_la_vente_de_l_addition(
     table,
     vente,
@@ -770,9 +628,9 @@ def reprendre_la_vente_de_l_addition(
     transaction. La vente doit etre EN_ATTENTE (relue sous verrou), sinon
     AdditionDejaReglee.
 
-    Le verrou de la table est garde jusqu'a la fin du paiement : une commande envoyee
-    pendant ce temps attend, voit la vente reglee et ouvre sa propre vente. Une commande
-    arrivee AVANT le verrou porte la meme vente, sans etre dans les articles encaisses :
+    Le verrou de la table est garde jusqu'a la fin du paiement : un envoi fait pendant
+    ce temps attend, voit la vente reglee et ouvre sa propre vente. Un envoi arrive
+    AVANT le verrou porte la meme vente, sans etre dans les articles encaisses :
     le total relu sous verrou doit donc valoir le total lu, sinon AdditionModifiee.
     Une vente qui a deja un reglement (une part payee) leve aussi AdditionModifiee :
     elle se termine par le partage, jamais par un paiement de toute l'addition.
@@ -838,41 +696,23 @@ def reprendre_la_vente_de_l_addition(
     return vente_verrouillee
 
 
-def cloturer_l_addition(table, vente):
+def cloturer_l_addition(table):
     """
-    Termine l'addition d'une table payee.
-    / Closes the bill of a paid table.
+    Termine l'addition d'une table payee : la table redevient LIBRE.
+    / Closes the bill of a paid table: the table becomes FREE.
 
     LOCALISATION : laboutik/services_table.py
 
-    - table → LIBRE, sauf si elle a encore une vente en attente : un envoi arrive
-      pendant le paiement a attendu le verrou de la table, vu la vente reglee, et
-      ouvert une nouvelle addition ;
-    - commandes de cette vente → PAID, articles encore dus → SERVI (les commandes
-      sont encore ecrites, pour le partage et les routes historiques).
-
-    Le filtre sur la vente est indispensable : une commande envoyee par un autre
-    terminal pendant le paiement porte une autre vente, et elle n'a pas ete payee.
+    Sauf si la table a encore une vente en attente : un envoi arrive pendant le
+    paiement a attendu le verrou de la table, vu la vente reglee, et ouvert une
+    nouvelle addition. Les lignes de la vente reglee sont deja en V
+    (laboutik/validation_des_lignes.py) : rien d'autre a marquer.
+    / Unless the table still has a pending sale (a send during the payment).
 
     :param table: `Table`
-    :param vente: la `Vente` REGLEE du paiement
     """
     with transaction.atomic():
         Table.objects.select_for_update().get(pk=table.pk)
-
-        commandes_payees = list(commandes_a_payer_de_la_table(table).filter(vente=vente))
-        for commande in commandes_payees:
-            ArticleCommandeSauvegarde.objects.filter(
-                commande=commande,
-                statut__in=STATUTS_DES_ARTICLES_A_PAYER,
-            ).update(
-                statut=ArticleCommandeSauvegarde.SERVI,
-                reste_a_payer=0,
-                reste_a_servir=0,
-            )
-            commande.statut = CommandeSauvegarde.PAID
-            commande.save(update_fields=["statut"])
-
         la_table_a_encore_une_addition = (
             vente_de_l_addition_de_la_table(table) is not None
         )
@@ -888,15 +728,15 @@ def supprimer_la_table(table):
 
     LOCALISATION : laboutik/services_table.py
 
-    La table est archivee, pas effacee : ses commandes gardent leur historique, et
+    La table est archivee, pas effacee : ses ventes gardent leur table (PROTECT), et
     `ajouter_table` la fait revenir si son nom est repris.
 
     Seule une table temporaire (ephemere=True, creee en caisse) peut etre retiree.
     Une table definitive se gere dans l'admin : elle est refusee (TableDefinitive).
 
-    Une table qui doit de l'argent est refusee (TableAvecUnSoldeDu). Ses commandes
-    restantes ne contiennent que des articles a 0 € : elles sont annulees, et la
-    vente en attente de l'addition avec elles (ANNULEE, sans numero).
+    Une table qui doit de l'argent est refusee (TableAvecUnSoldeDu). Sa vente en
+    attente ne contient que des articles a 0 € : elle est annulee (ANNULEE, sans
+    numero), et sa reservation de stock disparait avec elle.
 
     Appele par / Called by : views.py:CommandeViewSet.supprimer_table
 
@@ -917,14 +757,6 @@ def supprimer_la_table(table):
             raise TableAvecUnSoldeDu(f"La table {table.pk} doit encore de l'argent.")
 
         vente_de_l_addition = vente_de_l_addition_de_la_table(table)
-
-        for commande in commandes_a_payer_de_la_table(table):
-            commande.articles.exclude(
-                statut=ArticleCommandeSauvegarde.ANNULE,
-            ).update(statut=ArticleCommandeSauvegarde.ANNULE)
-            commande.statut = CommandeSauvegarde.CANCEL
-            commande.save(update_fields=["statut"])
-
         if vente_de_l_addition is not None:
             annuler_vente(vente_de_l_addition)
             prevenir_les_caisses_du_stock_libere(vente_de_l_addition)
@@ -965,7 +797,6 @@ def additions_de_tables_non_encaissees():
     return additions
 
 
-
 def abandonner_les_additions_ouvertes():
     """
     Cloture forcee : les additions de table non encaissees sont abandonnees.
@@ -974,11 +805,11 @@ def abandonner_les_additions_ouvertes():
     LOCALISATION : laboutik/services_table.py
 
     Pour chaque addition : la vente est annulee (ses lignes restent dans une vente
-    ANNULEE, que les rapports ne lisent pas), ses commandes passent CANCEL, la table
-    redevient LIBRE si elle ne doit plus rien. Rien a remettre en stock : les lignes
+    ANNULEE, que les rapports ne lisent pas), la table redevient LIBRE si elle ne
+    doit plus rien. Rien a remettre en stock : les lignes
     d'une vente non encaissee sont au statut O, leur stock n'est jamais sorti
     (laboutik/validation_des_lignes.py). Leur reservation disparait avec la vente.
-    / Each bill: sale cancelled, orders CANCEL, table FREE if nothing else is due.
+    / Each bill: sale cancelled, table FREE if nothing else is due.
     Nothing to restore: an unsettled sale's lines never took their stock out.
 
     La vente est relue SOUS VERROU (table, puis vente : meme ordre que les paiements).
@@ -1009,12 +840,6 @@ def abandonner_les_additions_ouvertes():
                 ventes_epargnees.append(vente)
                 continue
 
-            for commande in commandes_a_payer_de_la_vente(vente):
-                commande.articles.exclude(
-                    statut=ArticleCommandeSauvegarde.ANNULE,
-                ).update(statut=ArticleCommandeSauvegarde.ANNULE)
-                commande.statut = CommandeSauvegarde.CANCEL
-                commande.save(update_fields=["statut"])
             annuler_vente(vente)
             prevenir_les_caisses_du_stock_libere(vente)
 

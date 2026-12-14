@@ -2837,6 +2837,7 @@ class ArticlesDeLaVenteInline(TabularInline):
         "offert",
         "total",
         "taux_de_tva",
+        "statut_de_la_ligne",
     )
     readonly_fields = fields
 
@@ -2881,6 +2882,13 @@ class ArticlesDeLaVenteInline(TabularInline):
     @display(description=_("TVA"))
     def taux_de_tva(self, ligne):
         return f"{ligne.vat} %"
+
+    @display(description=_("Statut"))
+    def statut_de_la_ligne(self, ligne):
+        # Une ligne d'une vente en attente (addition de table, vente en pause) est
+        # « créée » : son stock est réservé. Elle passe « validée » à l'encaissement.
+        # / A pending sale's line is CREATED (stock reserved), VALID once settled.
+        return ligne.get_status_display()
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
@@ -3106,6 +3114,7 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdm
                     "statut_affiche",
                     "origine_affichee",
                     "point_de_vente_affiche",
+                    "table_affichee",
                     "client_affiche",
                     "operateur",
                     "date_locale",
@@ -3127,6 +3136,7 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdm
         "statut_affiche",
         "origine_affichee",
         "point_de_vente_affiche",
+        "table_affichee",
         "client_affiche",
         "operateur",
         "date_locale",
@@ -3181,7 +3191,7 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdm
         )
         return (
             queryset.select_related(
-                "point_de_vente", "client", "carte", "operateur", "vente_liee"
+                "point_de_vente", "client", "carte", "operateur", "vente_liee", "table"
             )
             .prefetch_related("reglements")
             .annotate(total_des_articles=Subquery(total_des_articles_de_la_vente))
@@ -3248,6 +3258,14 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdm
         if vente.point_de_vente is None:
             return "—"
         return vente.point_de_vente.name
+
+    @display(description=_("Table"))
+    def table_affichee(self, vente):
+        # La table de l'addition (mode restaurant), ou un tiret.
+        # / The bill's table (restaurant mode), or a dash.
+        if vente.table is None:
+            return "—"
+        return vente.table.name
 
     @display(description=_("Client"))
     def client_affiche(self, vente):

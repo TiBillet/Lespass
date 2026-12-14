@@ -11,8 +11,8 @@ RÈGLES MÉTIER TESTÉES
 - Le bouton crée la J unique du lieu, par la tâche de clôture de `comptabilite`. Il y
   pose l'opérateur (`responsable`) et le point de vente d'où il est lancé (pour
   information : une J couvre tout le lieu).
-- Il garde ses deux effets : les commandes de table ouvertes sont annulées, les tables
-  occupées ou servies sont libérées.
+- Il garde son effet sur la salle : les tables occupées ou servies, sans addition en
+  attente, sont libérées.
 - « Rien à clôturer » : sans vente réglée depuis la dernière J (ou sans aucune vente),
   le bouton répond 400 « Aucune vente à clôturer » et ne crée aucune clôture.
 - L'écran du Z montre l'essentiel du rapport stocké dans la J : le chiffre d'affaires,
@@ -30,7 +30,7 @@ RÈGLES MÉTIER TESTÉES
 - Le début du service en cours est la fin de la dernière J ; sans vente réglée
   depuis, il n'y a pas de service en cours (None). Un lieu sans J : la première
   ligne d'article des ventes réglées, toutes origines.
-- « Rien à clôturer » ne fait aucun effet (tables et commandes inchangées). Les
+- « Rien à clôturer » ne fait aucun effet (tables inchangées). Les
   demandes au broker (impression, e-mail) viennent après les effets du bouton, et un
   broker en panne n'empêche ni la J ni l'écran du Z.
 - Le ticket Z écrit ses heures dans le fuseau figé du rapport, imprime le numéro de
@@ -126,7 +126,7 @@ from fabriques_vente import (  # noqa: E402
     verifier_egalites,
 )
 from laboutik.models import (  # noqa: E402
-    CommandeSauvegarde, LaboutikConfiguration, PointDeVente, Printer, Table,
+    LaboutikConfiguration, PointDeVente, Printer, Table,
 )
 from laboutik.models import ClotureCaisse as AncienneClotureCaisse  # noqa: E402
 from laboutik.printing.formatters import formatter_ticket_cloture  # noqa: E402
@@ -149,23 +149,19 @@ FOND_DE_CAISSE_EN_CENTIMES = 5000
 class BrokerEnPanne:
     """
     Remplace l'envoi d'une tâche Celery par une panne du broker : chaque demande
-    lève `OperationalError`. Avant de lever, elle note l'état de la table et de la
-    commande du test : on voit ainsi si les effets du bouton étaient déjà faits.
-    / Replaces a Celery request by a broker failure; records the table and order
-    states at each call.
+    lève `OperationalError`. Avant de lever, elle note l'état de la table du test :
+    on voit ainsi si les effets du bouton étaient déjà faits.
+    / Replaces a Celery request by a broker failure; records the table state at each
+    call.
     """
 
-    def __init__(self, table, commande):
+    def __init__(self, table):
         self.table = table
-        self.commande = commande
         self.etats_vus_a_chaque_appel = []
 
     def appeler(self, tache, *arguments, **options):
         statut_de_la_table = Table.objects.get(pk=self.table.pk).statut
-        statut_de_la_commande = CommandeSauvegarde.objects.get(
-            pk=self.commande.pk
-        ).statut
-        self.etats_vus_a_chaque_appel.append((statut_de_la_table, statut_de_la_commande))
+        self.etats_vus_a_chaque_appel.append(statut_de_la_table)
         raise OperationalError("Broker injoignable (test)")
 
 
@@ -367,8 +363,8 @@ class TestClotureCaisse(FastTenantTestCase):
         assert j_du_bouton.total_argent_recu == 1550
 
     # ------------------------------------------------------------------
-    # Les deux effets gardés : tables et commandes
-    # / The two kept effects: tables and orders
+    # L'effet gardé : les tables
+    # / The kept effect: tables
     # ------------------------------------------------------------------
 
     def test_cloture_ferme_tables(self):
@@ -388,23 +384,6 @@ class TestClotureCaisse(FastTenantTestCase):
         table2.refresh_from_db()
         assert table1.statut == Table.LIBRE
         assert table2.statut == Table.LIBRE
-
-    def test_cloture_annule_commandes_ouvertes(self):
-        """
-        Une commande ouverte et une vente : après le bouton, la commande est annulée.
-        / One open order and one sale: after the button, the order is cancelled.
-        """
-        commande = CommandeSauvegarde.objects.create(
-            statut=CommandeSauvegarde.OPEN,
-            commentaire='Test cloture',
-        )
-        self._vendre(self.tarif_du_jus, 1, 350, PaymentMethod.CASH)
-
-        reponse = self._cliquer_sur_cloturer()
-
-        assert reponse.status_code == 200, reponse.content.decode()[:400]
-        commande.refresh_from_db()
-        assert commande.statut == CommandeSauvegarde.CANCEL
 
     # ------------------------------------------------------------------
     # Rien à clôturer
@@ -911,39 +890,32 @@ class TestClotureCaisse(FastTenantTestCase):
     # / The button and the broker
     # ------------------------------------------------------------------
 
-    def test_bouton_rien_a_cloturer_ne_touche_ni_tables_ni_commandes(self):
+    def test_bouton_rien_a_cloturer_ne_touche_pas_les_tables(self):
         """
         Une vente, puis la J faite par la tâche (le filet, par exemple). Une table
-        occupée et une commande ouverte. Le caissier clique « Clôturer » : rien à
-        clôturer (400), et le bouton ne fait AUCUN effet : la table reste occupée,
-        la commande reste ouverte (comme avant la clôture unique).
-        / Nothing to close after the net's J: 400, the table stays occupied and the
-        order stays open.
+        occupée. Le caissier clique « Clôturer » : rien à clôturer (400), et le
+        bouton ne fait AUCUN effet : la table reste occupée.
+        / Nothing to close after the net's J: 400, the table stays occupied.
         """
         self._vendre(self.tarif_du_jus, 1, 350, PaymentMethod.CASH)
         self._cloturer_par_la_tache()
         table_occupee = Table.objects.create(name='Test rien a cloturer', statut=Table.OCCUPEE)
-        commande_ouverte = CommandeSauvegarde.objects.create(
-            statut=CommandeSauvegarde.OPEN, commentaire='Test rien a cloturer',
-        )
 
         reponse = self._cliquer_sur_cloturer()
 
         assert reponse.status_code == 400
         table_occupee.refresh_from_db()
-        commande_ouverte.refresh_from_db()
         assert table_occupee.statut == Table.OCCUPEE
-        assert commande_ouverte.statut == CommandeSauvegarde.OPEN
 
     def test_broker_en_panne_effets_faits_avant_et_ecran_du_z_affiche(self):
         """
         Le lieu veut ses rapports journaliers par e-mail, le terminal a une
         imprimante, mais le broker est en panne : chaque demande de tâche lève une
-        erreur. Une table occupée, une commande ouverte, une vente. Le clic répond
-        200 avec l'écran du Z : la J existe, la table est libérée et la commande
-        annulée, et ces deux effets sont déjà faits au premier appel au broker.
-        / Broker down: the J exists, the Z screen shows, and the table/order effects
-        were already done at the first broker call.
+        erreur. Une table occupée, une vente. Le clic répond 200 avec l'écran du Z :
+        la J existe, la table est libérée, et c'est déjà fait au premier appel au
+        broker.
+        / Broker down: the J exists, the Z screen shows, and the table was already
+        freed at the first broker call.
         """
         configuration = Configuration.get_solo()
         configuration.rapport_emails = 'compta@lieu-de-test.org'
@@ -953,11 +925,8 @@ class TestClotureCaisse(FastTenantTestCase):
             name='Imprimante broker en panne', printer_type=Printer.MOCK,
         )
         table_occupee = Table.objects.create(name='Test broker', statut=Table.OCCUPEE)
-        commande_ouverte = CommandeSauvegarde.objects.create(
-            statut=CommandeSauvegarde.OPEN, commentaire='Test broker',
-        )
         self._vendre(self.tarif_du_jus, 1, 350, PaymentMethod.CASH)
-        broker_en_panne = BrokerEnPanne(table_occupee, commande_ouverte)
+        broker_en_panne = BrokerEnPanne(table_occupee)
 
         with patch(
             'laboutik.views.imprimante_du_terminal',
@@ -973,15 +942,10 @@ class TestClotureCaisse(FastTenantTestCase):
         assert 'data-testid="cloture-rapport"' in page
         self._la_seule_j_du_lieu()
         table_occupee.refresh_from_db()
-        commande_ouverte.refresh_from_db()
         assert table_occupee.statut == Table.LIBRE
-        assert commande_ouverte.statut == CommandeSauvegarde.CANCEL
         # Les deux demandes ont été tentées (impression, e-mail), après les effets.
         # / Both requests were attempted (print, e-mail), after the effects.
-        assert broker_en_panne.etats_vus_a_chaque_appel == [
-            (Table.LIBRE, CommandeSauvegarde.CANCEL),
-            (Table.LIBRE, CommandeSauvegarde.CANCEL),
-        ]
+        assert broker_en_panne.etats_vus_a_chaque_appel == [Table.LIBRE, Table.LIBRE]
 
     def test_bouton_lieu_en_periodicite_j_un_seul_email_pour_cette_j(self):
         """

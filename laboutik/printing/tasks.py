@@ -213,7 +213,7 @@ def imprimer_commande(self, uuid_de_l_envoi, schema_name, uuids_des_imprimantes=
     (ex: cuisine, bar, patisserie), et cette imprimante depend du point de vente
     qui a saisi l'envoi (laboutik.ImprimanteDeCategorie).
     Un envoi = les `LigneArticle` qui partagent un `uuid_transaction`
-    (views.py:_ecrire_les_lignes_de_la_commande).
+    (views.py:_ecrire_les_lignes_dans_la_vente).
     Abandon immediat si l'envoi n'a plus aucune ligne en base.
     Si une imprimante echoue : nouvel essai sur cette imprimante seulement, pour ne
     pas doubler le ticket des autres. Apres le dernier essai, alerte aux caisses.

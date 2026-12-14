@@ -6,11 +6,11 @@ LOCALISATION : tests/pytest/test_resto_addition_table.py
 
 CE QUI EST COUVERT / WHAT IS COVERED :
 - « Ajouter a la table » (CommandeViewSet.ajouter_a_la_table) : une Vente EN_ATTENTE
-  par table, une commande par envoi, table OCCUPEE. Rien n'est ecrit pour un article
+  par table, des lignes O par envoi (un uuid d'envoi), table OCCUPEE. Rien n'est
+  ecrit pour un article
   refuse (retour de consigne).
 - Paiement d'une table (payer avec id_table) : l'addition + le panier en cours sont
-  encaisses dans la vente de l'addition. Commandes PAID, table LIBRE.
-- payer_commande refuse une commande qui fait partie d'une addition.
+  encaisses dans la vente de l'addition. Lignes V, table LIBRE.
 - Ecran d'une table choisie : ecran restaurant, bandeau, bouton « Ajouter a la table ».
 - Touches du bas : seulement les moyens acceptes par le point de vente, dans
   l'ordre des tuiles de paiement. Vider, « Ajouter a la table » et « Envoi prepa »
@@ -61,8 +61,6 @@ from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.services_vente import ajouter_reglement
 from inventaire.models import Stock
 from laboutik.models import (
-    ArticleCommandeSauvegarde,
-    CommandeSauvegarde,
     ImprimanteDeCategorie,
     PointDeVente,
     Printer,
@@ -72,12 +70,12 @@ from laboutik.printing.tasks import imprimer_commande
 from laboutik.services_table import (
     AdditionDejaReglee,
     AdditionModifiee,
-    ajouter_le_panier_a_la_table,
     articles_panier_de_l_addition,
     cloturer_l_addition,
     noms_des_imprimantes_desactivees,
     reprendre_la_vente_de_l_addition,
     resume_de_l_addition,
+    vente_de_l_addition_de_la_table,
 )
 
 
@@ -281,22 +279,22 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
     def test_le_premier_envoi_ouvre_une_vente_en_attente(self):
         """
-        1er envoi : une Vente EN_ATTENTE, une commande OPEN qui la porte, et la ligne
-        de la commande dans la vente (avec l'uuid de la commande). La table passe
-        Occupee. La reponse met a jour le bandeau.
-        / First send: a pending sale with the order's line, table occupied.
+        1er envoi : une Vente EN_ATTENTE qui porte la table, et la ligne de l'envoi
+        dans la vente (au statut O, avec l'uuid de l'envoi). La table passe Occupee.
+        La reponse met a jour le bandeau.
+        / First send: a pending sale holding the table and the send's line.
         """
         reponse = self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
 
         self.assertEqual(reponse.status_code, 200)
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-        self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
-        self.assertEqual(commande.vente.statut, Vente.Statut.EN_ATTENTE)
-        self.assertIsNone(commande.vente.numero)
-        ligne_de_la_commande = LigneArticle.objects.get(vente=commande.vente)
-        self.assertEqual(ligne_de_la_commande.uuid_transaction, commande.uuid)
-        self.assertEqual(ligne_de_la_commande.total_catalogue, 2800)
-        self.assertEqual(commande.articles.get().qty, 2)
+        vente = Vente.objects.get(table=self.table)
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
+        self.assertIsNone(vente.numero)
+        ligne_de_l_envoi = LigneArticle.objects.get(vente=vente)
+        self.assertIsNotNone(ligne_de_l_envoi.uuid_transaction)
+        self.assertEqual(ligne_de_l_envoi.status, LigneArticle.CREATED)
+        self.assertEqual(ligne_de_l_envoi.total_catalogue, 2800)
+        self.assertEqual(ligne_de_l_envoi.qty, 2)
         self.table.refresh_from_db()
         self.assertEqual(self.table.statut, Table.OCCUPEE)
 
@@ -307,15 +305,16 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
     def test_un_deuxieme_envoi_garde_la_meme_vente(self):
         """
-        2e envoi : une 2e commande, rattachee a la MEME vente.
-        / Second send: a second order on the SAME sale.
+        2e envoi : de nouvelles lignes, avec un 2e uuid d'envoi, dans la MEME vente.
+        / Second send: new lines, a second send uuid, on the SAME sale.
         """
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
         self._ajouter_a_la_table([(self.cafe, self.prix_du_cafe, 2)])
 
-        commandes = CommandeSauvegarde.objects.filter(table=self.table)
-        self.assertEqual(commandes.count(), 2)
-        self.assertEqual(len({commande.vente_id for commande in commandes}), 1)
+        vente = Vente.objects.get(table=self.table)
+        lignes = LigneArticle.objects.filter(vente=vente)
+        self.assertEqual(lignes.count(), 2)
+        self.assertEqual(len({ligne.uuid_transaction for ligne in lignes}), 2)
         self.assertEqual(
             Vente.objects.filter(statut=Vente.Statut.EN_ATTENTE).count(), 1
         )
@@ -333,8 +332,8 @@ class TestRestoAdditionTable(FastTenantTestCase):
         )
 
         self.assertEqual(reponse.status_code, 400)
-        self.assertFalse(CommandeSauvegarde.objects.exists())
         self.assertFalse(Vente.objects.exists())
+        self.assertFalse(LigneArticle.objects.exists())
         self.table.refresh_from_db()
         self.assertEqual(self.table.statut, Table.LIBRE)
 
@@ -343,7 +342,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
         reponse = self._ajouter_a_la_table([])
 
         self.assertEqual(reponse.status_code, 400)
-        self.assertFalse(CommandeSauvegarde.objects.exists())
+        self.assertFalse(Vente.objects.exists())
 
     # ------------------------------------------------------------------ #
     #  Paiement de la table / Paying the table
@@ -352,11 +351,11 @@ class TestRestoAdditionTable(FastTenantTestCase):
     def test_payer_la_table_encaisse_la_vente_de_l_addition(self):
         """
         Panier vide + table qui doit 28 € : les especes encaissent l'addition dans
-        SA vente. Vente REGLEE numerotee, commande PAID, table Libre.
+        SA vente. Vente REGLEE numerotee, lignes validees, table Libre.
         / Empty cart + table owing 28 €: cash settles the bill's own sale.
         """
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
-        vente_de_l_addition = CommandeSauvegarde.objects.get(table=self.table).vente
+        vente_de_l_addition = vente_de_l_addition_de_la_table(self.table)
 
         reponse = self._payer_en_especes([], somme_donnee_en_centimes=2800)
 
@@ -366,8 +365,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertIsNotNone(vente_de_l_addition.numero)
         self.assertEqual(vente_de_l_addition.total_ttc, 2800)
         self.assertEqual(Vente.objects.count(), 1)
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-        self.assertEqual(commande.statut, CommandeSauvegarde.PAID)
+        self.assertEqual(
+            LigneArticle.objects.get(vente=vente_de_l_addition).status,
+            LigneArticle.VALID,
+        )
         self.table.refresh_from_db()
         self.assertEqual(self.table.statut, Table.LIBRE)
         # OK de l'ecran de succes : retour a la grille des tables (sans id_table).
@@ -381,11 +382,11 @@ class TestRestoAdditionTable(FastTenantTestCase):
     def test_payer_la_table_encaisse_aussi_le_panier_en_cours(self):
         """
         Addition de 14 € + panier de 4 € : 18 € encaisses dans la vente de
-        l'addition. Le panier devient une derniere commande, payee elle aussi.
-        / 14 € bill + 4 € cart: 18 € in the bill's sale; the cart becomes a paid order.
+        l'addition. Le paiement y ecrit les lignes du panier ; toutes passent en V.
+        / 14 € bill + 4 € cart: 18 € in the bill's sale; the cart's lines join it.
         """
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
-        vente_de_l_addition = CommandeSauvegarde.objects.get(table=self.table).vente
+        vente_de_l_addition = vente_de_l_addition_de_la_table(self.table)
 
         reponse = self._payer_en_especes(
             [(self.cafe, self.prix_du_cafe, 2)], somme_donnee_en_centimes=1800
@@ -395,11 +396,12 @@ class TestRestoAdditionTable(FastTenantTestCase):
         vente_de_l_addition.refresh_from_db()
         self.assertEqual(vente_de_l_addition.statut, Vente.Statut.REGLEE)
         self.assertEqual(vente_de_l_addition.total_ttc, 1800)
-        commandes = CommandeSauvegarde.objects.filter(table=self.table)
-        self.assertEqual(commandes.count(), 2)
-        for commande in commandes:
-            self.assertEqual(commande.statut, CommandeSauvegarde.PAID)
-            self.assertEqual(commande.vente_id, vente_de_l_addition.pk)
+        lignes = LigneArticle.objects.filter(vente=vente_de_l_addition)
+        self.assertEqual(lignes.count(), 2)
+        for ligne in lignes:
+            self.assertEqual(ligne.status, LigneArticle.VALID)
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.LIBRE)
 
     def test_les_moyens_de_paiement_affichent_le_total_de_l_addition(self):
         """
@@ -415,23 +417,6 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
         self.assertEqual(reponse.status_code, 200)
         self.assertEqual(reponse.context["total"], 16.0)
-
-    def test_payer_commande_refuse_une_commande_d_addition(self):
-        """
-        Une commande de l'addition ne se paie pas seule : 400, vente intacte.
-        / An order of the bill is not paid alone: 400, sale untouched.
-        """
-        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-
-        reponse = self.client_http.post(
-            f"/laboutik/commande/payer/{commande.uuid}/",
-            data={"uuid_pv": str(self.point_de_vente.uuid), "moyen_paiement": "espece"},
-        )
-
-        self.assertEqual(reponse.status_code, 400)
-        commande.vente.refresh_from_db()
-        self.assertEqual(commande.vente.statut, Vente.Statut.EN_ATTENTE)
 
     # ------------------------------------------------------------------ #
     #  Ecran de la table / Table screen
@@ -807,7 +792,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
         self.assertEqual(reponse.status_code, 400)
         self.assertIn("0 en stock", reponse.content.decode())
-        self.assertFalse(CommandeSauvegarde.objects.filter(table=self.table).exists())
+        self.assertFalse(Vente.objects.filter(table=self.table).exists())
 
     def test_la_vente_directe_compte_les_tables_en_attente(self):
         """
@@ -1000,8 +985,8 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
     def test_supprimer_une_table_a_zero_euro_annule_son_addition(self):
         """
-        Articles a 0 € : commandes annulees, vente ANNULEE sans numero.
-        / Zero-priced articles: orders cancelled, sale cancelled without a number.
+        Articles a 0 € : vente ANNULEE sans numero, ses lignes y restent au statut O.
+        / Zero-priced articles: sale cancelled without a number.
         """
         self._rendre_la_table_temporaire()
         self._ajouter_un_article_gratuit()
@@ -1012,10 +997,8 @@ class TestRestoAdditionTable(FastTenantTestCase):
         vente.refresh_from_db()
         self.assertEqual(vente.statut, Vente.Statut.ANNULEE)
         self.assertIsNone(vente.numero)
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-        self.assertEqual(commande.statut, CommandeSauvegarde.CANCEL)
         self.assertEqual(
-            commande.articles.get().statut, ArticleCommandeSauvegarde.ANNULE
+            LigneArticle.objects.get(vente=vente).status, LigneArticle.CREATED
         )
 
     def test_supprimer_une_table_qui_doit_de_l_argent_est_refuse(self):
@@ -1065,25 +1048,24 @@ class TestRestoAdditionTable(FastTenantTestCase):
     #  Concurrence / Concurrency
     # ------------------------------------------------------------------ #
 
-    def test_la_cloture_epargne_la_commande_d_une_autre_vente(self):
+    def test_la_cloture_epargne_l_envoi_d_une_autre_vente(self):
         """
-        Une commande arrivee pendant le paiement porte une autre vente : elle reste
-        a payer, et la table reste occupee.
-        / An order arriving during the payment stays due, the table stays occupied.
+        Un envoi arrive pendant le paiement ouvre une autre vente : elle reste a
+        payer, et la table reste occupee.
+        / A send arriving during the payment opens another sale: still due, the table
+        stays occupied.
         """
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
         vente_payee = Vente.objects.get()
         Vente.objects.filter(pk=vente_payee.pk).update(statut=Vente.Statut.REGLEE)
 
         self._ajouter_a_la_table([(self.cafe, self.prix_du_cafe, 1)])
-        commande_arrivee_apres = CommandeSauvegarde.objects.exclude(
-            vente=vente_payee
-        ).get()
+        vente_arrivee_apres = Vente.objects.exclude(pk=vente_payee.pk).get()
 
-        cloturer_l_addition(self.table, vente_payee)
+        cloturer_l_addition(self.table)
 
-        commande_arrivee_apres.refresh_from_db()
-        self.assertEqual(commande_arrivee_apres.statut, CommandeSauvegarde.OPEN)
+        vente_arrivee_apres.refresh_from_db()
+        self.assertEqual(vente_arrivee_apres.statut, Vente.Statut.EN_ATTENTE)
         self.table.refresh_from_db()
         self.assertEqual(self.table.statut, Table.OCCUPEE)
 
@@ -1142,22 +1124,24 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertEqual(reponse.status_code, 400)
         self.assertIn("L&#x27;addition a changé", reponse.content.decode())
         self.assertEqual(Vente.objects.get().statut, Vente.Statut.EN_ATTENTE)
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-        self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.OCCUPEE)
 
     # ------------------------------------------------------------------ #
     #  Impression / Printing
     # ------------------------------------------------------------------ #
 
-    def _commande_envoyee(self):
+    def _uuid_d_un_envoi_en_preparation(self):
+        """Un burger envoye en cuisine ; rend l'uuid de cet envoi.
+        / One burger sent to the kitchen; returns the send's uuid."""
         self._brancher_la_cuisine()
         with mock.patch("laboutik.views.imprimer_commande"):
             self._envoyer_en_preparation([(self.burger, self.prix_du_burger, 1)])
-        return CommandeSauvegarde.objects.get(table=self.table)
+        return LigneArticle.objects.get(vente__table=self.table).uuid_transaction
 
     def test_reimprimer_relance_les_commandes_en_preparation(self):
         """Le panier n'est pas vide par la reponse. / The cart is not reset."""
-        commande = self._commande_envoyee()
+        uuid_de_l_envoi = self._uuid_d_un_envoi_en_preparation()
 
         with mock.patch("laboutik.views.imprimer_commande") as tache_d_impression:
             reponse = self.client_http.post(
@@ -1168,7 +1152,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertEqual(reponse.status_code, 200)
         self.assertNotIn("manageReset();", reponse.content.decode())
         tache_d_impression.delay.assert_called_once_with(
-            str(commande.uuid), self.tenant.schema_name
+            str(uuid_de_l_envoi), self.tenant.schema_name
         )
 
     def test_reimprimer_avec_un_broker_injoignable_affiche_un_message(self):
@@ -1176,7 +1160,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
         Le broker ne repond pas : message (400), pas d'erreur 500.
         / Unreachable broker: a message (400), no 500.
         """
-        self._commande_envoyee()
+        self._uuid_d_un_envoi_en_preparation()
 
         with mock.patch("laboutik.views.imprimer_commande") as tache_d_impression:
             tache_d_impression.delay.side_effect = ConnectionError("broker")
@@ -1191,8 +1175,8 @@ class TestRestoAdditionTable(FastTenantTestCase):
     def test_ajouter_a_la_table_avec_un_broker_injoignable_reste_un_succes(self):
         """
         Le broker ne repond pas au moment d'imprimer (apres le commit) : l'erreur est
-        journalisee, la commande est enregistree et rien ne remonte.
-        / Unreachable broker after commit: logged, the order is saved, nothing raised.
+        journalisee, l'envoi est enregistre et rien ne remonte.
+        / Unreachable broker after commit: logged, the send is saved, nothing raised.
         """
         self._brancher_la_cuisine()
 
@@ -1204,7 +1188,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
                 )
 
         self.assertEqual(reponse.status_code, 200)
-        self.assertEqual(CommandeSauvegarde.objects.filter(table=self.table).count(), 1)
+        self.assertEqual(LigneArticle.objects.filter(vente__table=self.table).count(), 1)
         tache_d_impression.delay.assert_called_once()
 
     def test_reimprimer_sans_preparation_ne_fait_rien(self):
@@ -1221,7 +1205,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
         Echec : nouvel essai, limite a l'imprimante en echec.
         / Failure: a new try, limited to the failing printer.
         """
-        commande = self._commande_envoyee()
+        uuid_de_l_envoi = self._uuid_d_un_envoi_en_preparation()
 
         class Relance(Exception):
             pass
@@ -1236,7 +1220,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
             ) as nouvel_essai,
         ):
             with self.assertRaises(Relance):
-                imprimer_commande.run(str(commande.uuid), self.tenant.schema_name)
+                imprimer_commande.run(str(uuid_de_l_envoi), self.tenant.schema_name)
 
         arguments_du_nouvel_essai = nouvel_essai.call_args.kwargs["args"]
         self.assertEqual(arguments_du_nouvel_essai[2], [str(self.imprimante.pk)])
@@ -1246,7 +1230,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
         Essais epuises : alerte WebSocket, avec la table et l'imprimante.
         / Tries exhausted: WebSocket alert, with the table and the printer.
         """
-        commande = self._commande_envoyee()
+        uuid_de_l_envoi = self._uuid_d_un_envoi_en_preparation()
 
         with (
             mock.patch(
@@ -1260,7 +1244,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
             ),
             mock.patch("wsocket.broadcast.broadcast_html") as alerte,
         ):
-            imprimer_commande.run(str(commande.uuid), self.tenant.schema_name)
+            imprimer_commande.run(str(uuid_de_l_envoi), self.tenant.schema_name)
 
         arguments = alerte.call_args.kwargs
         self.assertEqual(
@@ -1285,14 +1269,14 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
     def test_une_impression_reussie_n_alerte_pas(self):
         """Tout va bien : ni relance, ni alerte. / All good: no retry, no alert."""
-        commande = self._commande_envoyee()
+        uuid_de_l_envoi = self._uuid_d_un_envoi_en_preparation()
 
         with (
             mock.patch("laboutik.printing.imprimer", return_value={"ok": True}),
             mock.patch.object(imprimer_commande, "retry") as nouvel_essai,
             mock.patch("wsocket.broadcast.broadcast_html") as alerte,
         ):
-            imprimer_commande.run(str(commande.uuid), self.tenant.schema_name)
+            imprimer_commande.run(str(uuid_de_l_envoi), self.tenant.schema_name)
 
         nouvel_essai.assert_not_called()
         alerte.assert_not_called()
@@ -1311,9 +1295,9 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
     def test_chaque_point_de_vente_imprime_sur_sa_propre_imprimante(self):
         """
-        Meme categorie, deux points de vente, deux imprimantes : chaque commande de
-        la MEME table sort sur l'imprimante du point de vente qui l'a saisie.
-        / Same category, two points of sale, two printers: each order of the same
+        Meme categorie, deux points de vente, deux imprimantes : chaque envoi de la
+        MEME table sort sur l'imprimante du point de vente qui l'a saisi.
+        / Same category, two points of sale, two printers: each send of the same
         table prints on its own point of sale's printer.
         """
         self._brancher_la_cuisine()
@@ -1336,23 +1320,27 @@ class TestRestoAdditionTable(FastTenantTestCase):
             self._envoyer_en_preparation([(self.cafe, self.prix_du_cafe, 1)])
             self.point_de_vente = salle
 
-        commande_de_la_salle = CommandeSauvegarde.objects.get(
-            table=self.table, point_de_vente=salle
+        ligne_de_la_salle = LigneArticle.objects.get(
+            vente__table=self.table, point_de_vente=salle
         )
-        commande_de_la_terrasse = CommandeSauvegarde.objects.get(
-            table=self.table, point_de_vente=terrasse
+        ligne_de_la_terrasse = LigneArticle.objects.get(
+            vente__table=self.table, point_de_vente=terrasse
         )
 
         noms_des_imprimantes_utilisees = {}
-        for commande in (commande_de_la_salle, commande_de_la_terrasse):
+        for ligne_de_l_envoi in (ligne_de_la_salle, ligne_de_la_terrasse):
             with mock.patch(
                 "laboutik.printing.imprimer", return_value={"ok": True}
             ) as impression:
-                imprimer_commande.run(str(commande.uuid), self.tenant.schema_name)
+                imprimer_commande.run(
+                    str(ligne_de_l_envoi.uuid_transaction), self.tenant.schema_name
+                )
             imprimantes_appelees = []
             for appel in impression.call_args_list:
                 imprimantes_appelees.append(appel.args[0].name)
-            noms_des_imprimantes_utilisees[commande.point_de_vente_id] = imprimantes_appelees
+            noms_des_imprimantes_utilisees[ligne_de_l_envoi.point_de_vente_id] = (
+                imprimantes_appelees
+            )
 
         self.assertEqual(
             noms_des_imprimantes_utilisees[salle.pk], [self.imprimante.name]
@@ -1422,115 +1410,8 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertIn('data-testid="addition-check-carte"', html)
 
     # ------------------------------------------------------------------ #
-    #  Anciennes routes de commande et addition / Old order routes and bill
+    #  Gardes du paiement de l'addition / Bill payment guards
     # ------------------------------------------------------------------ #
-
-    def _ancienne_commande_sans_vente(self):
-        """Une commande OPEN de la table, sans vente, comme l'ecrit ouvrir_commande.
-        Un cafe a 2 €. / An OPEN sale-less order, as ouvrir_commande writes it."""
-        commande = CommandeSauvegarde.objects.create(
-            table=self.table, statut=CommandeSauvegarde.OPEN
-        )
-        ArticleCommandeSauvegarde.objects.create(
-            commande=commande,
-            product=self.cafe,
-            price=self.prix_du_cafe,
-            qty=1,
-            reste_a_payer=200,
-            reste_a_servir=1,
-            statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-        )
-        return commande
-
-    def test_ouvrir_commande_refuse_une_table_qui_a_une_addition(self):
-        """
-        La table a une addition : l'ancienne route n'y ajoute pas de commande sans
-        vente. 400, une seule commande sur la table.
-        / The table has a bill: the old route adds no sale-less order. 400.
-        """
-        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
-
-        reponse = self.client_http.post(
-            "/laboutik/commande/ouvrir/",
-            data={
-                "table_uuid": str(self.table.uuid),
-                "uuid_pv": str(self.point_de_vente.uuid),
-                "articles": [
-                    {
-                        "product_uuid": str(self.cafe.uuid),
-                        "price_uuid": str(self.prix_du_cafe.uuid),
-                        "qty": 1,
-                    }
-                ],
-            },
-            content_type="application/json",
-        )
-
-        self.assertEqual(reponse.status_code, 400, reponse.content.decode()[:400])
-        self.assertEqual(CommandeSauvegarde.objects.filter(table=self.table).count(), 1)
-
-    def test_ajouter_articles_refuse_une_commande_d_addition(self):
-        """
-        Un article ajoute par l'ancienne route n'aurait pas de ligne dans la vente :
-        400, la commande garde son seul burger.
-        / An article added by the old route would have no line: 400, nothing added.
-        """
-        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-
-        reponse = self.client_http.post(
-            f"/laboutik/commande/ajouter/{commande.uuid}/",
-            data=[
-                {
-                    "product_uuid": str(self.cafe.uuid),
-                    "price_uuid": str(self.prix_du_cafe.uuid),
-                    "qty": 1,
-                }
-            ],
-            content_type="application/json",
-        )
-
-        self.assertEqual(reponse.status_code, 400, reponse.content.decode()[:400])
-        self.assertEqual(commande.articles.count(), 1)
-
-    def test_annuler_commande_refuse_une_commande_d_addition(self):
-        """
-        Annuler par l'ancienne route laisserait les lignes dans la vente : 400, la
-        commande reste ouverte et la vente en attente.
-        / Cancelling by the old route would leave lines in the sale: 400.
-        """
-        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
-        commande = CommandeSauvegarde.objects.get(table=self.table)
-
-        reponse = self.client_http.post(f"/laboutik/commande/annuler/{commande.uuid}/")
-
-        self.assertEqual(reponse.status_code, 400, reponse.content.decode()[:400])
-        commande.refresh_from_db()
-        self.assertEqual(commande.statut, CommandeSauvegarde.OPEN)
-        self.assertEqual(commande.vente.statut, Vente.Statut.EN_ATTENTE)
-
-    def test_une_commande_sans_vente_ne_fait_pas_partie_de_l_addition(self):
-        """
-        La table a un cafe d'une ancienne commande (sans vente), puis un burger
-        ajoute depuis la caisse. L'addition vaut 14 € : le cafe n'a pas de ligne
-        dans sa vente. Le paiement passe et libere la table : c'est la vente qui dit
-        ce que la table doit. L'ancienne commande reste ouverte, hors de l'addition.
-        / A sale-less coffee + a burger from the POS: the bill is 14 €, paid, the
-        table is freed. The old order stays open, outside the bill.
-        """
-        ancienne_commande = self._ancienne_commande_sans_vente()
-        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
-
-        self.assertEqual(resume_de_l_addition(self.table)["total_centimes"], 1400)
-        reponse = self._payer_en_especes([], somme_donnee_en_centimes=1400)
-
-        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
-        self.assertEqual(Vente.objects.get().statut, Vente.Statut.REGLEE)
-        ancienne_commande.refresh_from_db()
-        self.assertEqual(ancienne_commande.statut, CommandeSauvegarde.OPEN)
-        self.assertIsNone(ancienne_commande.vente_id)
-        self.table.refresh_from_db()
-        self.assertEqual(self.table.statut, Table.LIBRE)
 
     def test_une_vente_incoherente_affiche_un_message_sans_erreur_500(self):
         """
@@ -1571,16 +1452,15 @@ class TestRestoAdditionTable(FastTenantTestCase):
     #  Cloture de l'addition apres paiement / Bill closure after payment
     # ------------------------------------------------------------------ #
 
-    def test_une_vente_reglee_par_une_autre_requete_est_cloturee_sans_le_panier(self):
+    def test_le_panier_rejoint_la_vente_de_ce_paiement(self):
         """
-        Une 1re addition (burger) a ete reglee, mais sa cloture n'a pas eu lieu
-        (processus arrete) : ses commandes restent ouvertes. Une 2e addition (cafe)
-        est payee avec un 2e cafe au panier.
+        Une 1re addition (burger) a ete reglee par une autre requete. Une 2e addition
+        (cafe) est payee avec un 2e cafe au panier.
         - la 2e addition ne compte que le cafe : 2 € + 2 € de panier = 4 € ;
-        - la 1re vente est cloturee, sans le panier ;
+        - la 1re vente garde sa seule ligne ;
         - le panier rejoint la vente de CE paiement ; la table est libre.
-        / An older settled sale whose closure was interrupted is closed without the
-        cart; the cart joins the sale of THIS payment.
+        / An older settled sale keeps its line; the cart joins the sale of THIS
+        payment; the table is freed.
         """
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
         ancienne_vente = Vente.objects.get()
@@ -1602,22 +1482,19 @@ class TestRestoAdditionTable(FastTenantTestCase):
         nouvelle_vente.refresh_from_db()
         self.assertEqual(nouvelle_vente.statut, Vente.Statut.REGLEE)
         self.assertEqual(nouvelle_vente.total_ttc, 400)
-        for commande in CommandeSauvegarde.objects.filter(table=self.table):
-            self.assertEqual(commande.statut, CommandeSauvegarde.PAID)
-        self.assertEqual(
-            CommandeSauvegarde.objects.filter(vente=ancienne_vente).count(), 1
-        )
-        self.assertEqual(
-            CommandeSauvegarde.objects.filter(vente=nouvelle_vente).count(), 2
-        )
+        self.assertEqual(LigneArticle.objects.filter(vente=ancienne_vente).count(), 1)
+        lignes_de_la_nouvelle_vente = LigneArticle.objects.filter(vente=nouvelle_vente)
+        self.assertEqual(lignes_de_la_nouvelle_vente.count(), 2)
+        for ligne in lignes_de_la_nouvelle_vente:
+            self.assertEqual(ligne.status, LigneArticle.VALID)
         self.table.refresh_from_db()
         self.assertEqual(self.table.statut, Table.LIBRE)
 
-    def test_un_double_envoi_du_paiement_ne_cree_qu_une_commande_du_panier(self):
+    def test_un_double_envoi_du_paiement_n_ecrit_le_panier_qu_une_fois(self):
         """
         Meme cle d'idempotence envoyee deux fois : le 2e envoi est « deja
-        enregistre », la commande du panier n'existe qu'une fois.
-        / Same idempotency key twice: the 2nd is "already recorded", the cart order
+        enregistre », la ligne du panier n'existe qu'une fois.
+        / Same idempotency key twice: the 2nd is "already recorded", the cart line
         exists once.
         """
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
@@ -1633,5 +1510,5 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
         self.assertEqual(premiere_reponse.status_code, 200)
         self.assertIn("déjà enregistré", deuxieme_reponse.content.decode())
-        self.assertEqual(CommandeSauvegarde.objects.filter(table=self.table).count(), 2)
+        self.assertEqual(LigneArticle.objects.filter(vente__table=self.table).count(), 2)
         self.assertEqual(Reglement.objects.count(), 1)
