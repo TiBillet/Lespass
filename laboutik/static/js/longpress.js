@@ -34,13 +34,21 @@ function initLongPress(options) {
     let longPressTriggered = false
 
     container.addEventListener('pointerdown', function(e) {
+        // Tout nouvel appui dans le conteneur oublie l'appui long precedent.
+        // INDISPENSABLE avant le test du selecteur : si l'element de l'appui long
+        // a disparu (ex. ligne du ticket supprimee), le navigateur n'envoie pas
+        // de clic, et le drapeau resterait leve. Le clic suivant (ex. bouton
+        // Confirmer dans #addition) serait alors avale.
+        // / Any new press in the container forgets the previous long press. Must
+        // run before the selector check, or a stale flag swallows the next click.
+        longPressTriggered = false
+
         const target = e.target.closest(selector)
         if (!target) return
 
         activeElement = target
         startX = e.clientX
         startY = e.clientY
-        longPressTriggered = false
 
         activeElement.classList.add('pressing')
 
@@ -99,8 +107,13 @@ function initLongPress(options) {
         }
     })
 
+    // Avale le clic qui suit un appui long, pour que l'element ne recoive pas
+    // aussi son action de clic court. Seul un clic sur un element surveille
+    // (selector) est avale : un autre bouton du conteneur n'est jamais bloque.
+    // / Swallows the click that follows a long press, only on a watched element.
     container.addEventListener('click', function(e) {
-        if (longPressTriggered) {
+        const clicSurElementSurveille = e.target.closest(selector) !== null
+        if (longPressTriggered && clicSurElementSurveille) {
             e.stopPropagation()
             e.preventDefault()
             longPressTriggered = false

@@ -11,6 +11,7 @@
  * 
  * COMMUNICATION :
  * Reçoit : 'additionInsertArticle', 'additionReset', 'additionDisplayPaymentTypes', 'additionManageForm'
+ *          'longpress' (longpress.js) sur un bouton « moins » -> additionSupprimerLigne()
  * Émet : 'additionTotalChange' (vers #addition), 'additionRemoveArticle' (vers #products)
  * 
  * Voir tibilletUtils.js pour le système d'événements.
@@ -482,7 +483,7 @@ function additionInsertArticle({ detail }) {
 		const additionLine = `
 			<div id="addition-line-${lineId}" data-quantity="${quantity}" data-price="${lineId}" data-unit-price="${prixAffiche}" class="addition-line-grid">
 				<div class="addition-col-bt">
-					<button type="button" class="addition-remove-btn" onclick="additionRemoveArticle('${lineId}');" title="Enlever un article" aria-label="Enlever ${escapeHtml(name)}">
+					<button type="button" class="addition-remove-btn" data-line-id="${lineId}" data-testid="addition-remove-btn" onclick="additionRemoveArticle('${lineId}');" title="Enlever un article (appui long : enlever toute la ligne)" aria-label="Enlever ${escapeHtml(name)}">
 						<span class="material-symbols-outlined" aria-hidden="true">remove</span>
 					</button>
 				</div>
@@ -525,17 +526,13 @@ function additionInsertArticle({ detail }) {
  * Retire un article du panier (décrémente)
  * / Removes item from cart (decrements)
  * 
- * Appelée par onclick sur le bouton "-" dans la ligne du panier.
- * Supprime la ligne si quantité atteint 0.
- * Émet 'additionRemoveArticle' pour maj l'affichage sur la tuile.
- * 
- * @param {String} uuid - UUID de l'article
+ * Appelée par onclick sur le bouton "-" dans la ligne du panier (clic court).
+ * Enleve UN article. La ligne disparait si la quantite tombe a 0.
+ * / Called by the "-" button's onclick (short tap). Removes ONE item.
+ *
+ * @param {String} lineId - Identifiant de la ligne panier
  */
 function additionRemoveArticle(lineId) {
-	// lineId peut être "uuid" (mono-tarif) ou "uuid--priceUuid" (multi-tarif)
-	// / lineId can be "uuid" (single-rate) or "uuid--priceUuid" (multi-rate)
-	const productUuid = lineId.split('--')[0]
-
 	// Ligne deja en train de disparaitre (ses id ont ete retires) : on ignore.
 	// Le pointer-events:none de .is-removing bloque deja le clic, ceci couvre
 	// le cas ou le CSS n'aurait pas ete applique.
@@ -545,8 +542,57 @@ function additionRemoveArticle(lineId) {
 	const eleQuantity = document.querySelector(`#addition-quantity-${lineId}`)
 	if (!eleQuantity) { return }
 
-	let quantity = Number(eleQuantity.textContent.replace('×', '').trim())
-	quantity--
+	const quantiteActuelle = Number(eleQuantity.textContent.replace('×', '').trim())
+	const nouvelleQuantite = quantiteActuelle - 1
+
+	additionAppliquerNouvelleQuantite(lineId, nouvelleQuantite)
+}
+
+/**
+ * Enleve toute une ligne du panier, quelle que soit sa quantite
+ * / Removes a whole cart line, whatever its quantity
+ *
+ * LOCALISATION : laboutik/static/js/addition.js
+ *
+ * FLUX :
+ * 1. Le caissier garde le doigt 1 seconde sur le bouton "-" d'une ligne.
+ * 2. longpress.js:initLongPress() emet 'longpress' sur ce bouton.
+ * 3. L'ecouteur pose dans le DOMContentLoaded (bas de ce fichier) lit
+ *    data-line-id et appelle CETTE FONCTION.
+ * 4. longpress.js avale le clic qui suit : le -1 du onclick ne part pas.
+ * / Long press (1 s) on "-" -> 'longpress' -> this function. The following
+ * click is swallowed by longpress.js, so no extra -1.
+ *
+ * @param {String} lineId - Identifiant de la ligne panier
+ */
+function additionSupprimerLigne(lineId) {
+	// Ligne absente ou deja en train de disparaitre : rien a faire
+	// / Line missing or already vanishing: nothing to do
+	const eleQuantity = document.querySelector(`#addition-quantity-${lineId}`)
+	if (!eleQuantity) { return }
+
+	additionAppliquerNouvelleQuantite(lineId, 0)
+}
+
+/**
+ * Applique une nouvelle quantite (plus petite) a une ligne du panier
+ * / Applies a new (lower) quantity to a cart line
+ *
+ * Partagee par additionRemoveArticle() (-1) et additionSupprimerLigne() (-> 0).
+ *
+ * Actions :
+ * - Met a jour la ligne affichee et l'input 'repid-{lineId}' du formulaire
+ * - A 0 : fondu rouge de la ligne, suppression des inputs repid-/custom-/weight-
+ * - Sinon : flash rouge sur la ligne
+ * - Emet 'additionRemoveArticle' (tuile article) et 'additionTotalChange'
+ *
+ * @param {String} lineId - "uuid", "uuid--priceUuid" ou "uuid--priceUuid--N"
+ * @param {Number} quantity - Nouvelle quantite (0 = la ligne disparait)
+ */
+function additionAppliquerNouvelleQuantite(lineId, quantity) {
+	// La tuile article se retrouve avec l'uuid produit (1re partie du lineId)
+	// / The article tile is found with the product uuid (1st part of lineId)
+	const productUuid = lineId.split('--')[0]
 
 	additionMajLigne(lineId, quantity)
 	document.querySelector(`#addition-form [name="repid-${lineId}"]`).value = Number(quantity)
@@ -578,7 +624,7 @@ function additionRemoveArticle(lineId) {
 	// Met à jour la tuile article (utilise le productUuid pour trouver la tuile)
 	// / Updates article tile (uses productUuid to find the tile)
 	sendEvent('organizerMsg', '#event-organizer', {
-		src: { file: 'addition.js', method: 'additionRemoveArticle' },
+		src: { file: 'addition.js', method: 'additionAppliquerNouvelleQuantite' },
 		msg: 'additionRemoveArticle',
 		data: { uuid: productUuid, quantity }
 	})
@@ -586,7 +632,7 @@ function additionRemoveArticle(lineId) {
 	const totalAddition = calculateTotal()
 
 	sendEvent('organizerMsg', '#event-organizer', {
-		src: { file: 'addition.js', method: 'additionRemoveArticle' },
+		src: { file: 'addition.js', method: 'additionAppliquerNouvelleQuantite' },
 		msg: 'additionTotalChange',
 		data: { totalAddition }
 	})
@@ -943,6 +989,26 @@ document.addEventListener('DOMContentLoaded', () => {
 	document.querySelector('#addition').addEventListener('additionReset', additionReset)
 	document.querySelector('#addition').addEventListener('additionDisplayPaymentTypes', additionDisplayPaymentTypes)
 	document.querySelector('#addition').addEventListener('additionManageForm', additionManageForm)
+
+	// Appui long (1 s) sur un bouton "-" du ticket : enleve toute la ligne.
+	// Le conteneur est #addition : il n'est jamais remplace, alors que le contenu
+	// de #addition-list est vide par additionReset(). longpress.js est charge par
+	// la page (common_user_interface.html, restaurant_interface.html) ; la garde
+	// typeof laisse le ticket fonctionner (clic court) si une page l'oublie.
+	// / Long press (1 s) on a ticket "-" button removes the whole line.
+	if (typeof initLongPress === 'function') {
+		initLongPress({
+			container: document.querySelector('#addition'),
+			selector: '.addition-remove-btn',
+			delay: 1000,
+			moveThreshold: 10
+		})
+		document.querySelector('#addition').addEventListener('longpress', (event) => {
+			const boutonMoins = event.detail.element
+			if (!boutonMoins.classList.contains('addition-remove-btn')) { return }
+			additionSupprimerLigne(boutonMoins.dataset.lineId)
+		})
+	}
 
 	// Apres chaque reponse htmx (ajout a la table, paiement...), le bandeau de table
 	// et le bouton « Encaisser » ont pu etre remplaces hors bande : on recalcule quel

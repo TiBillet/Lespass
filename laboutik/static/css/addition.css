@@ -306,11 +306,56 @@
 	cursor: pointer;
 	-webkit-tap-highlight-color: transparent;
 	transition: background-color .12s var(--ease), color .12s var(--ease);
+	/* Appui long (1 s) = enlever toute la ligne (addition.js:additionSupprimerLigne).
+	   Pas de menu contextuel ni de selection de texte pendant l'appui tactile.
+	   position/overflow : cadre du remplissage .pressing::after ci-dessous.
+	   / Long press (1 s) removes the whole line. No context menu nor text
+	   selection while pressing. position/overflow frame the fill below. */
+	position: relative;
+	overflow: hidden;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+}
+
+/* L'icone reste au-dessus du remplissage / The icon stays above the fill */
+.addition-col-bt .addition-remove-btn .material-symbols-outlined {
+	position: relative;
+	z-index: 1;
 }
 
 .addition-col-bt .addition-remove-btn:active {
 	background-color: var(--invalid);
 	color: var(--blanc01);
+}
+
+/* Pendant l'appui (classe .pressing posee par longpress.js) : un voile sombre
+   monte du bas en 1 s, la duree de l'appui long. Quand il atteint le haut,
+   la ligne entiere est enlevee. Duree a garder egale au delay de initLongPress
+   dans addition.js.
+   / While pressing (.pressing set by longpress.js): a dark veil rises in 1 s,
+   the long-press duration. Keep it equal to initLongPress's delay. */
+.addition-col-bt .addition-remove-btn.pressing::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background-color: rgba(0, 0, 0, .35);
+	transform-origin: bottom;
+	animation: addition-remove-hold 1s linear forwards;
+}
+
+@keyframes addition-remove-hold {
+	from { transform: scaleY(0); }
+	to   { transform: scaleY(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.addition-col-bt .addition-remove-btn.pressing::after {
+		animation: none;
+		transform: none;
+		background-color: transparent;
+	}
 }
 
 /* Bloc nom + prix unitaire — `.tk-label` / `.tk-nom` / `.tk-unit`
