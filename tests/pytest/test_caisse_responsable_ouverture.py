@@ -116,7 +116,11 @@ def creer_un_terminal_connecte(lieu):
         client_source=lieu.tenant,
         is_active=True,
     )
-    return client_connecte(terminal)
+    # Les tests de ce fichier lisent des messages en français : le terminal
+    # demande donc le français (Accept-Language). Avec "en", un message qui a
+    # une traduction anglaise serait rendu en anglais.
+    # / Tests here check French messages, so the terminal asks for French.
+    return client_connecte(terminal, langue="fr")
 
 
 # --------------------------------------------------------------------------

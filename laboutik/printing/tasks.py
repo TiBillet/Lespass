@@ -184,7 +184,7 @@ def _alerter_les_caisses(schema_name, nom_de_la_table, noms_des_imprimantes):
     FLUX :
     imprimer_commande (dernier essai rate) -> group laboutik-jauges-{schema}
     -> LaboutikConsumer.notification -> swap hors bande dans #alerte-impression
-    (views/restaurant_interface.html). Une caisse hors ligne ne recoit pas l'alerte.
+    (views/common_user_interface.html). Une caisse hors ligne ne recoit pas l'alerte.
 
     Une alerte qui echoue ne doit pas masquer l'erreur d'impression : elle est
     journalisee, sans plus.

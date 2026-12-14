@@ -3,7 +3,7 @@
    / Restaurant-only screens
 
    LOCALISATION : laboutik/static/css/restaurant_interface.css
-   SOURCES : views/restaurant_interface.html, views/tables.html
+   SOURCES : views/common_user_interface.html (mode restaurant), views/tables.html
 
    La mise en page (categories a gauche, articles, ticket) est celle du service
    direct : views.css. Ce fichier ajoute le defilement du ticket et la grille

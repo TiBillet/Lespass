@@ -3,8 +3,8 @@
    / Restaurant mode bottom-right key pad
 
    LOCALISATION : laboutik/static/css/win_bottom_right.css
-   SOURCE : laboutik/partial/win_bottom_right.html (inclus seulement par
-   views/restaurant_interface.html)
+   SOURCE : laboutik/partial/win_bottom_right.html (plus inclus : voir le TODO
+   de views/common_user_interface.html)
 
    Toutes les regles sont prefixees par #win-bottom-right : les classes
    .key-touch / .bc-purple existent aussi ailleurs

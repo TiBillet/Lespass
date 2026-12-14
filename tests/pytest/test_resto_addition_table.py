@@ -443,7 +443,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
         html = reponse.content.decode()
 
         self.assertEqual(reponse.status_code, 200)
-        self.assertTemplateUsed(reponse, "laboutik/views/restaurant_interface.html")
+        self.assertTemplateUsed(reponse, "laboutik/views/common_user_interface.html")
+        # Le CSS du mode restaurant prouve que c'est l'ecran restaurant.
+        # / The restaurant CSS proves this is the restaurant screen.
+        self.assertIn("css/restaurant_interface.css", reponse.content.decode())
         self.assertIn('data-testid="caisse-pv-interface"', html)
         self.assertIn('id="categories"', html)
         self.assertNotIn('id="win-bottom-left"', html)
@@ -586,7 +589,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
         html = reponse.content.decode()
 
         self.assertEqual(reponse.status_code, 200)
-        self.assertTemplateUsed(reponse, "laboutik/views/restaurant_interface.html")
+        self.assertTemplateUsed(reponse, "laboutik/views/common_user_interface.html")
+        # Le CSS du mode restaurant prouve que c'est l'ecran restaurant.
+        # / The restaurant CSS proves this is the restaurant screen.
+        self.assertIn("css/restaurant_interface.css", reponse.content.decode())
         self.assertIn('data-testid="resto-tables-screen"', html)
 
     # ------------------------------------------------------------------ #

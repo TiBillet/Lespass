@@ -47,6 +47,31 @@
 # - Découplage : les composants ne se connaissent pas directement
 # - Testabilité : facile de simuler des événements
 # - Maintenabilité : un seul endroit pour modifier le routage (switches)
+#
+# UN SEUL ECRAN DE VENTE, SERVICE DIRECT ET RESTAURANT :
+# ------------------------------------------------------
+# Ce gabarit est rendu par CaisseViewSet.point_de_vente (laboutik/views.py) pour
+# tous les points de vente. Seul pv.service_direct change ce qui s'affiche.
+# Tout le reste (mode edition, marqueur « articles modifies », alertes
+# d'impression) est commun : l'ajouter ici le donne aux deux modes.
+#
+# Mode restaurant (pv.service_direct faux) :
+# 1. L'ecran de vente est construit, comme en service direct.
+# 2. Sans id_table : par-dessus, sous l'en-tete, la grille des tables
+#    (cotton/tables_definition.html, sous afficher_la_grille_des_tables). Sauf a la
+#    reprise d'une vente en pause (?reprendre=<uuid>) : elle se fait au comptoir,
+#    l'ecran de vente s'ouvre directement.
+# 3. Clic sur une table -> rechargement avec id_table -> meme ecran, sans la grille.
+#    Le ticket montre le bandeau de la table (partial/_addition_de_table.html), et
+#    son bouton « Ajouter a la table » (cotton/addition_footer.html).
+# 4. restaurant_interface.css ajoute le defilement du ticket et la grille des tables.
+#
+# TODO : partial/win_bottom_left.html et win_bottom_right.html ne sont plus inclus.
+# Ils portent les touches par moyen de paiement, Check carte, CB / Especes et Table.
+# Ces touches sont cachees en attendant la suite du mode resto. L'addition d'une
+# table s'encaisse avec le bouton de son bandeau (partial/_addition_de_table.html).
+# / One sales screen for direct service and restaurant: only pv.service_direct
+# / changes the table grid and its CSS. Everything else is shared.
 {% endcomment %}
 {% block content %}
   <!-- 
@@ -113,6 +138,12 @@ Structure en 3 colonnes sur desktop :
         <c-addition />
       </div>
     </main>
+    {# Alertes d'impression recues par WebSocket (laboutik/printing/tasks.py,     #}
+    {# _alerter_les_caisses) : zone a part, pour ne pas ecraser un paiement en   #}
+    {# cours dans #messages. Presente dans les deux modes : toutes les caisses   #}
+    {# du lieu recoivent l'alerte.                                               #}
+    {# / Printing alerts from WebSocket: own area, on every POS screen.          #}
+    <div id="alerte-impression" aria-live="assertive" data-testid="resto-alerte-impression"></div>
     <div id="article-panel"></div>
     <div id="article-panel-backdrop"></div>
 
@@ -192,6 +223,13 @@ Affiché lorsque l'utilisateur clique sur VALIDER sans avoir ajouté d'articles.
 Contient un message d'erreur et un bouton de retour pour fermer l'overlay.
 -->
     {% include "laboutik/partial/no_articles.html" %}
+    {# Grille des tables, en mode restaurant seulement : ni table choisie, ni     #}
+    {# vente en pause reprise au comptoir. Calcul : afficher_la_grille_des_tables, #}
+    {# CaisseViewSet.point_de_vente.                                               #}
+    {# / Table grid, restaurant mode only: no chosen table, no resumed sale.       #}
+    {% if not pv.service_direct and afficher_la_grille_des_tables %}
+      <c-tables-definition />
+    {% endif %}
     <!-- Indicateur WebSocket (CSS + JS) — charge en fin de page pour que le DOM soit pret
      / WebSocket indicator (CSS + JS) — loaded at end of page so DOM is ready -->
     {% include "laboutik/partial/hx_ws_indicator.html" %}
@@ -207,4 +245,10 @@ Contient un message d'erreur et un bouton de retour pour fermer l'overlay.
   {# / End of the neutral wrapper. The websocket now lives on base.html body. #}
 {% endblock content %}
 {% block css %}
+  {# Mode restaurant : defilement du ticket et grille des tables.          #}
+  {# Pas en service direct, pour ne pas changer sa mise en page.           #}
+  {# / Restaurant mode only: ticket scrolling and table grid.              #}
+  {% if not pv.service_direct %}
+    <link rel="stylesheet" href="{% static 'css/restaurant_interface.css' %}" />
+  {% endif %}
 {% endblock css %}

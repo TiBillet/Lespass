@@ -667,3 +667,92 @@ def test_une_autre_caisse_en_mode_edition_attend_terminer(
 
     page_b.locator('[data-testid="caisse-bouton-terminer"]').click()
     attendre_la_couleur_de_snacks(page_b, COULEUR_CHOISIE)
+
+
+# --------------------------------------------------------------------------
+# Écran restaurant : le même mode édition que le service direct
+# Restaurant screen: the same edit mode as direct service
+# --------------------------------------------------------------------------
+# « Terrasse » (seed create_test_pos_data) n'est pas en service direct : la caisse
+# s'ouvre sous la grille des tables. Le gabarit est le même que celui du service
+# direct (views/common_user_interface.html) : il charge mode_edition.js.
+# / "Terrasse" has no direct service: the POS opens under the table grid.
+
+NOM_DU_POINT_DE_VENTE_RESTAURANT = "Terrasse"
+
+
+def ouvrir_l_ecran_restaurant_sans_table(page, pos_page):
+    """
+    Ouvre la caisse « Terrasse », puis « Continuer sans table » : la grille des
+    tables disparaît, l'écran de vente reste.
+    / Opens the "Terrasse" POS, then "Continue without table".
+    """
+    pos_page(page, NOM_DU_POINT_DE_VENTE_RESTAURANT)
+    grille_des_tables = page.locator('[data-testid="resto-tables-screen"]')
+    grille_des_tables.wait_for(state="visible")
+    page.locator('[data-testid="resto-table-skip"]').click()
+    grille_des_tables.wait_for(state="detached")
+
+
+def test_ecran_restaurant_la_tuile_ajouter_ouvre_l_ajout_sans_erreur_javascript(
+    page, pos_page
+):
+    """
+    Écran restaurant, mode gérant : « Modifier » montre le bandeau et la tuile « + ».
+    La tuile « + » ouvre l'écran d'ajout d'un article (champ de recherche), sans
+    erreur JavaScript. « Terminer » sort du mode édition et cache la tuile « + ».
+    Rien n'est ajouté : la base ne change pas.
+    / Restaurant screen: "+" opens the add-article screen with no JS error.
+    """
+    erreurs_javascript = []
+    page.on("pageerror", lambda erreur: erreurs_javascript.append(str(erreur)))
+    ouvrir_l_ecran_restaurant_sans_table(page, pos_page)
+    page.emulate_media(reduced_motion="reduce")
+
+    entrer_en_mode_edition(page)
+    tuile_ajouter = page.locator('[data-testid="categorie-tuile-ajouter"]')
+    tuile_ajouter.wait_for(state="visible")
+    tuile_ajouter.click()
+
+    page.locator('[data-testid="point-de-vente-ajout-recherche"]').wait_for(
+        state="visible"
+    )
+    assert erreurs_javascript == []
+
+    page.locator("#article-panel").evaluate("element => element.innerHTML = ''")
+    page.locator('[data-testid="caisse-bouton-terminer"]').click()
+    assert not page.evaluate("document.body.classList.contains('mode-edition')")
+    assert not tuile_ajouter.is_visible()
+    assert erreurs_javascript == []
+
+
+def test_ecran_restaurant_glisser_une_tuile_change_l_ordre_durablement(
+    page, pos_page, ordre_du_lieu_restaure
+):
+    """
+    Écran restaurant : la 3e tuile glissée en 1re place. L'ordre tient après
+    rechargement, et le clic qui suit le lâcher n'ouvre pas le panneau.
+    / Restaurant screen: 3rd tile dragged first, the order survives a reload.
+    """
+    erreurs_javascript = []
+    page.on("pageerror", lambda erreur: erreurs_javascript.append(str(erreur)))
+    ouvrir_l_ecran_restaurant_sans_table(page, pos_page)
+    entrer_en_mode_edition(page)
+    noms_avant = noms_des_tuiles_visibles(page)
+    tuiles = page.locator(SELECTEUR_DES_TUILES_VISIBLES)
+
+    glisser_a_la_souris(
+        page, centre(tuiles.nth(2)), centre(tuiles.nth(0)), clic_parasite_au_lacher=True
+    )
+    attendre_la_fin_du_rechargement(page)
+    assert le_panneau_article_est_ferme(page)
+    assert erreurs_javascript == []
+
+    # Au rechargement, la grille des tables revient par-dessus : les tuiles
+    # restent dans la page, on lit leur ordre sans cliquer.
+    # / On reload the table grid comes back on top; tiles are read, not clicked.
+    page.reload()
+    page.locator("#products").wait_for(state="visible")
+    noms_apres = noms_des_tuiles_visibles(page)
+    assert noms_apres[0] == noms_avant[2]
+    assert noms_apres[1] == noms_avant[0]

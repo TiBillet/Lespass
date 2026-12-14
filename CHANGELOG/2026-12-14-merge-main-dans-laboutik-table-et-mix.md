@@ -56,6 +56,7 @@ pas repris : les commandes sont supprimées.
 | `tests/pytest/test_caisse_une_ligne_par_article.py` | Tests des commandes portés vers `ajouter_a_la_table` ; nouveau test : ajouter un tarif au poids ou un prix libre à une addition ouverte est refusé |
 | `tests/pytest/test_panneau_article_mode_gerant.py` | Nouveau test : l'écran restaurant n'a pas d'`initLongPress(` sur les tuiles |
 | `tests/pytest/test_caracterisation_caisse.py`, `test_vente_en_points.py`, `tests/e2e/test_caisse_ventes_en_pause.py` | Paramètre `tag_id_cm` retiré des envois |
+| `tests/pytest/test_caisse_responsable_ouverture.py` | Le terminal de test demande le français : le message « carte primaire sans responsable » a maintenant une traduction anglaise |
 | `laboutik/views.py`, `laboutik/templates/cotton/tables_definition.html` | Commentaires : plus de « carte primaire » ni `card.tag_id` |
 
 ---

@@ -1001,7 +1001,7 @@ document.addEventListener('DOMContentLoaded', () => {
 	// Appui long (1 s) sur un bouton "-" du ticket : enleve toute la ligne.
 	// Le conteneur est #addition : il n'est jamais remplace, alors que le contenu
 	// de #addition-list est vide par additionReset(). longpress.js est charge par
-	// la page (common_user_interface.html, restaurant_interface.html) ; la garde
+	// la page (common_user_interface.html) ; la garde
 	// typeof laisse le ticket fonctionner (clic court) si une page l'oublie.
 	// / Long press (1 s) on a ticket "-" button removes the whole line.
 	if (typeof initLongPress === 'function') {

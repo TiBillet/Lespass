@@ -78,7 +78,7 @@
 {#    </button>#}
     {% if not pv.service_direct %}
       {# Rechargement complet sans id_table : la vue rend la grille des tables #}
-      {# (views/restaurant_interface.html). Meme lien que l'entree TABLES du menu. #}
+      {# (views/common_user_interface.html). Meme lien que l'entree TABLES du menu. #}
       {# / Full reload without id_table: the view renders the table grid.        #}
       <button type="button"
               class="hdr-nav-btn{% if not id_table %} is-missing{% endif %}"
@@ -96,9 +96,9 @@
     / "Modifier" button — enters and leaves the POS edit mode
 
     Affiché seulement si l'écran le demande (bouton_modifier="True", passé par
-    common_user_interface.html, l'écran de vente) ET si le responsable est en mode
-    gérant (card.mode_gerant, lu en base). Les écrans Tables, Ventes et Restaurant
-    ne le demandent pas. Le même bouton existe dans #menu-small (petit écran).
+    common_user_interface.html, l'écran de vente du service direct et du mode
+    restaurant) ET si le responsable est en mode gérant (card.mode_gerant, lu en
+    base). Les écrans Tables et Ventes ne le demandent pas. Le même bouton existe dans #menu-small (petit écran).
     Clic -> mode_edition.js:basculerLeModeEdition().
     / Shown only on the sales screen and in manager mode.
     {% endcomment %}

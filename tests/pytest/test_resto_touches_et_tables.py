@@ -201,7 +201,10 @@ class TestRestoTouchesEtTables(FastTenantTestCase):
         html = reponse.content.decode()
 
         self.assertEqual(reponse.status_code, 200)
-        self.assertTemplateUsed(reponse, "laboutik/views/restaurant_interface.html")
+        self.assertTemplateUsed(reponse, "laboutik/views/common_user_interface.html")
+        # Le CSS du mode restaurant prouve que c'est l'ecran restaurant.
+        # / The restaurant CSS proves this is the restaurant screen.
+        self.assertIn("css/restaurant_interface.css", reponse.content.decode())
         lien_de_la_grille = f"/laboutik/caisse/point_de_vente/?uuid_pv={self.point_de_vente.uuid}&type_app="
         for data_testid in ["header-tables", "menu-tables"]:
             position_testid = html.index(f'data-testid="{data_testid}"')
@@ -242,7 +245,10 @@ class TestRestoTouchesEtTables(FastTenantTestCase):
         self.assertIn(f"id_table={table_creee.uuid}", reponse["Location"])
 
         ecran_de_la_table = self.client_http.get(reponse["Location"])
-        self.assertTemplateUsed(ecran_de_la_table, "laboutik/views/restaurant_interface.html")
+        self.assertTemplateUsed(ecran_de_la_table, "laboutik/views/common_user_interface.html")
+        # Le CSS du mode restaurant prouve que c'est l'ecran restaurant.
+        # / The restaurant CSS proves this is the restaurant screen.
+        self.assertIn("css/restaurant_interface.css", ecran_de_la_table.content.decode())
         self.assertIn("Terrasse 4", ecran_de_la_table.content.decode())
 
     def test_un_nom_vide_donne_un_nom_automatique(self):

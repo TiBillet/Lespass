@@ -4306,19 +4306,14 @@ class CaisseViewSet(viewsets.ViewSet):
         # --- Build state (enriched with POS + manager) ---
         state = _construire_state(pv, responsable, user=request.user)
 
-        # --- Choisir le template selon le mode du point de vente ---
-        # --- Choose the template based on the point of sale mode ---
-
-        # Par défaut : mode restaurant → afficher le choix des tables
-        # Default: restaurant mode → show table selection
+        # --- Un seul ecran de vente pour tous les modes ---
+        # Le gabarit lit pv.service_direct : en mode restaurant, il ajoute la
+        # grille des tables et son CSS. Seul le titre change ici.
+        # / One sales screen for every mode: the template reads pv.service_direct.
+        template_name = "laboutik/views/common_user_interface.html"
         titre_page = _("Resto")
-        template_name = "laboutik/views/restaurant_interface.html"
-
-        # Service direct (pas de tables) → interface de vente directe
-        # Direct service (no tables) → direct sales interface
         if pv.service_direct:
             titre_page = _("Service direct")
-            template_name = "laboutik/views/common_user_interface.html"
 
         # Une table est choisie → l'ecran restaurant reste, sans la grille, avec
         # le bandeau de la table en tete du ticket (partial/_addition_de_table.html).
@@ -4556,7 +4551,8 @@ class CaisseViewSet(viewsets.ViewSet):
             # Lignes d'une vente en pause reprise (?reprendre=<uuid>)
             # / Lines of a resumed paused sale
             "vente_a_reprendre": vente_a_reprendre,
-            # Grille des tables par-dessus l'ecran de vente (views/restaurant_interface.html)
+            # Grille des tables par-dessus l'ecran de vente, en mode restaurant
+            # (views/common_user_interface.html)
             # / Table grid over the sales screen
             "afficher_la_grille_des_tables": afficher_la_grille_des_tables,
             "url_de_la_grille_des_tables": _url_de_la_grille_des_tables(

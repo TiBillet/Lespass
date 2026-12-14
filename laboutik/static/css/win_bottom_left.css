@@ -3,8 +3,8 @@
    / Restaurant mode bottom-left area
 
    LOCALISATION : laboutik/static/css/win_bottom_left.css
-   SOURCE : laboutik/partial/win_bottom_left.html (inclus seulement par
-   views/restaurant_interface.html)
+   SOURCE : laboutik/partial/win_bottom_left.html (plus inclus : voir le TODO
+   de views/common_user_interface.html)
 
    Moitie haute : categories en ligne (styles de categories.css, partages).
    Moitie basse : 3 actions carte / table, au style des touches de la refonte.
