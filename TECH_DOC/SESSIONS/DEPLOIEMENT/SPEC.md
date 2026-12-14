@@ -69,6 +69,14 @@ un même `.env`, la dernière ligne gagne).
 4. Refuse un `$VERSION` déjà publié (`docker manifest inspect`) : un tag de version sert à revenir
    en arrière, il ne s'écrase jamais. Incrémenter `VERSION` sur `main` à chaque release.
 5. Pousse les deux tags (connecté à Docker Hub : `docker login`).
+6. Publie la release GitHub `v$VERSION` sur ce commit (`gh release create --target <sha>` :
+   le tag est créé sur GitHub, aucun `git tag` local ; connecté : `gh auth login`). Les notes
+   listent les `CHANGELOG/20*.md` **ajoutés** depuis la release `v*` précédente : d'abord ceux
+   qui portent `**Migration :** Oui`, puis tous les titres, liés à leur fichier. Elles sont
+   écrites avant le build ; une release GitHub existante arrête le script, comme le tag Docker.
+   Première release (aucun tag `v*` avant ce commit) : `make release DEPUIS=<sha ou tag>`
+   obligatoire. Si seule cette étape échoue, l'image est déjà poussée : relancer la commande
+   `gh release create` à la main.
 
 `REFAIRE_LA_BASE=1 make release` ajoute `--pull --no-cache` : `python:3.11` retéléchargé,
 système et venv reconstruits. Réservé aux grosses mises à jour : sinon chaque release repousse et

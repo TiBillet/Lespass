@@ -1217,8 +1217,8 @@ img { max-width: 100%; display: block; }
 }
 
 .btn--tertiary {
-  background: #fbd99c;  /* amber-100 /
-  color: #17141a;       / encre */
+  background: #fbd99c;       /* amber-100 */
+  color: var(--color-text);  /* encre */
 }
 .btn--tertiary:hover {
   background: #fdecce;
@@ -1443,11 +1443,6 @@ img { max-width: 100%; display: block; }
 .btn:active:not(:disabled),
 .icon-btn:active,
 .tag-pill:active { transform: translateY(1px); }
-
-/* Signature et don : même enfoncement, le liseré dégradé (4px) rentre : la
-   couche encre reprend toute la hauteur. / Same press, the 4px gradient edge
-   retracts: the ink layer takes the full height. */
-.btn--signature:active:not(:disabled),
 
 .icon-btn {
   padding: 5px 10px;

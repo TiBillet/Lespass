@@ -19,6 +19,7 @@ l'outillage local) : chaque dev crée ses liens une fois.
 | [`tibillet-test/`](./tibillet-test/) | Lancer et diagnostiquer les tests : arbre de décision des échecs, purge des schémas | On lance les tests / ils sont rouges |
 | [`i18n-translate/`](./i18n-translate/) | Traductions `.po` FR/EN — **ne lance jamais `makemessages`** (c'est le mainteneur) | On parle de traductions, `.po`, fuzzy |
 | [`session-end/`](./session-end/) | Clôture de session : audit, conformité, tests, doc | Fin de session |
+| [`tibillet-ui/`](./tibillet-ui/) | Direction artistique du skin V2 : palette, dégradés, volutes, typo, boutons, accessibilité ; écarts DA v5 ↔ `V2.css` | On touche à `V2.css` ou à un gabarit `pages/V2/` |
 
 **Frontières à respecter** (elles ont déjà été violées) :
 - Validation dans une **vue** → serializers DRF (`djc`). Validation dans l'**admin** →
@@ -40,7 +41,7 @@ ln -sfn "$(pwd)/TECH_DOC/SKILLS/tibillet-api"  .claude/skills/tibillet-api
 ln -sfn "$(pwd)/TECH_DOC/SKILLS/tibillet-test" .claude/skills/tibillet-test
 
 # Skills utiles au-delà de Lespass — lien global
-for s in djc unfold i18n-translate session-end; do
+for s in djc unfold i18n-translate session-end tibillet-ui; do
   ln -sfn "$(pwd)/TECH_DOC/SKILLS/$s" ~/.claude/skills/$s
 done
 ```
@@ -72,6 +73,7 @@ Donc : si tu modifies…
 | le mapping sémantique de l'API v2, les permissions, le catalogue de blocs | `tibillet-api/SKILL.md` |
 | l'infra de test (`conftest.py`), ou tu découvres un piège | `tibillet-test/SKILL.md` **et** `tests/PIEGES.md` (section + ligne dans son sommaire) |
 | une convention de code, un workflow (i18n, CHANGELOG, doc) | `djc/SKILL.md` |
+| un token, un composant ou une règle de `V2.css`, ou la DA | `tibillet-ui/` (et retirer l'écart résolu de `references/ecarts-da-code.md`) |
 
 ---
 

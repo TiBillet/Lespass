@@ -36,7 +36,7 @@ help:
 	@echo "  make e2e           E2E navigateur, parcours Stripe compris (stripe listen dans byobu)"
 	@echo "  make e2e-visible   E2E dans un Chromium visible sur l'ecran, ralenti, avec journal"
 	@echo "  make coverage      pytest + couverture du code (total + htmlcov/)"
-	@echo "  make release       MAINTENEUR : construit l'image d'origin/main et la pousse (REFAIRE_LA_BASE=1 : tout reconstruire)"
+	@echo "  make release       MAINTENEUR : construit l'image d'origin/main et la pousse + release GitHub (REFAIRE_LA_BASE=1 : tout reconstruire ; DEPUIS=<sha> : la 1re fois)"
 	@echo "  make env           PROD : cree le .env (secrets generes, A_REMPLIR), les dossiers, et controle le serveur"
 	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image)"
 	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis)"
@@ -122,7 +122,7 @@ bench-arreter:
 # courante) et la pousse sur Docker Hub, tags latest et $VERSION. REFAIRE_LA_BASE=1
 # reconstruit tout (systeme, venv). / Maintainer's machine: builds and pushes origin/main.
 release:
-	@bash scripts/release.sh
+	@DEPUIS="$(DEPUIS)" bash scripts/release.sh
 
 # Production uniquement : prepare le serveur (.env depuis env_prod_example, dossiers,
 # controles). Ne remplace jamais un .env existant ; relancable a volonte.
