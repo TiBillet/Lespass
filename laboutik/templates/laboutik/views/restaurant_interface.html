@@ -16,7 +16,8 @@ categories a gauche, articles au centre, ticket a droite.
 FLUX :
 1. L'ecran de vente est construit.
 2. Sans id_table : par-dessus, sous l'en-tete, la grille des tables
-   (cotton/tables_definition.html).
+   (cotton/tables_definition.html). Sauf a la reprise d'une vente en pause
+   (?reprendre=<uuid>) : elle se fait au comptoir, l'ecran de vente s'ouvre directement.
 3. Clic sur une table -> rechargement avec id_table -> meme ecran, sans la grille.
    Le ticket montre le bandeau de la table (partial/_addition_de_table.html), et son
    bouton « Ajouter a la table », qui envoie en preparation (cotton/addition_footer.html).
@@ -44,7 +45,10 @@ s'encaisse avec le bouton de son bandeau (partial/_addition_de_table.html).
   {# Message « aucun article » de VALIDER #}
   {# / "No article" message for VALIDER #}
   {% include "laboutik/partial/no_articles.html" %}
-  {% if not id_table %}
+  {# Grille des tables : ni table choisie, ni vente en pause reprise au comptoir. #}
+  {# Calcul : afficher_la_grille_des_tables, CaisseViewSet.point_de_vente.       #}
+  {# / Table grid: no chosen table and no counter paused sale being resumed.     #}
+  {% if afficher_la_grille_des_tables %}
     <c-tables-definition />
   {% endif %}
   {# Panneau de l'appui long sur un article et indicateur WebSocket :         #}

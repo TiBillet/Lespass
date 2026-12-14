@@ -424,6 +424,35 @@ class TestVentesEnPause(FastTenantTestCase):
             'data-testid="vente-a-reprendre"', rechargement.content.decode()
         )
 
+    def test_reprendre_sur_un_point_de_vente_a_tables_ouvre_l_ecran_de_vente(self):
+        """Vente mise en pause sans table sur la salle (point de vente a tables). Sa
+        reprise ouvre l'ecran de vente, sans la grille des tables par-dessus : comme
+        apres « Continuer sans table ». Les lignes sont bien rendues.
+        / Resuming on a table point of sale opens the sales screen, without the grid."""
+        reponse_de_la_pause = self._mettre_en_pause(
+            self._panier_biere_et_burger(), point_de_vente=self.salle
+        )
+        self.assertEqual(reponse_de_la_pause.status_code, 200)
+        vente_en_pause_de_la_salle = ventes_en_pause_du_lieu().get()
+        reponse = self.client_http.post(
+            "/laboutik/pause/reprendre/",
+            {"uuid_vente": str(vente_en_pause_de_la_salle.uuid)},
+        )
+
+        html = self.client_http.get(reponse["HX-Redirect"]).content.decode()
+
+        self.assertIn('data-testid="vente-a-reprendre"', html)
+        self.assertNotIn('data-testid="resto-tables-screen"', html)
+
+    def test_ouvrir_un_point_de_vente_a_tables_montre_la_grille(self):
+        """Sans table choisie et sans reprise, la salle s'ouvre sur la grille des tables.
+        / Without table and without resume, the table point of sale shows the grid."""
+        html = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/", {"uuid_pv": str(self.salle.uuid)}
+        ).content.decode()
+
+        self.assertIn('data-testid="resto-tables-screen"', html)
+
     def test_reprendre_sur_un_autre_point_de_vente_ne_fait_rien(self):
         """?reprendre=<uuid> sur la caisse de la salle : la vente en pause du comptoir
         n'est ni rendue ni supprimee.

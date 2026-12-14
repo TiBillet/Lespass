@@ -3771,6 +3771,21 @@ class CaisseViewSet(viewsets.ViewSet):
                     "noms_ecartes": noms_ecartes,
                 }
 
+        # --- Grille des tables (mode restaurant) ---
+        # La grille couvre l'ecran de vente tant qu'aucune table n'est choisie.
+        # Une vente en pause se reprend toujours au comptoir, sans table : la caisse
+        # s'ouvre alors directement sur l'ecran de vente, comme apres « Continuer sans
+        # table » (cotton/tables_definition.html). Le bouton « Tables » de l'en-tete
+        # ramene la grille. C'est aussi le cas quand la vente est deja reprise : le
+        # bandeau qui le dit s'affiche sur l'ecran de vente.
+        # / The table grid covers the sales screen while no table is chosen. A resumed
+        # paused sale is always a counter sale: no grid, as after "Continue without table".
+        afficher_la_grille_des_tables = True
+        if id_table is not None:
+            afficher_la_grille_des_tables = False
+        if vente_a_reprendre is not None:
+            afficher_la_grille_des_tables = False
+
         # --- Partage commence au comptoir, repris depuis l'ecran Ventes (?partage=) ---
         # « Reprendre » de l'encadre des ventes en attente ouvre la caisse avec l'uuid de
         # la vente de l'addition. Seulement une addition partagee du comptoir
@@ -3961,6 +3976,9 @@ class CaisseViewSet(viewsets.ViewSet):
             # Lignes d'une vente en pause reprise (?reprendre=<uuid>)
             # / Lines of a resumed paused sale
             "vente_a_reprendre": vente_a_reprendre,
+            # Grille des tables par-dessus l'ecran de vente (views/restaurant_interface.html)
+            # / Table grid over the sales screen
+            "afficher_la_grille_des_tables": afficher_la_grille_des_tables,
             "url_de_la_grille_des_tables": _url_de_la_grille_des_tables(
                 str(pv.uuid), tag_id_carte_manager or "", type_app
             ),
