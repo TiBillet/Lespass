@@ -935,10 +935,12 @@ def test_le_montant_d_un_evenement_suit_la_definition_du_rapport(tenant):
 # --------------------------------------------------------------------------- #
 
 
-def _modules(federation=True, monnaie_locale=True):
-    """Une fausse Configuration : seulement ses deux modules. / Fake module flags."""
+def _modules(federation=True, monnaie_locale=True, caisse=True):
+    """Une fausse Configuration : seulement ses modules. / Fake module flags."""
     return SimpleNamespace(
-        module_federation=federation, module_monnaie_locale=monnaie_locale
+        module_federation=federation,
+        module_monnaie_locale=monnaie_locale,
+        module_caisse=caisse,
     )
 
 
@@ -1026,28 +1028,23 @@ def test_les_soldes_comptent_le_lieu_les_comptes_et_les_cartes(tenant):
 
 
 @pytest.mark.django_db
-def test_un_lieu_sur_l_ancien_fedow_n_a_que_la_boite_fed(tenant):
+def test_un_lieu_sur_l_ancien_fedow_n_a_ni_monnaies_locales_ni_boite_fed(tenant):
     """
-    Un lieu sur l'ancien Fedow (V1) garde ses monnaies locales chez Fedow : pas de
-    section des monnaies locales (None). La boîte FED reste, si la fédération est
-    allumée ; éteinte, rien.
-    / A V1 venue: no local currency section; the FED box stays if federation is on.
+    Un lieu sur l'ancien Fedow (legacy, V1) garde ses monnaies locales chez Fedow :
+    pas de section des monnaies locales. Pas de boîte FED non plus, même avec la
+    fédération, la caisse et la monnaie locale allumées : Fedow n'est pas appelé.
+    / A V1 venue: no local currency section, no FED box, Fedow not called.
     """
-    ligne_fed = {"montant": "1,00\xa0€", "fedow_injoignable": False}
     with tenant_context(tenant):
         with (
             patch.object(tableau_de_bord, "lieu_en_moteur_legacy", return_value=True),
-            patch.object(tableau_de_bord, "_solde_fed_du_lieu", return_value=ligne_fed),
-            patch.object(tableau_de_bord, "_dernier_versement_fed", return_value=None),
+            patch.object(tableau_de_bord, "_solde_fed_du_lieu") as lecture_du_fed,
         ):
             soldes = tableau_de_bord._soldes_des_monnaies_du_lieu(_modules())
             boite_fed = tableau_de_bord._monnaie_federee_du_lieu(_modules())
-            boite_fed_sans_federation = tableau_de_bord._monnaie_federee_du_lieu(
-                _modules(federation=False)
-            )
     assert soldes is None
-    assert boite_fed == {"prochain_versement": ligne_fed, "dernier_versement": None}
-    assert boite_fed_sans_federation is None
+    assert boite_fed is None
+    assert lecture_du_fed.call_count == 0
 
 
 @pytest.mark.django_db
@@ -1214,6 +1211,53 @@ def test_lieu_non_relie_a_fedow_pas_de_boite_fed(tenant):
     with tenant_context(tenant):
         with patch.object(tableau_de_bord, "_solde_fed_du_lieu", return_value=None):
             assert tableau_de_bord._monnaie_federee_du_lieu(_modules()) is None
+
+
+@pytest.mark.django_db
+def test_caisse_et_monnaie_locale_eteintes_pas_de_boite_fed(tenant):
+    """
+    Lieu V2 avec la fédération, mais sans caisse ni monnaie locale : pas de boîte
+    FED, et Fedow n'est pas appelé.
+    / V2 venue, federation on, no POS and no local currency: no FED box.
+    """
+    with tenant_context(tenant):
+        with (
+            patch.object(tableau_de_bord, "lieu_en_moteur_legacy", return_value=False),
+            patch.object(tableau_de_bord, "_solde_fed_du_lieu") as lecture_du_fed,
+        ):
+            boite_fed = tableau_de_bord._monnaie_federee_du_lieu(
+                _modules(caisse=False, monnaie_locale=False)
+            )
+
+    assert boite_fed is None
+    assert lecture_du_fed.call_count == 0
+
+
+@pytest.mark.django_db
+def test_la_caisse_seule_ou_la_monnaie_locale_seule_suffit_pour_la_boite_fed(tenant):
+    """
+    Lieu V2 avec la fédération : la caisse seule suffit, la monnaie locale seule
+    aussi.
+    / V2 venue, federation on: the POS alone is enough, local currency alone too.
+    """
+    ligne_fed = {"montant": "1,00\xa0€", "fedow_injoignable": False}
+    with tenant_context(tenant):
+        with (
+            patch.object(tableau_de_bord, "lieu_en_moteur_legacy", return_value=False),
+            patch.object(tableau_de_bord, "_solde_fed_du_lieu", return_value=ligne_fed),
+            patch.object(tableau_de_bord, "_dernier_versement_fed", return_value=None),
+        ):
+            boite_avec_la_caisse_seule = tableau_de_bord._monnaie_federee_du_lieu(
+                _modules(caisse=True, monnaie_locale=False)
+            )
+            boite_avec_la_monnaie_locale_seule = (
+                tableau_de_bord._monnaie_federee_du_lieu(
+                    _modules(caisse=False, monnaie_locale=True)
+                )
+            )
+
+    assert boite_avec_la_caisse_seule["prochain_versement"] == ligne_fed
+    assert boite_avec_la_monnaie_locale_seule["prochain_versement"] == ligne_fed
 
 
 class _AnnulerLeVirement(Exception):

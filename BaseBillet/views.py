@@ -2819,11 +2819,47 @@ class QrCodeScanPay(viewsets.ViewSet):
             messages.add_message(request, messages.ERROR, _("Amount and asset type are required"))
             return redirect('qrcodescanpay-get-generator')
 
-        # Create product and price entries
+        # `get_or_create` convient au produit : la contrainte
+        # `unique_product_non_archive_par_categorie_et_nom` empeche un doublon, et
+        # `get_or_create` rattrape l'`IntegrityError` d'une creation concurrente.
+        # / get_or_create fits the product: a unique constraint prevents duplicates.
         product = Product.objects.get_or_create(name=_('Sale via QR code link'), categorie_article=Product.QRCODE_MA)[0]
         product_sold = obtenir_ou_creer_produit_vendu(produit=product, evenement=None)
-        price = Price.objects.get_or_create(name=f"{dround(amount)}€", product=product, prix=dround(amount))[0]
-        price_sold = PriceSold.objects.get_or_create(productsold=product_sold, price=price, prix=dround(amount))[0]
+
+        # Le tarif et le tarif vendu sont lus avec `filter().order_by("uuid").first()`,
+        # JAMAIS avec `get_or_create`. Ces deux tables n'ont pas de contrainte
+        # d'unicite. Deux POST qui arrivent en meme temps (double appui sur un
+        # telephone lent) creent chacun leur ligne. Avec `get_or_create`, le `get()`
+        # suivant trouve alors deux lignes et leve `MultipleObjectsReturned` : ce
+        # montant ne peut plus jamais etre encaisse dans ce lieu. Avec `.first()`,
+        # un doublon est sans effet : on prend toujours le meme, celui qui a le
+        # plus petit uuid.
+        # / Price and PriceSold: filter().order_by("uuid").first(), NEVER
+        # get_or_create. No unique constraint, so concurrent POSTs can create
+        # duplicates, and get_or_create would then raise MultipleObjectsReturned.
+        price =Price.objects.filter(
+            name=f"{dround(amount)}€",
+            product=product,
+            prix=dround(amount),
+        ).order_by("uuid").first()
+        if price is None:
+            price = Price.objects.create(
+                name=f"{dround(amount)}€",
+                product=product,
+                prix=dround(amount),
+            )
+
+        price_sold = PriceSold.objects.filter(
+            productsold=product_sold,
+            price=price,
+            prix=dround(amount),
+        ).order_by("uuid").first()
+        if price_sold is None:
+            price_sold = PriceSold.objects.create(
+                productsold=product_sold,
+                price=price,
+                prix=dround(amount),
+            )
 
         # Create LigneArticle with metadata containing admin email
         ligne_article = LigneArticle.objects.create(

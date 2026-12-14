@@ -319,7 +319,17 @@
                                 Remplissez les informations ci-dessous pour initier un paiement.
                             </p>
                             
-                            <form method="post" action="{% url 'qrcodescanpay-generate-qrcode' %}">
+                            <!--
+                            onsubmit : le bouton est desactive des le premier appui.
+                            Sur un telephone lent, chaque nouvel appui renvoie un POST
+                            et cree une demande de paiement de plus. Le POST est
+                            classique (pas htmx) : hx-disabled-elt n'agirait pas ici.
+                            / The button is disabled on the first tap: each extra tap
+                            would send one more POST. Plain POST, so hx-disabled-elt
+                            would not apply.
+                            -->
+                            <form method="post" action="{% url 'qrcodescanpay-generate-qrcode' %}"
+                                  onsubmit="this.querySelector('button[type=submit]').disabled = true">
                                 {% csrf_token %}
                                 
                                 <div class="mb-4">

@@ -929,11 +929,12 @@ def _solde_fed_du_lieu():
     tableau de bord reste affiché.
     / Fedow down: logged, cached one minute, the row says so, the dashboard renders.
 
-    LIMITE CONNUE : pour un lieu dont un serveur LaBoutik V1 a fait la poignée de main
-    avec Fedow (clé RSA de caisse), Fedow exige une signature du lieu sur
-    `wallet/<uuid>/` (`HasKeyAndPlaceSignature`). Lespass ne peut pas la produire : la
-    lecture répond 403 et la ligne reste « indisponible ». À ouvrir côté Fedow.
-    / Known limit: venues with a LaBoutik V1 RSA key get a 403 from Fedow here.
+    Appelée seulement pour un lieu V2 (voir `_monnaie_federee_du_lieu`). Pour un lieu
+    dont un serveur LaBoutik V1 a fait la poignée de main avec Fedow (clé RSA de
+    caisse), Fedow exige une signature de la caisse sur `wallet/<uuid>/`
+    (`HasKeyAndPlaceSignature`), que Lespass ne peut pas produire : la lecture
+    répondrait 403.
+    / Called for V2 venues only: a LaBoutik V1 venue would get a 403 from Fedow.
 
     :return: None si le lieu n'est pas relié à Fedow, sinon un dict
         {montant (texte, ou "" en erreur), fedow_injoignable (bool)}
@@ -1053,10 +1054,15 @@ def _monnaie_federee_du_lieu(configuration):
     le portefeuille du lieu, lu chez l'ancien Fedow) et le dernier versement reçu.
     / The FED box: next payout (FED on the venue wallet) and last payout received.
 
-    Seulement si le module fédération est allumé et que le lieu est relié à Fedow :
-    sinon None, et la boîte n'est pas affichée. Elle s'affiche aussi pour un lieu sur
-    l'ancien Fedow (V1).
-    / Only with the federation module on and Fedow linked; also for V1 venues.
+    Affichée seulement si TOUT ceci est vrai, sinon None et pas de boîte :
+    - le module fédération est allumé ;
+    - le lieu est sur le moteur V2 (pas legacy) ;
+    - le module caisse OU le module monnaie locale est allumé ;
+    - le lieu est relié à Fedow.
+    Un lieu legacy n'a jamais la boîte : avec une caisse LaBoutik V1, l'ancien Fedow
+    refuse de donner le solde à Lespass (403, voir `_solde_fed_du_lieu`).
+    / Shown only with federation on, a V2 venue, the POS or local currency module on,
+    and a Fedow link.
 
     Le FED du public n'est pas lisible lieu par lieu : l'ancien Fedow n'a pas de route
     qui le regroupe par origine de carte (`Asset.total_in_wallet_by_card_origin` y est
@@ -1069,6 +1075,13 @@ def _monnaie_federee_du_lieu(configuration):
         `_dernier_versement_fed()` (None si aucun)
     """
     if not configuration.module_federation:
+        return None
+    if lieu_en_moteur_legacy():
+        return None
+    caisse_ou_monnaie_locale_allumee = (
+        configuration.module_caisse or configuration.module_monnaie_locale
+    )
+    if not caisse_ou_monnaie_locale_allumee:
         return None
     prochain_versement = _solde_fed_du_lieu()
     lieu_non_relie_a_fedow = prochain_versement is None

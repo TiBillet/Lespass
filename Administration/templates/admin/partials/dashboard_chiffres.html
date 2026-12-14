@@ -24,7 +24,8 @@ l'ouvre et le ferme (Alpine.js, fourni par Unfold) : chaque app a son propre
   - soldes_des_monnaies : None (monnaie locale eteinte, ou lieu V1 : section absente)
     ou [{identifiant, nom, portefeuille_du_lieu, sur_les_comptes, sur_les_cartes,
     total, porteurs}]
-  - monnaie_federee : None (federation eteinte ou lieu non relie a Fedow) ou
+  - monnaie_federee : None (federation eteinte, lieu V1, caisse et monnaie locale
+    eteintes, ou lieu non relie a Fedow) ou
     {prochain_versement: {montant, fedow_injoignable}, dernier_versement: None ou
     {montant, date_lisible}}
 
@@ -327,10 +328,11 @@ Styles en ligne : les classes Tailwind absentes du paquet d'Unfold ne s'affichen
 
 {# --- La monnaie federee (FED) : une boite a part --- #}
 {# / The federated currency (FED): its own box         #}
-{# Absente sans module federation ou sans lien avec Fedow. Presente aussi pour un  #}
-{# lieu V1. Prochain versement = le FED du portefeuille du lieu chez Fedow ;       #}
-{# dernier versement = la derniere vente « virement recu » du lieu.               #}
-{# / Absent without federation or Fedow link; next and last payouts.            #}
+{# Presente seulement avec le module federation, sur un lieu V2, avec le module  #}
+{# caisse OU monnaie locale, et un lien avec Fedow. Prochain versement = le FED   #}
+{# du portefeuille du lieu chez Fedow ; dernier versement = la derniere vente     #}
+{# « virement recu » du lieu.                                                     #}
+{# / Shown with federation, V2 venue, POS or local currency, Fedow link.         #}
 {% with fed=chiffres.monnaie_federee %}
 {% if fed is not None %}
 <section data-testid="dashboard-monnaie-federee"
