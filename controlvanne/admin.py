@@ -18,6 +18,7 @@ Admins enregistres sur staff_admin_site :
 import csv
 import datetime
 
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import SimpleListFilter
 from django.db import connection
@@ -172,6 +173,68 @@ class CarteMaintenanceAdmin(ModelAdmin):
 
 
 # ──────────────────────────────────────────────────────────────────────
+# TireuseBecForm — refuse un nom deja pris par un autre point de vente ou terminal
+# / TireuseBecForm — rejects a name already used by another POS or terminal
+# ──────────────────────────────────────────────────────────────────────
+
+
+class TireuseBecForm(forms.ModelForm):
+    """
+    Formulaire de la tireuse dans l'admin.
+    / Tap form in the admin.
+
+    LOCALISATION : controlvanne/admin.py
+
+    A la creation, le signal tireusebec_post_save (controlvanne/signals.py) fabrique un
+    point de vente et un terminal qui portent le nom de la tireuse. Ces deux noms sont
+    uniques en base. Si l'un d'eux est deja pris, l'enregistrement planterait. On refuse
+    donc ce nom ici, avec un message qui dit quoi faire.
+
+    Cas frequent : une tireuse supprimee laisse son point de vente et son terminal en
+    base (on_delete=SET_NULL). Ils gardent son nom. Le signal ne les reprend JAMAIS :
+    le terminal peut etre celui d'un Raspberry Pi perdu ou vole, encore appaire.
+
+    En modification, le nom de la tireuse ne renomme ni le point de vente ni le
+    terminal : on ne verifie donc rien.
+    """
+
+    class Meta:
+        model = TireuseBec
+        fields = "__all__"
+
+    def clean_nom_tireuse(self):
+        from laboutik.models import PointDeVente, Terminal
+
+        nom_tireuse = self.cleaned_data["nom_tireuse"]
+
+        la_tireuse_est_en_creation = self.instance._state.adding
+        if not la_tireuse_est_en_creation:
+            return nom_tireuse
+
+        nom_pris_par_un_point_de_vente = PointDeVente.objects.filter(
+            name=nom_tireuse
+        ).exists()
+        if nom_pris_par_un_point_de_vente:
+            raise forms.ValidationError(
+                _(
+                    "Un point de vente porte déjà ce nom. Choisissez un autre nom, "
+                    "ou renommez l'ancien point de vente."
+                )
+            )
+
+        nom_pris_par_un_terminal = Terminal.objects.filter(name=nom_tireuse).exists()
+        if nom_pris_par_un_terminal:
+            raise forms.ValidationError(
+                _(
+                    "Un terminal porte déjà ce nom. Choisissez un autre nom, "
+                    "ou renommez l'ancien terminal."
+                )
+            )
+
+        return nom_tireuse
+
+
+# ──────────────────────────────────────────────────────────────────────
 # TireuseBecAdmin — tireuse physique (admin principal)
 # / TireuseBecAdmin — physical tap (main admin)
 # ──────────────────────────────────────────────────────────────────────
@@ -188,6 +251,9 @@ class TireuseBecAdmin(ModelAdmin):
     The change_form_before_template shows a link to the tap's kiosk view.
     """
 
+    # Refuse a la creation un nom deja pris par un point de vente ou un terminal.
+    # / Rejects on creation a name already used by a POS or a terminal.
+    form = TireuseBecForm
     compressed_fields = True
     warn_unsaved_form = True
 

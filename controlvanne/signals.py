@@ -247,8 +247,12 @@ def tireusebec_post_save(sender, instance, created, **kwargs):
         champs_a_mettre_a_jour = {}
 
         # --- Le point de vente ---
-        # nom_tireuse est unique (contrainte DB), donc le nom du POS l'est aussi.
-        # / nom_tireuse is unique (DB constraint), so the POS name is too.
+        # Le nom d'un point de vente et celui d'un terminal sont uniques en base. Un point
+        # de vente ou un terminal peut deja porter ce nom (par exemple ceux d'une tireuse
+        # supprimee : on_delete=SET_NULL les laisse en base). C'est TireuseBecForm
+        # (controlvanne/admin.py) qui refuse un tel nom, avant d'arriver ici.
+        # / POS and terminal names are unique. TireuseBecForm (admin.py) rejects a name
+        # already taken, before this signal runs.
         if instance.point_de_vente is None:
             from laboutik.models import PointDeVente
 
