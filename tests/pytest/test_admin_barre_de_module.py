@@ -104,26 +104,24 @@ def test_une_fiche_n_a_pas_la_barre_du_module_et_rend_ses_onglets(lieu_et_naviga
 
 
 @pytest.mark.django_db
-def test_un_singleton_garde_la_barre_du_module(lieu_et_navigateur):
-    """Les reglages des tireuses (singleton d'un module de plus de deux pages, avec
-    onglets) gardent la barre : c'est leur seul chemin vers les autres pages du module.
-    / The taps settings singleton keeps the bar: its only way to sibling pages."""
-    from BaseBillet.models import Configuration
+def test_un_singleton_garde_la_barre_du_module(lieu_et_navigateur, monkeypatch):
+    """Le singleton d'un module à onglets garde la barre : c'est son seul chemin vers
+    les autres pages du module.
+    / A tabbed module's singleton keeps the bar: its only way to sibling pages.
 
-    lieu, navigateur = lieu_et_navigateur
-    with tenant_context(lieu):
-        configuration = Configuration.get_solo()
-        module_avant = configuration.module_tireuse
-        configuration.module_tireuse = True
-        configuration.save()
-    try:
-        contenu = _contenu_de_la_page(navigateur, "/admin/controlvanne/configurationtireuse/")
-        assert "?onglet=" in contenu
-    finally:
-        with tenant_context(lieu):
-            configuration = Configuration.get_solo()
-            configuration.module_tireuse = module_avant
-            configuration.save()
+    Aucun module actif n'a aujourd'hui à la fois des onglets et un singleton : la
+    Caisse (singleton LaboutikConfiguration) est affichée en une seule liste. Le test
+    la retire de MODULES_EN_UNE_SEULE_LISTE le temps du test, pour éprouver la règle.
+    / No live module has both tabs and a singleton: the test takes the Caisse out of
+    MODULES_EN_UNE_SEULE_LISTE to exercise the rule."""
+    from Administration.admin import dashboard
+
+    monkeypatch.setattr(
+        dashboard, "MODULES_EN_UNE_SEULE_LISTE", dashboard.MODULES_EN_UNE_SEULE_LISTE - {"caisse"}
+    )
+    _lieu, navigateur = lieu_et_navigateur
+    contenu = _contenu_de_la_page(navigateur, "/admin/laboutik/laboutikconfiguration/")
+    assert "?onglet=" in contenu
 
 
 @pytest.mark.django_db

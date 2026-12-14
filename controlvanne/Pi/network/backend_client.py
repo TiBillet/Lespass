@@ -182,7 +182,7 @@ class BackendClient:
         # / 200 (authorized or refused), 403, 404...: return the server's answer.
         return reponse_du_serveur
 
-    def send_event(self, event_type, uid, volume_ml=0):
+    def send_event(self, event_type, uid, volume_ml=0, carte_a_retirer=False):
         """
         POST /controlvanne/api/tireuse/event/
         Envoie un evenement temps reel (pour_start, pour_update, pour_end, card_removed).
@@ -191,6 +191,8 @@ class BackendClient:
         :param event_type: str — "pour_start", "pour_update", "pour_end", "card_removed"
         :param uid: str — UID hex de la carte NFC
         :param volume_ml: float — volume cumule depuis le debut de la session (ml)
+        :param carte_a_retirer: bool — vanne fermee carte encore posee (minuteur
+                                d'inactivite) : l'ecran demande de retirer la carte
         :return: dict avec status, event_type, session_id, volume_ml (+ montant_centimes pour pour_end)
         """
         url = f"{self.server_url}/controlvanne/api/tireuse/event/"
@@ -200,6 +202,8 @@ class BackendClient:
             "event_type": event_type,
             "volume_ml": str(round(volume_ml, 2)),
         }
+        if carte_a_retirer:
+            payload["carte_a_retirer"] = True
 
         # Délai court pour pour_update et pour_start : ils ne servent qu'à l'écran.
         # Délai plus long pour pour_end et card_removed, qui portent la facture.

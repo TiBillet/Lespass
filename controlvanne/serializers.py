@@ -93,3 +93,11 @@ class EventSerializer(serializers.Serializer):
         min_value=Decimal("0"),
         help_text=_("Cumulative volume served since session start (ml)."),
     )
+    carte_a_retirer = serializers.BooleanField(
+        required=False,
+        default=False,
+        # Envoyé avec pour_end quand le Pi ferme la vanne carte encore posée
+        # (5 minutes sans débit) : l'écran demande de retirer la carte.
+        # / Sent with pour_end when the Pi closes the valve with the card still on.
+        help_text=_("The valve was closed with the card still on the reader."),
+    )

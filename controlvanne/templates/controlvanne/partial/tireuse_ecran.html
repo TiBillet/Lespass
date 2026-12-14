@@ -22,21 +22,32 @@ FLUX :
 - tirage      : la bière coule                       → etapes/service.html
 - fin         : session close, « Santé » et bilan    → etapes/service.html
 - refus       : carte refusée (inconnue, solde…)     → etapes/refus.html
-- maintenance : tireuse hors service ou rinçage      → etapes/maintenance.html
+- rincage     : tireuse en rinçage (repos ou carte gérant posée) → etapes/rincage.html
+- maintenance : tireuse verrouillée                  → etapes/maintenance.html
+- etalonnage  : étalonnage du débitmètre en cours    → etapes/etalonnage.html
+- retirer     : vanne fermée après 5 min sans débit  → etapes/retirer.html
+
+data-etat-tireuse : état du sélecteur (EN_SERVICE / RINCAGE / MAINTENANCE),
+lu par ecran_tireuse.js pour choisir l'écran de repos.
+/ data-etat-tireuse: selector state, read by the JS to pick the resting screen.
 
 Variable attendue : {{ bec }} — instance de TireuseBec
 / Expected variable: {{ bec }} — TireuseBec instance
 {% endcomment %}
 <div class="tireuse__frame"
      data-tireuse-uuid="{{ bec.uuid }}"
-     data-etat="{% if bec.enabled %}veille{% else %}maintenance{% endif %}"
+     data-etat="{% if bec.etat == "RINCAGE" %}rincage{% elif bec.etat == "MAINTENANCE" %}maintenance{% else %}veille{% endif %}"
+     data-etat-tireuse="{{ bec.etat }}"
      data-testid="tireuse-ecran">
 
   <div class="tireuse__stages">
     {% include "controlvanne/partial/etapes/veille.html" %}
     {% include "controlvanne/partial/etapes/service.html" %}
     {% include "controlvanne/partial/etapes/refus.html" %}
+    {% include "controlvanne/partial/etapes/rincage.html" %}
     {% include "controlvanne/partial/etapes/maintenance.html" %}
+    {% include "controlvanne/partial/etapes/etalonnage.html" %}
+    {% include "controlvanne/partial/etapes/retirer.html" %}
   </div>
 
   {% include "controlvanne/partial/tireuse_pied.html" %}

@@ -147,7 +147,7 @@ def rf_tireuse(tenant):
             )
 
         etat_attendu = {
-            "enabled": True,
+            "etat": "EN_SERVICE",
             "fut_actif": produit_fut,
             "reservoir_illimite": True,
             "reservoir_ml": Decimal("30000.00"),
@@ -338,7 +338,7 @@ class TestI2SwapFutSansStock:
 
             tireuse = TireuseBec.objects.create(
                 nom_tireuse="Tireuse swap fut test",
-                enabled=True,
+                etat="EN_SERVICE",
                 fut_actif=fut_a,
                 reservoir_illimite=False,
                 reservoir_ml=Decimal("150.00"),

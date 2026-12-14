@@ -5,12 +5,10 @@ Modeles du module tireuse connectee (controlvanne).
 LOCALISATION : controlvanne/models.py
 
 Modeles definis ici :
-- Configuration : singleton de configuration du module tireuse (django-solo)
-- CarteMaintenance : carte NFC dediee aux operations de maintenance (OneToOne CarteCashless)
-- TireuseBec : une tireuse physique avec son fut, son debitmetre (modele et facteur), son point de vente
-- RfidSession : session de service d'un liquide (de la pose a la depose de la carte NFC)
-- SessionCalibration : proxy RfidSession pour les sessions de calibration
-- HistoriqueMaintenance : proxy RfidSession pour les sessions de maintenance
+- TireuseBec : une tireuse physique avec son etat (en service / rincage / maintenance),
+  son fut, son debitmetre (modele et facteur), son point de vente
+- RfidSession : session de service d'un liquide (de la pose a la depose de la carte NFC),
+  avec son mode (client / offert / rincage / etalonnage)
 - HistoriqueTireuse : proxy RfidSession pour les debits par tireuse
 - HistoriqueCarte : proxy RfidSession pour les mouvements par carte
 
@@ -21,7 +19,6 @@ Dependances externes :
 - laboutik.PointDeVente : point de vente physique ou virtuel
 - discovery.PairingDevice : appareil en attente d'appairage
 - inventaire.Stock : stock d'un produit (OneToOne Product)
-- solo.SingletonModel : singleton propre (pas de hack pk=1)
 """
 
 import logging
@@ -33,30 +30,9 @@ from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from solo.models import SingletonModel
 from rest_framework_api_key.models import AbstractAPIKey
 
 logger = logging.getLogger(__name__)
-
-
-# ──────────────────────────────────────────────────────────────────────
-# Configuration — singleton django-solo
-# ──────────────────────────────────────────────────────────────────────
-
-
-class ConfigurationTireuse(SingletonModel):
-    """
-    Singleton de configuration du module tireuse.
-    / Singleton configuration for the connected tap module.
-    LOCALISATION : controlvanne/models.py
-    """
-
-    class Meta:
-        verbose_name = _("Tap module configuration")
-        verbose_name_plural = _("Tap module configuration")
-
-    def __str__(self):
-        return str(_("Tap module configuration"))
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -105,51 +81,6 @@ class TireuseAPIKey(AbstractAPIKey):
 
 
 # ──────────────────────────────────────────────────────────────────────
-# CarteMaintenance — carte NFC de maintenance (OneToOne CarteCashless)
-# ──────────────────────────────────────────────────────────────────────
-
-
-class CarteMaintenance(models.Model):
-    """
-    Carte NFC dediee aux operations de maintenance et nettoyage des tireuses.
-    OneToOne vers CarteCashless.
-    / NFC card dedicated to tap maintenance and cleaning operations.
-    OneToOne to CarteCashless.
-    LOCALISATION : controlvanne/models.py
-    """
-
-    carte = models.OneToOneField(
-        "QrcodeCashless.CarteCashless",
-        on_delete=models.CASCADE,
-        related_name="carte_maintenance",
-        verbose_name=_("NFC card"),
-    )
-    tireuses = models.ManyToManyField(
-        "controlvanne.TireuseBec",
-        blank=True,
-        related_name="cartes_maintenance",
-        verbose_name=_("Authorized taps"),
-        help_text=_("Leave empty for all taps."),
-    )
-    produit = models.CharField(
-        max_length=100,
-        blank=True,
-        verbose_name=_("Cleaning product"),
-    )
-    notes = models.TextField(
-        blank=True,
-        verbose_name=_("Notes"),
-    )
-
-    class Meta:
-        verbose_name = _("Maintenance card")
-        verbose_name_plural = _("Maintenance cards")
-
-    def __str__(self):
-        return str(self.carte)
-
-
-# ──────────────────────────────────────────────────────────────────────
 # TireuseBec — tireuse physique
 # ──────────────────────────────────────────────────────────────────────
 
@@ -161,6 +92,23 @@ class TireuseBec(models.Model):
     LOCALISATION : controlvanne/models.py
     """
 
+    # --- Etat de la tireuse ---
+    # Un seul selecteur decide de ce que fait une carte posee.
+    # - En service : la carte client paie ; la carte gerant se sert en offert
+    #   (ou etalonne si une demande d'etalonnage est active).
+    # - Rincage : la carte client est refusee ; la carte gerant ouvre la vanne,
+    #   rien n'est compte (ni fut, ni vente, ni stock).
+    # - Maintenance : toutes les cartes sont refusees.
+    # / One selector decides what a card does: in service, rinse, maintenance.
+    EN_SERVICE = "EN_SERVICE"
+    RINCAGE = "RINCAGE"
+    MAINTENANCE = "MAINTENANCE"
+    ETATS = [
+        (EN_SERVICE, _("En service")),
+        (RINCAGE, _("Rinçage")),
+        (MAINTENANCE, _("Maintenance")),
+    ]
+
     uuid = models.UUIDField(default=uuid4, primary_key=True, editable=False)
 
     nom_tireuse = models.CharField(
@@ -169,9 +117,11 @@ class TireuseBec(models.Model):
         verbose_name=_("Tap name"),
         help_text=_("Display name: e.g. 'Beer', 'Soft drink'"),
     )
-    enabled = models.BooleanField(
-        default=True,
-        verbose_name=_("In service"),
+    etat = models.CharField(
+        max_length=12,
+        choices=ETATS,
+        default=EN_SERVICE,
+        verbose_name=_("État"),
     )
     notes = models.CharField(
         max_length=200,
@@ -287,6 +237,25 @@ class TireuseBec(models.Model):
         verbose_name=_("Remaining volume"),
         help_text=_("Current volume in ml (decremented in real time). Ignored if unlimited."),
     )
+    # --- Demande d'etalonnage ---
+    # Ecrite par le bouton 25 / 33 / 50 cl de la page /controlvanne/kiosk/.
+    # Une demande est active pendant 15 minutes (voir etat_ecran.etat_d_etalonnage).
+    # La carte gerant posee ensuite sert cette dose, puis le gerant saisit le
+    # volume lu sur le verre doseur.
+    # / Calibration request, active for 15 minutes.
+    etalonnage_demande_ml = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name=_("Dose d'étalonnage demandée (ml)"),
+    )
+    etalonnage_demande_le = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name=_("Étalonnage demandé le"),
+    )
+
     # --- Proprietes calculees ---
 
     @property
@@ -481,16 +450,35 @@ class RfidSession(models.Model):
         verbose_name=_("Last volume (ml)"),
     )
 
-    # --- Maintenance / calibration ---
+    # --- Mode de la session ---
+    # Fixe a l'autorisation (authorize), selon la carte et l'etat de la tireuse.
+    # - CLIENT : service paye.
+    # - OFFERT : carte gerant, tireuse en service. Fut et stock decrementes,
+    #   vente entierement offerte.
+    # - RINCAGE : carte gerant, tireuse en rincage. Rien n'est compte.
+    # - ETALONNAGE : carte gerant, demande d'etalonnage active. Comme OFFERT,
+    #   avec un plafond egal a la dose demandee.
+    # / Session mode, set at authorize time.
+    MODE_CLIENT = "CLIENT"
+    MODE_OFFERT = "OFFERT"
+    MODE_RINCAGE = "RINCAGE"
+    MODE_ETALONNAGE = "ETALONNAGE"
+    MODES = [
+        (MODE_CLIENT, _("Client")),
+        (MODE_OFFERT, _("Offert (carte gérant)")),
+        (MODE_RINCAGE, _("Rinçage")),
+        (MODE_ETALONNAGE, _("Étalonnage")),
+    ]
 
-    is_maintenance = models.BooleanField(
-        default=False,
-        verbose_name=_("Maintenance session"),
+    mode = models.CharField(
+        max_length=10,
+        choices=MODES,
+        default=MODE_CLIENT,
+        verbose_name=_("Mode"),
     )
-    is_calibration = models.BooleanField(
-        default=False,
-        verbose_name=_("Calibration session"),
-    )
+
+    # Volume lu sur le verre doseur, saisi apres un etalonnage.
+    # / Volume read on the measuring glass, entered after a calibration.
     volume_reel_ml = models.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -498,19 +486,6 @@ class RfidSession(models.Model):
         blank=True,
         verbose_name=_("Actual volume (ml)"),
         help_text=_("Volume physically measured in a graduated glass."),
-    )
-    carte_maintenance = models.ForeignKey(
-        "controlvanne.CarteMaintenance",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="sessions",
-        verbose_name=_("Maintenance card"),
-    )
-    produit_maintenance_snapshot = models.CharField(
-        max_length=100,
-        blank=True,
-        verbose_name=_("Cleaning product used"),
     )
 
     # --- Divers ---
@@ -563,26 +538,6 @@ class RfidSession(models.Model):
 # ──────────────────────────────────────────────────────────────────────
 # Proxy models — vues filtrees de RfidSession pour l'admin
 # ──────────────────────────────────────────────────────────────────────
-
-
-class SessionCalibration(RfidSession):
-    """Vue proxy de RfidSession filtree sur les sessions de calibration debitmetre.
-    / Proxy view of RfidSession filtered on flow meter calibration sessions."""
-
-    class Meta:
-        proxy = True
-        verbose_name = _("Calibration session")
-        verbose_name_plural = _("Calibration sessions")
-
-
-class HistoriqueMaintenance(RfidSession):
-    """Vue proxy de RfidSession filtree sur les sessions maintenance.
-    / Proxy view of RfidSession filtered on maintenance sessions."""
-
-    class Meta:
-        proxy = True
-        verbose_name = _("Maintenance history")
-        verbose_name_plural = _("Maintenance history")
 
 
 class HistoriqueTireuse(RfidSession):

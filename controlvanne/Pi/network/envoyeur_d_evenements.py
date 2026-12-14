@@ -54,14 +54,16 @@ class EnvoyeurDEvenements:
         )
         fil.start()
 
-    def envoyer(self, event_type, uid, volume_ml):
+    def envoyer(self, event_type, uid, volume_ml, carte_a_retirer=False):
         """
         Dépose un événement et rend la main tout de suite. Les valeurs sont
         copiées maintenant : l'événement part tel qu'il a été décidé.
+        carte_a_retirer : vrai pour le pour_end du minuteur d'inactivité (vanne
+        fermée carte encore posée) ; l'écran demande alors de retirer la carte.
         / Drops an event and returns at once. Values are captured now.
         """
         with self.verrou:
-            self.evenements_en_attente.append((event_type, uid, volume_ml))
+            self.evenements_en_attente.append((event_type, uid, volume_ml, carte_a_retirer))
             self.verrou.notify_all()
 
     def est_libre(self):
@@ -112,9 +114,17 @@ class EnvoyeurDEvenements:
         volume reçu, clôture des sessions orphelines au badge suivant).
         / Sends one event and logs the result. No error escapes.
         """
-        event_type, uid, volume_ml = evenement
+        event_type, uid, volume_ml, carte_a_retirer = evenement
         try:
-            resultat = self.client.send_event(event_type, uid, volume_ml)
+            # carte_a_retirer n'est passé que s'il est vrai (pour_end du minuteur) :
+            # les autres appels gardent la forme courte de send_event.
+            # / carte_a_retirer is passed only when true (timer pour_end).
+            if carte_a_retirer:
+                resultat = self.client.send_event(
+                    event_type, uid, volume_ml, carte_a_retirer=True
+                )
+            else:
+                resultat = self.client.send_event(event_type, uid, volume_ml)
             # Dans le try : une réponse inattendue (par ex. du JSON qui n'est pas
             # un objet) ne doit pas tuer le fil. / Inside the try: an odd answer
             # must not kill the thread.

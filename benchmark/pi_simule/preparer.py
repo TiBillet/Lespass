@@ -74,7 +74,7 @@ with tenant_context(lieu):
     for numero in range(1, NOMBRE_DE_PIS + 1):
         tireuse, _cree = TireuseBec.objects.get_or_create(
             nom_tireuse=f"Pi simule {numero}",
-            defaults={"fut_actif": fut, "enabled": True, "reservoir_illimite": True},
+            defaults={"fut_actif": fut, "etat": "EN_SERVICE", "reservoir_illimite": True},
         )
         cartes = []
         for _ in range(CARTES_PAR_PI):

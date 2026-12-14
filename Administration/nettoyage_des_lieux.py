@@ -119,7 +119,6 @@ TABLES_REMPLIES_SEULES = {
     "fedow_connect_fedowconfig": "place Fedow, créée par l'onboarding",
     "crowds_crowdconfig": "réglages du financement participatif (lecture)",
     "pages_configurationsite": "réglages du site (lecture, branche)",
-    "controlvanne_configurationtireuse": "réglages des tireuses (lecture, branche)",
     "laboutik_laboutikconfiguration": "réglages de la caisse et clé d'empreinte (laboutik 0002)",
     # Plans comptables semés par les migrations.
     # / Chart of accounts seeded by migrations.

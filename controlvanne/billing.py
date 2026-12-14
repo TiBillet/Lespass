@@ -889,3 +889,155 @@ def facturer_tirage(
         # / The money really debited: announced to the Pi and on the end screen.
         "montant_centimes": montant_debite_centimes,
     }
+
+
+def enregistrer_tirage_offert(session, tireuse, volume_ml, ip="0.0.0.0"):
+    """
+    Enregistre une bière servie à la carte gérant : une vente entièrement offerte.
+    / Records a beer poured with the manager card: a fully gifted sale.
+
+    LOCALISATION : controlvanne/billing.py
+
+    Appelée par `_cloturer_session_et_facturer` (viewsets.py), sous le verrou de la
+    session, pour les modes OFFERT (service gérant) et ETALONNAGE.
+    Aucun argent ne bouge : pas de débit, pas d'ancien Fedow.
+    / Called under the session lock for OFFERT and ETALONNAGE. No money moves.
+
+    CE QUI EST ÉCRIT :
+    1. une `Vente` d'origine TIREUSE, au point de vente de la tireuse. Le gérant est
+       à la fois l'opérateur et le client ;
+    2. UN article : le produit du fût, `qty` = les litres SERVIS, prix au litre du
+       fût, entièrement offert (`offert_en_totalite`). Le service de vente pose
+       lui-même la source « offert par le lieu » (OFFRIR) et le règlement FREE.
+       Le motif est dans `metadata` : {"motif": "offert_gerant"} ou
+       {"motif": "etalonnage"} ;
+    3. la session liée à la ligne ;
+    4. le stock du fût décrémenté du volume servi (le service de vente ne le fait
+       pas) ;
+    5. `encaisser_vente` en dernier.
+
+    DIFFÉRENCES AVEC `facturer_tirage`, toutes obligatoires :
+    - la quantité est le volume SERVI, sans plafond. Le plafond de la session vaut 0
+      pour un service gérant (« pas de limite ») : le prendre donnerait 0 litre ;
+    - un fût sans tarif au litre ne fait pas de vente (un avertissement dans le
+      journal). Le client est refusé au badge dans ce cas, pas le gérant : sans ce
+      test, `prix_obj.prix` planterait dans la transaction de clôture, et la session
+      ne se fermerait jamais.
+    / Differences with facturer_tirage: served volume (no cap), no per-litre price
+    → no sale (warning), never a crash in the closing transaction.
+
+    :param session: RfidSession — mode OFFERT ou ETALONNAGE
+    :param tireuse: TireuseBec — avec un fût actif
+    :param volume_ml: Decimal — volume servi en ml (> 0)
+    :param ip: str — IP du Raspberry Pi (journal)
+    :return: LigneArticle, ou None si rien n'est enregistré
+    """
+    from BaseBillet.models import LigneArticle, PriceSold, SaleOrigin
+    from BaseBillet.models_vente import Vente
+    from BaseBillet.services_vente import (
+        ajouter_article,
+        encaisser_vente,
+        obtenir_ou_creer_produit_vendu,
+        ouvrir_vente,
+    )
+    from laboutik.views import _taux_tva_de_la_ligne_de_caisse
+
+    produit = tireuse.fut_actif
+
+    # Tarif au litre en euros du fût : il donne la valeur offerte et le PriceSold.
+    # / Per-litre euro price of the keg: gives the gifted value and the PriceSold.
+    prix_obj = produit.prices.filter(
+        poids_mesure=True, asset__isnull=True, archived=False
+    ).first()
+    if prix_obj is None or not prix_obj.prix:
+        logger.warning(
+            f"Tirage offert sans tarif au litre (tireuse={tireuse.nom_tireuse}, "
+            f"fût={produit.name}, volume={float(volume_ml):.0f} ml) : fût décrémenté, "
+            f"aucune vente enregistrée."
+        )
+        return None
+
+    if session.mode == session.MODE_ETALONNAGE:
+        motif = "etalonnage"
+    else:
+        motif = "offert_gerant"
+
+    # Le gérant : le compte de la carte posée (une carte gérant a toujours un compte)
+    # / The manager: the account of the card (a manager card always has one)
+    gerant = session.carte.user if session.carte else None
+
+    # Volume servi, en centilitres, pour weight_quantity et le stock (unité = cl)
+    # / Served volume in cl, for weight_quantity and the stock
+    volume_cl = int(round(float(volume_ml) / 10))
+
+    with transaction.atomic():
+        product_sold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
+        # _created et pas _ : « _ » masquerait gettext / _created, not _
+        price_sold, _created = PriceSold.objects.get_or_create(
+            productsold=product_sold,
+            price=prix_obj,
+            defaults={"prix": prix_obj.prix},
+        )
+
+        vente = ouvrir_vente(
+            origine=SaleOrigin.TIREUSE,
+            nature=Vente.Nature.VENTE,
+            point_de_vente=tireuse.point_de_vente,
+            operateur=gerant,
+            client=gerant,
+            carte=session.carte,
+        )
+
+        ligne_offerte = ajouter_article(
+            vente,
+            pricesold=price_sold,
+            quantite=calculer_litres_du_volume(Decimal(str(volume_ml))),
+            prix_unitaire=calculer_prix_au_litre_en_centimes(prix_obj.prix),
+            taux_tva=_taux_tva_de_la_ligne_de_caisse(produit, None),
+            prix_achat=int(produit.prix_achat),
+            offert_en_totalite=True,
+            sale_origin=SaleOrigin.TIREUSE,
+            status=LigneArticle.VALID,
+            point_de_vente=tireuse.point_de_vente,
+            weight_quantity=volume_cl,
+            metadata={"motif": motif},
+        )
+
+        session.ligne_article = ligne_offerte
+        session.save(update_fields=["ligne_article"])
+
+        # Stock du fût, dans un SAVEPOINT : une erreur de stock n'annule pas la
+        # vente (même règle que facturer_tirage).
+        # / Keg stock inside a SAVEPOINT: a stock error does not undo the sale.
+        from inventaire.models import stock_suivi_du_produit_ou_none
+
+        stock_suivi_du_fut = stock_suivi_du_produit_ou_none(produit)
+        if stock_suivi_du_fut is not None:
+            from inventaire.services import StockService
+
+            try:
+                with transaction.atomic():
+                    StockService.decrementer_pour_vente(
+                        stock=stock_suivi_du_fut,
+                        contenance=volume_cl,
+                        qty=1,
+                        ligne_article=ligne_offerte,
+                    )
+
+                from wsocket.broadcast import broadcast_etat_stock
+
+                transaction.on_commit(lambda: broadcast_etat_stock(stock_suivi_du_fut))
+            except Exception:
+                logger.exception(
+                    f"Stock non décrémenté pour le tirage offert "
+                    f"(tireuse={tireuse.nom_tireuse}, volume={volume_cl} cl) : "
+                    f"la vente est conservée."
+                )
+
+        encaisser_vente(vente)
+
+    logger.info(
+        f"Tirage offert ({motif}): tireuse={tireuse.nom_tireuse} "
+        f"volume={float(volume_ml):.0f}ml ligne={ligne_offerte.uuid} ip={ip}"
+    )
+    return ligne_offerte

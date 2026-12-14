@@ -15,15 +15,13 @@ Il faut l'augmenter à chaque modification de tireuse.css.
 / Standalone base, no Bootstrap, no navbar. Loads tireuse.css only.
 / Responsive is handled in tireuse.css. Bump ?v= on every CSS change.
 
-Note : base.html (Bootstrap) reste en place pour la page de calibration.
-/ Note: base.html (Bootstrap) is kept for the calibration page.
 {% endcomment %}
 <html lang="{{ LANGUAGE_CODE|default:'fr' }}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% block title %}{% translate "Tap panel" %}{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'controlvanne/css/tireuse.css' %}?v=8" />
+  <link rel="stylesheet" href="{% static 'controlvanne/css/tireuse.css' %}?v=12" />
   {% block head %}{% endblock %}
 </head>
 <body class="tireuse {% block body_class %}{% endblock %}">

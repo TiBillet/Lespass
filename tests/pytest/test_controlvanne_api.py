@@ -106,7 +106,7 @@ def test_tireuse(tenant, test_asset_tlf_api):
         tireuse, _created = TireuseBec.objects.get_or_create(
             nom_tireuse="Test Tap Phase2",
             defaults={
-                "enabled": True,
+                "etat": "EN_SERVICE",
                 "flow_meter_model": "Test YF-S201",
                 "flow_calibration_factor": 6.5,
                 "fut_actif": fut,
@@ -279,7 +279,7 @@ class TestPermission:
             PointDeVente.objects.filter(name=nom_autre_tireuse).delete()
             Terminal.objects.filter(name=nom_autre_tireuse).delete()
             autre_tireuse = TireuseBec.objects.create(
-                nom_tireuse=nom_autre_tireuse, enabled=True
+                nom_tireuse=nom_autre_tireuse, etat="EN_SERVICE"
             )
         cle_de_l_autre_tireuse = cle_api_de_la_tireuse(tenant, autre_tireuse)
         try:
@@ -380,7 +380,7 @@ class TestTireuseViewSet:
         data = response.json()
         assert data["status"] == "pong"
         assert data["tireuse"]["nom"] == "Test Tap Phase2"
-        assert data["tireuse"]["enabled"] is True
+        assert data["tireuse"]["etat"] == "EN_SERVICE"
         assert data["tireuse"]["calibration_factor"] == 6.5
 
     def test_07b_ping_enregistre_les_adresses_du_pi(
@@ -482,7 +482,6 @@ class TestTireuseViewSet:
         )
         data = response.json()
         assert data["authorized"] is True
-        assert data["is_maintenance"] is False
         assert "session_id" in data
 
     def test_11_event_pour_end(

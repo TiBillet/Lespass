@@ -167,7 +167,7 @@ def tireuse_billing(tenant):
         tireuse, _created = TireuseBec.objects.get_or_create(
             nom_tireuse="Tireuse billing test",
             defaults={
-                "enabled": True,
+                "etat": "EN_SERVICE",
                 "fut_actif": produit_fut,
                 "flow_meter_model": "Test billing debimetre",
                 "flow_calibration_factor": 6.5,

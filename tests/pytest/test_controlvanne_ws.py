@@ -51,7 +51,7 @@ def tireuse_ws(tenant):
         TireuseBec.objects.filter(nom_tireuse=NOM_TIREUSE_WS).delete()
         PointDeVente.objects.filter(name=NOM_TIREUSE_WS).delete()
         Terminal.objects.filter(name=NOM_TIREUSE_WS).delete()
-        tireuse = TireuseBec.objects.create(nom_tireuse=NOM_TIREUSE_WS, enabled=True)
+        tireuse = TireuseBec.objects.create(nom_tireuse=NOM_TIREUSE_WS)
     yield tireuse
     with tenant_context(tenant):
         TireuseBec.objects.filter(pk=tireuse.pk).delete()

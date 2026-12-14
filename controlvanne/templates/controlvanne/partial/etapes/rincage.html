@@ -1,0 +1,36 @@
+{% comment %}
+ÉTAPE RINÇAGE — la tireuse est en rinçage
+/ RINSE STAGE — the tap is being rinsed
+
+LOCALISATION : controlvanne/templates/controlvanne/partial/etapes/rincage.html
+
+Visible quand data-etat="rincage" (voir tireuse.css).
+- Au repos : la tireuse est en « Rinçage » dans le sélecteur de
+  /controlvanne/kiosk/. Seule une carte gérant ouvre la vanne.
+- Carte gérant posée (session en mode RINCAGE) : le volume rincé s'affiche.
+  Rien n'est compté : ni fût, ni vente, ni stock.
+/ Visible when data-etat="rincage". The rinsed volume shows while a manager
+card is on the reader. Nothing is counted.
+
+Champs écrits par ecran_tireuse.js : message, volume-cl
+{% endcomment %}
+{% load i18n %}
+<section class="stage stage--rincage" data-testid="tireuse-etape-rincage">
+  <div class="screen screen--center">
+    {# Pas d'aria-live : le volume rincé change chaque seconde / No aria-live: volume changes every second #}
+    <div class="done">
+      <div class="done__mark done__mark--rincage" aria-hidden="true">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
+          <path d="M12 3 C12 3 6 10 6 14 a6 6 0 0 0 12 0 C18 10 12 3 12 3 z"
+                stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h1 class="screen__title">{% translate "Rinçage" %}</h1>
+      {# Invitation cachée pendant un rinçage (voir tireuse.css) / Hidden during a rinse #}
+      <p class="done__line rincage__invite">{% translate "Posez une carte gérant pour ouvrir la vanne." %}</p>
+      {# Visible seulement pendant un rinçage (data-mode="RINCAGE", voir tireuse.css) #}
+      {# / Shown only during a rinse (data-mode="RINCAGE") #}
+      <p class="done__balance rincage__volume">{% translate "Volume rincé" %} : <strong><span data-champ="volume-cl"></span>&nbsp;cl</strong></p>
+    </div>
+  </div>
+</section>

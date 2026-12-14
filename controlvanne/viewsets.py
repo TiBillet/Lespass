@@ -31,8 +31,8 @@ from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle
 from AuthBillet.utils import get_client_ip
 from controlvanne.acces import peut_voir_les_kiosks
 from controlvanne.groupes_ws import pousser_aux_kiosks, uuid_du_lieu_courant
+from controlvanne.etat_ecran import champs_de_l_etat_de_la_tireuse, demande_d_etalonnage_active
 from controlvanne.models import (
-    CarteMaintenance,
     RfidSession,
     TireuseBec,
 )
@@ -136,6 +136,84 @@ def _push_refus(tireuse, message, solde_centimes=None):
     if solde_centimes is not None:
         payload.update(_champs_du_solde(solde_centimes, tireuse.prix_litre))
     _push_ws_kiosk(tireuse, payload)
+
+
+def _autoriser_la_carte_gerant(tireuse, carte, uid):
+    """
+    Autorise une carte gérant posée sur une tireuse en service ou en rinçage.
+    / Authorizes a manager card on a tap in service or being rinsed.
+
+    LOCALISATION : controlvanne/viewsets.py
+
+    Appelée par authorize(), après le refus d'une tireuse en maintenance.
+    Le mode de la session dépend de l'état de la tireuse :
+    - Rinçage → RINCAGE, sans plafond. Rien ne sera compté.
+    - En service + demande d'étalonnage active → ETALONNAGE, plafond = la dose.
+      La demande n'est PAS effacée ici : si le Pi relance authorize (réponse
+      perdue, carte non relue), le second appel coupe aussi à la dose.
+    - En service sinon → OFFERT, sans plafond. Vente offerte à la clôture.
+    « Sans plafond » = allowed_ml à 0 : le Pi lit 0 comme « pas de limite ».
+    La vanne coule tant que la carte est posée (minuteur de 5 min sur le Pi).
+    / Session mode depends on the tap state. allowed_ml 0 = no limit on the Pi.
+
+    :param tireuse: TireuseBec (en service ou en rinçage)
+    :param carte: CarteCashless — la carte gérant
+    :param uid: str — UID lu par le Pi
+    :return: Response pour le Pi
+    """
+    if tireuse.etat == TireuseBec.RINCAGE:
+        mode = RfidSession.MODE_RINCAGE
+        volume_autorise_ml = Decimal("0.00")
+        message_ecran = gettext("Rinçage autorisé")
+    elif demande_d_etalonnage_active(tireuse):
+        mode = RfidSession.MODE_ETALONNAGE
+        volume_autorise_ml = Decimal(tireuse.etalonnage_demande_ml)
+        message_ecran = gettext("Étalonnage en cours")
+    else:
+        mode = RfidSession.MODE_OFFERT
+        volume_autorise_ml = Decimal("0.00")
+        message_ecran = gettext("Service gérant — offert")
+
+    session = RfidSession.objects.create(
+        uid=uid,
+        carte=carte,
+        tireuse_bec=tireuse,
+        label_snapshot=str(carte),
+        liquid_label_snapshot=tireuse.liquid_label,
+        mode=mode,
+        authorized=True,
+        allowed_ml_session=volume_autorise_ml,
+        volume_start_ml=Decimal("0.00"),
+    )
+
+    logger.info(
+        f"Authorize carte gérant: carte={uid} tireuse={tireuse.nom_tireuse} "
+        f"mode={mode} allowed={float(volume_autorise_ml):.0f}ml"
+    )
+
+    _push_ws_kiosk(
+        tireuse,
+        _construire_payload_session(
+            tireuse,
+            session,
+            vanne_ouverte=True,
+            message=message_ecran,
+        ),
+    )
+
+    return Response(
+        {
+            "authorized": True,
+            "session_id": session.pk,
+            "allowed_ml": float(volume_autorise_ml),
+            "liquid_label": tireuse.liquid_label,
+            # Le Pi applique ce facteur avant de mesurer la session : un
+            # étalonnage compte dès le badge suivant.
+            # / The Pi applies this factor before measuring the session.
+            "calibration_factor": tireuse.flow_calibration_factor,
+            "message": "OK",
+        }
+    )
 
 
 def _champs_du_solde(solde_centimes, prix_litre):
@@ -259,14 +337,19 @@ def _construire_payload_session(
         "prenom": prenom_du_client,
         "message": "",
     }
-    # Carte maintenance → flag maintenance
-    # / Maintenance card → maintenance flag
-    if session and session.is_maintenance:
-        payload["maintenance"] = True
+    # Mode de la session : l'écran choisit son étape d'après lui (service payé,
+    # offert, rinçage, étalonnage).
+    # / Session mode: the screen picks its stage from it.
+    if session:
+        payload["mode"] = session.mode
 
-    # Prix du volume servi (pas pour un rinçage de maintenance)
-    # / Price of the served volume (not for a maintenance rinse)
-    if session and not session.is_maintenance:
+    # État du sélecteur et étalonnage en cours, lus en base (etat_ecran.py)
+    # / Selector state and current calibration, read from the database
+    payload.update(champs_de_l_etat_de_la_tireuse(tireuse))
+
+    # Prix du volume servi : seulement pour un client qui paie
+    # / Price of the served volume: only for a paying customer
+    if session and session.mode == RfidSession.MODE_CLIENT:
         if montant_servi_centimes is None:
             montant_servi_centimes = calculer_montant_centimes(
                 payload["volume_ml"], prix_litre
@@ -307,7 +390,10 @@ def _cloturer_session_et_facturer(tireuse, session, volume_ml, ip="0.0.0.0"):
     1. Verrouille la session et vérifie qu'elle est encore ouverte.
     2. La ferme avec le volume servi.
     3. Retire ce volume du réservoir de la tireuse.
-    4. Facture le tirage (sauf maintenance, volume nul ou pas de fût).
+    4. Selon le mode de la session :
+       - CLIENT : facture le tirage (sauf volume nul ou pas de fût) ;
+       - OFFERT et ETALONNAGE : enregistre une vente entièrement offerte ;
+       - RINCAGE : rien (le réservoir n'est pas touché non plus).
 
     :param tireuse: TireuseBec
     :param session: RfidSession — la session à fermer
@@ -379,7 +465,8 @@ def _cloturer_session_et_facturer(tireuse, session, volume_ml, ip="0.0.0.0"):
         # / Decrement the reservoir in SQL, on the CURRENT value (no stale read).
         # No tap-state push here: it would flash the idle screen before "Santé".
         # The caller's next message carries the refreshed reservoir.
-        if volume_ml > 0 and not session.is_maintenance:
+        rien_ne_sort_du_fut = session.mode == RfidSession.MODE_RINCAGE
+        if volume_ml > 0 and not rien_ne_sort_du_fut:
             from django.db.models import DecimalField, F, Value
             from django.db.models.functions import Greatest
 
@@ -393,9 +480,27 @@ def _cloturer_session_et_facturer(tireuse, session, volume_ml, ip="0.0.0.0"):
             )
             tireuse.refresh_from_db(fields=["reservoir_ml"])
 
-        # --- Facturation (sauf maintenance) ---
-        # / Billing (except maintenance)
-        if not session.is_maintenance and volume_ml > 0 and tireuse.fut_actif:
+        # --- Service offert par la carte gérant (service libre ou étalonnage) ---
+        # Pas d'argent : une vente entièrement offerte, et le stock décrémenté.
+        # / Manager card service (free or calibration): a fully gifted sale.
+        service_offert = session.mode in (
+            RfidSession.MODE_OFFERT,
+            RfidSession.MODE_ETALONNAGE,
+        )
+        if service_offert and volume_ml > 0 and tireuse.fut_actif:
+            from controlvanne.billing import enregistrer_tirage_offert
+
+            enregistrer_tirage_offert(
+                session=session,
+                tireuse=tireuse,
+                volume_ml=volume_ml,
+                ip=ip,
+            )
+
+        # --- Facturation d'un client ---
+        # / Customer billing
+        client_qui_paie = session.mode == RfidSession.MODE_CLIENT
+        if client_qui_paie and volume_ml > 0 and tireuse.fut_actif:
             from controlvanne.billing import (
                 obtenir_contexte_cashless,
                 facturer_tirage,
@@ -638,7 +743,7 @@ class TireuseViewSet(viewsets.ViewSet):
                 "tireuse": {
                     "uuid": str(tireuse.uuid),
                     "nom": tireuse.nom_tireuse,
-                    "enabled": tireuse.enabled,
+                    "etat": tireuse.etat,
                     "liquid_label": tireuse.liquid_label,
                     "prix_litre": str(tireuse.prix_litre),
                     "reservoir_ml": float(tireuse.reservoir_ml),
@@ -665,10 +770,14 @@ class TireuseViewSet(viewsets.ViewSet):
         Badge NFC posé sur la tireuse. Vérifie la carte et autorise le service.
         / NFC badge placed on the tap. Checks the card and authorizes pouring.
 
-        - Carte maintenance → mode rinçage, pas de facturation
-        - Carte normale → vérification solde wallet, calcul volume max autorisé
-        / - Maintenance card → rinse mode, no billing
-        / - Normal card → wallet balance check, compute max allowed volume
+        L'état de la tireuse (sélecteur de /controlvanne/kiosk/) décide :
+        - Maintenance → toutes les cartes refusées ;
+        - Rinçage → carte gérant : vanne ouverte, rien de compté ; autres cartes refusées ;
+        - En service → carte gérant : service offert (ou étalonnage si une demande
+          est active) ; carte client : vérification du solde, volume max autorisé.
+          Pendant une demande d'étalonnage, la carte client est refusée.
+        Carte gérant = carte d'un ResponsableCaisse en « Mode gérant » (edit_mode).
+        / The tap state decides; manager card = ResponsableCaisse with edit_mode.
         """
         serializer = AuthorizeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -730,105 +839,33 @@ class TireuseViewSet(viewsets.ViewSet):
             _push_refus(tireuse, gettext("Carte non reconnue."))
             return Response({"authorized": False, "message": "Unknown card."})
 
-        # Vérifier si c'est une carte de maintenance / Check if it's a maintenance card
-        # On identifie le type de carte AVANT d'appliquer les regles d'acces :
-        # la carte maintenance doit pouvoir fonctionner quand la tireuse est hors service,
-        # tandis que les cartes normales sont bloquees.
-        # / Identify the card type BEFORE applying access rules:
-        # maintenance cards must work when the tap is out of service,
-        # while normal cards are blocked.
-        carte_maintenance = None
-        is_maintenance = False
-        try:
-            carte_maintenance = carte.carte_maintenance
-            is_maintenance = True
-        except CarteMaintenance.DoesNotExist:
-            pass
+        # Tireuse en maintenance : tout est verrouillé, même la carte gérant.
+        # / Tap in maintenance: everything is locked, manager card included.
+        if tireuse.etat == TireuseBec.MAINTENANCE:
+            _push_refus(tireuse, gettext("Tireuse en maintenance."))
+            return Response({"authorized": False, "message": "Tap in maintenance."})
 
-        # Carte normale + tireuse hors service → refus, AFFICHÉ sur le kiosk.
-        # Avant, seul le Pi recevait le refus : l'écran ne montrait rien
-        # (audit 2026-09-26, point 2.6).
-        # / Normal card + tap out of service → refusal, SHOWN on the kiosk.
-        if not tireuse.enabled and not is_maintenance:
-            _push_refus(tireuse, gettext("Tireuse hors service."))
-            return Response({"authorized": False, "message": "Tap is disabled."})
+        # Carte gérant : carte d'un responsable de caisse en « Mode gérant ».
+        # Pas de condition sur ses points de vente.
+        # / Manager card: card of a cash-desk manager with "Manager mode" on.
+        from laboutik.models import responsable_de_la_carte
 
-        # Carte maintenance limitée à certaines tireuses (CarteMaintenance.tireuses,
-        # « vide = toutes les tireuses »). Ce réglage de l'admin n'était jamais
-        # vérifié (audit 2026-09-26, point 2.5).
-        # / Maintenance card limited to some taps (empty = all taps).
-        if is_maintenance:
-            tireuses_autorisees = carte_maintenance.tireuses.all()
-            carte_limitee_a_certaines_tireuses = tireuses_autorisees.exists()
-            cette_tireuse_est_autorisee = tireuses_autorisees.filter(pk=tireuse.pk).exists()
-            if carte_limitee_a_certaines_tireuses and not cette_tireuse_est_autorisee:
-                _push_refus(
-                    tireuse,
-                    gettext("Carte maintenance non autorisée sur cette tireuse."),
-                )
-                return Response(
-                    {
-                        "authorized": False,
-                        "message": "Maintenance card not allowed on this tap.",
-                    }
-                )
+        responsable = responsable_de_la_carte(carte)
+        c_est_une_carte_gerant = responsable is not None and responsable.edit_mode
 
-        # --- Maintenance : uniquement si la tireuse est hors service (enabled=False) ---
-        # Une carte maintenance ne peut rincer que quand la tireuse est déclarée
-        # hors service dans l'admin — sinon elle serait utilisable comme carte gratuite.
-        # / Maintenance: only allowed when the tap is out of service (enabled=False).
-        # A maintenance card must not work during normal service — it would bypass billing.
-        if is_maintenance and tireuse.enabled:
-            _push_refus(tireuse, gettext("Carte maintenance refusée : tireuse en service."))
-            return Response(
-                {
-                    "authorized": False,
-                    "message": "Maintenance card refused: tap is in service.",
-                }
-            )
+        if tireuse.etat == TireuseBec.RINCAGE and not c_est_une_carte_gerant:
+            _push_refus(tireuse, gettext("Tireuse en rinçage."))
+            return Response({"authorized": False, "message": "Tap is being rinsed."})
 
-        if is_maintenance:
-            session = RfidSession.objects.create(
-                uid=uid,
-                carte=carte,
-                tireuse_bec=tireuse,
-                label_snapshot=str(carte),
-                liquid_label_snapshot=tireuse.liquid_label,
-                is_maintenance=True,
-                carte_maintenance=carte_maintenance,
-                produit_maintenance_snapshot=carte_maintenance.produit
-                if carte_maintenance
-                else "",
-                authorized=True,
-                allowed_ml_session=tireuse.reservoir_ml,
-                volume_start_ml=Decimal("0.00"),
-            )
+        # Étalonnage en cours : seule la carte gérant sert la dose. Une carte client
+        # fausserait la mesure, et servirait au client la bière de l'étalonnage.
+        # / Calibration in progress: only the manager card may pour the dose.
+        if demande_d_etalonnage_active(tireuse) and not c_est_une_carte_gerant:
+            _push_refus(tireuse, gettext("Étalonnage en cours."))
+            return Response({"authorized": False, "message": "Calibration in progress."})
 
-            # Push WS : maintenance autorisée, vanne ouverte
-            # / WS push: maintenance authorized, valve open
-            _push_ws_kiosk(
-                tireuse,
-                _construire_payload_session(
-                    tireuse,
-                    session,
-                    vanne_ouverte=True,
-                    message=gettext("Rinçage autorisé"),
-                ),
-            )
-
-            return Response(
-                {
-                    "authorized": True,
-                    "session_id": session.pk,
-                    "is_maintenance": True,
-                    "allowed_ml": float(session.allowed_ml_session),
-                    "liquid_label": tireuse.liquid_label,
-                    # Le Pi applique ce facteur avant de mesurer la session
-                    # / The Pi applies this factor before measuring the session
-                    "calibration_factor": tireuse.flow_calibration_factor,
-                    "message": "Maintenance mode",
-                }
-            )
+        if c_est_une_carte_gerant:
+            return _autoriser_la_carte_gerant(tireuse, carte, uid)
 
         # --- Service normal : vérifier le solde wallet ---
         # / Normal service: check wallet balance
@@ -923,7 +960,7 @@ class TireuseViewSet(viewsets.ViewSet):
             tireuse_bec=tireuse,
             label_snapshot=str(carte),
             liquid_label_snapshot=tireuse.liquid_label,
-            is_maintenance=False,
+            mode=RfidSession.MODE_CLIENT,
             authorized=True,
             allowed_ml_session=allowed_ml,
             volume_start_ml=Decimal("0.00"),
@@ -969,7 +1006,6 @@ class TireuseViewSet(viewsets.ViewSet):
             {
                 "authorized": True,
                 "session_id": session.pk,
-                "is_maintenance": False,
                 "allowed_ml": float(allowed_ml),
                 "liquid_label": tireuse.liquid_label,
                 "solde_centimes": solde_centimes,
@@ -1040,21 +1076,16 @@ class TireuseViewSet(viewsets.ViewSet):
         )
         if not session:
             # card_removed sans session = carte refusée retirée OU session déjà fermée
-            # par pour_end (cas maintenance : le Pi envoie pour_end puis card_removed).
-            # / card_removed without session = refused card removed OR session already
-            # closed by pour_end (maintenance case: Pi sends pour_end then card_removed).
+            # par pour_end (plafond atteint, minuteur du Pi : le Pi envoie pour_end
+            # puis card_removed). L'écran revient au repos : veille, rinçage,
+            # maintenance ou étalonnage, selon l'état lu en base.
+            # / card_removed without session = refused card removed OR session
+            # already closed by pour_end. The screen goes back to its resting stage.
             if event_type == "card_removed":
                 reset_payload = _construire_payload_session(tireuse, None)
-                # Si la tireuse est hors service, le kiosk doit rester en mode maintenance
-                # et non revenir à l'état "En attente" standard.
-                # / If the tap is out of service, the kiosk must stay in maintenance mode
-                # rather than returning to the standard "Waiting" state.
-                if not tireuse.enabled:
-                    reset_payload["maintenance"] = True
-                    reset_payload["message"] = gettext("En maintenance")
                 logger.info(
                     f"WS_PUSH card_removed sans session (reset kiosk): uid={uid} "
-                    f"maintenance={not tireuse.enabled}"
+                    f"etat={tireuse.etat}"
                 )
                 duree_envoi_ws_ms = _push_ws_kiosk(tireuse, reset_payload)
                 _journaliser_la_duree_de_l_event(
@@ -1149,7 +1180,7 @@ class TireuseViewSet(viewsets.ViewSet):
         from django.core.cache import cache
 
         solde_de_depart_centimes = None
-        if not session.is_maintenance:
+        if session.mode == RfidSession.MODE_CLIENT:
             solde_de_depart_centimes = cache.get(_cle_de_cache_du_solde(session))
 
         if event_type == "pour_start":
@@ -1171,7 +1202,7 @@ class TireuseViewSet(viewsets.ViewSet):
             # (audit 2026-09-26, point 2.4). Cache vide (redémarrage…) : on relit.
             # / Estimated balance = authorize balance − price of volume served.
             solde_estime_centimes = None
-            if not session.is_maintenance and prix_litre > 0:
+            if session.mode == RfidSession.MODE_CLIENT and prix_litre > 0:
                 from controlvanne.billing import calculer_montant_centimes
 
                 if solde_de_depart_centimes is None:
@@ -1223,6 +1254,11 @@ class TireuseViewSet(viewsets.ViewSet):
                 message=gettext("Fin de service — %(volume)s ml")
                 % {"volume": f"{float(volume_ml):.0f}"},
             )
+            # Le Pi a fermé la vanne carte encore posée (minuteur de 5 min sans
+            # débit) : l'écran demande de retirer la carte jusqu'au card_removed.
+            # / The Pi closed the valve with the card still on: ask to remove it.
+            if serializer.validated_data.get("carte_a_retirer"):
+                payload_fin["carte_a_retirer"] = True
             logger.info(
                 f"WS_PUSH pour_end/card_removed: event={event_type} "
                 f"present={payload_fin.get('present')} "
@@ -1439,34 +1475,50 @@ class KioskViewSet(viewsets.ViewSet):
     def list(self, request):
         """
         GET /controlvanne/kiosk/
-        Grille de toutes les tireuses actives.
+        Page d'admin : toutes les tireuses, quel que soit leur état, chacune avec
+        son panneau de contrôle : état (en service / rinçage / maintenance) et
+        étalonnage (controlvanne/controles_tireuse_views.py).
         Le WebSocket se connecte à /ws/rfid/all/ pour recevoir les mises à jour.
-        / Grid of all active taps.
-        WebSocket connects to /ws/rfid/all/ to receive updates.
+        Réservée à l'admin du lieu : même règle que les routes du panneau. Le Pi,
+        lui, n'ouvre que la page de sa tireuse (retrieve).
+        / Admin page: every tap with its control panel. Venue admin only.
 
         LOCALISATION : controlvanne/viewsets.py
         """
         from django.shortcuts import render
-        from django.http import HttpResponseForbidden
         from BaseBillet.models import Configuration
+        from controlvanne.controles_tireuse_views import (
+            _refuser_si_pas_admin_du_lieu,
+            contexte_du_panneau,
+        )
 
-        if not _verifier_authentification_kiosk(request):
-            return HttpResponseForbidden("Not authenticated for kiosk.")
+        refus = _refuser_si_pas_admin_du_lieu(request)
+        if refus:
+            return refus
 
         # fut_actif et ses tags sont affichés sur chaque vignette :
         # on les charge en une fois pour éviter une requête par tireuse.
         # / fut_actif and its tags are shown on each thumbnail: load them at once.
-        toutes_les_tireuses_actives = (
-            TireuseBec.objects.filter(enabled=True)
+        # Toutes les tireuses : une tireuse en maintenance doit rester visible
+        # pour être remise en service depuis cette page.
+        # / All taps: a tap in maintenance stays visible to be put back in service.
+        toutes_les_tireuses = (
+            TireuseBec.objects.all()
             .select_related("fut_actif")
             .prefetch_related("fut_actif__tag")
             .order_by("nom_tireuse")
         )
 
+        tireuses_et_panneaux = []
+        for tireuse in toutes_les_tireuses:
+            tireuses_et_panneaux.append(
+                {"bec": tireuse, "panneau": contexte_du_panneau(tireuse)}
+            )
+
         config = Configuration.get_solo()
 
         context = {
-            "becs": toutes_les_tireuses_actives,
+            "tireuses_et_panneaux": tireuses_et_panneaux,
             "config": config,
             "slug_focus": "all",
         }
@@ -1514,6 +1566,10 @@ class KioskViewSet(viewsets.ViewSet):
                 {"tag_id": settings.DEMO_TAGID_CLIENT2, "name": _("Carte client 2")},
                 {"tag_id": settings.DEMO_TAGID_CLIENT3, "name": _("Carte client 3")},
                 {"tag_id": settings.DEMO_TAGID_CLIENT4, "name": _("Carte inconnue")},
+                # Carte du responsable de caisse de démo (« Mode gérant » actif) :
+                # service offert, rinçage, étalonnage.
+                # / Demo cash-desk manager card (manager mode on).
+                {"tag_id": settings.DEMO_TAGID_CM, "name": _("Carte gérant")},
             ]
 
         return render(request, "controlvanne/kiosk_detail.html", context)

@@ -25,12 +25,10 @@ Le module reutilise les modeles existants de Lespass :
 
 | Modele | Role |
 |--------|------|
-| `ConfigurationTireuse` | Singleton django-solo, config du module tireuse |
-| `CarteMaintenance` | Carte NFC dediee au rincage (OneToOne `CarteCashless`) |
-| `TireuseBec` | Une tireuse physique (fut actif, debitmetre : modele et facteur de calibration, POS, pairing Pi) |
-| `RfidSession` | Session de service (pose a depose de la carte NFC) |
+| `TireuseBec` | Une tireuse physique : etat (en service / rincage / maintenance), fut actif, debitmetre (modele et facteur), demande d'etalonnage, POS, pairing Pi |
+| `RfidSession` | Session de service (pose a depose de la carte NFC), avec son mode (client / offert / rincage / etalonnage) |
 | `TireuseAPIKey` | Cle API dediee aux Raspberry Pi des tireuses |
-| 4 proxy `RfidSession` | `SessionCalibration`, `HistoriqueMaintenance`, `HistoriqueTireuse`, `HistoriqueCarte` |
+| 2 proxy `RfidSession` | `HistoriqueTireuse`, `HistoriqueCarte` |
 
 ---
 
@@ -48,21 +46,20 @@ controlvanne/
   routing.py           Routes WebSocket (ws/rfid/<slug>/)
   signals.py           pre_save (init reservoir) + post_save (push WS)
   admin.py             Admin Unfold (staff_admin_site)
-  calibration_views.py Wizard HTMX de calibration debitmetre
+  controles_tireuse_views.py  Panneau de /controlvanne/kiosk/ : etat et etalonnage (HTMX)
+  etat_ecran.py        Etat affiche a l'ecran (selecteur, etalonnage), lu en base
   ws_payloads.py       TypedDict du payload WebSocket
 
   templates/
-    base.html                       Base Bootstrap (page de calibration)
     controlvanne/base_tireuse.html     Base des ecrans kiosk (sans Bootstrap)
     controlvanne/kiosk_list.html       Kiosk : toutes les tireuses (vignettes, WS)
     controlvanne/kiosk_detail.html     Kiosk : une tireuse (+ simulateur si DEMO=1)
     controlvanne/partial/tireuse_ecran.html     Ecran d'une tireuse (conteneur des etapes)
-    controlvanne/partial/etapes/*.html          Etapes : veille, service, fin, refus, maintenance
+    controlvanne/partial/etapes/*.html          Etapes : veille, service, fin, refus, rincage, maintenance, etalonnage, retirer
+    controlvanne/partial/panneau_gerant.html    Panneau de controle d'une tireuse (admin du lieu)
     controlvanne/partial/tireuse_vignette.html  Vignette d'une tireuse (liste)
     controlvanne/partial/biere_pastilles.html   Pastilles de la biere (tags du fut)
     controlvanne/partial/tireuse_pied.html      Mention legale + signature
-    calibration/page.html           Calibration (herite admin Unfold)
-    calibration/partial_*.html      Fragments HTMX calibration
     admin/date_range_filter.html    Filtre plage de dates admin
 
   static/controlvanne/
@@ -218,44 +215,44 @@ Le script demande l'URL publique TiBillet, le PIN et le type de lecteur RFID. Il
 
 ### Apres l'installation (optionnel)
 
-#### Cartes de maintenance
+#### La carte gerant
 
-**Admin → Tireuses → Cartes maintenance → Ajouter**
+Pas de carte a part : la carte gerant est la carte d'un **responsable de caisse en
+« Mode gerant »** (Admin → Caisse → Responsables de caisse, case « Mode gerant »).
+Ce que fait la carte posee depend de l'etat de la tireuse (ci-dessous).
 
-Selectionnez une `CarteCashless` existante. Quand cette carte est badgee sur la tireuse, la vanne s'ouvre sans facturation (mode rincage).
+#### Etat de la tireuse : en service, rincage, maintenance
 
-#### Calibrer le debitmetre
+**Admin → Tireuses → Ecran des tireuses** (`/controlvanne/kiosk/`), ou le bouton
+au-dessus de la liste des tireuses. Sous chaque tireuse, trois boutons :
 
-**Admin → Tireuses → ouvrir la tireuse → bouton « Calibrer le debitmetre »**
+| Etat | Carte client | Carte gerant | Ecran du Pi |
+|---|---|---|---|
+| En service | Service payant | Offert : vanne ouverte sans plafond, fut et stock decrementes, vente entierement offerte | Ecran normal |
+| Rincage | Refusee | Vanne ouverte sans plafond, rien n'est compte | « Rincage » |
+| Maintenance | Refusee | Refusee | « Tireuse en maintenance » |
 
-Ou directement : `/controlvanne/calibration/<uuid-tireuse>/`
+Le changement vaut au badge suivant : une tiree en cours finit avec son mode.
+Le meme reglage existe dans la liste des tireuses de l'admin (colonne « Etat »).
 
-1. Desactivez la tireuse (Admin → Taps → decocher "En service")
-2. Badgez une carte maintenance → la vanne s'ouvre
-3. Versez dans un verre gradue (~50 cl)
-4. Retirez la carte
-5. Sur la page calibration, saisissez le volume reel lu sur le verre
-6. Repetez 2-3 fois
-7. Cliquez « ✓ Calculer et appliquer le facteur »
+**Vanne ouverte sans debit pendant 5 minutes** : le Pi la ferme (elle chauffe),
+l'ecran demande de retirer la carte. Vaut pour tous les services.
 
-Reactivez la tireuse (En service = cocher). Les clients peuvent badger leur carte NFC :
-- Solde suffisant → vanne ouverte, biere coule, volume affiche en temps reel sur le kiosk
-- Solde insuffisant → refus affiche
-- Carte maintenance → mode rincage (pas de facturation)
+#### Etalonner le debitmetre (une tiree)
+
+Sur `/controlvanne/kiosk/`, tireuse en service :
+
+1. Cliquez 25, 33 ou 50 cl. L'ecran du Pi affiche « Posez votre carte gerant ».
+2. Posez la carte gerant sur un verre doseur : le Pi sert la dose et coupe.
+3. Retirez la carte. Le panneau affiche « Le Pi a mesure X cl ».
+4. Lisez le verre, reglez « − volume + » et validez.
+
+Le facteur est corrige tout de suite : `nouveau = facteur × volume mesure par le Pi /
+volume lu`. Il part au Pi au badge suivant. La biere servie est decomptee du fut et
+enregistree comme une vente offerte (motif « etalonnage »). Une demande non servie
+expire apres 15 minutes. Pendant une demande, les cartes client sont refusees.
 
 Les ventes apparaissent dans les historiques admin et dans la cloture de caisse.
-
----
-
-## Carte maintenance vs carte client
-
-| | Carte client | Carte maintenance |
-|---|---|---|
-| Badger | Verifie le solde wallet | Ouvre la vanne sans facturation |
-| Facturation | `TransactionService.creer_vente()` au pour_end | Aucune |
-| Volume autorise | `solde / prix_litre` | Tout le reservoir |
-| `reservoir_ml` decremente | Oui | **Non** |
-| Admin | `CarteCashless` standard | `CarteMaintenance` (OneToOne `CarteCashless`) |
 
 ---
 
@@ -267,7 +264,14 @@ L'ecran n'est pas tactile. Il enchaine des etapes (`partial/etapes/`) :
 - service / tirage : prenom du client, solde, « soit N verres », mode d'emploi, verre qui se remplit
 - fin : bilan (volume, prix, solde restant), retour en veille apres 6 s
 - refus : message du serveur, affiche tant que la carte est posee
-- maintenance : tireuse hors service ou rincage
+- rincage : tireuse en rincage (au repos, ou volume rince pendant le passage de la carte gerant)
+- maintenance : tireuse verrouillee, toutes les cartes refusees
+- etalonnage : attente de la carte gerant, dose qui coule, puis « Le Pi a mesure X cl »
+- retirer : vanne fermee apres 5 min sans debit, « Retirez la carte »
+
+Sur `/controlvanne/kiosk/`, l'admin du lieu a sous chaque tireuse un panneau HTMX
+(`partial/panneau_gerant.html`) : etat et etalonnage. L'ecran, lui, reste pilote par
+les messages JSON du WebSocket.
 
 Le kiosk se connecte via WebSocket (`ws/rfid/<uuid>/`) et recoit les mises a jour en push.
 
@@ -362,7 +366,7 @@ FLOW_CALIBRATION_FACTOR=6.5
 SYSTEMD_NOTIFY=True
 ```
 
-`FLOW_CALIBRATION_FACTOR` ne sert qu'avant le premier contact avec le serveur. Ensuite, le Pi prend le facteur de la fiche de la tireuse (au demarrage et a chaque badge) : c'est la qu'il se regle, avec la page de calibration.
+`FLOW_CALIBRATION_FACTOR` ne sert qu'avant le premier contact avec le serveur. Ensuite, le Pi prend le facteur de la fiche de la tireuse (au demarrage et a chaque badge) : c'est la qu'il se regle, avec l'etalonnage de `/controlvanne/kiosk/`.
 
 **Changer l'adresse du serveur ou du tenant** : editer ces deux lignes dans le
 `.env` puis `sudo systemctl restart tibeer kiosk`. Le Makefile reprend aussi

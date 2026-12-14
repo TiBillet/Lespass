@@ -232,7 +232,7 @@ def _creer_une_tireuse(lieu, prix_du_litre_en_euros, prix_achat_du_litre_en_cent
         )
         tireuse = TireuseBec.objects.create(
             nom_tireuse=f"TEST tireuse vente {identifiant}",
-            enabled=True,
+            etat="EN_SERVICE",
             fut_actif=fut,
             reservoir_illimite=True,
         )

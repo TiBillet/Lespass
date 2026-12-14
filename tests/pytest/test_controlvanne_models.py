@@ -1,6 +1,8 @@
 """
-Tests complémentaires controlvanne — modèles, maintenance, events.
-/ Complementary controlvanne tests — models, maintenance, events.
+Tests complémentaires controlvanne — modèles, tireuse en maintenance, events.
+/ Complementary controlvanne tests — models, tap in maintenance, events.
+La carte gérant (service offert, rinçage, étalonnage) est testée dans
+test_controlvanne_carte_gerant.py.
 
 LOCALISATION : tests/pytest/test_controlvanne_models.py
 """
@@ -54,7 +56,7 @@ def cv_tireuse_sans_fut(tenant):
         t, _created = TireuseBec.objects.get_or_create(
             nom_tireuse="Tap No Keg",
             defaults={
-                "enabled": True,
+                "etat": "EN_SERVICE",
                 "reservoir_ml": Decimal("3000.00"),
             },
         )
@@ -93,7 +95,7 @@ def cv_tireuse_avec_fut(tenant):
         t, _created = TireuseBec.objects.get_or_create(
             nom_tireuse="Tap With Keg",
             defaults={
-                "enabled": True,
+                "etat": "EN_SERVICE",
                 "fut_actif": fut,
                 "reservoir_ml": Decimal("10000.00"),
             },
@@ -166,24 +168,6 @@ def cv_carte_client(tenant, cv_asset_tlf):
         yield carte
 
 
-@pytest.fixture(scope="session")
-def cv_carte_maintenance(tenant, cv_tireuse_avec_fut):
-    """CarteCashless avec CarteMaintenance associée."""
-    with schema_context(tenant.schema_name):
-        from QrcodeCashless.models import CarteCashless
-        from controlvanne.models import CarteMaintenance
-
-        carte = CarteCashless.objects.filter(tag_id="TSTMT01").first()
-        if not carte:
-            carte = CarteCashless(tag_id="TSTMT01", number="TSTMT01", uuid=uuid.uuid4())
-            carte.save()
-        CarteMaintenance.objects.get_or_create(
-            carte=carte,
-            defaults={"produit": "Eau claire", "notes": "Test maintenance"},
-        )
-        yield carte
-
-
 # ──────────────────────────────────────────────────────────────────────
 # Tests modèles
 # ──────────────────────────────────────────────────────────────────────
@@ -251,61 +235,6 @@ class TestRfidSession:
                 ended_at=now,
             )
             assert abs(session.duration_seconds - 42) < 1
-
-
-# ──────────────────────────────────────────────────────────────────────
-# Tests authorize maintenance
-# ──────────────────────────────────────────────────────────────────────
-
-
-@pytest.mark.django_db
-class TestAuthorizeMaintenance:
-    def test_08_authorize_carte_maintenance(
-        self, tenant, cv_client, cv_headers, cv_tireuse_avec_fut, cv_carte_maintenance
-    ):
-        """Carte maintenance → is_maintenance=True, allowed_ml=reservoir.
-
-        ADAPTATION vs source lespass-main : notre viewsets.py exige desormais
-        tireuse.enabled=False pour autoriser une carte maintenance (regle de
-        securite ajoutee depuis : une carte maintenance ne doit pas fonctionner
-        en service normal, sinon elle serait utilisable comme carte gratuite).
-        On desactive donc la tireuse avant l'appel — meme intention de test
-        (verifier authorized=True + is_maintenance=True + allowed_ml=reservoir),
-        juste adaptee a la nouvelle precondition.
-        / ADAPTATION vs lespass-main source: our viewsets.py now requires
-        tireuse.enabled=False to authorize a maintenance card (security rule
-        added since: a maintenance card must not work during normal service,
-        otherwise it would be usable as a free card). We disable the tap
-        before the call — same test intent, just adapted to the new
-        precondition.
-        """
-        with schema_context(tenant.schema_name):
-            cv_tireuse_avec_fut.enabled = False
-            cv_tireuse_avec_fut.save(update_fields=["enabled"])
-
-        response = cv_client.post(
-            "/controlvanne/api/tireuse/authorize/",
-            content_type="application/json",
-            data=json.dumps(
-                {
-                    "tireuse_uuid": str(cv_tireuse_avec_fut.uuid),
-                    "uid": cv_carte_maintenance.tag_id,
-                }
-            ),
-            **cv_headers,
-        )
-        data = response.json()
-        assert data["authorized"] is True
-        assert data["is_maintenance"] is True
-        assert data["allowed_ml"] == float(cv_tireuse_avec_fut.reservoir_ml)
-
-        # Remettre enabled pour ne pas perturber les tests suivants (pour_update,
-        # card_removed) qui utilisent cv_tireuse_avec_fut avec une carte normale.
-        # / Restore enabled so subsequent tests (pour_update, card_removed) using
-        # cv_tireuse_avec_fut with a normal card are not affected.
-        with schema_context(tenant.schema_name):
-            cv_tireuse_avec_fut.enabled = True
-            cv_tireuse_avec_fut.save(update_fields=["enabled"])
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -469,13 +398,13 @@ class TestEventsComplementaires:
         )
         assert response.status_code == 404
 
-    def test_12_authorize_tireuse_disabled(
+    def test_12_authorize_tireuse_en_maintenance(
         self, cv_client, cv_headers_sans_fut, cv_tireuse_sans_fut, cv_carte_client
     ):
-        """Tireuse désactivée → authorized=False."""
+        """Tireuse en maintenance → authorized=False."""
         with schema_context("lespass"):
-            cv_tireuse_sans_fut.enabled = False
-            cv_tireuse_sans_fut.save(update_fields=["enabled"])
+            cv_tireuse_sans_fut.etat = "MAINTENANCE"
+            cv_tireuse_sans_fut.save(update_fields=["etat"])
 
         response = cv_client.post(
             "/controlvanne/api/tireuse/authorize/",
@@ -490,9 +419,9 @@ class TestEventsComplementaires:
         )
         data = response.json()
         assert data["authorized"] is False
-        assert "disabled" in data["message"].lower()
+        assert "maintenance" in data["message"].lower()
 
-        # Remettre enabled
+        # Remettre en service / Back in service
         with schema_context("lespass"):
-            cv_tireuse_sans_fut.enabled = True
-            cv_tireuse_sans_fut.save(update_fields=["enabled"])
+            cv_tireuse_sans_fut.etat = "EN_SERVICE"
+            cv_tireuse_sans_fut.save(update_fields=["etat"])

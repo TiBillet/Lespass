@@ -43,6 +43,9 @@ Variable attendue : {{ bec }} — instance de TireuseBec
             <span class="card-chip__name" data-champ="prenom"></span>
           </div>
           <div class="card-chip__id">{% translate "carte" %} ·· <span data-champ="carte"></span></div>
+          {# Carte gérant : service offert, sans solde ni prix (visible si data-mode="OFFERT") #}
+          {# / Manager card: free service, no balance nor price #}
+          <div class="card-chip__offert" data-testid="tireuse-service-offert">{% translate "Service gérant — offert" %}</div>
           {% include "controlvanne/partial/biere_liste_prix.html" with classe="price-list--chip" %}
         </div>
       </div>

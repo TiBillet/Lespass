@@ -18,7 +18,8 @@
    Le JS (ecran_tireuse.js) pose seulement l'attribut data-etat sur la
    racine d'une tireuse. C'est ce fichier CSS qui décide quoi montrer.
    Valeurs possibles de data-etat :
-     veille · service · tirage · fin · refus · maintenance
+     veille · service · tirage · fin · refus · rincage · maintenance ·
+     etalonnage · retirer
    / JS only sets data-etat on the tap root. This CSS decides what to show.
 
    RESPONSIVE — comment l'écran s'adapte :
@@ -280,7 +281,10 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 [data-etat="tirage"] .stage--service,
 [data-etat="fin"] .stage--service,
 [data-etat="refus"] .stage--refus,
-[data-etat="maintenance"] .stage--maintenance {
+[data-etat="rincage"] .stage--rincage,
+[data-etat="maintenance"] .stage--maintenance,
+[data-etat="etalonnage"] .stage--etalonnage,
+[data-etat="retirer"] .stage--retirer {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -759,14 +763,30 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 }
 .done__mark svg { width: 50%; height: 50%; }
 .done__mark--alerte { background: var(--tireuse-alerte); }
-.done__mark--maintenance { background: var(--zanana); color: var(--tireuse-ink); }
+.done__mark--maintenance { background: var(--letchi); color: var(--tireuse-fg); }
+.done__mark--rincage { background: var(--zanana); color: var(--tireuse-ink); }
 .done__line { font-size: var(--tireuse-fs-lead); line-height: 1.35; }
 .done__line strong,
 .done__balance strong { color: var(--tireuse-accent); font-variant-numeric: tabular-nums; }
 .done__balance { font-size: var(--tireuse-fs-body); line-height: 1.35; opacity: .85; }
-/* Volume rincé : caché tant qu'aucun rinçage n'a commencé (champ vide)
-   / Rinsed volume: hidden until a rinse starts (empty field) */
-.maintenance__volume:has([data-champ="volume-cl"]:empty) { display: none; }
+/* Volume rincé : visible seulement pendant un rinçage (session en mode RINCAGE,
+   data-mode posé par ecran_tireuse.js). Au repos, la ligne est cachée.
+   / Rinsed volume: shown only during a rinse session. */
+.rincage__volume { display: none; }
+[data-mode="RINCAGE"] .rincage__volume { display: block; }
+[data-mode="RINCAGE"] .rincage__invite { display: none; }
+
+/* Étalonnage : une seule vue visible, selon data-etalonnage (ecran_tireuse.js)
+   / Calibration: one view visible, from data-etalonnage */
+.etalonnage__vue { display: none; }
+[data-etalonnage="attente"] .etalonnage__vue--attente,
+[data-etalonnage="service"] .etalonnage__vue--service,
+[data-etalonnage="saisie"] .etalonnage__vue--saisie { display: block; }
+
+/* Service offert par la carte gérant : mention visible si data-mode="OFFERT"
+   / Manager free service: label shown when data-mode="OFFERT" */
+.card-chip__offert { display: none; font-weight: 700; }
+[data-mode="OFFERT"] .card-chip__offert { display: block; }
 
 /* Refus : un large liseré rouge autour de la carte, pour qu'on le distingue
    du bilan d'un coup d'œil, même de loin et quelle que soit la couleur du fût.
@@ -1021,11 +1041,85 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 [data-etat="tirage"] .vignette__etat-tirage,
 [data-etat="fin"] .vignette__etat-fin,
 [data-etat="refus"] .vignette__etat-refus,
-[data-etat="maintenance"] .vignette__etat-maintenance { display: inline; }
+[data-etat="rincage"] .vignette__etat-rincage,
+[data-etat="maintenance"] .vignette__etat-maintenance,
+[data-etat="etalonnage"] .vignette__etat-etalonnage,
+[data-etat="retirer"] .vignette__etat-retirer { display: inline; }
 [data-etat="service"] .vignette__etat,
 [data-etat="tirage"] .vignette__etat { background: var(--tireuse-accent); }
 [data-etat="refus"] .vignette__etat { background: var(--tireuse-alerte); }
-[data-etat="maintenance"] .vignette__etat { background: var(--zanana); color: var(--tireuse-ink); }
+[data-etat="rincage"] .vignette__etat,
+[data-etat="retirer"] .vignette__etat { background: var(--zanana); color: var(--tireuse-ink); }
+[data-etat="maintenance"] .vignette__etat { background: var(--letchi); }
+[data-etat="etalonnage"] .vignette__etat { background: var(--tireuse-accent); }
+
+/* =================================================================
+   PANNEAU DE CONTRÔLE (admin du lieu, page liste)
+   partial/panneau_gerant.html : sélecteur d'état et étalonnage.
+   / CONTROL PANEL (venue admin, list page): state selector and calibration.
+   ================================================================= */
+.panneau-gerant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--tireuse-filet-fort);
+  font-size: var(--tireuse-fs-min);
+}
+.panneau-gerant__etats,
+.panneau-gerant__doses,
+.panneau-gerant__reglage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.panneau-gerant__etat,
+.panneau-gerant__bouton {
+  min-height: 44px;
+  padding: var(--space-1) var(--space-3);
+  border: 2px solid var(--tireuse-filet-fort);
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+/* Couleur de chaque état : la même que la pastille de la vignette.
+   / Each state's color: the same as the thumbnail pill. */
+.panneau-gerant__etat[data-etat-bouton="EN_SERVICE"] { --couleur-etat: var(--chouchou); --encre-etat: #ffffff; }
+.panneau-gerant__etat[data-etat-bouton="RINCAGE"] { --couleur-etat: var(--zanana); --encre-etat: var(--tireuse-ink); }
+.panneau-gerant__etat[data-etat-bouton="MAINTENANCE"] { --couleur-etat: var(--letchi); --encre-etat: #ffffff; }
+.panneau-gerant__etat { border-color: var(--couleur-etat); }
+.panneau-gerant__etat--actif { background: var(--couleur-etat); color: var(--encre-etat); }
+.panneau-gerant__bouton--principal { background: var(--tireuse-accent); border-color: var(--tireuse-accent); }
+.panneau-gerant__reglage input {
+  width: 6em;
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-s);
+  border: 2px solid var(--tireuse-filet-fort);
+  font: inherit;
+  text-align: center;
+}
+.panneau-gerant__etalonnage { display: flex; flex-direction: column; gap: var(--space-2); }
+.panneau-gerant__saisie { display: flex; flex-direction: column; gap: var(--space-2); }
+.panneau-gerant__info,
+.panneau-gerant__resultat { margin: 0; }
+.panneau-gerant__resultat { font-weight: 700; }
+.panneau-gerant__lien {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.panneau-gerant__erreur { margin: 0; color: var(--letchi); font-weight: 700; }
 
 .vignette .card-facts { flex-wrap: wrap; }
 .vignette .card-fact {

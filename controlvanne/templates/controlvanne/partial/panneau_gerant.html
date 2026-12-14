@@ -1,0 +1,141 @@
+{% comment %}
+PANNEAU DE CONTRÔLE D'UNE TIREUSE — état et étalonnage
+/ TAP CONTROL PANEL — state and calibration
+
+LOCALISATION : controlvanne/templates/controlvanne/partial/panneau_gerant.html
+
+Inclus dans chaque vignette de /controlvanne/kiosk/ (partial/tireuse_vignette.html),
+pour l'admin du lieu seulement. Rendu aussi seul par chaque route de
+controlvanne/controles_tireuse_views.py (réponse HTMX, hx-swap="outerHTML").
+
+FLUX :
+1. Sélecteur d'état → POST .../etat/ → le panneau revient re-rendu.
+2. Bouton 25 / 33 / 50 cl → POST .../etalonnage/demander/ → « Posez votre carte ».
+3. Le Pi avance (carte posée, dose servie) : ecran_tireuse.js émet
+   « tireuse-panneau » sur la vignette → GET .../panneau/ (hx-trigger ci-dessous).
+4. « − volume + » puis Valider → POST .../etalonnage/saisir/ → résultat affiché.
+Une erreur répond 422 avec ce panneau et son message (listener htmx:beforeSwap
+de kiosk_list.html).
+/ FLOW: selector, dose buttons, the screen JS reloads the panel, entry.
+
+Variable attendue : {{ panneau }} — dict de contexte_du_panneau()
+(bec, boutons_d_etat, boutons_de_dose, etalonnage, dose_cl, volume_mesure_cl,
+facteur, resultat, erreur)
+{% endcomment %}
+{% load i18n %}
+<div class="panneau-gerant"
+     hx-get="{% url 'controlvanne-panneau' pk=panneau.bec.uuid %}"
+     hx-trigger="tireuse-panneau from:closest article"
+     hx-target="this"
+     hx-swap="outerHTML"
+     aria-live="polite"
+     data-testid="panneau-gerant">
+
+  {# --- Sélecteur d'état / State selector --- #}
+  <div class="panneau-gerant__etats" role="group" aria-label="{% translate 'État de la tireuse' %}">
+    {% for bouton in panneau.boutons_d_etat %}
+      <button type="button"
+              class="panneau-gerant__etat{% if bouton.actif %} panneau-gerant__etat--actif{% endif %}"
+              data-etat-bouton="{{ bouton.valeur }}"
+              aria-pressed="{% if bouton.actif %}true{% else %}false{% endif %}"
+              hx-post="{% url 'controlvanne-changer-etat' pk=panneau.bec.uuid %}"
+              hx-vals='{"etat": "{{ bouton.valeur }}"}'
+              hx-target="closest .panneau-gerant"
+              hx-swap="outerHTML"
+              data-testid="panneau-etat-{{ bouton.valeur|lower }}">
+        {{ bouton.libelle }}
+      </button>
+    {% endfor %}
+  </div>
+
+  {# --- Étalonnage (tireuse en service seulement) / Calibration (in service only) --- #}
+  {% if panneau.bec.etat == "EN_SERVICE" %}
+    <div class="panneau-gerant__etalonnage" data-testid="panneau-etalonnage">
+
+      {% if panneau.resultat %}
+        <p class="panneau-gerant__resultat" data-testid="panneau-etalonnage-resultat">
+          {% blocktranslate with avant=panneau.resultat.facteur_avant apres=panneau.resultat.facteur_apres signe=panneau.resultat.signe ecart=panneau.resultat.ecart_pourcent %}Facteur corrigé : {{ avant }} → {{ apres }} ({{ signe }}{{ ecart }} %){% endblocktranslate %}
+        </p>
+      {% endif %}
+
+      {% if not panneau.etalonnage %}
+        <p class="panneau-gerant__info">
+          {% translate "Étalonner" %} · {% translate "facteur actuel" %} {{ panneau.facteur }}
+        </p>
+        <div class="panneau-gerant__doses" role="group" aria-label="{% translate 'Dose d’étalonnage' %}">
+          {% for bouton in panneau.boutons_de_dose %}
+            <button type="button"
+                    class="panneau-gerant__bouton"
+                    hx-post="{% url 'controlvanne-demander-etalonnage' pk=panneau.bec.uuid %}"
+                    hx-vals='{"dose_ml": {{ bouton.dose_ml }}}'
+                    hx-target="closest .panneau-gerant"
+                    hx-swap="outerHTML"
+                    data-testid="panneau-dose-{{ bouton.dose_cl }}">
+              {{ bouton.dose_cl }} cl
+            </button>
+          {% endfor %}
+        </div>
+
+      {% elif panneau.etalonnage == "attente" %}
+        <p class="panneau-gerant__info" data-testid="panneau-etalonnage-attente">
+          {% blocktranslate with dose=panneau.dose_cl %}Étalonnage {{ dose }} cl : posez votre carte gérant sur la tireuse.{% endblocktranslate %}
+        </p>
+
+      {% elif panneau.etalonnage == "service" %}
+        <p class="panneau-gerant__info" data-testid="panneau-etalonnage-service">
+          {% translate "Service en cours…" %}
+        </p>
+
+      {% elif panneau.etalonnage == "saisie" %}
+        {# novalidate : le volume prérempli (mesure du Pi, ex. 25,2) n'est pas un multiple #}
+        {# du pas de 0,5. Sans lui, le navigateur bloque l'envoi. Le serveur valide 1-200 cl. #}
+        {# / novalidate: the prefilled value is off the 0.5 step; the server validates. #}
+        <form class="panneau-gerant__saisie" novalidate
+              hx-post="{% url 'controlvanne-saisir-etalonnage' pk=panneau.bec.uuid %}"
+              hx-target="closest .panneau-gerant"
+              hx-swap="outerHTML"
+              data-testid="panneau-etalonnage-saisie">
+          <p class="panneau-gerant__info">
+            {% blocktranslate with volume=panneau.volume_mesure_cl %}Le Pi a mesuré {{ volume }} cl. Volume lu sur le verre :{% endblocktranslate %}
+          </p>
+          <div class="panneau-gerant__reglage">
+            {# Le bouton − / + change la valeur du champ dans le navigateur, sans requête. #}
+            {# / The − / + buttons change the field value in the browser, no request. #}
+            <button type="button" class="panneau-gerant__bouton"
+                    onclick="this.parentElement.querySelector('input').stepDown()"
+                    aria-label="{% translate 'Moins 0,5 cl' %}"
+                    data-testid="panneau-volume-moins">−</button>
+            <input type="number" name="volume_lu_cl" step="0.5" min="1" max="200"
+                   value="{{ panneau.volume_mesure_cl|stringformat:'s' }}"
+                   aria-label="{% translate 'Volume lu sur le verre, en cl' %}"
+                   data-testid="panneau-volume-lu">
+            <span>cl</span>
+            <button type="button" class="panneau-gerant__bouton"
+                    onclick="this.parentElement.querySelector('input').stepUp()"
+                    aria-label="{% translate 'Plus 0,5 cl' %}"
+                    data-testid="panneau-volume-plus">+</button>
+          </div>
+          <button type="submit" class="panneau-gerant__bouton panneau-gerant__bouton--principal"
+                  data-testid="panneau-etalonnage-valider">
+            {% translate "Valider" %}
+          </button>
+        </form>
+      {% endif %}
+
+      {% if panneau.etalonnage %}
+        <button type="button"
+                class="panneau-gerant__lien"
+                hx-post="{% url 'controlvanne-annuler-etalonnage' pk=panneau.bec.uuid %}"
+                hx-target="closest .panneau-gerant"
+                hx-swap="outerHTML"
+                data-testid="panneau-etalonnage-annuler">
+          {% translate "Annuler l'étalonnage" %}
+        </button>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if panneau.erreur %}
+    <p class="panneau-gerant__erreur" role="alert" data-testid="panneau-erreur">{{ panneau.erreur }}</p>
+  {% endif %}
+</div>

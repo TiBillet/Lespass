@@ -48,7 +48,7 @@ de fil d'Ariane. L'onglet du navigateur, lui, doit porter le nom du module.
         {# de titre ne dicte pas la taille : celle-ci vient du CSS.       #}
         {# / Unfold's header already carries the page's only <h1>.        #}
         {# Le titre, et en face un bouton pour ouvrir l'interface du module.  #}
-        {# Aujourd'hui, seul le module Caisse en a un (page_de_module).        #}
+        {# Aujourd'hui : les modules Caisse et Tireuses (page_de_module).      #}
         {# / The title, with a button facing it to open the module's interface. #}
         <div class="tb-entete-ligne">
             <h2 class="tb-entete-titre">
@@ -66,6 +66,19 @@ de fil d'Ariane. L'onglet du navigateur, lui, doit porter le nom du module.
                    target="_blank" rel="noopener noreferrer"
                    data-testid="module-page-ouvrir-caisse">
                     {% translate "Ouvrir la caisse" %}
+                    <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
+                    <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">{% translate "(nouvel onglet)" %}</span>
+                </a>
+            {% endif %}
+
+            {% if lien_gerer_les_tireuses %}
+                {# Nouvel onglet : l'admin reste ouverte derriere. #}
+                {# / New tab: the admin stays open behind. #}
+                <a class="tb-carte-ouvrir"
+                   href="{{ lien_gerer_les_tireuses }}"
+                   target="_blank" rel="noopener noreferrer"
+                   data-testid="module-page-gerer-tireuses">
+                    {% translate "Gérer les tireuses" %}
                     <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
                     <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">{% translate "(nouvel onglet)" %}</span>
                 </a>

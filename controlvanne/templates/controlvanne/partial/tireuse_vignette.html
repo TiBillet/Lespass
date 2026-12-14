@@ -18,12 +18,17 @@ Niveau du fût : --niveau-fut (un pourcentage). Valeur initiale calculée
 ici avec widthratio, puis mise à jour par le JS.
 / Keg level: --niveau-fut (a percentage). Initial value from widthratio.
 
-Variable attendue : {{ bec }} — instance de TireuseBec
+Variables attendues :
+- {{ bec }} — instance de TireuseBec
+- {{ panneau }} — contexte du panneau de contrôle (controles_tireuse_views.py,
+  contexte_du_panneau)
 {% endcomment %}
 {% load i18n %}
 <article class="vignette"
          data-tireuse-uuid="{{ bec.uuid }}"
-         data-etat="{% if bec.enabled %}veille{% else %}maintenance{% endif %}"
+         data-etat="{% if panneau.etalonnage %}etalonnage{% else %}{% if bec.etat == "RINCAGE" %}rincage{% elif bec.etat == "MAINTENANCE" %}maintenance{% else %}veille{% endif %}{% endif %}"
+         data-etat-tireuse="{{ bec.etat }}"
+         data-etalonnage="{{ panneau.etalonnage|default:'' }}"
          style="--niveau-fut: {% widthratio bec.reservoir_ml bec.reservoir_max_ml 100 %}%;{% if bec.fut_actif.couleur_fond_pos %} --tireuse-accent: {{ bec.fut_actif.couleur_fond_pos }};{% endif %}"
          data-testid="kiosk-tap-card">
 
@@ -38,7 +43,10 @@ Variable attendue : {{ bec }} — instance de TireuseBec
       <span class="vignette__etat-tirage">{% translate "Service en cours" %}</span>
       <span class="vignette__etat-fin">{% translate "Terminé" %}</span>
       <span class="vignette__etat-refus">{% translate "Refusé" %}</span>
+      <span class="vignette__etat-rincage">{% translate "Rinçage" %}</span>
       <span class="vignette__etat-maintenance">{% translate "Maintenance" %}</span>
+      <span class="vignette__etat-etalonnage">{% translate "Étalonnage" %}</span>
+      <span class="vignette__etat-retirer">{% translate "Retirez la carte" %}</span>
     </span>
   </div>
 
@@ -70,4 +78,9 @@ Variable attendue : {{ bec }} — instance de TireuseBec
       </div>
     </div>
   {% endif %}
+
+  {# Panneau de contrôle (KioskViewSet.list, page d'admin). #}
+  {# Il est DANS l'article : il écoute « tireuse-panneau » avec from:closest article. #}
+  {# / Control panel. Inside the article for from:closest article. #}
+  {% include "controlvanne/partial/panneau_gerant.html" %}
 </article>

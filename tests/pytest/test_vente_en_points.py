@@ -1015,7 +1015,6 @@ class TestVenteEnPoints(FastTenantTestCase):
         )
         tireuse = TireuseBec.objects.create(
             nom_tireuse="Tireuse en points",
-            enabled=True,
             fut_actif=fut,
             reservoir_ml=Decimal("30000.00"),
         )
@@ -2028,7 +2027,7 @@ class TestVenteEnPoints(FastTenantTestCase):
             poids_mesure=True, non_fiduciaire=True, asset=self.asset_temps,
         )
         tireuse = TireuseBec.objects.create(
-            nom_tireuse="Tireuse en temps", enabled=True, fut_actif=fut,
+            nom_tireuse="Tireuse en temps", fut_actif=fut,
             reservoir_ml=Decimal("30000.00"),
         )
         self._crediter_la_carte(self.asset_euros, 1000)

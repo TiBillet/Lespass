@@ -15,6 +15,12 @@ Guidelines for building Django applications with HTMX. Code must be **FALC** (Fa
 - **Bilingual comments FR/EN** — French comments are written in FALC (Facile a Lire et a Comprendre): simple words, short sentences, one idea per sentence, no jargon, no abbreviations. English comments are just a one-line summary of the French comment.
 - **Code reads top-to-bottom** — no jumping across 5 files to understand a flow
 
+## Travail sur l'admin : charger le skill `unfold`
+
+Dès que la tâche touche l'admin Django/Unfold (`Administration/`, un `admin.py`, un
+gabarit d'admin, la sidebar, une page de module), **charger aussi le skill `unfold`**
+avant d'écrire. Détail : section « Admin Templates (Django Unfold) ».
+
 ## Faire simple, sans jamais sacrifier FALC
 
 Faire simple réduit ce qu'on **construit**. FALC rend lisible ce qu'on construit. Les deux
@@ -1101,6 +1107,14 @@ donc besoin de redefinir que les gabarits qu'il veut changer.
 Le squelette s'appelle **`shell.html`** — plus `base.html`.
 
 ## Admin Templates (Django Unfold)
+
+**Avant de toucher à l'admin, charger le skill `unfold`** (outil Skill, `unfold`).
+C'est lui qui fait foi pour tout ce qui est admin : `Administration/`, un `admin.py`,
+un gabarit `templates/admin/…`, la sidebar, les pages de module
+(`/admin/module/<slug>/`, une seule page sans onglets comme LaBoutik), les boutons
+au-dessus d'une liste ou d'un formulaire. Ce skill-ci ne donne que les règles
+générales ; `unfold` porte les patrons, les couleurs et les pièges de l'admin.
+/ Load the `unfold` skill before any admin work: it is the reference for the admin.
 
 When creating custom templates for the Django Unfold admin, **always use inline styles** for custom styling. Unfold bundles its own Tailwind subset — custom Tailwind classes like `bg-yellow-600` or `text-red-500` are NOT included and will render invisible (white on white).
 

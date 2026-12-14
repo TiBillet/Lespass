@@ -38,7 +38,7 @@ from django.utils.translation import gettext
 
 from controlvanne.acces import peut_voir_les_kiosks
 from controlvanne.groupes_ws import groupe_de_la_tireuse, groupe_de_tout_le_lieu
-from controlvanne.models import RfidSession, TireuseBec
+from controlvanne.models import TireuseBec
 
 logger = logging.getLogger(__name__)
 
@@ -228,47 +228,9 @@ class PanelConsumer(AsyncJsonWebsocketConsumer):
                 "message": "",
             }
 
-        # Tireuse désactivée → mode maintenance
-        # / Disabled tap → maintenance mode
-        if not tireuse.enabled:
-            return {
-                "tireuse_bec": tireuse.nom_tireuse,
-                "tireuse_bec_uuid": str(tireuse.uuid),
-                "maintenance": True,
-                "present": False,
-                "authorized": False,
-                "vanne_ouverte": False,
-                "message": gettext("En maintenance"),
-            }
+        # Même photo que le post_save de la tireuse : état du sélecteur, session
+        # ouverte, étalonnage (controlvanne/etat_ecran.py).
+        # / Same snapshot as the tap post_save (controlvanne/etat_ecran.py).
+        from controlvanne.etat_ecran import snapshot_de_la_tireuse
 
-        # Session NFC ouverte la plus récente (ended_at=null → carte posée)
-        # / Most recent open NFC session (ended_at=null → card present)
-        session_ouverte = (
-            RfidSession.objects.filter(
-                tireuse_bec=tireuse,
-                ended_at__isnull=True,
-            )
-            .order_by("-started_at")
-            .first()
-        )
-
-        return {
-            "tireuse_bec": tireuse.nom_tireuse,
-            "tireuse_bec_uuid": str(tireuse.uuid),
-            "liquid_label": tireuse.liquid_label,
-            "present": bool(session_ouverte and session_ouverte.uid),
-            "authorized": bool(session_ouverte.authorized)
-            if session_ouverte
-            else False,
-            "vanne_ouverte": False,
-            "volume_ml": float(
-                session_ouverte.volume_end_ml if session_ouverte else 0.0
-            ),
-            "debit_cl_min": 0.0,
-            "reservoir_ml": float(tireuse.reservoir_ml),
-            "reservoir_max_ml": tireuse.reservoir_max_ml,
-            "prix_litre": str(tireuse.prix_litre),
-            "currency": "\u20ac",
-            "message": session_ouverte.last_message if session_ouverte else "",
-            "uid": session_ouverte.uid if session_ouverte else None,
-        }
+        return snapshot_de_la_tireuse(tireuse)

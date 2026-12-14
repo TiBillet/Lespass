@@ -1,0 +1,29 @@
+{% comment %}
+ÉTAPE RETIRER — la vanne est fermée, la carte est encore posée
+/ REMOVE STAGE — the valve is closed, the card is still on the reader
+
+LOCALISATION : controlvanne/templates/controlvanne/partial/etapes/retirer.html
+
+Visible quand data-etat="retirer" (voir tireuse.css).
+Le Pi ferme la vanne après 5 minutes sans débit (la vanne chauffe) et envoie
+pour_end avec carte_a_retirer=true (Pi/controllers/tibeer_controller.py,
+_fermer_si_inactif). La vanne ne rouvre pas tant que la carte n'est pas
+retirée. Au retrait, card_removed ramène l'écran au repos.
+/ The Pi closes the valve after 5 minutes without flow. The screen asks to
+remove the card until card_removed.
+{% endcomment %}
+{% load i18n %}
+<section class="stage stage--retirer" data-testid="tireuse-etape-retirer">
+  <div class="screen screen--center">
+    <div class="done" role="alert">
+      <div class="done__mark done__mark--maintenance" aria-hidden="true">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
+          <path d="M12 7 v6 M12 17 v.5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <h1 class="screen__title">{% translate "Vanne fermée" %}</h1>
+      <p class="done__line">{% translate "Aucun service depuis 5 minutes." %}</p>
+      <p class="done__balance">{% translate "Retirez la carte." %}</p>
+    </div>
+  </div>
+</section>

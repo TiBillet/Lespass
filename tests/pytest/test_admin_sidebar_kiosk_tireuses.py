@@ -124,9 +124,13 @@ def test_le_module_tireuses_n_a_plus_qu_un_historique_de_service(lieu_et_superad
     assert "/admin/controlvanne/historiquetireuse/" in liens_tireuses
     assert "/admin/controlvanne/rfidsession/" not in liens_tireuses
     assert "/admin/controlvanne/historiquecarte/" not in liens_tireuses
-    # Maintenance et calibration restent / Maintenance and calibration stay
-    assert "/admin/controlvanne/historiquemaintenance/" in liens_tireuses
-    assert "/admin/controlvanne/sessioncalibration/" in liens_tireuses
+    # Maintenance et étalonnage se font sur /controlvanne/kiosk/ : plus d'entrée
+    # de menu pour les cartes de maintenance, la maintenance ou la calibration.
+    # / Maintenance and calibration live on /controlvanne/kiosk/: no menu entries.
+    assert "/controlvanne/kiosk/" in liens_tireuses
+    assert "/admin/controlvanne/cartemaintenance/" not in liens_tireuses
+    assert "/admin/controlvanne/historiquemaintenance/" not in liens_tireuses
+    assert "/admin/controlvanne/sessioncalibration/" not in liens_tireuses
 
 
 # --- Bornes ---

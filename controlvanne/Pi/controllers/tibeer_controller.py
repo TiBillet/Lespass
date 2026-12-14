@@ -9,6 +9,7 @@ Machine a etats :
 2. Nouvelle carte → client.authorize(uid) → ouvrir vanne si autorise
 3. Service en cours → "pour_update" depose chaque seconde
 4. Volume max atteint → fermer vanne, deposer "pour_end"
+4 bis. 5 minutes sans debit → fermer vanne, deposer "pour_end" (carte a retirer)
 5. Carte retiree → fermer vanne, deposer "pour_end" puis "card_removed"
 
 DEUX FILS (TECH_DOC/SESSIONS/CONTROLVANNE/CHANTIER-08-boucle-locale-et-fil-reseau.md) :
@@ -75,6 +76,12 @@ DELAI_MAX_ATTENTE_A_L_ARRET_S = 10.0
 # / Before authorize, wait for queued events; log a warning every N seconds.
 DELAI_ENTRE_DEUX_ALERTES_D_ATTENTE_S = 5.0
 
+# Vanne ouverte sans debit pendant ce temps (secondes) : on la ferme. Une vanne
+# ouverte chauffe. Vaut pour tous les services (client, gerant, rincage,
+# etalonnage). La carte restee posee ne rouvre pas la vanne : il faut la retirer.
+# / Valve open with no flow for this long: close it (an open valve heats up).
+DELAI_SANS_DEBIT_AVANT_FERMETURE_S = 300
+
 
 class TibeerController:
     """
@@ -105,6 +112,12 @@ class TibeerController:
         self.allowed_ml = 0.0
         self.last_update_ts = 0
         self.running = True
+
+        # Minuteur d'inactivite : heure du dernier debit vu, et volume servi a ce
+        # moment-la. Poses a l'ouverture de la vanne (voir _fermer_si_inactif).
+        # / Inactivity timer: time of the last flow seen, and the volume then.
+        self.dernier_debit_ts = 0.0
+        self.dernier_volume_vu_ml = 0.0
 
         # Vrai quand le dernier authorize a échoué sur une erreur réseau, ou quand
         # la carte n'a pas été relue juste avant l'ouverture de la vanne.
@@ -138,6 +151,12 @@ class TibeerController:
                 # Overflow beyond the cap is not billed: a loss for the venue.
                 if self.is_serving:
                     self._fermer_si_plafond_atteint()
+
+                # Minuteur d'inactivite, APRES le plafond : le plafond a pu fermer
+                # la vanne dans ce meme tour (is_serving est alors faux).
+                # / Inactivity timer, AFTER the cap (it may have closed the valve).
+                if self.is_serving:
+                    self._fermer_si_inactif(now)
 
                 if uid:
                     # --- Carte presente ---
@@ -248,6 +267,11 @@ class TibeerController:
             self.valve.open()
             self.is_serving = True
 
+            # Le minuteur d'inactivite part de l'ouverture
+            # / The inactivity timer starts at opening
+            self.dernier_debit_ts = time.time()
+            self.dernier_volume_vu_ml = 0.0
+
             solde = auth.get("solde_centimes", 0)
             logger.info(
                 f"Autorise. Session {self.session_id}. "
@@ -286,6 +310,39 @@ class TibeerController:
         self.valve.close()
         self.is_serving = False
         self.envoyeur.envoyer("pour_end", self.current_uid, served_ml)
+
+    def _fermer_si_inactif(self, now):
+        """Ferme la vanne si rien n'a coule depuis 5 minutes.
+        / Closes the valve if nothing has flowed for 5 minutes.
+
+        Appelée à chaque tour de boucle pendant un service, après
+        _fermer_si_plafond_atteint() (voir run()).
+        Une vanne ouverte chauffe : on ne la laisse pas ouverte pour une carte
+        oubliée sur le lecteur. pour_end part avec carte_a_retirer : l'écran
+        affiche « Retirez la carte » jusqu'au card_removed. La carte restée posée
+        ne rouvre pas la vanne (run() : même carte, is_serving faux → rien).
+        / Called every serving turn after the cap check. pour_end carries
+        carte_a_retirer; the card left on the reader does not reopen the valve.
+        """
+        served_ml = (self.flow_meter.volume_l() * 1000.0) - self.session_start_vol
+        if served_ml > self.dernier_volume_vu_ml:
+            self.dernier_volume_vu_ml = served_ml
+            self.dernier_debit_ts = now
+            return
+
+        duree_sans_debit_s = now - self.dernier_debit_ts
+        if duree_sans_debit_s < DELAI_SANS_DEBIT_AVANT_FERMETURE_S:
+            return
+
+        logger.warning(
+            f"Aucun debit depuis {duree_sans_debit_s:.0f} s : fermeture de la vanne. "
+            f"La carte doit etre retiree."
+        )
+        self.valve.close()
+        self.is_serving = False
+        self.envoyeur.envoyer(
+            "pour_end", self.current_uid, served_ml, carte_a_retirer=True
+        )
 
     def _handle_pouring_loop(self, now):
         """Pendant le service : dépose le volume pour le serveur, au plus une fois par

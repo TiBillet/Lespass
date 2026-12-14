@@ -1,0 +1,52 @@
+{% comment %}
+ÉTAPE ÉTALONNAGE — étalonnage du débitmètre en une tirée
+/ CALIBRATION STAGE — one-pour flow meter calibration
+
+LOCALISATION : controlvanne/templates/controlvanne/partial/etapes/etalonnage.html
+
+Visible quand data-etat="etalonnage" (voir tireuse.css).
+La demande est faite depuis le panneau de /controlvanne/kiosk/
+(controlvanne/controles_tireuse_views.py). L'état est lu en base
+(controlvanne/etat_ecran.py, etat_d_etalonnage) et posé par
+ecran_tireuse.js dans data-etalonnage sur la racine de la tireuse.
+Une seule vue est visible, selon data-etalonnage :
+- attente : la dose est demandée, on attend la carte gérant ;
+- service : la carte gérant est posée, la dose coule ;
+- saisie  : la dose est servie, le gérant lit le verre doseur et saisit
+            le volume lu sur le panneau.
+/ Visible when data-etat="etalonnage". One view per data-etalonnage value.
+
+Champs écrits par ecran_tireuse.js :
+etalonnage-dose-cl, etalonnage-volume-mesure-cl, volume-cl
+{% endcomment %}
+{% load i18n %}
+<section class="stage stage--etalonnage" data-testid="tireuse-etape-etalonnage">
+  <div class="screen screen--center">
+    <div class="done" aria-live="polite">
+      <div class="done__mark" aria-hidden="true">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
+          <path d="M7 3 h10 l-1.5 17 a1 1 0 0 1 -1 1 h-5 a1 1 0 0 1 -1 -1 z M7.5 9 h9"
+                stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h1 class="screen__title">
+        {% translate "Étalonnage" %} — <span data-champ="etalonnage-dose-cl"></span>&nbsp;cl
+      </h1>
+
+      <p class="done__line etalonnage__vue etalonnage__vue--attente" data-testid="tireuse-etalonnage-attente">
+        {% translate "Posez votre carte gérant sur le lecteur." %}
+      </p>
+
+      <p class="done__line etalonnage__vue etalonnage__vue--service" data-testid="tireuse-etalonnage-service">
+        {% translate "Servi" %} : <strong><span data-champ="volume-cl">0</span>&nbsp;cl</strong>
+      </p>
+
+      <div class="etalonnage__vue etalonnage__vue--saisie" data-testid="tireuse-etalonnage-saisie">
+        <p class="done__line">
+          {% translate "Le Pi a mesuré" %} <strong><span data-champ="etalonnage-volume-mesure-cl"></span>&nbsp;cl</strong>.
+        </p>
+        <p class="done__balance">{% translate "Lisez le verre doseur et saisissez le volume dans l'admin." %}</p>
+      </div>
+    </div>
+  </div>
+</section>

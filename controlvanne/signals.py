@@ -20,9 +20,9 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
-from django.utils.translation import gettext
 
 from .groupes_ws import pousser_aux_kiosks, uuid_du_lieu_courant
+from .etat_ecran import snapshot_de_la_tireuse
 from .models import TireuseBec
 
 logger = logging.getLogger(__name__)
@@ -94,58 +94,12 @@ def pousser_etat_de_la_tireuse(tireuse):
     uuid_du_lieu = uuid_du_lieu_courant()
 
     def pousser_snapshot_apres_commit():
-        payload = _snapshot_for_bec(tireuse)
+        payload = snapshot_de_la_tireuse(tireuse)
         # Écran de cette tireuse + liste des tireuses du lieu
         # / This tap's screen + the venue's tap list
         pousser_aux_kiosks(tireuse.uuid, payload, uuid_du_lieu)
 
     transaction.on_commit(pousser_snapshot_apres_commit)
-
-
-# ──────────────────────────────────────────────────────────────────────
-# Helper : snapshot WebSocket
-# ──────────────────────────────────────────────────────────────────────
-
-
-def _snapshot_for_bec(tb):
-    """Construit le payload WebSocket pour une tireuse.
-    / Builds the WebSocket payload for a tap."""
-    if not tb.enabled:
-        return {
-            "tireuse_bec": tb.nom_tireuse,
-            "tireuse_bec_uuid": str(tb.uuid),
-            "maintenance": True,
-            "present": False,
-            "authorized": False,
-            "vanne_ouverte": False,
-            "message": gettext("En maintenance"),
-        }
-
-    from .models import RfidSession
-
-    # Session NFC ouverte la plus recente (ended_at=null = carte posee)
-    # / Most recent open NFC session (ended_at=null = card present)
-    open_session = (
-        RfidSession.objects.filter(tireuse_bec=tb, ended_at__isnull=True)
-        .order_by("-started_at")
-        .first()
-    )
-
-    return {
-        "tireuse_bec": tb.nom_tireuse,
-        "tireuse_bec_uuid": str(tb.uuid),
-        "liquid_label": tb.liquid_label,
-        "present": bool(open_session and open_session.uid),
-        "authorized": bool(open_session.authorized) if open_session else False,
-        "vanne_ouverte": False,
-        "volume_ml": float(open_session.volume_end_ml if open_session else 0.0),
-        "debit_cl_min": 0.0,
-        "reservoir_ml": float(tb.reservoir_ml),
-        "reservoir_max_ml": tb.reservoir_max_ml,
-        "prix_litre": str(tb.prix_litre),
-        "message": "",
-        "uid": open_session.uid if open_session else None,
-    }
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -227,11 +181,11 @@ def tireusebec_post_save(sender, instance, created, **kwargs):
 
     TENANT-SAFE : ce signal est déclenché par un save() en contexte HTTP
     (tenant déjà résolu par TenantMainMiddleware). Le payload est construit
-    en synchrone par _snapshot_for_bec() AVANT l'envoi async.
+    en synchrone par snapshot_de_la_tireuse() (etat_ecran.py) AVANT l'envoi async.
     Le consumer state_update() ne fait aucune requête DB — il transmet le JSON.
     / TENANT-SAFE: this signal is triggered by a save() in HTTP context
     (tenant already resolved by TenantMainMiddleware). The payload is built
-    synchronously by _snapshot_for_bec() BEFORE the async send.
+    synchronously by snapshot_de_la_tireuse() BEFORE the async send.
     The consumer state_update() does no DB queries — it forwards the JSON.
     """
 

@@ -66,8 +66,8 @@ class EnvoyeurImmediat(EnvoyeurDEvenements):
     def demarrer(self):
         pass
 
-    def envoyer(self, event_type, uid, volume_ml):
-        self._envoyer_maintenant((event_type, uid, volume_ml))
+    def envoyer(self, event_type, uid, volume_ml, carte_a_retirer=False):
+        self._envoyer_maintenant((event_type, uid, volume_ml, carte_a_retirer))
 
 
 class FauxLecteurAvecCarte:
@@ -139,14 +139,19 @@ class FauxClientDuServeur:
         self.reponse_a_authorize = reponse_a_authorize
         self.evenements_en_erreur_reseau = evenements_en_erreur_reseau
         self.evenements_envoyes = []
+        # Types des événements envoyés avec carte_a_retirer=True (minuteur)
+        # / Types of the events sent with carte_a_retirer=True (timer)
+        self.evenements_avec_carte_a_retirer = []
 
     def authorize(self, uid):
         return self.reponse_a_authorize
 
-    def send_event(self, event_type, uid, volume_ml=0):
+    def send_event(self, event_type, uid, volume_ml=0, carte_a_retirer=False):
         if event_type in self.evenements_en_erreur_reseau:
             raise BackendError(f"Erreur reseau simulee sur {event_type}")
         self.evenements_envoyes.append((event_type, uid, volume_ml))
+        if carte_a_retirer:
+            self.evenements_avec_carte_a_retirer.append(event_type)
         return {"status": "ok"}
 
 
@@ -198,7 +203,6 @@ def reponse_autorisee(**champs_en_plus):
     reponse = {
         "authorized": True,
         "session_id": 1,
-        "is_maintenance": False,
         "allowed_ml": 1000.0,
         "solde_centimes": 500,
         "message": "OK",
@@ -430,10 +434,12 @@ class FauxClientQuiCompteLesAuthorize(FauxClientDuServeur):
         self.uid_des_authorize.append(uid)
         return super().authorize(uid)
 
-    def send_event(self, event_type, uid, volume_ml=0):
+    def send_event(self, event_type, uid, volume_ml=0, carte_a_retirer=False):
         if event_type == "pour_update" and self.horloge is not None:
             self.horloge.sleep(self.duree_d_un_pour_update_s)
-        return super().send_event(event_type, uid, volume_ml)
+        return super().send_event(
+            event_type, uid, volume_ml, carte_a_retirer=carte_a_retirer
+        )
 
 
 def jouer_un_scenario(monkeypatch, lectures, client=None, envoyeur=None):
@@ -716,7 +722,7 @@ class FauxClientBloquable(FauxClientDuServeur):
         # Vrai seulement PENDANT un envoi bloqué / True only DURING a blocked send
         self.envoi_bloque_en_cours = False
 
-    def send_event(self, event_type, uid, volume_ml=0):
+    def send_event(self, event_type, uid, volume_ml=0, carte_a_retirer=False):
         if event_type in self.types_bloques:
             self.envoi_bloque_en_cours = True
             self.envoi_bloque_commence.set()
@@ -724,7 +730,9 @@ class FauxClientBloquable(FauxClientDuServeur):
             self.envoi_bloque_en_cours = False
         if event_type in self.types_en_erreur_imprevue:
             raise ValueError("reponse 200 qui n'est pas du JSON (simulee)")
-        return super().send_event(event_type, uid, volume_ml)
+        return super().send_event(
+            event_type, uid, volume_ml, carte_a_retirer=carte_a_retirer
+        )
 
 
 class TestEnvoyeurDEvenements:
@@ -855,9 +863,9 @@ class FauxEnvoyeurQuiNote(EnvoyeurImmediat):
         self.journal = journal
         self.libre = libre
 
-    def envoyer(self, event_type, uid, volume_ml):
+    def envoyer(self, event_type, uid, volume_ml, carte_a_retirer=False):
         self.journal.append(f"depot {event_type} {uid}")
-        super().envoyer(event_type, uid, volume_ml)
+        super().envoyer(event_type, uid, volume_ml, carte_a_retirer=carte_a_retirer)
 
     def est_libre(self):
         return self.libre
@@ -958,3 +966,82 @@ class TestPlafondPendantUnEnvoiBloque:
         assert vanne.volume_ml_a_la_premiere_fermeture is not None
         assert 100.0 <= vanne.volume_ml_a_la_premiere_fermeture < 130.0
 
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Minuteur d'inactivité : 5 minutes sans débit ferment la vanne
+# / Inactivity timer: 5 minutes without flow close the valve
+# ──────────────────────────────────────────────────────────────────────
+
+
+class FauxLecteurQuiVerseUneFois(FauxLecteurAScenario):
+    """
+    Rejoue le scénario de lectures, et fait couler un peu de bière (10 impulsions)
+    à une seule lecture, si la vanne est ouverte.
+    / Replays the reads, and pours a little beer at one given read.
+    """
+
+    def __init__(self, lectures, vanne, client, numero_de_la_lecture_qui_verse):
+        super().__init__(lectures, vanne, client)
+        self.numero_de_la_lecture_qui_verse = numero_de_la_lecture_qui_verse
+
+    def read_uid(self):
+        numero_de_cette_lecture = len(self.etat_a_chaque_lecture)
+        if (
+            numero_de_cette_lecture == self.numero_de_la_lecture_qui_verse
+            and self.vanne.est_ouverte
+        ):
+            self.controleur.flow_meter.total_pulses += 10
+        return super().read_uid()
+
+
+class TestMinuteurSansDebit:
+    """
+    La vanne ouverte chauffe : 5 minutes sans débit la ferment, et l'écran
+    demande de retirer la carte. Un tour de boucle dure 0,1 s sur la fausse
+    horloge : 3 000 lectures font 5 minutes.
+    / An open valve heats up: 5 minutes without flow close it. One loop turn is
+    0.1 s on the fake clock: 3,000 reads make 5 minutes.
+    """
+
+    def test_5_minutes_sans_debit_ferment_la_vanne_et_demandent_de_retirer_la_carte(
+        self, monkeypatch
+    ):
+        """
+        Carte gérant posée (pas de plafond), rien ne coule : la vanne se ferme
+        vers 300 s, pour_end part avec carte_a_retirer, et la carte restée posée
+        ne rouvre pas la vanne (un seul authorize).
+        / Nothing flows: the valve closes around 300 s, pour_end carries
+        carte_a_retirer, the card left on does not reopen the valve.
+        """
+        client = FauxClientQuiCompteLesAuthorize(reponse_autorisee(allowed_ml=0.0))
+        lectures = [CARTE] * 3200
+        lecteur, _vanne, client = jouer_un_scenario(monkeypatch, lectures, client=client)
+
+        etats = lecteur.etat_a_chaque_lecture
+        assert etats[2900]["vanne_ouverte"] is True
+        assert etats[-1]["vanne_ouverte"] is False
+        assert client.evenements_avec_carte_a_retirer == ["pour_end"]
+        assert client.nombre_d_authorize == 1
+
+    def test_un_debit_a_250_secondes_repousse_la_fermeture(self, monkeypatch):
+        """
+        Un peu de bière coule vers 250 s : le minuteur repart, la vanne est
+        encore ouverte à 320 s, et rien n'est envoyé avec carte_a_retirer.
+        / A little flow around 250 s restarts the timer: still open at 320 s.
+        """
+        horloge = FausseHorloge()
+        monkeypatch.setattr(module_du_controleur, "time", horloge)
+        client = FauxClientQuiCompteLesAuthorize(reponse_autorisee(allowed_ml=0.0))
+        vanne = FausseVanneQuiSeSouvient()
+        lecteur = FauxLecteurQuiVerseUneFois(
+            [CARTE] * 3200, vanne, client, numero_de_la_lecture_qui_verse=2500
+        )
+        controleur = TibeerController(
+            lecteur, vanne, FauxDebitmetre(6.5), client, EnvoyeurImmediat(client)
+        )
+        lecteur.controleur = controleur
+        controleur.run()
+
+        assert lecteur.etat_a_chaque_lecture[-1]["vanne_ouverte"] is True
+        assert client.evenements_avec_carte_a_retirer == []

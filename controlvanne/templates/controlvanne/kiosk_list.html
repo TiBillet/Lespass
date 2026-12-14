@@ -1,14 +1,18 @@
 {% extends "controlvanne/base_tireuse.html" %}
 {% load i18n static %}
 {% comment %}
-KIOSK LIST — toutes les tireuses actives, en vignettes
-/ KIOSK LIST — all active taps, as thumbnails
+KIOSK LIST — toutes les tireuses, en vignettes, avec leurs contrôles
+/ KIOSK LIST — all taps, as thumbnails, with their controls
 
 LOCALISATION : controlvanne/templates/controlvanne/kiosk_list.html
 
 Vue : KioskViewSet.list (controlvanne/viewsets.py)
 WebSocket : /ws/rfid/all/ — reçoit les messages de toutes les tireuses.
 Chaque vignette : partial/tireuse_vignette.html
+Page d'admin : chaque vignette porte son panneau de contrôle
+(partial/panneau_gerant.html) : état et étalonnage, en HTMX. L'écran, lui,
+reste piloté par les messages JSON du WebSocket (ecran_tireuse.js).
+/ For the venue admin, each thumbnail has its HTMX control panel.
 {% endcomment %}
 
 {% block title %}{{ config.organisation|default:"TiBillet" }} — {% translate "All taps" %}{% endblock %}
@@ -20,8 +24,8 @@ Chaque vignette : partial/tireuse_vignette.html
     <h1 class="tireuses-page__titre">{{ config.organisation|default:"TiBillet" }}</h1>
 
     <div id="cards-grid" class="tireuses-grille" data-slug-focus="all" data-testid="kiosk-cards-grid">
-      {% for bec in becs %}
-        {% include "controlvanne/partial/tireuse_vignette.html" with bec=bec %}
+      {% for tireuse_et_panneau in tireuses_et_panneaux %}
+        {% include "controlvanne/partial/tireuse_vignette.html" with bec=tireuse_et_panneau.bec panneau=tireuse_et_panneau.panneau %}
       {% empty %}
         <p class="tireuses-vide" data-testid="kiosk-no-tap">{% translate "No tap configured." %}</p>
       {% endfor %}
@@ -32,5 +36,23 @@ Chaque vignette : partial/tireuse_vignette.html
 {% endblock %}
 
 {% block scripts %}
-<script src="{% static 'controlvanne/js/ecran_tireuse.js' %}?v=8"></script>
+<script src="{% static 'controlvanne/js/ecran_tireuse.js' %}?v=10"></script>
+{# HTMX pour les panneaux de contrôle / HTMX for the control panels #}
+  <script src="{% static 'django_htmx/htmx.min.js' %}"></script>
+  <script>
+    // Jeton CSRF sur chaque requête HTMX (les routes sont des POST de session)
+    // / CSRF token on every HTMX request
+    document.addEventListener('htmx:configRequest', function (evenement) {
+      evenement.detail.headers['X-CSRFToken'] = '{{ csrf_token }}';
+    });
+    // Une erreur de saisie répond 422 avec le panneau et son message.
+    // Par défaut htmx n'affiche pas les réponses 4xx : on l'autorise pour 422.
+    // / htmx does not swap 4xx by default: allow it for 422.
+    document.addEventListener('htmx:beforeSwap', function (evenement) {
+      if (evenement.detail.xhr.status === 422) {
+        evenement.detail.shouldSwap = true;
+        evenement.detail.isError = false;
+      }
+    });
+  </script>
 {% endblock %}

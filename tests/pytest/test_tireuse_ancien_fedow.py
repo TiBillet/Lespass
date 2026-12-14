@@ -323,7 +323,7 @@ def _creer_une_tireuse(lieu, prix_du_litre_en_euros):
         )
         tireuse = TireuseBec.objects.create(
             nom_tireuse=f"TEST tireuse ancien Fedow {identifiant}",
-            enabled=True,
+            etat="EN_SERVICE",
             fut_actif=fut,
             reservoir_illimite=True,
         )

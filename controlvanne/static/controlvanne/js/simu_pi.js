@@ -266,12 +266,19 @@
           section_debit.style.display = "block";
           affichage_autorise.textContent = Math.round(volume_autorise_ml) + " ml";
 
-          afficher_message(
-            libelle("libelleVanneOuverteSolde") + " " +
-              (resultat.solde_centimes / 100).toFixed(2) +
-              " \u20ac — " + libelle("libelleOuvrezLeRobinet"),
-            false
-          );
+          // Carte gérant (service offert, rinçage, étalonnage) : pas de solde dans
+          // la réponse. On n'affiche alors que l'invitation à ouvrir le robinet.
+          // / Manager card: no balance in the answer, show the invitation only.
+          if (resultat.solde_centimes === undefined) {
+            afficher_message(libelle("libelleOuvrezLeRobinet"), false);
+          } else {
+            afficher_message(
+              libelle("libelleVanneOuverteSolde") + " " +
+                (resultat.solde_centimes / 100).toFixed(2) +
+                " \u20ac — " + libelle("libelleOuvrezLeRobinet"),
+              false
+            );
+          }
 
           // Envoyer pour_start (comme le Pi fait juste apres valve.open())
           // / Send pour_start (like the Pi does right after valve.open())

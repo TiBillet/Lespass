@@ -77,19 +77,60 @@
    * sends vanne_ouverte=true when the card is badged.
    *
    * @param {Object} payload — message WebSocket
-   * @param {Object} tireuse — mémoire de la tireuse (voir plus bas)
-   * @return {string} veille | service | tirage | fin | refus | maintenance
+   * ORDRE (le premier qui correspond gagne) :
+   * 1. refus : la carte posée est refusée ;
+   * 2. carte posée, selon le mode de la session (payload.mode) :
+   *    étalonnage, rinçage, sinon service / tirage (client ou offert) ;
+   * 3. retirer : le Pi a fermé la vanne carte encore posée (5 min sans débit) ;
+   * 4. fin de session : étalonnage (saisie), rinçage (volume rincé), ou
+   *    « Santé » si de la bière a été servie ;
+   * 5. sinon « repos » : l'écran de repos dépend de l'état de la tireuse
+   *    (voir etatDeRepos).
+   * Une session ouverte garde donc son écran même si l'admin change l'état
+   * de la tireuse : le changement ne vaut qu'au badge suivant.
+   * / Order: refusal, card present (by session mode), remove card, end of
+   * session, else rest. An open session keeps its screen.
+   *
+   * @param {Object} payload — message WebSocket
+   * @return {string} refus | etalonnage | rincage | service | tirage |
+   *                  retirer | fin | repos
    */
-  function choisirEtat(payload, tireuse) {
-    if (payload.maintenance) return "maintenance";
+  function choisirEtat(payload) {
     if (payload.present && payload.authorized === false) return "refus";
-    if (payload.present && Number(payload.volume_ml) > 0) return "tirage";
-    if (payload.present) return "service";
-    // « Santé » et bilan dès que la session se termine avec de la bière
-    // servie : carte retirée, ou plafond atteint carte encore posée.
-    // / "Cheers" and summary as soon as the session ends with beer served.
-    if (payload.session_done && Number(payload.volume_ml) > 0) return "fin";
-    return tireuse.en_maintenance ? "maintenance" : "veille";
+    if (payload.present) {
+      if (payload.mode === "ETALONNAGE") return "etalonnage";
+      if (payload.mode === "RINCAGE") return "rincage";
+      if (Number(payload.volume_ml) > 0) return "tirage";
+      return "service";
+    }
+    if (payload.carte_a_retirer) return "retirer";
+    if (payload.session_done) {
+      if (payload.mode === "ETALONNAGE") return "etalonnage";
+      if (payload.mode === "RINCAGE") return "rincage";
+      // « Santé » et bilan dès que la session se termine avec de la bière
+      // servie : carte retirée, ou plafond atteint carte encore posée.
+      // / "Cheers" and summary as soon as the session ends with beer served.
+      if (Number(payload.volume_ml) > 0) return "fin";
+    }
+    return "repos";
+  }
+
+  /**
+   * Écran de repos d'une tireuse, sans carte posée.
+   * / Resting screen of a tap, no card present.
+   *
+   * - un étalonnage en cours (attente d'une carte, ou saisie du volume lu) ;
+   * - sinon selon le sélecteur de l'admin : veille (en service), rinçage,
+   *   maintenance.
+   *
+   * @param {Object} tireuse — mémoire de la tireuse
+   * @return {string} etalonnage | rincage | maintenance | veille
+   */
+  function etatDeRepos(tireuse) {
+    if (tireuse.etalonnage) return "etalonnage";
+    if (tireuse.etat_tireuse === "RINCAGE") return "rincage";
+    if (tireuse.etat_tireuse === "MAINTENANCE") return "maintenance";
+    return "veille";
   }
 
 
@@ -109,7 +150,12 @@
     var racine = racines[i];
     tireuses_de_la_page[racine.dataset.tireuseUuid] = {
       racine: racine,
-      en_maintenance: racine.dataset.etat === "maintenance",
+      // État du sélecteur de l'admin : EN_SERVICE, RINCAGE ou MAINTENANCE
+      // / Admin selector state
+      etat_tireuse: racine.dataset.etatTireuse || "EN_SERVICE",
+      // Étalonnage en cours : "attente", "service", "saisie" ou null
+      // / Current calibration step, or null
+      etalonnage: racine.dataset.etalonnage || null,
       minuteur_retour: null,
     };
   }
@@ -118,16 +164,58 @@
   // / Puts a tap back to idle and clears the card values
   function revenirAuRepos(tireuse) {
     tireuse.minuteur_retour = null;
-    tireuse.racine.dataset.etat = tireuse.en_maintenance ? "maintenance" : "veille";
+    var etat_de_repos = etatDeRepos(tireuse);
+    tireuse.racine.dataset.etat = etat_de_repos;
+    tireuse.racine.dataset.mode = "";
     ecrireChamp(tireuse.racine, "prenom", "");
     ecrireChamp(tireuse.racine, "carte", "");
     ecrireChamp(tireuse.racine, "solde-depart", "—");
     ecrireChamp(tireuse.racine, "solde", "—");
-    // En maintenance : vide et pas "0", pour cacher la ligne « Volume rincé »
-    // / In maintenance: empty, not "0", to hide the "rinsed volume" line
-    ecrireChamp(tireuse.racine, "volume-cl", tireuse.en_maintenance ? "" : "0");
+    ecrireChamp(tireuse.racine, "volume-cl", "0");
     ecrireChamp(tireuse.racine, "prix-servi", "—");
     ecrireChamp(tireuse.racine, "message", "");
+  }
+
+  /**
+   * Garde en mémoire l'état de la tireuse et l'étalonnage portés par le message.
+   * / Keeps in memory the tap state and calibration carried by the message.
+   *
+   * Seuls les messages complets portent etat_tireuse (viewsets.py,
+   * etat_ecran.py) : un refus ne le porte pas, et ne change rien.
+   * Dans un message complet, « etalonnage » absent veut dire « aucun ».
+   *
+   * COMMUNICATION :
+   * Émet « tireuse-panneau » sur la racine de la tireuse quand le Pi fait
+   * avancer l'étalonnage (vers "service" ou "saisie") ou quand l'état de la
+   * tireuse change. Le panneau de contrôle de /controlvanne/kiosk/
+   * (partial/panneau_gerant.html) l'écoute et se recharge par HTMX.
+   * Pas d'événement quand l'étalonnage se vide : la réponse de la validation
+   * affiche le résultat (ancien → nouveau facteur), un rechargement l'effacerait.
+   * / Emits "tireuse-panneau" when the Pi moves the calibration on, or the
+   * state changes. Not when the calibration ends (the result would be erased).
+   */
+  function memoriserEtatDeLaTireuse(tireuse, payload) {
+    if (!payload.etat_tireuse) return;
+
+    var etat_avant = tireuse.etat_tireuse;
+    var etalonnage_avant = tireuse.etalonnage;
+    tireuse.etat_tireuse = payload.etat_tireuse;
+    tireuse.etalonnage = payload.etalonnage || null;
+    tireuse.racine.dataset.etalonnage = tireuse.etalonnage || "";
+
+    if (payload.dose_ml !== undefined) {
+      ecrireChamp(tireuse.racine, "etalonnage-dose-cl", formaterCentilitres(payload.dose_ml));
+    }
+    if (payload.volume_mesure_ml !== undefined) {
+      ecrireChamp(tireuse.racine, "etalonnage-volume-mesure-cl", formaterCentilitres(payload.volume_mesure_ml));
+    }
+
+    var le_pi_a_avance = tireuse.etalonnage !== etalonnage_avant
+      && (tireuse.etalonnage === "service" || tireuse.etalonnage === "saisie");
+    var l_etat_a_change = tireuse.etat_tireuse !== etat_avant;
+    if (le_pi_a_avance || l_etat_a_change) {
+      tireuse.racine.dispatchEvent(new CustomEvent("tireuse-panneau"));
+    }
   }
 
 
@@ -138,23 +226,16 @@
 
   function appliquerMessage(tireuse, payload) {
     var racine = tireuse.racine;
-    var etat = choisirEtat(payload, tireuse);
-    var etat_actuel = racine.dataset.etat;
+    memoriserEtatDeLaTireuse(tireuse, payload);
+    var etat = choisirEtat(payload);
 
-    // Le bilan reste affiché jusqu'à la fin de son minuteur.
-    // Le Pi envoie souvent un « carte retirée » juste après : on l'ignore.
-    // Une nouvelle carte posée, elle, passe tout de suite.
+    // Le bilan (« Santé », fin de rinçage) reste affiché jusqu'à la fin de son
+    // minuteur. Le Pi envoie souvent un « carte retirée » juste après : on
+    // l'ignore. Une nouvelle carte posée, elle, passe tout de suite.
     // / The summary stays until its timer ends. A new card goes through.
-    var bilan_en_cours = etat_actuel === "fin" && tireuse.minuteur_retour;
-    if (bilan_en_cours && (etat === "veille" || etat === "maintenance")) {
-      tireuse.en_maintenance = Boolean(payload.maintenance);
+    var bilan_en_cours = Boolean(tireuse.minuteur_retour);
+    if (bilan_en_cours && etat === "repos") {
       return;
-    }
-
-    // Mémoire : tireuse en maintenance ? (un refus ne change rien)
-    // / Memory: is the tap in maintenance? (a refusal changes nothing)
-    if (etat !== "refus") {
-      tireuse.en_maintenance = Boolean(payload.maintenance);
     }
 
     // Un seul minuteur par tireuse / One timer per tap
@@ -163,13 +244,24 @@
       tireuse.minuteur_retour = null;
     }
 
-    // Veille, ou maintenance sans rinçage : on efface les valeurs de la carte
-    // / Idle, or maintenance without rinse: clear the card values
-    var repos_en_maintenance = etat === "maintenance" && !payload.present && !payload.session_done;
-    if (etat === "veille" || repos_en_maintenance) {
+    // --- Niveau du fût (vignettes de la liste) ---
+    if (payload.reservoir_ml !== undefined && payload.reservoir_max_ml > 0) {
+      var pourcentage = Math.max(0, Math.min(payload.reservoir_ml / payload.reservoir_max_ml * 100, 100));
+      racine.style.setProperty("--niveau-fut", pourcentage.toFixed(1) + "%");
+      ecrireChamp(racine, "niveau-fut", Math.round(pourcentage) + " %");
+    }
+
+    // Au repos : écran de repos, valeurs de la carte effacées. Rien d'autre.
+    // / At rest: resting screen, card values cleared. Nothing else.
+    if (etat === "repos") {
       revenirAuRepos(tireuse);
-    } else {
-      racine.dataset.etat = etat;
+      return;
+    }
+    racine.dataset.etat = etat;
+    // Mode de la session (CLIENT, OFFERT…) : tireuse.css montre « Service
+    // gérant — offert » quand il vaut OFFERT. / Session mode, for the CSS.
+    if (payload.mode !== undefined) {
+      racine.dataset.mode = payload.mode;
     }
 
     // --- Carte : prénom et 4 derniers caractères de l'UID ---
@@ -192,10 +284,9 @@
       ecrireChamp(racine, "solde", payload.solde_affiche);
     }
 
-    // --- Volume servi ---
-    // En maintenance, le volume n'a de sens que pendant un rinçage (carte posée)
-    // / In maintenance, volume only matters during a rinse (card present)
-    if (payload.volume_ml !== undefined && etat !== "veille" && !repos_en_maintenance) {
+    // --- Volume servi (ou rincé) ---
+    // / Served (or rinsed) volume
+    if (payload.volume_ml !== undefined) {
       var volume_ml = Number(payload.volume_ml) || 0;
       ecrireChamp(racine, "volume-cl", formaterCentilitres(volume_ml));
     }
@@ -207,25 +298,17 @@
       ecrireChamp(racine, "prix-servi", payload.prix_servi_affiche);
     }
 
-    // --- Niveau du fût (vignettes de la liste) ---
-    if (payload.reservoir_ml !== undefined && payload.reservoir_max_ml > 0) {
-      var pourcentage = Math.max(0, Math.min(payload.reservoir_ml / payload.reservoir_max_ml * 100, 100));
-      racine.style.setProperty("--niveau-fut", pourcentage.toFixed(1) + "%");
-      ecrireChamp(racine, "niveau-fut", Math.round(pourcentage) + " %");
-    }
-
-    // --- Message du serveur (refus, maintenance, liste) ---
-    if (payload.message !== undefined && etat !== "veille") {
+    // --- Message du serveur (refus, rinçage, liste) ---
+    if (payload.message !== undefined) {
       ecrireChamp(racine, "message", payload.message);
     }
 
-    // --- Retour automatique en veille (écran non tactile) ---
-    if (etat === "fin") {
-      tireuse.minuteur_retour = setTimeout(function () { revenirAuRepos(tireuse); }, DELAI_RETOUR_APRES_FIN_MS);
-    }
-    // Fin de rinçage : on garde le volume rincé à l'écran, puis on l'efface
-    // / End of rinse: keep the rinsed volume on screen, then clear it
-    if (etat === "maintenance" && payload.session_done) {
+    // --- Retour automatique au repos (écran non tactile) ---
+    // « Santé », et fin de rinçage (le volume rincé reste affiché un moment).
+    // L'étalonnage et « Retirez la carte » restent jusqu'au message suivant.
+    // / "Cheers" and end of rinse go back to rest after a delay.
+    var fin_de_rincage = etat === "rincage" && payload.session_done;
+    if (etat === "fin" || fin_de_rincage) {
       tireuse.minuteur_retour = setTimeout(function () { revenirAuRepos(tireuse); }, DELAI_RETOUR_APRES_FIN_MS);
     }
   }

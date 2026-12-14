@@ -1,21 +1,20 @@
 {% comment %}
-ÉTAPE MAINTENANCE — tireuse hors service ou en rinçage
-/ MAINTENANCE STAGE — tap out of service or being rinsed
+ÉTAPE MAINTENANCE — tireuse verrouillée
+/ MAINTENANCE STAGE — tap locked
 
 LOCALISATION : controlvanne/templates/controlvanne/partial/etapes/maintenance.html
 
 Visible quand data-etat="maintenance" (voir tireuse.css).
-- Au chargement : si la tireuse est désactivée dans l'admin (bec.enabled).
-- En direct : si le payload WebSocket contient maintenance=true.
-Pendant un rinçage (carte maintenance), le volume rincé s'affiche.
-/ Visible when data-etat="maintenance".
-
-Champs écrits par ecran_tireuse.js : message, volume-cl
+La tireuse est en « Maintenance » dans le sélecteur de /controlvanne/kiosk/ :
+toutes les cartes sont refusées, la carte gérant aussi.
+- Au chargement : si bec.etat vaut MAINTENANCE.
+- En direct : si le message WebSocket porte etat_tireuse="MAINTENANCE"
+  (ecran_tireuse.js, etatDeRepos).
+/ Visible when data-etat="maintenance": every card is refused.
 {% endcomment %}
 {% load i18n %}
 <section class="stage stage--maintenance" data-testid="tireuse-etape-maintenance">
   <div class="screen screen--center">
-    {# Pas d'aria-live : le volume rincé change chaque seconde / No aria-live: volume changes every second #}
     <div class="done">
       <div class="done__mark done__mark--maintenance" aria-hidden="true">
         <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
@@ -24,10 +23,7 @@ Champs écrits par ecran_tireuse.js : message, volume-cl
         </svg>
       </div>
       <h1 class="screen__title">{% translate "Tireuse en maintenance" %}</h1>
-      <p class="done__line" data-champ="message"></p>
-      {# Caché par le CSS tant que volume-cl est vide (pas de rinçage en cours) #}
-      {# / Hidden by CSS while volume-cl is empty (no rinse in progress) #}
-      <p class="done__balance maintenance__volume">{% translate "Volume rincé" %} : <strong><span data-champ="volume-cl"></span>&nbsp;cl</strong></p>
+      <p class="done__line">{% translate "La tireuse n'est pas utilisable pour le moment." %}</p>
     </div>
   </div>
 </section>

@@ -795,9 +795,12 @@ def _construire_sections_modules(request):
                 "collapsible": True,
                 "items": [
                     {
-                        # L'ecran public des tireuses, pas le module Kiosk.
-                        # / The taps' public screen, not the Kiosk module.
-                        "title": _("Écran public des tireuses"),
+                        # Toutes les tireuses sur une page : écran de chacune,
+                        # état (en service / rinçage / maintenance) et étalonnage.
+                        # Ce n'est pas le module Kiosk (bornes).
+                        # / Every tap on one page: screen, state and calibration.
+                        # Not the Kiosk module.
+                        "title": _("Écran des tireuses"),
                         "icon": "monitoring",
                         "link": "/controlvanne/kiosk/",
                         "permission": admin_permission,
@@ -818,14 +821,6 @@ def _construire_sections_modules(request):
                         ),
                         "permission": admin_permission,
                     },
-                    {
-                        "title": _("Maintenance cards"),
-                        "icon": "build",
-                        "link": _safe_rev(
-                            "staff_admin:controlvanne_cartemaintenance_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
                     # UN seul historique des tirages. « Sessions » (toutes les
                     # sessions RFID) et « Historique cartes » affichaient le meme
                     # modele avec d'autres colonnes : ils sont retires du menu.
@@ -838,30 +833,6 @@ def _construire_sections_modules(request):
                         "icon": "timeline",
                         "link": _safe_rev(
                             "staff_admin:controlvanne_historiquetireuse_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
-                    {
-                        "title": _("Maintenance history"),
-                        "icon": "plumbing",
-                        "link": _safe_rev(
-                            "staff_admin:controlvanne_historiquemaintenance_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
-                    {
-                        "title": _("Calibration"),
-                        "icon": "tune",
-                        "link": _safe_rev(
-                            "staff_admin:controlvanne_sessioncalibration_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
-                    {
-                        "title": _("Server configuration"),
-                        "icon": "settings",
-                        "link": _safe_rev(
-                            "staff_admin:controlvanne_configurationtireuse_changelist"
                         ),
                         "permission": admin_permission,
                     },
@@ -1592,15 +1563,11 @@ DESCRIPTION_DES_PAGES = {
     "inventaire.mouvementstock": _("Ce qui est entré et sorti."),
     # --- Tireuses connectees ---
     "controlvanne.tireusebec": _("Vos becs et ce qu'ils servent."),
-    "controlvanne.cartemaintenance": _("Les cartes qui ouvrent les vannes."),
     "BaseBillet.futproduct": _("Ce qui est en fût."),
-    "controlvanne.configurationtireuse": _("Les réglages du serveur de tirage."),
-    "controlvanne.sessioncalibration": _("L'étalonnage des débitmètres."),
     "controlvanne.rfidsession": _("Les sessions de tirage."),
     "controlvanne.historiquetireuse": _("Ce qui a coulé, par bec et par carte."),
     "controlvanne.historiquecarte": _("Ce que chaque carte a consommé."),
-    "controlvanne.historiquemaintenance": _("Les interventions sur le matériel."),
-    "/controlvanne/kiosk/": _("L'écran affiché au-dessus des tireuses."),
+    "/controlvanne/kiosk/": _("État, rinçage et étalonnage de chaque tireuse."),
     # --- Kiosk : borne libre-service ---
     "kiosk.borne": _("Vos bornes, leur appairage et leurs services."),
     "kiosk.paymentsintent": _("Les paiements passés en autonomie."),
@@ -1671,15 +1638,11 @@ CATEGORIE_DES_PAGES = {
     "inventaire.mouvementstock": "analyser",
     # --- Tireuses connectees ---
     "controlvanne.tireusebec": "gerer",
-    "controlvanne.cartemaintenance": "gerer",
     "BaseBillet.futproduct": "configurer",
-    "controlvanne.configurationtireuse": "configurer",
-    "controlvanne.sessioncalibration": "configurer",
     "controlvanne.rfidsession": "analyser",
     "controlvanne.historiquetireuse": "analyser",
     "controlvanne.historiquecarte": "analyser",
-    "controlvanne.historiquemaintenance": "analyser",
-    "/controlvanne/kiosk/": "analyser",
+    "/controlvanne/kiosk/": "gerer",
     # --- Kiosk : borne libre-service ---
     "kiosk.borne": "gerer",
     "kiosk.paymentsintent": "analyser",  # journal en lecture seule / read-only log
@@ -1731,7 +1694,7 @@ NOMBRE_DE_PAGES_SANS_ONGLETS = 2
 # pages. Chaque ligne garde la couleur de sa catégorie. Lu par page_de_module()
 # et get_tabs().
 # / Modules shown as a single list, without tabs, whatever their page count.
-MODULES_EN_UNE_SEULE_LISTE = {"caisse", "benevolat"}
+MODULES_EN_UNE_SEULE_LISTE = {"caisse", "benevolat", "tireuses"}
 
 
 def page_de_module(request, slug):
@@ -1820,6 +1783,13 @@ def page_de_module(request, slug):
     if slug == "caisse" and not lieu_en_moteur_legacy():
         lien_ouvrir_la_caisse = MODULE_FIELDS["module_caisse"]["link_url"]
 
+    # Le bouton « Gérer les tireuses », en face du titre du module Tireuses :
+    # la page /controlvanne/kiosk/ (état, rinçage, maintenance, étalonnage).
+    # / "Manage the taps" button on the Taps module page.
+    lien_gerer_les_tireuses = None
+    if slug == MODULE_FIELDS["module_tireuse"]["slug"]:
+        lien_gerer_les_tireuses = "/controlvanne/kiosk/"
+
     # La barre haute d'Unfold et le contenu ne doivent PAS dire la meme chose.
     # `title` alimente {% header_title %}, qui est en realite un fil d'Ariane :
     # on lui donne donc le PARENT (le domaine), et le contenu porte le titre
@@ -1845,6 +1815,7 @@ def page_de_module(request, slug):
         "onglets": onglets,
         "pages_de_l_onglet": pages_affichees,
         "lien_ouvrir_la_caisse": lien_ouvrir_la_caisse,
+        "lien_gerer_les_tireuses": lien_gerer_les_tireuses,
     }
     return render(request, "admin/module_page.html", contexte)
 

@@ -40,8 +40,15 @@ class WsPayload(TypedDict, total=False):
     volume_ml: float  # Volume cumulé depuis le début de la session (ml)
     debit_cl_min: float  # Débit instantané (cL/min)
 
-    # --- Mode maintenance ---
-    maintenance: bool  # True si la tireuse est en mode nettoyage
+    # --- État de la tireuse et mode de la session ---
+    etat_tireuse: str  # EN_SERVICE / RINCAGE / MAINTENANCE (sélecteur de /controlvanne/kiosk/)
+    mode: str  # Mode de la session ouverte : CLIENT / OFFERT / RINCAGE / ETALONNAGE
+    carte_a_retirer: bool  # True : le Pi a fermé la vanne carte posée (5 min sans débit)
+
+    # --- Étalonnage en cours (controlvanne/etat_ecran.py) ---
+    etalonnage: str  # "attente" / "service" / "saisie" ; absent si aucun étalonnage
+    dose_ml: int  # Dose demandée (250, 330 ou 500 ml)
+    volume_mesure_ml: float  # Volume mesuré par le Pi pour la dernière tirée
 
     # --- Contrôle de flux ---
     force_close: bool  # True si Django demande la fermeture immédiate (solde épuisé)

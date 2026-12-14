@@ -447,6 +447,36 @@ MODULE_FIELDS = {
 
 ---
 
+## 17 bis. Page de module : une seule page, sans onglets (modèle LaBoutik)
+
+Chaque module de la sidebar a sa page d'accueil `/admin/module/<slug>/`
+(`page_de_module()`, `Administration/admin/dashboard.py`, gabarit
+`Administration/templates/admin/module_page.html`).
+
+**Par défaut, préférer UNE seule page, sans onglets Gérer / Configurer / Analyser.**
+C'est le modèle de la page Caisse (LaBoutik) : toutes les entrées du module sont
+visibles d'un coup, rangées en blocs (une carte par catégorie, avec une marge entre
+les blocs), et chaque ligne garde la couleur de sa catégorie (pastille d'icône verte
+« Gérer », orange « Configurer », bleue « Analyser », `static/css/tibillet-admin.css`,
+`.tb-pagelist li[data-categorie=...]`). Les onglets cachent des pages : le gestionnaire
+ne les trouve pas.
+
+- Un module passe en une seule page en ajoutant son slug à
+  `MODULES_EN_UNE_SEULE_LISTE` (`dashboard.py`). Rien d'autre : le gabarit range déjà
+  les lignes par catégorie (`{% regroup ... by categorie %}`).
+- Un module d'au plus `NOMBRE_DE_PAGES_SANS_ONGLETS` pages n'a jamais d'onglets.
+- La catégorie de chaque entrée vient de `CATEGORIE_DES_PAGES` (même fichier) ; sa
+  description de `DESCRIPTION_DES_PAGES`. Toute nouvelle entrée de sidebar a besoin des
+  deux, sinon elle tombe dans la catégorie par défaut sans description.
+- Un bouton d'action principal du module (« Ouvrir la caisse », « Gérer les
+  tireuses ») va **en haut à droite du titre** (`.tb-entete-ligne`), et s'ouvre dans un
+  **nouvel onglet** (`target="_blank" rel="noopener"` + texte masqué « (nouvel onglet) »
+  pour les lecteurs d'écran) : l'admin reste ouverte derrière.
+- Ne pas recréer ces couleurs avec des classes Tailwind ou des styles en ligne : elles
+  existent déjà dans `tibillet-admin.css`.
+
+---
+
 ## 18. Patterns avancés fréquents
 
 ### SingletonModelAdmin

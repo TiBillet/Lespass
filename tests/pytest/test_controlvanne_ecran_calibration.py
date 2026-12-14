@@ -1,15 +1,16 @@
 """
-Tests de l'écran kiosk (couleur d'accent, états vides) et de la calibration.
-/ Tests for the kiosk screen (accent color, empty states) and calibration.
+Tests de l'écran kiosk (couleur d'accent, états vides, rechargement).
+/ Tests for the kiosk screen (accent color, empty states, reload).
 
 LOCALISATION : tests/pytest/test_controlvanne_ecran_calibration.py
 
 Couvre les corrections des lots 3 et 4 de l'audit du 2026-09-26 :
 - rendu du kiosk : couleur d'accent du fût, écran « Aucun fût branché » ;
 - palette des couleurs de fût : exactement la palette « Létireuz » ;
-- calibration : serializer, erreurs en 422, application du facteur,
-  « Nouvelle série » datée par le serveur ;
-- FutProductForm : couleur hors format refusée.
+- FutProductForm : couleur hors format refusée ;
+- rechargement des kiosks quand le fût change.
+L'étalonnage du débitmètre est testé dans test_controlvanne_carte_gerant.py.
+/ Calibration is tested in test_controlvanne_carte_gerant.py.
 """
 
 import uuid
@@ -18,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.template.loader import render_to_string
-from django_tenants.utils import schema_context, tenant_context
+from django_tenants.utils import tenant_context
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -97,7 +98,10 @@ def _tireuse_fictive(couleur="#8b5cf6", avec_fut=True):
     return SimpleNamespace(
         uuid=uuid.uuid4(),
         nom_tireuse="Tireuse test rendu",
-        enabled=True,
+        etat="EN_SERVICE",
+        etalonnage_demande_ml=None,
+        etalonnage_demande_le=None,
+        flow_calibration_factor=6.5,
         fut_actif=fut,
         liquid_label="Ramberte" if avec_fut else "Liquide",
         prix_litre=prix_litre,
@@ -133,212 +137,22 @@ class TestRenduKiosk:
 
     def test_07_chaque_vignette_porte_l_accent_de_son_fut(self):
         """Dans la liste, chaque vignette pose l'accent de son propre fût."""
+        from controlvanne.controles_tireuse_views import contexte_du_panneau
+
         tireuse_violette = _tireuse_fictive(couleur="#884dff")
         tireuse_verte = _tireuse_fictive(couleur="#228747")
         html = render_to_string(
             "controlvanne/kiosk_list.html",
-            {"becs": [tireuse_violette, tireuse_verte], "config": None},
+            {
+                "tireuses_et_panneaux": [
+                    {"bec": tireuse_violette, "panneau": contexte_du_panneau(tireuse_violette)},
+                    {"bec": tireuse_verte, "panneau": contexte_du_panneau(tireuse_verte)},
+                ],
+                "config": None,
+            },
         )
         assert "--tireuse-accent: #884dff;" in html
         assert "--tireuse-accent: #228747;" in html
-
-
-# ─────────────────────────────────────────────────────────────────────
-# Calibration / Calibration
-# ─────────────────────────────────────────────────────────────────────
-
-
-NOM_TIREUSE_CALIBRATION = "Tireuse calibration test"
-
-
-@pytest.fixture
-def tireuse_calibration(tenant):
-    """
-    Tireuse désactivée (mode maintenance), avec un débitmètre à 6,5 et un
-    versement de maintenance de 500 ml en attente de saisie.
-    Nettoyée après le test (base dev partagée, pas de rollback).
-    / Disabled tap with a 6.5 flow meter and one pending 500 ml pour.
-    """
-    with tenant_context(tenant):
-        from controlvanne.models import RfidSession, TireuseBec
-        from django.utils import timezone
-        from laboutik.models import PointDeVente, Terminal
-
-        # Restes d'un run précédent (le signal crée un PointDeVente et un
-        # Terminal au même nom, qui ne partent pas avec la tireuse)
-        # / Leftovers from a previous run (signal-created POS and Terminal)
-        TireuseBec.objects.filter(nom_tireuse=NOM_TIREUSE_CALIBRATION).delete()
-        PointDeVente.objects.filter(name=NOM_TIREUSE_CALIBRATION).delete()
-        Terminal.objects.filter(name=NOM_TIREUSE_CALIBRATION).delete()
-
-        tireuse = TireuseBec.objects.create(
-            nom_tireuse=NOM_TIREUSE_CALIBRATION,
-            enabled=False,
-            flow_meter_model="Débitmètre calibration test",
-            flow_calibration_factor=6.5,
-        )
-        maintenant = timezone.now()
-        versement = RfidSession.objects.create(
-            uid="CALIBTST",
-            tireuse_bec=tireuse,
-            authorized=True,
-            is_maintenance=True,
-            started_at=maintenant,
-            ended_at=maintenant,
-            volume_delta_ml=Decimal("500.00"),
-        )
-
-    yield SimpleNamespace(tireuse=tireuse, versement=versement)
-
-    with tenant_context(tenant):
-        RfidSession.objects.filter(tireuse_bec=tireuse).delete()
-        TireuseBec.objects.filter(pk=tireuse.pk).delete()
-        PointDeVente.objects.filter(name=NOM_TIREUSE_CALIBRATION).delete()
-        Terminal.objects.filter(name=NOM_TIREUSE_CALIBRATION).delete()
-
-
-class TestCalibration:
-    """Page, validation et application du facteur de calibration."""
-
-    def test_08_serializer_refuse_un_volume_negatif_ou_vide(self):
-        """Volume négatif, nul, non numérique ou vide → invalide."""
-        from controlvanne.calibration_views import VolumeReelSerializer
-
-        for valeur_incorrecte in ["-5", "0", "abc", ""]:
-            validation = VolumeReelSerializer(
-                data={"volume_reel_ml": valeur_incorrecte}
-            )
-            assert not validation.is_valid(), valeur_incorrecte
-
-        assert VolumeReelSerializer(data={"volume_reel_ml": "487"}).is_valid()
-
-    def test_09_page_de_calibration_repond(self, admin_client, tireuse_calibration):
-        """La page de calibration s'affiche (200) avec la zone des versements."""
-        reponse = admin_client.get(
-            f"/controlvanne/calibration/{tireuse_calibration.tireuse.uuid}/"
-        )
-        assert reponse.status_code == 200
-        assert 'data-testid="calibration-zone-versements"' in reponse.content.decode()
-
-    def test_10_nouvelle_serie_redirige_avec_l_heure_du_serveur(
-        self, admin_client, tireuse_calibration
-    ):
-        """?nouvelle_serie=1 → redirection vers ?depuis=<heure du serveur>."""
-        reponse = admin_client.get(
-            f"/controlvanne/calibration/{tireuse_calibration.tireuse.uuid}/?nouvelle_serie=1"
-        )
-        assert reponse.status_code == 302
-        assert "?depuis=" in reponse["Location"]
-
-    def test_11_volume_invalide_renvoie_422_sans_rien_enregistrer(
-        self, admin_client, tireuse_calibration, tenant
-    ):
-        """Un volume négatif → 422 avec le message, facteur inchangé."""
-        versement = tireuse_calibration.versement
-        reponse = admin_client.post(
-            f"/controlvanne/calibration/{tireuse_calibration.tireuse.uuid}/serie/",
-            data={f"vol_{versement.pk}": "-20", "depuis": ""},
-        )
-        assert reponse.status_code == 422
-        assert 'data-testid="calibration-erreur"' in reponse.content.decode()
-
-        with schema_context(tenant.schema_name):
-            tireuse_calibration.tireuse.refresh_from_db()
-            assert tireuse_calibration.tireuse.flow_calibration_factor == 6.5
-
-    def test_12_aucun_volume_saisi_renvoie_422(self, admin_client, tireuse_calibration):
-        """Formulaire vide → 422 « Saisissez au moins un volume »."""
-        reponse = admin_client.post(
-            f"/controlvanne/calibration/{tireuse_calibration.tireuse.uuid}/serie/",
-            data={"depuis": ""},
-        )
-        assert reponse.status_code == 422
-
-    def test_13_versement_ignore_n_est_pas_compte(
-        self, admin_client, tireuse_calibration
-    ):
-        """Case « ignorer » cochée → le volume saisi n'est pas pris en compte (422)."""
-        versement = tireuse_calibration.versement
-        reponse = admin_client.post(
-            f"/controlvanne/calibration/{tireuse_calibration.tireuse.uuid}/serie/",
-            data={
-                f"vol_{versement.pk}": "480",
-                f"ignorer_{versement.pk}": "1",
-                "depuis": "",
-            },
-        )
-        assert reponse.status_code == 422
-
-    def test_14_volume_valide_applique_le_facteur(
-        self, admin_client, tireuse_calibration, tenant
-    ):
-        """500 ml mesurés, 480 ml dans le verre → facteur 6,5 × 500/480 = 6,7708."""
-        versement = tireuse_calibration.versement
-        reponse = admin_client.post(
-            f"/controlvanne/calibration/{tireuse_calibration.tireuse.uuid}/serie/",
-            data={f"vol_{versement.pk}": "480", "depuis": ""},
-        )
-        assert reponse.status_code == 200
-        assert 'data-testid="calibration-serie-result"' in reponse.content.decode()
-
-        with schema_context(tenant.schema_name):
-            tireuse_calibration.tireuse.refresh_from_db()
-            assert tireuse_calibration.tireuse.flow_calibration_factor == 6.7708
-            versement.refresh_from_db()
-            assert versement.volume_reel_ml == Decimal("480.00")
-
-
-class TestAccesCalibration:
-    """
-    La calibration est réservée aux admins du lieu (audit, point 1.5).
-    is_staff est un drapeau global : il ne suffit plus.
-    / Calibration is for venue admins only; is_staff alone no longer works.
-    """
-
-    def test_19_visiteur_non_connecte_va_a_la_connexion(self, tireuse_calibration):
-        """Pas connecté → redirection vers la page de connexion."""
-        from django.test import Client as DjangoClient
-
-        visiteur = DjangoClient(HTTP_HOST="lespass.tibillet.localhost")
-        reponse = visiteur.get(
-            f"/controlvanne/calibration/{tireuse_calibration.tireuse.uuid}/"
-        )
-        assert reponse.status_code == 302
-
-    def test_20_staff_qui_n_est_pas_admin_du_lieu_est_refuse(self, tireuse_calibration):
-        """Un compte is_staff qui n'administre pas ce lieu → 403, lecture et écriture."""
-        from django.test import Client as DjangoClient
-
-        from AuthBillet.models import TibilletUser
-
-        email = "test-calibration-staff-autre-lieu@example.org"
-        staff_d_un_autre_lieu, _created = TibilletUser.objects.get_or_create(
-            email=email, defaults={"username": email}
-        )
-        staff_d_un_autre_lieu.is_staff = True
-        staff_d_un_autre_lieu.is_active = True
-        staff_d_un_autre_lieu.save()
-        staff_d_un_autre_lieu.client_admin.clear()
-
-        navigateur = DjangoClient(HTTP_HOST="lespass.tibillet.localhost")
-        navigateur.force_login(staff_d_un_autre_lieu)
-        uuid_tireuse = tireuse_calibration.tireuse.uuid
-        assert (
-            navigateur.get(f"/controlvanne/calibration/{uuid_tireuse}/").status_code
-            == 403
-        )
-        assert (
-            navigateur.get(
-                f"/controlvanne/calibration/{uuid_tireuse}/sessions/"
-            ).status_code
-            == 403
-        )
-        versement = tireuse_calibration.versement
-        reponse_envoi = navigateur.post(
-            f"/controlvanne/calibration/{uuid_tireuse}/serie/",
-            data={f"vol_{versement.pk}": "480", "depuis": ""},
-        )
-        assert reponse_envoi.status_code == 403
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -422,7 +236,7 @@ def tireuse_et_deux_futs(tenant):
             name="Fût rechargement B", categorie_article=Product.FUT
         )
         tireuse = TireuseBec.objects.create(
-            nom_tireuse=NOM_TIREUSE_RECHARGEMENT, enabled=True, fut_actif=fut_a
+            nom_tireuse=NOM_TIREUSE_RECHARGEMENT, fut_actif=fut_a
         )
 
     yield SimpleNamespace(tireuse=tireuse, fut_a=fut_a, fut_b=fut_b)

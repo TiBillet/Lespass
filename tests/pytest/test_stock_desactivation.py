@@ -498,7 +498,7 @@ def test_changer_de_fut_vers_un_stock_non_suivi_remet_le_reservoir_a_zero(tenant
         )
         tireuse = TireuseBec.objects.create(
             nom_tireuse=nom_de_la_tireuse,
-            enabled=True,
+            etat="EN_SERVICE",
             fut_actif=premier_fut,
             reservoir_illimite=False,
             reservoir_ml=Decimal("150.00"),

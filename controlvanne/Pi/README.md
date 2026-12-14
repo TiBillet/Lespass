@@ -198,6 +198,14 @@ Variables principales :
 
 La branche git n'est pas dans le `.env` : c'est celle du clone, choisie à l'installation par `install_pi.sh`.
 
+## Vanne fermée après 5 minutes sans débit
+
+Une vanne ouverte chauffe. Si rien ne coule pendant 5 minutes, carte posée, le Pi ferme
+la vanne (`DELAI_SANS_DEBIT_AVANT_FERMETURE_S`, `controllers/tibeer_controller.py`) et
+envoie `pour_end` avec `carte_a_retirer`. L'écran affiche « Vanne fermée — Retirez la
+carte ». La vanne ne rouvre pas tant que la carte n'a pas été retirée puis reposée.
+Cela vaut pour tous les services : client, carte gérant, rinçage, étalonnage.
+
 ## Dépannage
 
 **Aucune lecture de carte :**

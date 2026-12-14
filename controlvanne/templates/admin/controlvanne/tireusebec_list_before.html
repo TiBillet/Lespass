@@ -1,0 +1,26 @@
+{% load i18n %}
+{% comment %}
+BOUTON AU-DESSUS DE LA LISTE DES TIREUSES (admin)
+/ Button above the taps list (admin)
+
+LOCALISATION : controlvanne/templates/admin/controlvanne/tireusebec_list_before.html
+
+Affiché par TireuseBecAdmin (list_before_template).
+Ouvre /controlvanne/kiosk/ : toutes les tireuses sur une page, avec pour
+chacune son état (en service, rinçage, maintenance) et son étalonnage.
+Styles en ligne avec les variables Unfold : Unfold n'embarque ni Bootstrap
+ni les classes Tailwind personnalisées.
+/ Opens /controlvanne/kiosk/: every tap with its state and calibration.
+{% endcomment %}
+<div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px;" data-testid="admin-tireuses-gerer">
+  {# Nouvel onglet : l'admin reste ouverte derrière. / New tab. #}
+  <a href="{% url 'controlvanne-kiosk-list' %}"
+     target="_blank" rel="noopener noreferrer"
+     data-testid="admin-tireuses-ouvrir-kiosk"
+     style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 6px; background-color: var(--color-primary-600, #1d9e75); color: white; font-weight: 600; white-space: nowrap;">
+    <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 18px;">tune</span>
+    {% translate "Gérer les tireuses (rinçage, maintenance, étalonnage)" %}
+    <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 18px;">open_in_new</span>
+    <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">{% translate "(nouvel onglet)" %}</span>
+  </a>
+</div>

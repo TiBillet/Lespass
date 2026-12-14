@@ -121,8 +121,6 @@ LISTES_AVEC_UN_FILTRE_DE_RELATION_EN_LISTE_DEROULANTE = [
     "controlvanne_rfidsession",
     "controlvanne_historiquetireuse",
     "controlvanne_historiquecarte",
-    "controlvanne_historiquemaintenance",
-    "controlvanne_sessioncalibration",
 ]
 
 

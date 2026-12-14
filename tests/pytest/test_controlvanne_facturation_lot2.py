@@ -12,8 +12,7 @@ LOCALISATION : tests/pytest/test_controlvanne_facturation_lot2.py
 - 2.2 : le réservoir est décrémenté en SQL, sur la valeur à jour
 - 2.3 : les montants de l'écran sont calculés par le serveur (mêmes formules)
 - 2.4 : un pour_update coûte peu de requêtes SQL
-- 2.5 : une carte maintenance limitée à certaines tireuses est refusée ailleurs
-- 2.6 : le refus sur tireuse désactivée est poussé au kiosk
+- 2.6 : le refus sur tireuse en maintenance est poussé au kiosk
 
 Les fixtures « asset / tireuse / clé » viennent de test_controlvanne_billing.py.
 Elles sont importées PAR LEUR NOM (pas de « import * »), sinon pytest
@@ -223,7 +222,7 @@ class TestFacturationLot2:
                 carte=carte,
                 tireuse_bec=tireuse_billing,
                 authorized=True,
-                is_maintenance=False,
+                mode=RfidSession.MODE_CLIENT,
             )
             _cloturer_session_et_facturer(tireuse_perimee, session, Decimal("100"))
 
@@ -410,8 +409,8 @@ NOM_TIREUSE_LOT2 = "Tireuse lot2 maintenance test"
 @pytest.fixture
 def tireuse_desactivee_et_sa_cle(tenant):
     """
-    Tireuse hors service (enabled=False) et sa clé API. Supprimées après le test.
-    / Disabled tap and its API key. Deleted after the test.
+    Tireuse en maintenance (verrouillée) et sa clé API. Supprimées après le test.
+    / Tap in maintenance (locked) and its API key. Deleted after the test.
     """
     from fabriques_controlvanne import cle_api_de_la_tireuse
 
@@ -422,7 +421,9 @@ def tireuse_desactivee_et_sa_cle(tenant):
         TireuseBec.objects.filter(nom_tireuse=NOM_TIREUSE_LOT2).delete()
         PointDeVente.objects.filter(name=NOM_TIREUSE_LOT2).delete()
         Terminal.objects.filter(name=NOM_TIREUSE_LOT2).delete()
-        tireuse = TireuseBec.objects.create(nom_tireuse=NOM_TIREUSE_LOT2, enabled=False)
+        tireuse = TireuseBec.objects.create(
+            nom_tireuse=NOM_TIREUSE_LOT2, etat=TireuseBec.MAINTENANCE
+        )
     cle = cle_api_de_la_tireuse(tenant, tireuse)
     yield tireuse, {"HTTP_AUTHORIZATION": f"Api-Key {cle}"}
     with tenant_context(tenant):
@@ -432,66 +433,10 @@ def tireuse_desactivee_et_sa_cle(tenant):
 
 
 class TestRefusAffiches:
-    def test_08_carte_maintenance_limitee_a_une_autre_tireuse(
-        self, billing_client, tireuse_desactivee_et_sa_cle, tireuse_billing, tenant
-    ):
-        """
-        Carte maintenance réservée à tireuse_billing → refusée sur une autre
-        tireuse, avec un refus poussé au kiosk (2.5). Sans restriction → acceptée.
-        """
-        tireuse, headers = tireuse_desactivee_et_sa_cle
-        with tenant_context(tenant):
-            from controlvanne.models import CarteMaintenance
-            from QrcodeCashless.models import CarteCashless
-
-            tag_id = uuid.uuid4().hex[:8].upper()
-            carte = CarteCashless.objects.create(
-                tag_id=tag_id, number=uuid.uuid4().hex[:8].upper()
-            )
-            carte_maintenance = CarteMaintenance.objects.create(
-                carte=carte, produit="Eau claire"
-            )
-            carte_maintenance.tireuses.add(tireuse_billing)
-
-        messages_envoyes = []
-        donnees = {"tireuse_uuid": str(tireuse.uuid), "uid": tag_id}
-        try:
-            with mock.patch(
-                "controlvanne.viewsets.pousser_aux_kiosks",
-                side_effect=lambda uuid_tireuse, payload, uuid_du_lieu: (
-                    messages_envoyes.append(payload)
-                ),
-            ):
-                reponse = _poster(billing_client, headers, "authorize", donnees)
-            assert reponse.json()["authorized"] is False
-            assert "not allowed" in reponse.json()["message"]
-            assert messages_envoyes and messages_envoyes[-1]["authorized"] is False
-
-            # Sans restriction, la même carte est acceptée (tireuse hors service)
-            # / Without restriction, the same card is accepted
-            with tenant_context(tenant):
-                carte_maintenance.tireuses.clear()
-            reponse = _poster(billing_client, headers, "authorize", donnees)
-            assert reponse.json()["authorized"] is True
-            assert reponse.json()["is_maintenance"] is True
-            _poster(
-                billing_client,
-                headers,
-                "event",
-                {**donnees, "event_type": "card_removed", "volume_ml": "0.00"},
-            )
-        finally:
-            with tenant_context(tenant):
-                from controlvanne.models import RfidSession
-
-                RfidSession.objects.filter(uid=tag_id).delete()
-                CarteMaintenance.objects.filter(carte=carte).delete()
-                CarteCashless.objects.filter(pk=carte.pk).delete()
-
     def test_09_tireuse_desactivee_pousse_le_refus_au_kiosk(
         self, billing_client, tireuse_desactivee_et_sa_cle, tenant, asset_tlf
     ):
-        """Carte normale sur tireuse hors service → refus AFFICHÉ sur le kiosk (2.6)."""
+        """Carte normale sur tireuse en maintenance → refus AFFICHÉ sur le kiosk (2.6)."""
         tireuse, headers = tireuse_desactivee_et_sa_cle
         carte = _nouvelle_carte(tenant, asset_tlf, 1000)
         messages_envoyes = []
@@ -508,7 +453,7 @@ class TestRefusAffiches:
                 {"tireuse_uuid": str(tireuse.uuid), "uid": carte.tag_id},
             )
         assert reponse.json()["authorized"] is False
-        assert "disabled" in reponse.json()["message"].lower()
+        assert "maintenance" in reponse.json()["message"].lower()
         assert messages_envoyes, "le refus doit être poussé au kiosk"
         assert messages_envoyes[-1]["present"] is True
         assert messages_envoyes[-1]["authorized"] is False

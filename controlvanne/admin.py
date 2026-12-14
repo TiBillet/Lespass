@@ -5,14 +5,10 @@ Admin du module tireuse connectee (controlvanne).
 LOCALISATION : controlvanne/admin.py
 
 Admins enregistres sur staff_admin_site :
-- CarteMaintenanceAdmin
 - TireuseBecAdmin
 - RfidSessionAdmin
 - HistoriqueTireuseAdmin
 - HistoriqueCarteAdmin
-- HistoriqueMaintenanceAdmin
-- SessionCalibrationAdmin
-- ConfigurationAdmin
 """
 
 import csv
@@ -21,7 +17,6 @@ import datetime
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import SimpleListFilter
-from django.db import connection
 from django.http import HttpResponse
 from django.urls import reverse
 from django.utils.html import format_html
@@ -29,21 +24,16 @@ from django.utils.translation import gettext_lazy as _
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
-from Administration.admin.base import ModelAdmin, SingletonAdmin
+from Administration.admin.base import ModelAdmin
 from unfold.contrib.filters.admin import RelatedDropdownFilter
 from unfold.decorators import display
 
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
-from QrcodeCashless.models import CarteCashless
 from .models import (
-    CarteMaintenance,
-    ConfigurationTireuse,
     HistoriqueCarte,
-    HistoriqueMaintenance,
     HistoriqueTireuse,
     RfidSession,
-    SessionCalibration,
     TireuseBec,
 )
 
@@ -102,74 +92,6 @@ class DateRangeFilter(SimpleListFilter):
         except ValueError:
             pass
         return queryset
-
-
-# ──────────────────────────────────────────────────────────────────────
-# CarteMaintenanceAdmin — cartes NFC de maintenance
-# / CarteMaintenanceAdmin — maintenance NFC cards
-# ──────────────────────────────────────────────────────────────────────
-
-
-@admin.register(CarteMaintenance, site=staff_admin_site)
-class CarteMaintenanceAdmin(ModelAdmin):
-    """
-    Admin pour les cartes NFC de maintenance des tireuses.
-    / Admin for tap maintenance NFC cards.
-    """
-
-    # La colonne « carte » affiche le NUMERO IMPRIME (CarteCashless.__str__), soit
-    # l'identifiant lisible a l'oeil sur la carte physique — le meme que celui
-    # propose par l'autocompletion du formulaire. JAMAIS le Tag ID : il est secret,
-    # qui le connait peut copier la puce.
-    # / The "carte" column shows the PRINTED NUMBER (CarteCashless.__str__). NEVER
-    # the Tag ID: it is secret (chip cloning).
-    list_display = ("carte", "produit", "notes")
-
-    # On cherche sur les DEUX identifiants : le numero imprime (lu sur la carte) et
-    # le Tag ID (lu sur la puce). / Search on BOTH identifiers.
-    search_fields = ("carte__tag_id", "carte__number", "produit", "notes")
-
-    # Champ de recherche au lieu d'une saisie du pk numerique de la carte. On tape
-    # le Tag ID lu sur la puce (ou le numero imprime) et les resultats arrivent en
-    # direct. La recherche s'appuie sur les search_fields de
-    # QrcodeCashless.admin.CarteCashlessAdmin (tag_id, number, user__email).
-    # / Search field instead of typing the card's numeric pk. Type the NFC Tag ID
-    # (or printed number) and results stream in. Relies on CarteCashlessAdmin's
-    # search_fields.
-    autocomplete_fields = ("carte",)
-
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        """
-        Restreint les cartes selectionnables a celles du lieu courant.
-        / Restricts selectable cards to the current venue's.
-
-        INDISPENSABLE meme avec autocomplete_fields : l'autocompletion ne pilote
-        que l'affichage et la recherche. C'est le queryset du champ qui VALIDE la
-        valeur postee. Sans ce filtre, un pk forge pointant vers la carte d'un
-        autre lieu serait accepte — CarteCashless est en SHARED_APPS (schema
-        public), il n'y a aucune isolation automatique.
-        / REQUIRED even with autocomplete_fields: autocompletion only drives
-        display and search. The field's queryset is what VALIDATES the posted
-        value. Without this filter, a forged pk pointing at another venue's card
-        would be accepted — CarteCashless lives in SHARED_APPS (public schema).
-        """
-        if db_field.name == "carte":
-            kwargs["queryset"] = CarteCashless.objects.filter(
-                detail__origine=connection.tenant,
-            ).select_related("detail")
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_add_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_change_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -244,11 +166,12 @@ class TireuseBecForm(forms.ModelForm):
 class TireuseBecAdmin(ModelAdmin):
     """
     Admin principal pour les tireuses physiques.
-    list_editable sur fut_actif, enabled pour modifier rapidement depuis la liste.
+    list_editable sur fut_actif et etat pour modifier rapidement depuis la liste.
+    Au-dessus de la liste, un bouton ouvre /controlvanne/kiosk/ : état, rinçage,
+    maintenance et étalonnage de toutes les tireuses, sur une seule page.
     Le change_form_before_template affiche un lien vers la vue kiosk de la tireuse.
-    / Main admin for physical taps.
-    list_editable on fut_actif, enabled for quick updates from the list.
-    The change_form_before_template shows a link to the tap's kiosk view.
+    / Main admin for physical taps. list_editable on fut_actif and etat. A button
+    above the list opens /controlvanne/kiosk/ (state and calibration).
     """
 
     # Refuse a la creation un nom deja pris par un point de vente ou un terminal.
@@ -261,6 +184,10 @@ class TireuseBecAdmin(ModelAdmin):
     # / Template before the form: link to this tap's kiosk view
     change_form_before_template = "admin/controlvanne/tireusebec_before.html"
 
+    # Template avant la liste : bouton vers la page de gestion des tireuses
+    # / Template before the list: button to the taps management page
+    list_before_template = "admin/controlvanne/tireusebec_list_before.html"
+
     # Le code PIN n'est PAS dans la liste : il n'a d'interet qu'au moment ou l'on installe
     # le Raspberry Pi de CETTE tireuse. On le lit donc en ouvrant la tireuse.
     # / The PIN is NOT in the list view: it only matters when installing THIS tap's Pi.
@@ -272,18 +199,19 @@ class TireuseBecAdmin(ModelAdmin):
         "fut_actif",
         "etat_du_raspberry_pi",
         "volume_restant_cl",
-        "enabled",
+        "etat",
         "bouton_kiosk",
     )
-    list_editable = ("fut_actif", "enabled")
+    list_editable = ("fut_actif", "etat")
+    list_filter = ("etat",)
     fields = (
         "nom_tireuse",
         "fut_actif",
-        "enabled",
+        "etat",
         "reservoir_illimite",
         "notes",
         # Débitmètre de cette tireuse : modèle du capteur et facteur.
-        # Le facteur s'affine avec le bouton « Calibrer le débitmètre ».
+        # Le facteur s'affine par l'étalonnage de /controlvanne/kiosk/.
         # / This tap's flow meter: sensor model and factor.
         "flow_meter_model",
         "flow_calibration_factor",
@@ -375,7 +303,6 @@ class TireuseBecAdmin(ModelAdmin):
         extra_context = extra_context or {}
         if object_id:
             extra_context["kiosk_url"] = f"/controlvanne/kiosk/{object_id}/"
-            extra_context["calibration_url"] = f"/controlvanne/calibration/{object_id}/"
         return super().changeform_view(request, object_id, form_url, extra_context)
 
     @admin.display(description=_("Code PIN du Raspberry Pi"))
@@ -499,6 +426,7 @@ class RfidSessionAdmin(ModelAdmin):
         "tireuse_bec",
         "liquid_label_snapshot",
         "uid",
+        "mode",
         "authorized",
         "started_at",
         "ended_at",
@@ -507,7 +435,7 @@ class RfidSessionAdmin(ModelAdmin):
     # Filtre en liste déroulante avec recherche (Unfold), envoyé par le bouton « Filtrer ».
     # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
     # / Searchable dropdown filter (Unfold), sent by the "Filter" button.
-    list_filter = ("authorized", ("tireuse_bec", RelatedDropdownFilter))
+    list_filter = ("mode", "authorized", ("tireuse_bec", RelatedDropdownFilter))
     search_fields = ("uid", "label_snapshot")
     date_hierarchy = "started_at"
 
@@ -628,9 +556,10 @@ _export_cartes_csv.short_description = _("Export CSV")
 @admin.register(HistoriqueTireuse, site=staff_admin_site)
 class HistoriqueTireuseAdmin(ModelAdmin):
     """
-    Historique des tirages : les sessions de service normales
-    (ni maintenance ni calibration). Filtre plage de dates et export CSV.
-    / Pour history: normal service sessions. Date range filter and CSV export.
+    Historique des tirages : toutes les sessions, avec leur mode (client,
+    offert, rinçage, étalonnage). C'est la seule trace des rinçages : ils ne
+    font ni vente ni stock. Filtre plage de dates et export CSV.
+    / Pour history: all sessions with their mode. The only trace of rinses.
 
     C'est le SEUL historique de service dans la sidebar. Il remplace
     « Sessions » et « Historique cartes », qui montraient le meme modele.
@@ -644,25 +573,22 @@ class HistoriqueTireuseAdmin(ModelAdmin):
         "liquid_label_snapshot",
         "label_snapshot",
         "uid",
+        "mode",
         "authorized",
         "volume_servi_cl",
     )
     # Filtre en liste déroulante avec recherche (Unfold), envoyé par le bouton « Filtrer ».
     # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
     # / Searchable dropdown filter (Unfold), sent by the "Filter" button.
-    list_filter = (DateRangeFilter, ("tireuse_bec", RelatedDropdownFilter), "authorized")
+    list_filter = (
+        DateRangeFilter,
+        ("tireuse_bec", RelatedDropdownFilter),
+        "mode",
+        "authorized",
+    )
     search_fields = ("uid", "label_snapshot", "liquid_label_snapshot")
     date_hierarchy = "started_at"
     actions = [_export_tireuse_csv]
-
-    def get_queryset(self, request):
-        # Exclure les sessions de maintenance et de calibration
-        # / Exclude maintenance and calibration sessions
-        return (
-            super()
-            .get_queryset(request)
-            .filter(is_maintenance=False, is_calibration=False)
-        )
 
     def has_add_permission(self, request, obj=None):
         return False
@@ -738,232 +664,3 @@ class HistoriqueCarteAdmin(ModelAdmin):
         """Volume servi en centilitres.
         / Volume served in centiliters."""
         return f"{obj.volume_delta_ml / 10:.1f}"
-
-
-# ──────────────────────────────────────────────────────────────────────
-# HistoriqueMaintenanceAdmin — sessions de maintenance
-# / HistoriqueMaintenanceAdmin — maintenance sessions
-# ──────────────────────────────────────────────────────────────────────
-
-
-def _export_maintenance_csv(modeladmin, request, queryset):
-    """
-    Exporte les sessions de maintenance au format CSV.
-    / Exports maintenance sessions as CSV.
-    """
-    resp = HttpResponse(content_type="text/csv; charset=utf-8-sig")
-    resp["Content-Disposition"] = 'attachment; filename="historique_maintenance.csv"'
-    writer = csv.writer(resp, delimiter=";")
-    writer.writerow(
-        [
-            _("Date"),
-            _("Tap"),
-            _("Card UID"),
-            _("Maintenance card"),
-            _("Cleaning product"),
-            _("Volume (cl)"),
-            _("Duration (s)"),
-        ]
-    )
-    total_vol = 0
-    for session in queryset.order_by("started_at"):
-        vol_cl = float(session.volume_delta_ml / 10)
-        total_vol += vol_cl
-        writer.writerow(
-            [
-                session.started_at.strftime("%Y-%m-%d %H:%M"),
-                session.tireuse_bec.nom_tireuse if session.tireuse_bec else "",
-                session.uid,
-                str(session.carte_maintenance) if session.carte_maintenance else "",
-                session.produit_maintenance_snapshot,
-                f"{vol_cl:.1f}",
-                session.duration_seconds or "",
-            ]
-        )
-    # Ligne de total en bas du CSV / Total row at the bottom
-    writer.writerow([])
-    writer.writerow([_("TOTAL"), "", "", "", "", f"{total_vol:.1f}", ""])
-    return resp
-
-
-_export_maintenance_csv.short_description = _("Export CSV")
-
-
-@admin.register(HistoriqueMaintenance, site=staff_admin_site)
-class HistoriqueMaintenanceAdmin(ModelAdmin):
-    """
-    Historique filtre sur les sessions de maintenance (is_maintenance=True).
-    / History filtered on maintenance sessions (is_maintenance=True).
-    """
-
-    list_display = (
-        "started_at",
-        "tireuse_bec",
-        "uid",
-        "carte_maintenance",
-        "produit_maintenance_snapshot",
-        "volume_servi_cl",
-        "duree_s",
-    )
-    # Filtre en liste déroulante avec recherche (Unfold), envoyé par le bouton « Filtrer ».
-    # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
-    # / Searchable dropdown filter (Unfold), sent by the "Filter" button.
-    list_filter = (DateRangeFilter, ("tireuse_bec", RelatedDropdownFilter))
-    search_fields = ("uid", "produit_maintenance_snapshot")
-    date_hierarchy = "started_at"
-    actions = [_export_maintenance_csv]
-
-    def get_queryset(self, request):
-        # Filtrer uniquement les sessions de maintenance
-        # / Filter only maintenance sessions
-        return super().get_queryset(request).filter(is_maintenance=True)
-
-    def has_add_permission(self, request, obj=None):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    @admin.display(description=_("Volume (cl)"), ordering="volume_delta_ml")
-    def volume_servi_cl(self, obj):
-        """Volume servi en centilitres.
-        / Volume served in centiliters."""
-        return f"{obj.volume_delta_ml / 10:.1f}"
-
-    @admin.display(description=_("Duration (s)"), ordering="ended_at")
-    def duree_s(self, obj):
-        """Duree de la session en secondes.
-        / Session duration in seconds."""
-        duree = obj.duration_seconds
-        return int(duree) if duree is not None else "—"
-
-
-# ──────────────────────────────────────────────────────────────────────
-# SessionCalibrationAdmin — sessions de calibration du debitmetre
-# / SessionCalibrationAdmin — flow meter calibration sessions
-# ──────────────────────────────────────────────────────────────────────
-
-
-@admin.register(SessionCalibration, site=staff_admin_site)
-class SessionCalibrationAdmin(ModelAdmin):
-    """
-    Historique filtre sur les sessions de calibration (is_calibration=True).
-    Affiche le volume mesure par Django vs le volume reel verse dans un verre gradue,
-    et calcule l'ecart en pourcentage.
-    / History filtered on calibration sessions (is_calibration=True).
-    Shows the volume measured by Django vs the actual volume poured in a graduated glass,
-    and calculates the percentage difference.
-    """
-
-    list_display = (
-        "started_at",
-        "tireuse_bec",
-        "uid",
-        "volume_servi_cl",
-        "volume_reel_cl",
-        "ecart_pct",
-        "duree_s",
-    )
-    # Filtre en liste déroulante avec recherche (Unfold), envoyé par le bouton « Filtrer ».
-    # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
-    # / Searchable dropdown filter (Unfold), sent by the "Filter" button.
-    list_filter = (DateRangeFilter, ("tireuse_bec", RelatedDropdownFilter))
-    search_fields = ("uid",)
-    date_hierarchy = "started_at"
-
-    def get_queryset(self, request):
-        # Filtrer uniquement les sessions de calibration
-        # / Filter only calibration sessions
-        return super().get_queryset(request).filter(is_calibration=True)
-
-    def has_add_permission(self, request, obj=None):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    @admin.display(description=_("Django (cl)"), ordering="volume_delta_ml")
-    def volume_servi_cl(self, obj):
-        """Volume mesure par le debitmetre en centilitres.
-        / Volume measured by the flow meter in centiliters."""
-        return f"{obj.volume_delta_ml / 10:.1f}"
-
-    @admin.display(description=_("Glass (cl)"), ordering="volume_reel_ml")
-    def volume_reel_cl(self, obj):
-        """Volume reel verse dans un verre gradue en centilitres.
-        / Actual volume poured in a graduated glass in centiliters."""
-        if obj.volume_reel_ml:
-            return f"{obj.volume_reel_ml / 10:.1f}"
-        return "—"
-
-    @admin.display(description=_("Deviation"))
-    def ecart_pct(self, obj):
-        """Ecart entre le volume Django et le volume reel en pourcentage.
-        / Deviation between Django volume and actual volume as a percentage."""
-        if obj.volume_reel_ml and obj.volume_delta_ml:
-            ecart = (
-                (float(obj.volume_delta_ml) - float(obj.volume_reel_ml))
-                / float(obj.volume_reel_ml)
-                * 100
-            )
-            return f"{ecart:+.1f}%"
-        return "—"
-
-    @admin.display(description=_("Duration (s)"), ordering="ended_at")
-    def duree_s(self, obj):
-        """Duree de la session en secondes.
-        / Session duration in seconds."""
-        duree = obj.duration_seconds
-        return int(duree) if duree is not None else "—"
-
-
-# ──────────────────────────────────────────────────────────────────────
-# ConfigurationAdmin — singleton de configuration
-# / ConfigurationAdmin — configuration singleton
-# ──────────────────────────────────────────────────────────────────────
-
-
-@admin.register(ConfigurationTireuse, site=staff_admin_site)
-class ConfigurationTireuseAdmin(SingletonAdmin):
-    """
-    Admin singleton : un seul objet possible (django-solo).
-    SingletonModelAdmin affiche le formulaire directement à l'URL de liste,
-    comme ConfigurationAdmin (Administration/admin_tenant.py). Avant, la liste
-    redirigeait (302) vers le formulaire : la barre d'onglets du module ne
-    trouvait pas la page (test_admin_configuration_onglets.py).
-    / Singleton admin. SingletonModelAdmin renders the form at the list URL,
-    like ConfigurationAdmin. The former 302 redirect broke the tab bar.
-    """
-
-    # Mis à None : sinon SingletonModelAdmin impose son template Django
-    # et le template Unfold n'est pas utilisé (même réglage que ConfigurationAdmin).
-    # / Set to None so the Unfold template is used (same as ConfigurationAdmin).
-    change_form_template = None
-
-    def has_add_permission(self, request, obj=None):
-        # Bloquer l'ajout si l'objet existe deja
-        # / Block addition if object already exists
-        return not ConfigurationTireuse.objects.exists()
-
-    def has_delete_permission(self, request, obj=None):
-        # Le singleton ne doit pas etre supprime
-        # / The singleton must not be deleted
-        return False
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_change_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)

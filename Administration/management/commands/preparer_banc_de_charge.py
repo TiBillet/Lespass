@@ -570,7 +570,7 @@ class Command(BaseCommand):
             if tireuse is None:
                 tireuse = TireuseBec.objects.create(
                     nom_tireuse=nom_de_la_tireuse,
-                    enabled=True,
+                    etat=TireuseBec.EN_SERVICE,
                     fut_actif=produit_fut,
                     reservoir_illimite=True,
                     reservoir_ml=Decimal("30000.00"),
