@@ -116,8 +116,12 @@ def lieu(tenant):
 def reglages(tenant):
     """
     Règle ConfigurationBenevolat pour le test : reglages(passe_visible=True, ...).
-    Vide le cache de django-solo à la fin.
-    / Sets ConfigurationBenevolat for the test; clears the solo cache at the end.
+    À la fin, remet les réglages par défaut (tout à False) et vide le cache de
+    django-solo. INDISPENSABLE : les tests tournent sur la base de dev, sans
+    rollback. Un réglage laissé à True fait échouer les tests « besoin passé
+    refusé » des autres fichiers, à chaque lancement suivant.
+    / Sets ConfigurationBenevolat for the test; restores the defaults at the end
+    (dev database, no rollback).
     """
     from booking.models import ConfigurationBenevolat
 
@@ -137,6 +141,7 @@ def reglages(tenant):
     with tenant_context(tenant):
         regler()
         yield regler
+        regler()
         ConfigurationBenevolat.clear_cache()
 
 

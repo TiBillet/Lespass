@@ -16,7 +16,7 @@ efface les trois champs. L'admin affiche « date — auteur » pour un billet sc
 import pytest
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.test import RequestFactory
-from django.utils import timezone
+from django.utils import timezone, translation
 from django_tenants.utils import tenant_context
 
 from Administration.admin_tenant import description_du_scan_du_billet, staff_admin_site
@@ -169,6 +169,10 @@ def test_un_billet_scanne_avant_le_suivi_reste_lisible(tenant):
         billet, _cle_en_clair = creer_un_billet_valide_avec_instruction("")
         Ticket.objects.filter(pk=billet.pk).update(status=Ticket.SCANNED)
         billet.refresh_from_db()
-        texte_affiche = str(description_du_scan_du_billet(billet))
+        # Traduit hors requête : sans override, le texte prendrait la langue laissée
+        # active par le test d'avant (souvent l'anglais d'un client de test).
+        # / Translated outside a request: pin the language.
+        with translation.override("fr"):
+            texte_affiche = str(description_du_scan_du_billet(billet))
 
     assert texte_affiche == "Scanné (heure et auteur inconnus)"

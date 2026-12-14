@@ -102,10 +102,13 @@ def creer_un_point_de_vente_visible():
     )
 
 
-def creer_un_terminal_connecte(lieu):
+def creer_un_terminal_connecte(lieu, langue="en"):
     """
     Un terminal LaBoutik appairé (TermUser) du lieu, connecté par session.
-    / A paired LaBoutik terminal of the venue, logged in by session.
+    `langue` part dans l'en-tête Accept-Language (voir client_connecte) : un test qui
+    lit un message français passe langue="fr".
+    / A paired LaBoutik terminal of the venue, logged in by session. A test reading
+    a French message passes langue="fr".
     """
     identifiant = uuid.uuid4().hex[:8]
     terminal = TibilletUser.objects.create(
@@ -116,7 +119,7 @@ def creer_un_terminal_connecte(lieu):
         client_source=lieu.tenant,
         is_active=True,
     )
-    return client_connecte(terminal)
+    return client_connecte(terminal, langue=langue)
 
 
 # --------------------------------------------------------------------------
@@ -175,7 +178,9 @@ def test_une_ancienne_carte_primaire_sans_responsable_demande_d_en_creer_un(
         tag_id=identifiant, number=identifiant, uuid=uuid.uuid4()
     )
     CartePrimaire.objects.create(carte=carte_sans_compte)
-    client_du_terminal = creer_un_terminal_connecte(lieu)
+    # Le test lit le message français : la réponse doit être en français.
+    # / The test reads the French message.
+    client_du_terminal = creer_un_terminal_connecte(lieu, langue="fr")
 
     reponse = client_du_terminal.post(URL_DU_BADGE, {"tag_id": identifiant})
 
