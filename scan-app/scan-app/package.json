@@ -1,0 +1,29 @@
+{
+  "name": "coop.tibillet.scanqrcode",
+  "displayName": "TiBillet Scan",
+  "version": "1.2.0",
+  "description": "Application mobile de scan des billets TiBillet / TiBillet ticket scanning mobile app",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "ecosystem:cordova"
+  ],
+  "author": "Coopérative Code Commun <contact@codecommun.coop> (https://codecommun.coop/)",
+  "license": "AGPL-3.0-or-later",
+  "cordova": {
+    "platforms": [
+      "android"
+    ],
+    "plugins": {
+      "cordova-plugin-qrscanner": {},
+      "cordova-plugin-advanced-http": {}
+    }
+  },
+  "devDependencies": {
+    "cordova-android": "^14.0.0",
+    "cordova-plugin-advanced-http": "^3.3.1",
+    "cordova-plugin-file": "^8.1.3",
+    "cordova-plugin-qrscanner": "github:fluxguide/cordova-plugin-qr-barcode-scanner#58fed73a7c6e306a0a9fef3fe4586706e9b73a33"
+  }
+}

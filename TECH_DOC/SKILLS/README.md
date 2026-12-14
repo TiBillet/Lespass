@@ -70,7 +70,7 @@ Donc : si tu modifies…
 | …ceci | …mets à jour, **dans le même commit** |
 |---|---|
 | le mapping sémantique de l'API v2, les permissions, le catalogue de blocs | `tibillet-api/SKILL.md` |
-| l'infra de test (`conftest.py`), ou tu découvres un piège | `tibillet-test/SKILL.md` **et** `tests/PIEGES.md` |
+| l'infra de test (`conftest.py`), ou tu découvres un piège | `tibillet-test/SKILL.md` **et** `tests/PIEGES.md` (section + ligne dans son sommaire) |
 | une convention de code, un workflow (i18n, CHANGELOG, doc) | `djc/SKILL.md` |
 
 ---

@@ -8,7 +8,7 @@ CE QUE CES TESTS PROTEGENT
 --------------------------
 Le tableau de bord n'avait AUCUN test avant ce fichier. Il vient d'etre
 reecrit : les cartes de module sont desormais rangees par domaine, les
-modules eteints sont replies, et chaque domaine a sa propre page.
+modules eteints suivent les allumes, grises, et chaque domaine a sa propre page.
 
 Trois choses peuvent casser sans bruit :
   1. une carte de module qui disparait — plus personne ne peut activer ce
@@ -36,6 +36,23 @@ from Administration.admin import dashboard
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration
 from Customers.models import Client
+
+# Le module du tableau de bord, importé à part (le nom `dashboard` est le module du
+# menu et des modules). / The dashboard figures module.
+from Administration.admin import tableau_de_bord
+
+
+@pytest.fixture(autouse=True)
+def _pas_d_appel_au_vrai_fedow():
+    """
+    L'accueil de l'admin lit le solde FED du lieu chez l'ancien Fedow
+    (Administration/admin/tableau_de_bord.py). Ici, un faux client Fedow rend 0 :
+    aucun test de ce fichier n'appelle le vrai Fedow.
+    / The admin home reads the FED balance from Fedow; a fake client returns 0 here.
+    """
+    with patch.object(tableau_de_bord, "FedowAPI") as faux_fedow:
+        faux_fedow.return_value.wallet.get_total_fed_token_du_lieu.return_value = 0
+        yield faux_fedow
 
 
 @pytest.fixture(scope="session")
@@ -71,10 +88,14 @@ def navigateur(lieu_et_superadmin):
     return client
 
 
-def _contexte_du_tableau_de_bord(tenant):
-    """Le contexte que le gabarit recoit. / The context the template receives."""
+def _contexte_de_la_page_des_modules(tenant):
+    """
+    Le contexte des cartes que le gabarit de la page « Modules » recoit.
+    / The card context the "Modules" page template receives.
+    """
     with tenant_context(tenant):
-        return dashboard.dashboard_callback(RequestFactory().get("/admin/"), {})
+        requete = RequestFactory().get("/admin/modules/")
+        return {"groupes_de_domaines": dashboard.groupes_de_domaines_des_modules(requete)}
 
 
 # --------------------------------------------------------------------------- #
@@ -89,6 +110,48 @@ def test_le_tableau_de_bord_repond(navigateur):
 
 
 @pytest.mark.django_db
+def test_la_page_des_modules_repond_avec_les_cartes(navigateur):
+    """
+    La page « Modules » s'affiche et porte le bloc des cartes de module.
+    / The "Modules" page loads and carries the module cards block.
+    """
+    reponse = navigateur.get("/admin/modules/")
+    assert reponse.status_code == 200
+    contenu = reponse.content.decode()
+    assert 'data-testid="page-des-modules"' in contenu
+    assert 'id="dashboard-modules"' in contenu
+    assert 'id="module-modal-container"' in contenu
+
+
+@pytest.mark.django_db
+def test_l_entree_modules_suit_parametres_dans_configuration_generale(lieu_et_superadmin):
+    """
+    Dans le menu, « Modules » est dans « Configuration générale », juste sous
+    « Paramètres », et mene a la page des modules.
+    / In the sidebar, "Modules" sits right below "Settings" in "General configuration".
+    """
+    from Administration.admin.dashboard import get_sidebar_navigation
+
+    tenant, _domaine, _utilisateur = lieu_et_superadmin
+    with tenant_context(tenant):
+        navigation = get_sidebar_navigation(RequestFactory().get("/admin/"))
+        lien_de_la_configuration = reverse(
+            "staff_admin:BaseBillet_configuration_changelist"
+        )
+        lien_des_modules = reverse("staff_admin:page_des_modules")
+
+    groupe_configuration_generale = None
+    for groupe in navigation:
+        if str(groupe.get("title", "")) == "Configuration générale":
+            groupe_configuration_generale = groupe
+    assert groupe_configuration_generale is not None
+
+    liens_du_groupe = [str(item["link"]) for item in groupe_configuration_generale["items"]]
+    position_des_parametres = liens_du_groupe.index(lien_de_la_configuration)
+    assert liens_du_groupe[position_des_parametres + 1] == lien_des_modules
+
+
+@pytest.mark.django_db
 def test_aucune_carte_de_module_ne_disparait(lieu_et_superadmin):
     """
     LE test important : chaque module declare doit avoir sa carte.
@@ -98,7 +161,7 @@ def test_aucune_carte_de_module_ne_disparait(lieu_et_superadmin):
     / A lost card is a module nobody can enable any more, silently.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     testids_affiches = {
         carte["testid"]
@@ -119,7 +182,7 @@ def test_aucune_carte_de_module_ne_disparait(lieu_et_superadmin):
 def test_chaque_module_est_range_dans_un_domaine_connu(lieu_et_superadmin):
     """Aucune carte ne doit atterrir dans un domaine invente."""
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     for groupe in contexte["groupes_de_domaines"]:
         assert groupe["cle"] in dashboard.DOMAINES
@@ -136,7 +199,7 @@ def test_les_compteurs_disent_vrai(lieu_et_superadmin):
     / The total counts real modules only.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     for groupe in contexte["groupes_de_domaines"]:
         cartes_reelles = [c for c in groupe["cartes"] if c["type"] != "coming_soon"]
@@ -147,38 +210,45 @@ def test_les_compteurs_disent_vrai(lieu_et_superadmin):
         assert groupe["actifs"] <= groupe["total"]
 
 
-@pytest.mark.django_db
-def test_le_compteur_de_modules_eteints_est_juste(lieu_et_superadmin):
-    """La pastille de « Découvrir plus de modules » compte les modules eteints."""
-    tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
-
-    attendu = sum(
-        groupe["total"] - groupe["actifs"]
-        for groupe in contexte["groupes_de_domaines"]
-    )
-    assert contexte["modules_eteints"] == attendu
+def _carte_de_test(nom, active, domaine="lesite"):
+    """Une carte minimale, pour tester le tri sans base. / A minimal card."""
+    return {"type": "generic", "name": nom, "domaine": domaine, "active": active}
 
 
-@pytest.mark.django_db
-def test_une_carte_a_venir_n_a_pas_d_interrupteur(lieu_et_superadmin):
+def test_les_modules_allumes_passent_en_tete_de_leur_domaine():
     """
-    Un module annonce mais pas livre ne doit pas afficher d'interrupteur :
-    ce serait un bouton qui ne bascule rien.
-    / An announced-but-unshipped module must show no toggle.
+    Dans un domaine, les modules allumes viennent d'abord, les eteints ensuite.
+    Chaque moitie garde l'ordre de depart (l'ordre de MODULE_FIELDS).
+    / Lit modules first; each half keeps its original order.
     """
-    tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
-
-    cartes_a_venir = [
-        carte
-        for groupe in contexte["groupes_de_domaines"]
-        for carte in groupe["cartes"]
-        if carte["type"] == "coming_soon"
+    cartes = [
+        _carte_de_test("eteint A", active=False),
+        _carte_de_test("allume B", active=True),
+        _carte_de_test("eteint C", active=False),
+        _carte_de_test("allume D", active=True),
     ]
-    assert cartes_a_venir, "Aucune carte « bientôt disponible » : test à revoir."
-    for carte in cartes_a_venir:
-        assert carte["montre_interrupteur"] is False
+
+    groupes = dashboard._grouper_les_cartes_par_domaine(cartes)
+
+    noms_dans_l_ordre = [carte["name"] for carte in groupes[0]["cartes"]]
+    assert noms_dans_l_ordre == ["allume B", "allume D", "eteint A", "eteint C"]
+
+
+def test_une_caisse_en_v1_n_est_pas_grisee():
+    """
+    La caisse n'a pas de booleen "active" : son etat est dans "state".
+    En V1, elle tourne : elle passe en tete et n'est pas grisee.
+    Eteinte, elle est grisee.
+    / A V1 POS is running: first, not greyed. An off POS is greyed.
+    """
+    caisse_en_v1 = {"type": "pos", "name": "caisse", "domaine": "laboutik", "state": "v1_active"}
+    caisse_eteinte = {"type": "pos", "name": "caisse", "domaine": "laboutik", "state": "inactive"}
+
+    dashboard._grouper_les_cartes_par_domaine([caisse_en_v1])
+    dashboard._grouper_les_cartes_par_domaine([caisse_eteinte])
+
+    assert caisse_en_v1["eteinte"] is False
+    assert caisse_eteinte["eteinte"] is True
 
 
 @pytest.mark.django_db
@@ -189,7 +259,7 @@ def test_une_carte_eteinte_ne_mene_nulle_part(lieu_et_superadmin):
     / A switched-off module has no admin page, so its card must not link.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     for groupe in contexte["groupes_de_domaines"]:
         for carte in groupe["cartes"]:
@@ -200,20 +270,24 @@ def test_une_carte_eteinte_ne_mene_nulle_part(lieu_et_superadmin):
 
 
 @pytest.mark.django_db
-def test_le_bouton_d_idee_pointe_vers_un_contact(navigateur):
-    """Le bouton « Proposer une idée » doit mener quelque part de reel."""
+def test_l_encart_d_aide_invite_a_proposer_une_idee(navigateur):
+    """
+    L'encart d'aide invite a proposer une idee, et son bouton de contact
+    mene a une vraie adresse.
+    / The help block invites ideas, and its contact button has a real address.
+    """
     contenu = navigateur.get("/admin/").content.decode()
-    assert 'data-testid="dashboard-cta-lien"' in contenu
+    assert 'data-testid="dashboard-aide"' in contenu
+    assert "proposer une idée" in contenu
     assert "mailto:contact@tibillet.re" in contenu
 
 
 @pytest.mark.django_db
-def test_l_encart_des_taches_reste_hors_du_bloc_des_modules(navigateur):
+def test_l_encart_des_taches_est_sur_le_tableau_de_bord_sans_les_modules(navigateur):
     """
-    L'encart « Ce qu'il reste à faire » doit s'afficher meme sans module,
-    puisque c'est justement la qu'il sert le plus. Il est donc rendu AVANT
-    le bloc des modules.
-    / The SEO notice must render before the modules block.
+    L'encart « Ce qu'il reste à faire » est sur le tableau de bord, et les cartes
+    des modules n'y sont plus : elles ont leur page (« Modules »).
+    / The SEO notice is on the dashboard; module cards have their own page.
 
     L'encart n'apparait que s'il manque une information au lieu. Le test en
     fournit une lui-meme : le lieu de reference est complet, et vider sa
@@ -236,7 +310,7 @@ def test_l_encart_des_taches_reste_hors_du_bloc_des_modules(navigateur):
         contenu = navigateur.get("/admin/").content.decode()
 
     assert 'data-testid="dashboard-taches-referencement"' in contenu
-    assert contenu.index('dashboard-taches-referencement') < contenu.index('id="dashboard-modules"')
+    assert 'id="dashboard-modules"' not in contenu
 
 
 def _configuration_complete(**champs_modifies):
@@ -261,9 +335,11 @@ def _configuration_complete(**champs_modifies):
     return SimpleNamespace(**champs)
 
 
-def _testids_des_taches(configuration):
+def _testids_des_taches(configuration, le_recap_a_des_destinataires=True):
     """Les testid des taches proposees. / Testids of the proposed tasks."""
-    contexte = dashboard._build_taches_referencement_context(configuration)
+    contexte = dashboard._build_taches_referencement_context(
+        configuration, le_recap_a_des_destinataires
+    )
     testids = []
     for tache in contexte["taches"]:
         testids.append(tache["testid"])
@@ -279,6 +355,52 @@ def test_sans_stripe_l_encart_invite_a_connecter_stripe():
 def test_avec_stripe_connecte_l_invitation_stripe_disparait():
     """Une configuration complete, Stripe compris, ne propose aucune tache."""
     assert _testids_des_taches(_configuration_complete()) == []
+
+
+def test_sans_destinataire_l_encart_invite_a_configurer_le_recap():
+    """
+    Tant que personne ne reçoit le récap du matin, l'encart invite à ajouter un
+    destinataire, avec un lien vers « Envoi des rapports ».
+    / With no recap recipient, the notice asks to add one, linking to the settings.
+    """
+    contexte = dashboard._build_taches_referencement_context(
+        _configuration_complete(), le_recap_a_des_destinataires=False
+    )
+    assert [tache["testid"] for tache in contexte["taches"]] == [
+        "tache-destinataires-du-recap"
+    ]
+    assert contexte["taches"][0]["lien"] == reverse(
+        "staff_admin:comptabilite_configurationdesrapports_changelist"
+    )
+    # Rien à régler dans la page Configuration : pas de bouton vers elle.
+    # / Nothing to set in the Configuration page: no button to it.
+    assert contexte["au_moins_une_tache_dans_la_configuration"] is False
+
+
+@pytest.mark.django_db
+def test_la_page_montre_l_invitation_au_recap_tant_qu_il_n_y_a_pas_de_destinataire(
+    lieu_et_superadmin, navigateur
+):
+    """
+    Le tableau de bord lit la vraie liste des destinataires : vide, l'invitation
+    s'affiche ; avec un e-mail, elle disparaît. La liste est vidée dans la
+    transaction du test, annulée à la fin.
+    / The dashboard reads the real recipient list. Rolled back at the end.
+    """
+    from comptabilite.models import ConfigurationDesRapports
+
+    tenant, _domaine, utilisateur = lieu_et_superadmin
+    with tenant_context(tenant):
+        reglages_des_envois = ConfigurationDesRapports.get_solo()
+        reglages_des_envois.destinataires.clear()
+        contenu_sans_destinataire = navigateur.get("/admin/").content.decode()
+
+        reglages_des_envois.destinataires.add(utilisateur.pk)
+        contenu_avec_destinataire = navigateur.get("/admin/").content.decode()
+
+    assert 'data-testid="dashboard-tache-destinataires-du-recap"' in contenu_sans_destinataire
+    assert 'data-testid="dashboard-tache-destinataires-du-recap-lien"' in contenu_sans_destinataire
+    assert 'data-testid="dashboard-tache-destinataires-du-recap"' not in contenu_avec_destinataire
 
 
 def test_l_encart_ne_propose_plus_les_mentions_legales():
@@ -371,7 +493,7 @@ def test_la_page_de_domaine_montre_les_memes_cartes_que_le_tableau_de_bord(
     / Both screens share one source of truth.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
 
     for groupe in contexte["groupes_de_domaines"]:
         adresse = reverse("staff_admin:page_de_domaine", args=[groupe["cle"]])
@@ -482,7 +604,7 @@ def test_l_encart_beta_n_a_plus_de_style_inline(navigateur):
     basse qu'il imposait restait, et le violet contredisait le vert.
     / Inline styles cannot be overridden from the project stylesheet.
     """
-    contenu = navigateur.get("/admin/").content.decode()
+    contenu = navigateur.get("/admin/modules/").content.decode()
     assert "124,58,237" not in contenu, "Le violet d'Unfold traîne encore."
 
 
@@ -528,7 +650,12 @@ def test_une_seule_balise_h1_par_page(navigateur):
     """
     import re
 
-    for adresse in ["/admin/", "/admin/domaine/lespass/", "/admin/module/agenda/"]:
+    for adresse in [
+        "/admin/",
+        "/admin/modules/",
+        "/admin/domaine/lespass/",
+        "/admin/module/agenda/",
+    ]:
         contenu = navigateur.get(adresse).content.decode()
         titres = re.findall(r"<h1[^>]*>", contenu)
         assert len(titres) == 1, f"{adresse} a {len(titres)} <h1> au lieu d'un seul."
@@ -568,6 +695,7 @@ def test_le_nom_du_lieu_apparait_sur_tous_les_types_de_page(navigateur):
     """
     for adresse in [
         "/admin/",
+        "/admin/modules/",
         "/admin/domaine/lespass/",
         "/admin/module/agenda/",
         "/admin/BaseBillet/event/",
@@ -638,9 +766,10 @@ def test_la_page_de_module_ramene_a_son_domaine(navigateur):
 @pytest.mark.django_db
 def test_la_liste_porte_la_categorie_ouverte(navigateur):
     """
-    La categorie est posee sur la LISTE : c'est elle qui donne leur couleur
-    aux pastilles d'icone, comme dans la maquette (vert / orange / bleu).
-    / The category sits on the list and colours its icon tiles.
+    La categorie ouverte est posee sur la LISTE, et chaque ligne porte la sienne :
+    c'est elle qui donne sa couleur a la pastille d'icone, comme dans la maquette
+    (vert / orange / bleu). Dans un onglet, toutes les lignes sont de sa categorie.
+    / The open category sits on the list; each row carries its own category.
     """
     import re
 
@@ -649,7 +778,8 @@ def test_la_liste_porte_la_categorie_ouverte(navigateur):
             f"/admin/module/agenda/?onglet={categorie}"
         ).content.decode()
         posees = re.findall(r'data-categorie="(\w+)"', contenu)
-        assert posees == [categorie], f"attendu {categorie}, obtenu {posees}"
+        assert posees[0] == categorie, f"liste : attendu {categorie}, obtenu {posees[0]}"
+        assert set(posees) == {categorie}, f"attendu {categorie}, obtenu {posees}"
 
 
 @pytest.mark.django_db
@@ -710,7 +840,6 @@ def test_le_tableau_de_bord_a_son_propre_titre(navigateur):
     """
     contenu = navigateur.get("/admin/").content.decode()
     assert "Tableau de bord" in contenu
-    assert 'data-testid="dashboard-header"' in contenu
 
 
 @pytest.mark.django_db
@@ -815,6 +944,7 @@ def test_le_menu_du_lieu_est_le_meme_partout(navigateur):
     reference = None
     for adresse in [
         "/admin/",
+        "/admin/modules/",
         "/admin/domaine/lespass/",
         "/admin/module/agenda/",
         "/admin/BaseBillet/event/",
@@ -910,9 +1040,9 @@ def test_la_caisse_active_affiche_son_lien_d_ouverture(lieu_avec_admin):
 
     import re
 
-    contenu = navigateur_admin.get("/admin/").content.decode()
+    contenu = navigateur_admin.get("/admin/modules/").content.decode()
     assert 'data-testid="dashboard-card-pos-open-link"' in contenu, (
-        "Le lien d'ouverture de la caisse a disparu du tableau de bord."
+        "Le lien d'ouverture de la caisse a disparu de la page des modules."
     )
 
     # Un lien mort passerait un simple test de presence.
@@ -1092,82 +1222,44 @@ def test_le_rail_ne_s_anime_pas_au_chargement(navigateur):
 
 
 # --------------------------------------------------------------------------- #
-# L'apparition en cascade des cartes eteintes (revision 12)                    #
+# Les modules eteints : affiches, grises                                       #
 # --------------------------------------------------------------------------- #
-#
-# Une transition CSS ne se teste pas en Python. Ce qui se teste, et ce qui
-# casserait en silence, c'est le CALCUL des delais : il est fait cote serveur
-# (_grouper_les_cartes_par_domaine) precisement pour qu'il soit verifiable ici
-# plutot que noye dans du JavaScript.
-# / The CSS transition is untestable in Python; the delay computation is not,
-#   and it lives server-side precisely so it can be checked here.
 
 
 @pytest.mark.django_db
-def test_le_delai_de_cascade_repart_a_zero_a_chaque_domaine(lieu_et_superadmin):
+def test_seules_les_cartes_eteintes_sont_grisees_dans_le_html(lieu_et_superadmin, navigateur):
     """
-    Les domaines demarrent en parallele, comme dans la maquette.
-
-    Sans remise a zero, la derniere carte du dernier domaine attendrait le
-    cumul de toutes les precedentes — pres d'une seconde avant d'apparaitre.
-    / Domains start in parallel; without the reset the last card would wait
-      for the sum of all the others.
+    La classe `tb-carte-off` grise une carte. Elle doit suivre l'etat du
+    module, et rien d'autre : une carte allumee grisee aurait l'air hors service.
+    / `tb-carte-off` greys a card: it must follow the module state only.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
+    contexte = _contexte_de_la_page_des_modules(tenant)
+    html = navigateur.get("/admin/modules/").content.decode()
 
-    groupes = contexte["groupes_de_domaines"]
-    assert groupes, "Aucun domaine : le test ne prouverait rien."
-
-    au_moins_un_groupe_avec_des_eteintes = False
-    for groupe in groupes:
-        eteintes = [c for c in groupe["cartes"] if not c.get("active")]
-        if not eteintes:
-            continue
-        au_moins_un_groupe_avec_des_eteintes = True
-        # Le premier module eteint de CHAQUE domaine part sans attendre.
-        # / The first off card of every domain starts immediately.
-        assert eteintes[0]["delai_ms"] == 0, (
-            f"Le domaine « {groupe['titre']} » ne repart pas de zero."
-        )
-        # Et les suivants s'echelonnent regulierement.
-        attendus = [rang * dashboard.PAS_DE_LA_CASCADE_MS for rang in range(len(eteintes))]
-        assert [c["delai_ms"] for c in eteintes] == attendus
-
-    if not au_moins_un_groupe_avec_des_eteintes:
-        pytest.fail("Tous les modules sont actifs sur ce lieu.")
-
-
-@pytest.mark.django_db
-def test_une_carte_allumee_ne_porte_aucun_delai(lieu_et_superadmin):
-    """
-    Une carte allumee est visible en permanence : elle n'entre jamais. Lui
-    donner un delai la ferait clignoter a chaque ouverture du repli.
-    / An active card is always visible and must never animate in.
-    """
-    tenant, _domaine, _utilisateur = lieu_et_superadmin
-    contexte = _contexte_du_tableau_de_bord(tenant)
-
-    allumees = [
+    toutes_les_cartes = [
         carte
         for groupe in contexte["groupes_de_domaines"]
         for carte in groupe["cartes"]
-        if carte.get("active")
     ]
-    assert allumees, "Aucun module actif : le test ne prouverait rien."
-    for carte in allumees:
-        assert carte["delai_ms"] == 0, carte["nom"]
+    assert any(c["eteinte"] for c in toutes_les_cartes), "Aucun module eteint : le test ne prouverait rien."
+    assert any(not c["eteinte"] for c in toutes_les_cartes), "Aucun module allume : le test ne prouverait rien."
+
+    for carte in toutes_les_cartes:
+        balise = re.search(
+            r'<div class="([^"]*)"\s+data-testid="' + re.escape(carte["testid"]) + '"',
+            html,
+        )
+        assert balise, f"Carte {carte['testid']} absente du HTML."
+        est_grisee = "tb-carte-off" in balise.group(1).split()
+        assert est_grisee == carte["eteinte"], carte["testid"]
 
 
 @pytest.mark.django_db
-def test_le_delai_est_ecrit_sur_la_carte_dans_le_html(navigateur):
+def test_le_repli_des_modules_eteints_a_disparu(navigateur):
     """
-    Le calcul ne sert a rien s'il n'atteint pas le CSS. La variable doit etre
-    posee sur chaque carte, en style inline.
-    / The computation is useless unless it reaches the CSS.
+    Plus d'interrupteur « Découvrir plus de modules » : tout est affiche.
+    / The "discover more modules" switch is gone: everything is shown.
     """
-    html = navigateur.get("/admin/").content.decode()
-    delais = re.findall(r"--tb-delai: (\d+)ms", html)
-    assert delais, "Aucune carte ne porte --tb-delai."
-    # Toutes les cartes en portent une, allumees comprises (a 0).
-    assert html.count('class="tb-carte ') == len(delais)
+    html = navigateur.get("/admin/modules/").content.decode()
+    assert 'data-testid="dashboard-decouvrir"' not in html

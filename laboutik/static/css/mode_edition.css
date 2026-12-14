@@ -1,0 +1,589 @@
+/* ============================================================
+   MODE_EDITION.CSS — Mode édition de la caisse (mode gérant)
+   / POS edit mode (manager mode)
+
+   LOCALISATION : laboutik/static/css/mode_edition.css
+   CHARGÉ PAR : laboutik/views/common_user_interface.html (mode gérant seulement)
+   JS : laboutik/static/js/mode_edition.js
+
+   Tout est conditionné à body.mode-edition : hors du mode, cette feuille
+   ne change rien à l'écran de vente.
+   / Everything depends on body.mode-edition.
+   ============================================================ */
+
+/* --- Bandeau du bas : caché hors du mode ---
+   Il recouvre les boutons VALIDER (#bt-valider, #addition-bt-valider).
+   / Bottom banner, hidden outside edit mode. Covers the VALIDER buttons. */
+#bandeau-mode-edition {
+	display: none;
+}
+
+body.mode-edition #bandeau-mode-edition {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 900;
+	min-height: 64px;
+	padding: 8px 12px;
+	background-color: var(--noir04, #1f2329);
+	border-top: 3px solid var(--valid, #10b981);
+	color: var(--blanc01, #ffffff);
+	box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.bandeau-mode-edition-texte {
+	flex: 1;
+	font-size: 0.9rem;
+	line-height: 1.3;
+}
+
+.bandeau-mode-edition-terminer {
+	min-height: 48px;
+	min-width: 120px;
+	padding: 0 20px;
+	border: none;
+	border-radius: 10px;
+	background-color: var(--valid, #10b981);
+	color: #ffffff;
+	font-weight: bold;
+	font-size: 1rem;
+	cursor: pointer;
+}
+
+/* La grille ET le menu des catégories gardent de la place pour le bandeau :
+   la dernière rangée, la dernière catégorie et la case « + » restent touchables.
+   / Room for the banner in the grid and the category menu. */
+body.mode-edition #products,
+body.mode-edition #categories {
+	padding-bottom: 80px;
+}
+
+/* Boutons VALIDER inactifs pendant le mode (en plus d'être recouverts).
+   / VALIDER buttons inactive in edit mode. */
+body.mode-edition #bt-valider,
+body.mode-edition #addition-bt-valider {
+	pointer-events: none;
+	opacity: 0.4;
+}
+
+/* Bouton « Modifier » enfoncé / Pressed "Modifier" button */
+.bouton-mode-edition[aria-pressed="true"] {
+	background-color: var(--valid, #10b981);
+	color: #ffffff;
+}
+
+/* --- Tuiles ---
+   Une tuile « Épuisé » redevient touchable : on y reçoit du stock.
+   (articles.css lui met pointer-events: none en vente.)
+   / An "Épuisé" tile is tappable again in edit mode. */
+body.mode-edition .article-bloquant {
+	pointer-events: auto;
+}
+
+/* Le navigateur ne doit pas ouvrir son propre menu ni sélectionner le texte
+   pendant un appui. / No native callout or text selection during a hold. */
+body.mode-edition .article-deplacable,
+body.mode-edition .category-item-deplacable {
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+	cursor: grab;
+}
+
+/* Tremblement léger : montre que les tuiles bougent.
+   JAMAIS pendant un glissé (body.glisse-en-cours) ni sur les éléments que
+   SortableJS déplace : l'animation sur transform l'emporterait sur le transform
+   posé par SortableJS, et le fantôme ne suivrait plus le doigt.
+   / Light wiggle, never during a drag nor on SortableJS's moving elements. */
+@keyframes tremblement-mode-edition {
+	0% { transform: rotate(-0.6deg); }
+	50% { transform: rotate(0.6deg); }
+	100% { transform: rotate(-0.6deg); }
+}
+
+body.mode-edition:not(.glisse-en-cours) .article-deplacable:not(.sortable-chosen):not(.sortable-ghost):not(.sortable-fallback) {
+	animation: tremblement-mode-edition 0.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	body.mode-edition .article-deplacable {
+		animation: none !important;
+	}
+}
+
+/* Pendant le glissé : la place libre est en pointillés, le fantôme est levé.
+   / During a drag: dashed empty slot, lifted ghost. */
+body.mode-edition .sortable-ghost {
+	opacity: 0.35;
+	outline: 2px dashed var(--blanc01, #ffffff);
+	outline-offset: -2px;
+}
+
+body.mode-edition .sortable-fallback {
+	opacity: 0.9 !important;
+	box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+	cursor: grabbing;
+}
+
+/* --- Pastille compta des tuiles : TVA et compte comptable ---
+   Rendue seulement en mode gérant (cotton/articles.html), affichée seulement en
+   mode édition, en haut à gauche, à la place de l'icône de catégorie (le haut à
+   droite est pris par la pastille de stock). Fond sombre translucide : lisible
+   sur toutes les couleurs de tuile, et l'orange « à vérifier » aussi.
+   / Accounting chip: edit mode only, top-left instead of the category icon. */
+.article-compta {
+	display: none;
+}
+
+body.mode-edition .article-deplacable .article-cat-icon,
+body.mode-edition .article-admin-seulement .article-cat-icon {
+	display: none;
+}
+
+/* Tuile gérée dans l'administration (adhésion, recharge...) : fixe et estompée
+   en mode édition ; la toucher ouvre le renvoi vers l'administration.
+   / Admin-only tile: fixed and dimmed in edit mode. */
+body.mode-edition .article-admin-seulement {
+	opacity: 0.55;
+}
+
+body.mode-edition .article-compta {
+	position: absolute;
+	top: 5px;
+	left: 5px;
+	z-index: 1;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: calc(100% - 10px);
+	padding: 2px 7px;
+	border-radius: 8px;
+	background: rgba(0, 0, 0, 0.55);
+	color: #ffffff;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1.4;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
+}
+
+.article-compta-a-verifier {
+	color: #f5b14c;
+}
+
+/* --- Pastille stock des tuiles en mode édition ---
+   Même place et même aspect que la pastille d'alerte (.article-stock-badge,
+   articles.css). Elle la remplace en mode édition : la pastille d'alerte est
+   cachée, pour ne pas en avoir deux au même endroit.
+   / Edit-mode stock badge: replaces the alert badge in edit mode. */
+.article-stock-edition {
+	display: none;
+}
+
+body.mode-edition .article-stock-edition {
+	display: inline-block;
+}
+
+body.mode-edition .article-container > [id^="stock-badge-"] .article-stock-badge {
+	display: none;
+}
+
+.article-stock-edition-normal {
+	background-color: rgba(0, 0, 0, 0.55);
+	color: #ffffff;
+}
+
+/* --- Crayon de la catégorie active : couleur, icône, TVA ---
+   Rendu seulement en mode gérant (cotton/categories.html), visible seulement en
+   mode édition, sur la catégorie active. z-index : au-dessus de .category-touch
+   (voile qui couvre toute la catégorie), sinon il n'est pas touchable.
+   / Active category pencil: edit mode only, above .category-touch. */
+.category-crayon {
+	display: none;
+}
+
+body.mode-edition .category-item-active .category-crayon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	z-index: 2;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: none;
+	border-radius: 50%;
+	background-color: var(--valid, #10b981);
+	color: #ffffff;
+	cursor: pointer;
+}
+
+.category-crayon .material-symbols-outlined {
+	font-size: 18px;
+}
+
+/* --- Tuile « + » : ajouter un article au point de vente (chantier 03) ---
+   Visible seulement en mode édition ET dans la vue « Tous »
+   (classe tuile-ajouter-article-visible, posée par mode_edition.js).
+   / "+" tile: edit mode AND "All" view only. */
+.tuile-ajouter-article {
+	display: none;
+}
+
+body.mode-edition .tuile-ajouter-article.tuile-ajouter-article-visible {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 100px;
+	border: 2px dashed var(--line, #4a4f58);
+	border-radius: 12px;
+	background: var(--wash-1, rgba(255, 255, 255, 0.06));
+	color: var(--text-faint, #8a8f98);
+	font-weight: bold;
+	cursor: pointer;
+	transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+body.mode-edition .tuile-ajouter-article.tuile-ajouter-article-visible:active {
+	border-color: var(--valid, #10b981);
+	color: var(--text, #f5f5f5);
+}
+
+.tuile-ajouter-article .material-symbols-outlined {
+	font-size: 2rem;
+}
+
+/* --- Mini-tuile : couleur et icône que la caisse affiche ---
+   Utilisée par la liste « Ajouter un article » et la fiche du panneau article.
+   Les couleurs viennent du gabarit (--mini-tuile-fond, --mini-tuile-encre).
+   / Mini tile: the color and icon the POS shows. */
+.mini-tuile {
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	width: 44px;
+	height: 44px;
+	border-radius: 8px;
+	background-color: var(--mini-tuile-fond, #17a2b8);
+	color: var(--mini-tuile-encre, #ffffff);
+	font-weight: bold;
+	font-size: 1.1rem;
+	/* Léger relief, comme les tuiles de la caisse. / Slight relief, like POS tiles. */
+	box-shadow:
+		inset 0 -3px 0 rgba(0, 0, 0, 0.18),
+		0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.mini-tuile .material-symbols-outlined {
+	font-size: 24px;
+}
+
+.mini-tuile-grande {
+	width: 56px;
+	height: 56px;
+	border-radius: 12px;
+}
+
+.mini-tuile-grande .material-symbols-outlined {
+	font-size: 30px;
+}
+
+/* --- Badge TVA --- / VAT badge */
+.tva-badge {
+	display: inline-flex;
+	align-items: center;
+	align-self: flex-start;
+	padding: 2px 10px;
+	border-radius: 999px;
+	background: var(--wash-1, rgba(255, 255, 255, 0.06));
+	box-shadow: 0 0 0 1px var(--line-soft, #2e333b);
+	font-size: 0.8rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--text, #f5f5f5);
+}
+
+/* TVA vide : la caisse prendra le taux par défaut du lieu. Couleur d'alerte douce.
+   / Empty VAT: soft warning color. */
+.tva-badge-absente {
+	color: #f5b14c;
+	box-shadow: 0 0 0 1px rgba(245, 177, 76, 0.45);
+}
+
+/* Badges TVA et compte de la fiche : sur une ligne, passent à la ligne si besoin.
+   / VAT and account badges of the card: wrap when needed. */
+.fiche-article-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+/* --- Fiche de l'article, en tête du panneau article --- / Article card */
+.fiche-article {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 12px;
+	border-radius: 20px; /* 12 (mini-tuile grande) + 8 ≈ concentrique / concentric */
+	background: var(--wash-1, rgba(255, 255, 255, 0.06));
+	box-shadow: 0 0 0 1px var(--line-soft, #2e333b);
+	margin-bottom: 4px;
+}
+
+.fiche-article-texte {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+
+.fiche-article-categorie {
+	font-weight: 600;
+	color: var(--text, #f5f5f5);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* --- Écran « Ajouter un article » --- / "Add an article" screen */
+.ajout-recherche {
+	position: relative;
+}
+
+.ajout-recherche-loupe {
+	position: absolute;
+	left: 12px;
+	top: 50%;
+	transform: translateY(-50%);
+	color: var(--text-faint, #8a8f98);
+	pointer-events: none;
+}
+
+.ajout-recherche-champ {
+	width: 100%;
+	min-height: 48px;
+	padding: 10px 14px 10px 42px;
+	border: none;
+	border-radius: 14px;
+	background: var(--wash-1, rgba(255, 255, 255, 0.06));
+	box-shadow: 0 0 0 1px var(--line-soft, #2e333b);
+	color: var(--text, #f5f5f5);
+	font-size: 1rem;
+	transition: box-shadow 150ms ease;
+}
+
+.ajout-recherche-champ:focus {
+	outline: none;
+	box-shadow: 0 0 0 2px var(--valid, #10b981);
+}
+
+.ajout-liste {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.ajout-ligne {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	padding: 8px 12px 8px 8px;
+	border: none;
+	border-radius: 16px; /* 8 (mini-tuile) + 8 (padding) : concentrique / concentric */
+	background: var(--wash-1, rgba(255, 255, 255, 0.06));
+	box-shadow: 0 0 0 1px var(--line-soft, #2e333b);
+	color: var(--text, #f5f5f5);
+	text-align: left;
+	cursor: pointer;
+	/* Plus haut qu'une ligne (60 à 70 px) : ne coupe rien. Sert de point de
+	   départ au repli (.htmx-swapping, plus bas).
+	   / Taller than a row: cuts nothing. Starting point of the collapse. */
+	max-height: 96px;
+	transition:
+		background-color 150ms ease,
+		box-shadow 150ms ease,
+		transform 100ms ease,
+		opacity 150ms ease,
+		max-height 250ms cubic-bezier(0.2, 0, 0, 1),
+		padding 250ms cubic-bezier(0.2, 0, 0, 1),
+		margin 250ms cubic-bezier(0.2, 0, 0, 1);
+	/* Apparition décalée des lignes (--ordre posé par le gabarit), à l'ouverture
+	   de l'écran et après une recherche. « backwards » et pas « both » : une fois
+	   jouée, l'animation ne fige plus l'opacité, que le repli doit pouvoir changer.
+	   / Staggered row entrance. "backwards": once played, opacity stays free. */
+	animation: ajout-ligne-entree 260ms ease backwards;
+	animation-delay: calc(25ms * min(var(--ordre, 0), 12));
+}
+
+/* Ligne ajoutée au point de vente : htmx lui pose htmx-swapping pendant les
+   250 ms qui précèdent sa suppression (hx-swap="delete swap:250ms",
+   point_de_vente_ajout_article_liste.html). Elle s'efface et se replie ; la
+   marge négative absorbe l'écart de la liste (gap: 8px). Les lignes du dessous
+   remontent donc en douceur, et rien ne saute à la suppression.
+   / Added row: fades and collapses before htmx deletes it. */
+.ajout-ligne.htmx-swapping {
+	opacity: 0;
+	max-height: 0;
+	padding-top: 0;
+	padding-bottom: 0;
+	margin-bottom: -8px;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.ajout-ligne:hover {
+	box-shadow: 0 0 0 1px var(--line, #4a4f58);
+}
+
+.ajout-ligne:active {
+	transform: scale(0.98);
+	box-shadow: 0 0 0 2px var(--valid, #10b981);
+}
+
+@keyframes ajout-ligne-entree {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ajout-ligne {
+		animation: none;
+		transition: none;
+	}
+}
+
+.ajout-ligne-texte {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1;
+	min-width: 0;
+}
+
+.ajout-ligne-nom {
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ajout-ligne-detail {
+	font-size: 0.8rem;
+	color: var(--text-faint, #8a8f98);
+	font-variant-numeric: tabular-nums;
+}
+
+.ajout-ligne-alerte {
+	font-size: 0.75rem;
+	color: #f5b14c;
+}
+
+.ajout-ligne-plus {
+	flex-shrink: 0;
+	font-size: 28px;
+	color: var(--valid, #10b981);
+}
+
+/* Message après un ajout : sous la liste, collé au bas du panneau. Il ne
+   pousse jamais les lignes. Fond plein : il flotte au-dessus des lignes quand
+   la liste défile, et le vert du message (--valid-wash) est translucide.
+   L'animation d'entrée est celle de .stock-feedback (articles.css).
+   / Message after an add: below the list, stuck to the panel bottom, opaque. */
+.ajout-message {
+	position: sticky;
+	bottom: 12px;
+	z-index: 1;
+	margin-top: 12px;
+	border-radius: 10px; /* même rayon que .stock-feedback / same as .stock-feedback */
+	background: var(--surface, #1f2329);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.ajout-message:empty {
+	display: none;
+}
+
+.ajout-vide {
+	margin: 12px 0;
+	text-align: center;
+	color: var(--text-faint, #8a8f98);
+	text-wrap: balance;
+}
+
+/* --- TVA de l'écran catégorie : pastilles radio + case « appliquer » ---
+   / VAT on the category screen: radio chips + "apply" checkbox */
+.tva-choix {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.tva-puce {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 64px;
+	min-height: 44px;
+	padding: 0 14px;
+	border-radius: 999px;
+	background: var(--wash-1, rgba(255, 255, 255, 0.06));
+	box-shadow: 0 0 0 1px var(--line-soft, #2e333b);
+	color: var(--text, #f5f5f5);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+	transition: background-color 150ms ease, box-shadow 150ms ease, color 150ms ease;
+}
+
+.panel-radio-cache:checked + .tva-puce {
+	background: var(--valid, #10b981);
+	box-shadow: 0 0 0 1px var(--valid, #10b981);
+	color: #ffffff;
+}
+
+.panel-radio-cache:focus-visible + .tva-puce {
+	outline: 2px solid var(--text, #f5f5f5);
+	outline-offset: 2px;
+}
+
+.tva-appliquer {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 14px;
+	border-radius: 14px;
+	background: var(--wash-1, rgba(255, 255, 255, 0.06));
+	box-shadow: 0 0 0 1px var(--line-soft, #2e333b);
+	cursor: pointer;
+	text-wrap: balance;
+}
+
+.tva-appliquer input {
+	flex-shrink: 0;
+	width: 22px;
+	height: 22px;
+	accent-color: var(--valid, #10b981);
+}
+
+/* Bouton d'enregistrement collé en bas du panneau : visible pendant le défilement
+   de la longue grille d'icônes. / Save button stuck to the panel bottom. */
+.bouton-collant {
+	position: sticky;
+	bottom: 12px;
+	z-index: 1;
+	box-shadow: 0 -8px 24px 8px var(--surface, #1f2329);
+}

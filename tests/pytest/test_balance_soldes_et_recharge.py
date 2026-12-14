@@ -588,10 +588,41 @@ def test_pas_de_remboursement_sans_portefeuille_federe(tenant):
         fedow_mocke.return_value.wallet.cached_retrieve_by_signature.return_value.validated_data = {
             "tokens": [],
         }
-        response = client.get("/my_account/refund_online/")
+        response = client.post("/my_account/refund_online/")
         fedow_mocke.return_value.wallet.refund_fed_by_signature.assert_not_called()
 
     assert django_messages.ERROR in _niveaux_des_messages(response)
+
+
+@pytest.mark.django_db
+def test_le_remboursement_en_get_est_refuse(tenant):
+    """Un GET ne rembourse rien (405) : une image piégée sur une autre page ne peut pas
+    déclencher le remboursement. Fedow n'est jamais sollicité.
+    / A GET refunds nothing (405): a trapped <img> cannot trigger it."""
+    utilisateur = _creer_humain_avec_wallet(tenant, "refund_get")
+    client = _client_navigateur()
+    client.force_login(utilisateur)
+
+    with patch("BaseBillet.views.FedowAPI") as fedow_mocke:
+        response = client.get("/my_account/refund_online/")
+        fedow_mocke.return_value.wallet.refund_fed_by_signature.assert_not_called()
+
+    assert response.status_code == 405
+
+
+@pytest.mark.django_db
+def test_le_remboursement_sans_jeton_csrf_est_refuse(tenant):
+    """Un POST sans jeton CSRF (formulaire posté depuis un autre site) est refusé (403).
+    / A POST without CSRF token is refused (403)."""
+    utilisateur = _creer_humain_avec_wallet(tenant, "refund_csrf")
+    client = Client(HTTP_HOST="lespass.tibillet.localhost", enforce_csrf_checks=True)
+    client.force_login(utilisateur)
+
+    with patch("BaseBillet.views.FedowAPI") as fedow_mocke:
+        response = client.post("/my_account/refund_online/")
+        fedow_mocke.return_value.wallet.refund_fed_by_signature.assert_not_called()
+
+    assert response.status_code == 403
 
 
 @pytest.mark.django_db
@@ -621,7 +652,7 @@ def test_une_monnaie_locale_n_est_jamais_remboursee_en_ligne(tenant, asset_local
         fedow_mocke.return_value.wallet.cached_retrieve_by_signature.return_value.validated_data = {
             "tokens": [_token_distant("Caisse sociale alimentaire", 5000)],
         }
-        response = client.get("/my_account/refund_online/")
+        response = client.post("/my_account/refund_online/")
         fedow_mocke.return_value.wallet.refund_fed_by_signature.assert_not_called()
 
     niveaux = _niveaux_des_messages(response)
@@ -643,7 +674,7 @@ def test_pas_de_remboursement_si_le_solde_federe_est_vide(tenant):
                 _token_distant("TiBillet", 0, categorie='FED', est_stripe_primaire=True),
             ],
         }
-        response = client.get("/my_account/refund_online/")
+        response = client.post("/my_account/refund_online/")
         fedow_mocke.return_value.wallet.refund_fed_by_signature.assert_not_called()
 
     assert django_messages.ERROR in _niveaux_des_messages(response)
@@ -685,7 +716,7 @@ def test_le_remboursement_accepte_porte_sur_le_seul_solde_federe(
         fedow_mocke.return_value.wallet.refund_fed_by_signature.return_value = (
             202, MagicMock(),
         )
-        response = client.get("/my_account/refund_online/")
+        response = client.post("/my_account/refund_online/")
 
     assert django_messages.SUCCESS in _niveaux_des_messages(response)
     cache_mocke.delete.assert_called_once_with(f"wallet_user_{utilisateur.wallet.uuid}")
@@ -724,7 +755,7 @@ def test_un_refus_de_fedow_n_envoie_aucun_courriel(tenant):
         fedow_mocke.return_value.wallet.refund_fed_by_signature.return_value = (
             400, {"erreur": "refus"},
         )
-        response = client.get("/my_account/refund_online/")
+        response = client.post("/my_account/refund_online/")
         courriel_mocke.delay.assert_not_called()
 
     niveaux = _niveaux_des_messages(response)

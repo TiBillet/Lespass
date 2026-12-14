@@ -76,6 +76,9 @@ corrections.csv).
 Lancer / Run : make test ARGS="tests/pytest/test_archive_lne_ventes.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django vit dans /DjangoFiles a l'interieur du conteneur.
@@ -760,6 +763,10 @@ class TestArchiveLneDesVentes(FastTenantTestCase):
         self.administrateur_du_lieu.client_admin.add(self.tenant)
         self.navigateur = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE="fr")
         self.navigateur.force_login(self.administrateur_du_lieu)
+        # Ouvre la caisse avec cet admin comme responsable (session du client).
+        # Appelé APRÈS la création du point de vente.
+        # / Opens the register with this admin as manager (after the POS exists).
+        ouvrir_la_caisse_pour_ce_compte(self.navigateur, self.administrateur_du_lieu)
 
     # ------------------------------------------------------------------
     # Outils du test

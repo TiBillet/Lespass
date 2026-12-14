@@ -103,6 +103,7 @@ celerybeat.pid
 
 # Environments
 .env
+.env.bak-*
 .env-https
 .venv
 env/
@@ -151,9 +152,14 @@ node_modules/
 .settings/
 
 www/
+# Exception : le dossier www/ de l'app mobile Scan est du code source, pas une sortie
+# de collectstatic. Sans cette ligne, ses nouveaux fichiers seraient ignorés en silence.
+# / Exception: the Scan app's www/ is source code, not collectstatic output.
+!/scan-app/scan-app/www/
 logs/
 backup/
 database/
+database17/
 # Clé SSH privée de la sauvegarde borg (montée sur /home/tibillet/.ssh) : jamais dans git ni dans l'image.
 ssh/
 Backup
@@ -268,3 +274,19 @@ tests/e2e/artefacts/
 # Copie de la base de production (donnees personnelles) : JAMAIS dans git.
 # / Production database copy (personal data): NEVER in git.
 db-prod/
+
+# Banc de charge (TECH_DOC/SESSIONS/CHARGE/SPEC.md §12.3) : seuls les scripts, les
+# resultats JSON et les comptes rendus HTML sont commites. Les instantanes contiennent
+# des cles du banc, les fichiers bruts et les dossiers de la pile sont regeneres.
+# / Load bench: only scripts, JSON results and HTML reports are committed.
+benchmark/.env.banc*
+benchmark/certs/
+benchmark/instantanes/
+benchmark/bruts/
+benchmark/pile/
+benchmark/distant/
+
+# Rapports de profilage pyinstrument (dev seulement, TiBillet/settings.py)
+profilage/
+/benchmark/comptes-rendus/
+/benchmark/resultats/

@@ -115,6 +115,9 @@ Spécification : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-05-G-lecteurs.md (§2, 
 Lancer / Run : make test ARGS="tests/pytest/test_lecteurs_montants_entiers.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django vit dans /DjangoFiles a l'interieur du conteneur.
@@ -355,6 +358,9 @@ class TestGardeDeCorrectionSurLaClotureUnique(FastTenantTestCase):
         # / The register answers in French, like the expected refusal messages.
         self.client_du_caissier = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE="fr")
         self.client_du_caissier.force_login(self.administrateur_du_lieu)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_du_caissier, self.administrateur_du_lieu)
 
     # ------------------------------------------------------------------
     # Outils du test
@@ -918,6 +924,9 @@ class TestBoutonCloturerEtTicketZSurLaClotureUnique(FastTenantTestCase):
 
         self.client_du_caissier = TenantClient(self.tenant)
         self.client_du_caissier.force_login(self.administrateur_du_lieu)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_du_caissier, self.administrateur_du_lieu)
 
     def _vendre_une_biere_en_especes(self):
         """
@@ -1313,6 +1322,9 @@ def test_billet_entierement_offert_total_paid_zero_avoir_free_seul(
     ligne_du_billet_offert = LigneArticle.objects.get(reservation=reservation)
     total_paye_du_billet_offert = reservation.total_paid()
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
 
     with django_capture_on_commit_callbacks(execute=True):
         reponse = annuler_des_billets_depuis_l_admin(
@@ -1457,6 +1469,9 @@ def test_fiche_utilisateur_admin_montant_paye_1050(lieu):
     # / The admin user page only shows the venue's customers.
     acheteur.client_achat.add(lieu.tenant)
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
 
     reponse = client_de_l_admin.get(f"/admin/AuthBillet/humanuser/{acheteur.pk}/change/")
 
@@ -1529,6 +1544,9 @@ def test_ecran_d_avoir_affiche_le_net_vendu(lieu):
         status=LigneArticle.VALID,
     )
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
 
     reponse = client_de_l_admin.get(f"/admin/BaseBillet/vente/{vente.uuid}/avoir_total/")
 
@@ -1564,6 +1582,9 @@ def test_formulaire_d_annulation_d_adhesion_affiche_le_net_vendu(lieu):
         status=LigneArticle.VALID,
     )
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
 
     reponse = client_de_l_admin.get(
         f"/memberships/{adhesion_vendue.pk}/cancel/", **EN_TETE_HTMX
@@ -1657,6 +1678,9 @@ def test_fiche_utilisateur_admin_moyen_lu_dans_les_reglements(lieu):
     # Le client de l'admin parle anglais (`client_connecte`).
     # / The admin client speaks English.
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
 
     reponse = client_de_l_admin.get(f"/admin/AuthBillet/humanuser/{acheteur.pk}/change/")
 
@@ -1885,6 +1909,9 @@ def test_onglet_des_ventes_de_l_adhesion_nombre_de_requetes_constant(lieu):
     / The admin membership page costs the same number of queries for 1 and 3 sales.
     """
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
     adhesion_vendue_une_fois = creer_une_adhesion_avec_des_ventes(1)
     adhesion_vendue_trois_fois = creer_une_adhesion_avec_des_ventes(3)
     # Un premier passage remplit les caches : il ne compte pas.
@@ -1910,6 +1937,9 @@ def test_fiche_utilisateur_nombre_de_requetes_constant(lieu):
     / The admin user page costs the same number of queries for 1 and 3 reservations.
     """
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
     acheteur_d_une_reservation = creer_un_acheteur_avec_des_reservations(lieu, 1)
     acheteur_de_trois_reservations = creer_un_acheteur_avec_des_reservations(lieu, 3)
     # Un premier passage remplit les caches : il ne compte pas.
@@ -1986,6 +2016,9 @@ def test_facture_adhesion_multi_moyens_35_euros(lieu):
     adhesion = creer_adhesion(prix="35.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_de_l_adherente = creer_la_carte_de_l_adherente_avec_10_euros(
         lieu, adherente
     )

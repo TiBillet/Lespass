@@ -26,9 +26,8 @@ Le module reutilise les modeles existants de Lespass :
 | Modele | Role |
 |--------|------|
 | `ConfigurationTireuse` | Singleton django-solo, config du module tireuse |
-| `Debimetre` | Modele de capteur de debit + facteur de calibration |
 | `CarteMaintenance` | Carte NFC dediee au rincage (OneToOne `CarteCashless`) |
-| `TireuseBec` | Une tireuse physique (fut actif, debimetre, POS, pairing Pi) |
+| `TireuseBec` | Une tireuse physique (fut actif, debitmetre : modele et facteur de calibration, POS, pairing Pi) |
 | `RfidSession` | Session de service (pose a depose de la carte NFC) |
 | `TireuseAPIKey` | Cle API dediee aux Raspberry Pi des tireuses |
 | 4 proxy `RfidSession` | `SessionCalibration`, `HistoriqueMaintenance`, `HistoriqueTireuse`, `HistoriqueCarte` |
@@ -164,16 +163,7 @@ compte pour qu'il se reconnecte.
 - Un asset TLF (monnaie locale) est actif sur le tenant
 - Le materiel est pret et cablé (Pi, lecteur RFID, electrovanne, debitmetre)
 
-### Etape 1 : creer un debitmetre
-
-**Admin → Tireuses → Debitmetres → Ajouter**
-
-| Champ | Valeur |
-|-------|--------|
-| Model | `YF-S201` (ou le modele de votre capteur) |
-| Facteur de calibration | `6.5` (defaut YF-S201, affiner avec la calibration) |
-
-### Etape 2 : creer un produit fut
+### Etape 1 : creer un produit fut
 
 **Admin → Tireuses → Keg products → Ajouter**
 
@@ -194,21 +184,22 @@ Puis ajouter un **Price** sur ce produit :
 | Prix | `5.00` (prix au litre en EUR) |
 | Vente au poids/volume | **cocher** (obligatoire pour la tireuse) |
 
-### Etape 3 : creer la tireuse
+### Etape 2 : creer la tireuse
 
 **Admin → Tireuses → Taps → Ajouter**
 
 | Champ | Valeur |
 |-------|--------|
 | Nom tireuse (Tap name) | `Biere` (affiche sur le kiosk) |
-| Fut actif (Active keg) | `Blonde Pression` (le produit FUT cree a l'etape 2) |
-| Debitmetre (Flow meter) | `YF-S201` (cree a l'etape 1) |
+| Fut actif (Active keg) | `Blonde Pression` (le produit FUT cree a l'etape 1) |
+| Debitmetre (Flow meter) | `YF-S201` (le modele du capteur de cette tireuse) |
+| Facteur de calibration (Calibration factor) | `6.5` par defaut, a affiner avec la calibration (chaque capteur a son propre ecart) |
 | En service | cocher |
 | Reservoir illimite (Unlimited reservoir) | cocher (aucun suivi de volume) — ou decocher pour suivre le niveau du fut (`reservoir_ml`, rempli a l'activation) |
 
 A la sauvegarde, un code PIN d'appairage et un `PointDeVente` de type TIREUSE sont crees automatiquement par signal.
 
-### Etape 4 : installer le Pi
+### Etape 3 : installer le Pi
 
 **Admin → Tireuses** — **ouvrir** la tireuse et noter son code PIN (il est dans la fiche, pas dans la liste : il ne sert qu'au moment ou l'on installe le Pi).
 
@@ -235,7 +226,7 @@ Selectionnez une `CarteCashless` existante. Quand cette carte est badgee sur la 
 
 #### Calibrer le debitmetre
 
-**Admin → Tireuses → Calibration sessions**
+**Admin → Tireuses → ouvrir la tireuse → bouton « Calibrer le debitmetre »**
 
 Ou directement : `/controlvanne/calibration/<uuid-tireuse>/`
 
@@ -347,6 +338,8 @@ Le script appelle automatiquement `/api/discovery/claim/` avec le PIN et recoit 
 - Mise a jour systeme + installation des dependances (pigpio, chromium, python3-venv)
 - Clonage du depot + creation de l'environnement virtuel Python
 - Generation du fichier `.env` avec les valeurs recues de discovery
+  (certificat TLS du serveur verifie : la reponse contient la cle d'API ; en dev avec un
+  certificat auto-signe, lancer `INSECURE=1 bash install_pi.sh`)
 - Configuration du kiosk Chromium (Openbox + plein ecran sur `{server_url}/controlvanne/kiosk/{tireuse_uuid}/`)
 - Activation des services systemd :
   - `pigpiod` — daemon GPIO
@@ -367,15 +360,21 @@ GPIO_VANNE=18
 GPIO_FLOW_SENSOR=23
 FLOW_CALIBRATION_FACTOR=6.5
 SYSTEMD_NOTIFY=True
-GIT_REPO=https://github.com/TiBillet/Lespass.git
-GIT_BRANCH=main
 ```
+
+`FLOW_CALIBRATION_FACTOR` ne sert qu'avant le premier contact avec le serveur. Ensuite, le Pi prend le facteur de la fiche de la tireuse (au demarrage et a chaque badge) : c'est la qu'il se regle, avec la page de calibration.
 
 **Changer l'adresse du serveur ou du tenant** : editer ces deux lignes dans le
 `.env` puis `sudo systemctl restart tibeer kiosk`. Le Makefile reprend aussi
-ses valeurs par defaut (`CLAIM_SERVER_URL`, `GIT_REPO`, `GIT_BRANCH`,
-`RFID_TYPE`) depuis ce fichier : un `make claim PIN=<code>` sans argument
+ses valeurs par defaut (`CLAIM_SERVER_URL`, `RFID_TYPE`) depuis ce fichier : un `make claim PIN=<code>` sans argument
 `SERVER=` re-appaire sur la meme adresse.
+
+**Qui ecrit le `.env` ?** Seulement `make claim` (appele aussi par `make all` et
+`install_pi.sh`). `make update`, `make install`, `make deploy` et le `git pull` n'y
+touchent jamais. Au re-appairage, le `.env` est **garde** : `make claim` en fait une copie
+datee (`.env.bak-AAAAMMJJ-HHMMSS`, `chmod 600`), puis ne remplace que `SERVER_URL`,
+`CLAIM_SERVER_URL`, `API_KEY`, `TIREUSE_UUID` et `RFID_TYPE`. Les reglages faits a la main
+(`VALVE_ACTIVE_HIGH`, GPIO, `SSL_VERIFY`…) restent.
 
 ### Commandes utiles sur le Pi
 
@@ -396,18 +395,46 @@ nano /home/sysop/tibeer/controlvanne/Pi/.env
 # SERVER est optionnel : repris du .env (CLAIM_SERVER_URL) s'il existe
 cd /home/sysop/tibeer/controlvanne/Pi
 make claim PIN=<code> [SERVER=https://votre-domaine.tld]
+
+# Mettre a jour le code Python (git pull + pip install + redemarrage de tibeer)
+make update
+
+# Apres une mise a jour qui touche config/ (services, xinitrc, policy Chromium...)
+make deploy && sudo reboot
 ```
+
+### Mise a jour du Pi
+
+- **Automatique :** `tibeer.service` lance `git-update.sh` (un `git pull`) avant chaque
+  demarrage : au boot, et apres chaque plantage (`Restart=always`). En cas d'echec (pas de
+  reseau), le service demarre avec l'ancien code. La branche suivie est celle du clone.
+- **A la main :** `make update` = `git pull` + `pip install -r requirements.txt` + redemarrage.
+- **Ce que le `git pull` ne met PAS a jour :**
+  - les dependances Python : une nouvelle ligne dans `requirements.txt` demande `make update`,
+    sinon `main.py` plante en boucle ;
+  - les fichiers **copies** par `make deploy` : `tibeer.service`, `kiosk.service`,
+    `xinitrc.bash` (→ `~/.xinitrc`), la policy Chromium, `dpms.conf`, `xwrapper.conf`,
+    l'override `pigpiod`, `config.txt`. Il faut `make deploy` puis `sudo reboot`, sur chaque Pi ;
+  - le `.env`, jamais touche.
+- **L'ecran** (HTML/JS/CSS du kiosk) vient du serveur : il change au deploiement du serveur.
+  Chromium ne recharge la page qu'a son redemarrage, ou quand le fut change dans l'admin.
+
+Detail : `Pi/README.md`, section « Mise à jour du code ».
 
 ### Demarrage automatique
 
 Au demarrage du Pi, la sequence est :
 1. `pigpiod` demarre (GPIO)
 2. `tibeer.service` demarre :
+   - `git pull` du code (`git-update.sh`, voir ci-dessus)
    - Ping serveur (verif connectivite + calibration)
    - Auth kiosk (token usage unique → `?kiosk_token=` dans URL Chromium → cookie session pose par Django)
    - Lance Chromium kiosk en arriere-plan
    - Boucle controleur (RFID + vanne + API)
-3. `kiosk.service` demarre (X11 + Chromium plein ecran)
+3. `kiosk.service` demarre (X11 + Chromium plein ecran). Chromium affiche d'abord, 10 s,
+   une **page d'etat** : mise a jour du code, serveur, ecran, IP locale, IP publique.
+   Puis il ouvre la tireuse. Detail et lecture du diagnostic : `Pi/README.md`,
+   section « Page d'état au démarrage ».
 
 Si le serveur est injoignable au demarrage, le Pi continue — le kiosk affichera une page d'erreur et le controleur retentera les appels API.
 
@@ -506,7 +533,13 @@ DEMARRAGE
 ├── Lance Chromium kiosk (plein ecran, pointe sur le serveur Django)
 │
 ▼
-BOUCLE (toutes les 100ms)
+BOUCLE (un tour toutes les ~0,16 a 0,22 s)
+│   Les evenements « Envoyer event … » ci-dessous sont DEPOSES dans
+│   l'envoyeur (network/envoyeur_d_evenements.py), qui les envoie au serveur
+│   depuis son propre fil, dans l'ordre. La boucle ne les attend jamais :
+│   un reseau lent ne retarde ni la lecture de la carte ni la vanne.
+│   Seul authorize est attendu (vanne fermee), apres que l'envoyeur a vide
+│   sa file. Voir TECH_DOC/SESSIONS/CONTROLVANNE/CHANTIER-08-…
 │
 ├── Lire RFID → uid (ou None)
 ├── Mettre a jour debitmetre (compteur impulsions)
@@ -519,6 +552,8 @@ BOUCLE (toutes les 100ms)
 │   │   └── authorized: false → message (solde insuffisant, carte inconnue...)
 │   │
 │   ├── SI autorise :
+│   │   ├── Relire la carte : absente ou autre carte → ne PAS ouvrir,
+│   │   │   redemander authorize a la prochaine lecture
 │   │   ├── Ouvrir la vanne (GPIO)
 │   │   ├── Stocker allowed_ml (volume max autorise)
 │   │   ├── Envoyer event "pour_start"
@@ -542,7 +577,8 @@ BOUCLE (toutes les 100ms)
 │       └── Envoyer event "pour_update" { volume_ml }
 │           (Django met a jour la session, pousse WebSocket → kiosk affiche volume)
 │
-├── SI carte retiree (absente depuis > 3 secondes, CARD_GRACE_PERIOD_S) :
+├── SI carte retiree (3 tours de suite sans lecture, ~0,6 s,
+│   NOMBRE_DE_TOURS_SANS_CARTE_AVANT_RETRAIT) :
 │   │
 │   ├── SI en mode SERVICE :
 │   │   ├── FERMER LA VANNE
@@ -646,7 +682,7 @@ Le lecteur NFC lit l'identifiant unique (UID, 4 octets) de la carte sans contact
 
 - **ACR122U** (USB PC/SC) — lecteur de bureau. Utilise le protocole PC/SC via `pyscard`. Commande APDU standard `FF CA 00 00 00` (GET UID ISO 14443). Necessite le daemon `pcscd` actif.
 
-La boucle principale appelle `read_uid()` toutes les 100ms. Si une carte est presente, la methode retourne son UID hex. Sinon, `None`. La detection de presence/absence se fait par comparaison avec l'UID precedent + un delai anti-rebond (`CARD_GRACE_PERIOD_S`, 3 secondes par defaut) pour eviter les fausses deconnexions dues aux micro-coupures de lecture. Note : ce timer est reinitialise apres les appels reseau `authorize()` + `pour_start` pour eviter que les ~3 secondes d'appels bloquants ne declenchent une fermeture prematuree de la vanne.
+La boucle principale appelle `read_uid()` toutes les 100ms. Si une carte est presente, la methode retourne son UID hex. Sinon, `None`. La detection de presence/absence se fait par comparaison avec l'UID precedent + un compteur de tours sans lecture (`NOMBRE_DE_TOURS_SANS_CARTE_AVANT_RETRAIT`, 3 par defaut, environ 0,6 s). Le RC522 lit une carte posee a chaque tour grace a la double lecture : sans elle, il la rate une fois sur deux (mesure du 2026-12-08). Le compteur ne bouge pas pendant un appel reseau : un appel lent ne ferme jamais la vanne. Apres un `authorize` accepte, la carte est relue avant d'ouvrir la vanne.
 
 #### Debitmetre — `hardware/flow_meter.py`
 
@@ -672,7 +708,7 @@ volume_ajoute_ml = (debit_litres_par_minute / 60) * delta_temps * 1000
 volume_litres = total_impulsions / (facteur_calibration * 60)
 ```
 
-Le facteur de calibration peut etre mis a jour en temps reel par le serveur Django (recu dans la reponse `ping`). La page de calibration admin permet d'affiner ce facteur en comparant le volume mesure par Django avec le volume reel verse dans un verre gradue.
+Le facteur de calibration vient du serveur Django : il est recu au demarrage (reponse `ping`), puis a chaque badge (reponse `authorize`). Une calibration appliquee dans l'admin compte donc des le badge suivant. La page de calibration admin permet d'affiner ce facteur en comparant le volume mesure par Django avec le volume reel verse dans un verre gradue.
 
 #### Electrovanne — `hardware/valve.py`
 
@@ -686,8 +722,9 @@ c'est `VALVE_ACTIVE_HIGH` (dans `.env`) qui le decrit :
 Cette valeur n'est pas une preference : elle se **mesure** sur chaque Pi (service arrete,
 vanne sans pression : `pigs w 18 1` puis `pigs w 18 0`, observer quel niveau ouvre).
 Une valeur fausse **inverse** le comportement — la « fermeture de securite » du demarrage
-ouvre alors la vanne. `make claim` regenere le `.env` avec la valeur par defaut (`True`) :
-re-verifier apres tout re-appairage. Voir `Pi/tireuses-FAQ.md`.
+ouvre alors la vanne. Un re-appairage (`make claim`) garde la valeur deja ecrite dans le
+`.env`. Seul un **premier** appairage (pas de `.env`) pose la valeur par defaut (`True`) :
+la mesurer apres l'installation. Voir `Pi/tireuses-FAQ.md`.
 
 **Securite — ce que le code garantit** :
 - vanne forcee fermee au demarrage (`close()` dans `__init__`) ;

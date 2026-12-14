@@ -1,0 +1,40 @@
+{% comment %}
+LISTE DE PRIX — 25 cl, 50 cl et 1 L
+/ Price list — 25 cl, 50 cl and 1 L
+
+LOCALISATION : controlvanne/templates/controlvanne/partial/biere_liste_prix.html
+
+Contenance à gauche, prix aligné à droite, et entre les deux une ligne de
+points fins (décorative). 25 cl = un demi, 50 cl = une pinte : ces deux
+lignes sont indicatives. Le prix au litre est la référence.
+/ Size on the left, price on the right, dotted line between (decorative).
+
+Inclus par : etapes/veille.html (fiche de la bière) et etapes/service.html
+(rappel sous le prénom, avec classe="price-list--chip").
+Rien n'est affiché si le fût n'a pas de prix (prix au litre à 0).
+/ Nothing is shown if the keg has no price.
+
+Maquette : Brann (dépôt Brann-E/tibillet-tireuse, commit 3d8853c).
+
+Variables attendues : {{ bec }} — TireuseBec ; {{ classe }} — classe CSS en plus
+{% endcomment %}
+{% load i18n %}
+{% if bec.prix_litre %}
+  <ul class="price-list {{ classe }}" aria-label="{% translate 'Prix' %}" data-testid="tireuse-liste-prix">
+    <li class="price-list__row">
+      <span class="price-list__size">25 cl</span>
+      <span class="price-list__dots" aria-hidden="true"></span>
+      <span class="price-list__amount">{{ bec.prix_verre_25cl|floatformat:"-2" }}&nbsp;€</span>
+    </li>
+    <li class="price-list__row">
+      <span class="price-list__size">50 cl</span>
+      <span class="price-list__dots" aria-hidden="true"></span>
+      <span class="price-list__amount">{{ bec.prix_pinte_50cl|floatformat:"-2" }}&nbsp;€</span>
+    </li>
+    <li class="price-list__row price-list__row--litre">
+      <span class="price-list__size">1 L</span>
+      <span class="price-list__dots" aria-hidden="true"></span>
+      <span class="price-list__amount">{{ bec.prix_litre|floatformat:"-2" }}&nbsp;€</span>
+    </li>
+  </ul>
+{% endif %}

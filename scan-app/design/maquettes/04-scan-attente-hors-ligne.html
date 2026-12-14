@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Scan hors ligne · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+  <link rel="stylesheet" href="revue.css">
+</head>
+<!--
+MAQUETTE 04 — SCAN EN ATTENTE (HORS LIGNE)
+/ Mockup 04 — Waiting for a QR (offline)
+
+Differences avec la maquette 03 :
+- pastille reseau--hors-ligne (encre pleine, icone nuage barre, mot « Hors ligne ») ;
+- compteur--perime : chiffres grises + mention « non à jour » et billets en attente ;
+- bandeau d'alerte : billets hors ligne refuses ensuite par le serveur.
+-->
+<body class="ecran ecran--camera maquette-camera" data-testid="ecran-scan">
+  <header class="entete" data-testid="entete">
+    <a class="bouton-icone" href="02-evenements.html" aria-label="Retour aux événements" data-testid="entete-retour">
+      <span class="icone icone--retour" aria-hidden="true"></span>
+    </a>
+    <p class="entete__lieu" data-testid="entete-lieu">
+      <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+      Le Fanal
+    </p>
+    <p class="reseau reseau--hors-ligne" role="status" data-testid="entete-reseau">
+      <span class="icone icone--petite icone--hors-ligne" aria-hidden="true"></span>
+      Hors ligne
+    </p>
+    <p class="entete__evenement" data-testid="entete-evenement">Bal maloya · Ti Kabar · sam. 12 déc. · <span class="heure">21:00</span></p>
+  </header>
+
+  <main class="camera" data-testid="scan-camera">
+    <p class="camera__consigne" data-testid="scan-consigne">
+      <span class="icone icone--scan" aria-hidden="true"></span>
+      Visez le QR code du billet
+    </p>
+    <div class="camera__cadre" data-testid="scan-cadre" aria-hidden="true">
+      <span class="camera__coin camera__coin--haut-gauche"></span>
+      <span class="camera__coin camera__coin--haut-droite"></span>
+      <span class="camera__coin camera__coin--bas-gauche"></span>
+      <span class="camera__coin camera__coin--bas-droite"></span>
+    </div>
+  </main>
+
+  <section class="panneau-scan" aria-label="Avancement des entrées" data-testid="scan-panneau">
+    <div class="compteur compteur--perime" aria-live="polite" data-testid="compteur">
+      <p class="compteur__chiffres">
+        <span class="compteur__nombre" data-testid="compteur-scannes">47</span><span class="compteur__total"><span aria-hidden="true"> / </span><span class="visuellement-cache"> sur </span><span data-testid="compteur-valides">120</span></span>
+      </p>
+      <p class="compteur__libelle">billets scannés</p>
+      <progress class="compteur__jauge" max="120" value="47" aria-hidden="true">47 sur 120</progress>
+      <p class="compteur__mention" data-testid="compteur-mention">
+        <span class="icone icone--petite icone--attente" aria-hidden="true"></span>
+        Non à jour · 4 billets en attente d'envoi
+      </p>
+    </div>
+
+    <div class="bandeau bandeau--alerte" role="status" data-testid="bandeau-refuses-hors-ligne">
+      <span class="bandeau__icone icone icone--consigne" aria-hidden="true"></span>
+      <div class="bandeau__corps">
+        <p class="bandeau__titre">2 billets hors ligne refusés par le serveur</p>
+        <p class="bandeau__texte">Ils étaient déjà scannés ou annulés. Les personnes sont déjà entrées.</p>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

@@ -409,7 +409,7 @@ def test_le_scan_du_billet_credite_puis_la_monnaie_se_depense_par_qrcode(
         "Si le solde n'a pas bouge du tout, les causes possibles sont : Celery "
         "arrete, le portefeuille du lieu vide de cette monnaie, ou un refus du "
         "Fedow — que `check_reward` et la tache avalent tous deux en silence. "
-        "Les logs de `lespass_celery` portent la raison."
+        "Les logs de Celery (logs/celery.logs) portent la raison."
     )
 
     # --- 4. Le billet garde la trace du versement ---

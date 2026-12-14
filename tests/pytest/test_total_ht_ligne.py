@@ -23,6 +23,9 @@ Lancement / Run:
     make test ARGS="tests/pytest/test_total_ht_ligne.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django vit dans /DjangoFiles a l'interieur du conteneur.
@@ -177,6 +180,9 @@ class TestTotalHtDeLaLigne(FastTenantTestCase):
         caissier.client_admin.add(self.tenant)
         self.navigateur = TenantClient(self.tenant)
         self.navigateur.force_login(caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.navigateur, caissier)
 
     # ------------------------------------------------------------------
     # Utilitaires

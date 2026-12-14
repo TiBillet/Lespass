@@ -3,7 +3,7 @@ tests/pytest/test_pos_models.py — Tests unitaires Phase 1 : modeles POS.
 tests/pytest/test_pos_models.py — Unit tests Phase 1: POS models.
 
 Couvre : CategorieProduct, Product (champs POS), POSProduct proxy,
-         Price.asset FK, PointDeVente, CartePrimaire, Table, CategorieTable,
+         Price.asset FK, PointDeVente, ResponsableCaisse, Table, CategorieTable,
          management command create_test_pos_data.
 
 Lancement / Run:
@@ -58,14 +58,14 @@ def tenant():
 def cleanup_test_data(tenant):
     """
     Supprime toutes les donnees creees par ce module de test APRES execution.
-    Ordre : CartePrimaire → PointDeVente → Price → Product → CategorieProduct → Table → CategorieTable.
+    Ordre : PointDeVente → Price → Product → CategorieProduct → Table → CategorieTable.
     / Deletes all test data AFTER execution. Respects FK ordering.
     """
     yield
 
     with schema_context(TENANT_SCHEMA):
         from BaseBillet.models import CategorieProduct, Product, Price
-        from laboutik.models import CartePrimaire, PointDeVente, CategorieTable, Table
+        from laboutik.models import PointDeVente, CategorieTable, Table
 
         # Suppression dans l'ordre des dependances FK
         # / Delete in FK dependency order
@@ -77,7 +77,6 @@ def cleanup_test_data(tenant):
         # / Clear M2M before deletion
         for pdv in pdv_test:
             pdv.products.clear()
-            pdv.categories.clear()
         pdv_test.delete()
 
         Price.objects.filter(name__startswith=TEST_PREFIX).delete()
@@ -295,8 +294,8 @@ def test_price_asset_fk(tenant):
 
 
 # ---------------------------------------------------------------------------
-# Test 6 : PointDeVente — creation + M2M products/categories
-# Test 6: PointDeVente — creation + M2M products/categories
+# Test 6 : PointDeVente — creation + M2M products
+# Test 6: PointDeVente — creation + M2M products
 # ---------------------------------------------------------------------------
 
 def test_point_de_vente(tenant):
@@ -323,14 +322,11 @@ def test_point_de_vente(tenant):
             accepte_commandes=False,
         )
 
-        # M2M products et categories
+        # M2M products
         pdv.products.add(product)
-        pdv.categories.add(cat)
 
         assert pdv.products.count() == 1
-        assert pdv.categories.count() == 1
         assert pdv.products.first().pk == product.pk
-        assert pdv.categories.first().pk == cat.pk
         assert str(pdv) == f'{TEST_PREFIX} Bar test'
 
         # Reverse relation : product.points_de_vente
@@ -338,70 +334,54 @@ def test_point_de_vente(tenant):
 
 
 # ---------------------------------------------------------------------------
-# Test 7 : CartePrimaire — creation + lien CarteCashless + M2M PV
-# Test 7: CartePrimaire — creation + CarteCashless link + M2M POS
+# Test 7 : ResponsableCaisse — creation + carte du compte + M2M PV
+# Test 7: ResponsableCaisse — creation + account card + M2M POS
 # ---------------------------------------------------------------------------
 
-def test_carte_primaire(tenant):
+def test_responsable_de_caisse(tenant):
     with schema_context(TENANT_SCHEMA):
-        from laboutik.models import CartePrimaire, PointDeVente
-        from QrcodeCashless.models import CarteCashless, Detail
-
-        import uuid as uuid_mod
-
-        # Detail et CarteCashless sont en SHARED_APPS → accessibles sans schema_context
-        # mais on les cree ici car c'est dans le yield du test.
-        # / Detail and CarteCashless are SHARED_APPS → accessible without schema_context
-        tenant_client = Client.objects.get(schema_name=TENANT_SCHEMA)
-
-        detail, _ = Detail.objects.get_or_create(
-            slug=f'{TEST_PREFIX}-detail',
-            defaults={
-                'base_url': 'test.tibillet.localhost',
-                'generation': 1,
-                'origine': tenant_client,
-            },
-        )
-
-        # tag_id est varchar(8) — utiliser un id court et unique.
-        # / tag_id is varchar(8) — use a short unique id.
-        tag_id = 'TP' + uuid_mod.uuid4().hex[:6].upper()
-        carte_nfc = CarteCashless.objects.create(
-            tag_id=tag_id,
-            uuid=uuid_mod.uuid4(),
-            number=tag_id,  # number est aussi varchar(8) / number is also varchar(8)
-            detail=detail,
-        )
+        from fabriques_responsable_caisse import creer_un_responsable_de_caisse
+        from laboutik.models import PointDeVente, responsable_de_la_carte
 
         pdv = PointDeVente.objects.create(
-            name=f'{TEST_PREFIX} PDV carte test',
+            name=f'{TEST_PREFIX} PDV responsable test',
         )
 
-        carte_primaire = CartePrimaire.objects.create(
-            carte=carte_nfc,
+        # Le responsable est un compte, et sa carte primaire est la carte NFC liee
+        # a ce compte (CarteCashless est en SHARED_APPS).
+        # / The manager is an account; its primary card is the NFC card linked to it.
+        responsable = creer_un_responsable_de_caisse(
+            points_de_vente=[pdv],
             edit_mode=True,
         )
-        carte_primaire.points_de_vente.add(pdv)
+        carte_nfc = responsable.carte_primaire()
 
-        assert carte_primaire.carte == carte_nfc
-        assert carte_primaire.edit_mode is True
-        assert carte_primaire.points_de_vente.count() == 1
-        assert carte_primaire.points_de_vente.first().pk == pdv.pk
+        assert carte_nfc is not None
+        assert carte_nfc.user == responsable.user
+        assert responsable.edit_mode is True
+        assert responsable.points_de_vente.count() == 1
+        assert responsable.points_de_vente.first().pk == pdv.pk
 
-        # OneToOne reverse : carte_nfc.carte_primaire
-        assert carte_nfc.carte_primaire == carte_primaire
+        # Relation inverse : pdv.responsables
+        # / Reverse relation: pdv.responsables
+        assert pdv.responsables.filter(pk=responsable.pk).exists()
 
-        # Nettoyage CarteCashless et CartePrimaire (SHARED_APPS)
-        # / Cleanup CarteCashless and CartePrimaire (SHARED_APPS)
-        carte_primaire.delete()
+        # De la carte on remonte au responsable.
+        # / From the card we get back to the manager.
+        assert responsable_de_la_carte(carte_nfc) == responsable
+
+        # Une carte detachee de son compte n'est plus primaire.
+        # / A card detached from its account is no longer primary.
+        carte_nfc.user = None
+        carte_nfc.save()
+        assert responsable_de_la_carte(carte_nfc) is None
+
+        # Nettoyage CarteCashless et compte (SHARED_APPS)
+        # / Cleanup CarteCashless and account (SHARED_APPS)
+        compte_du_responsable = responsable.user
+        responsable.delete()
         carte_nfc.delete()
-
-        # On ne supprime PAS le Detail : son champ img (StdImageField, delete_orphans=True)
-        # plante dans post_delete si aucune image n'a ete uploadee (name=None).
-        # Le Detail est cree avec get_or_create, il sera reutilise entre les runs.
-        # / We do NOT delete the Detail: its img field (StdImageField, delete_orphans=True)
-        # crashes in post_delete if no image was uploaded (name=None).
-        # The Detail is created with get_or_create, it will be reused between runs.
+        compte_du_responsable.delete()
 
 
 # ---------------------------------------------------------------------------
@@ -485,9 +465,9 @@ def test_create_test_pos_data_command(tenant):
         from laboutik.models import PointDeVente
 
         # --- Categories POS ---
-        cat_bar = CategorieProduct.objects.filter(name='Bar').first()
+        cat_softs = CategorieProduct.objects.filter(name='Softs').first()
         cat_resto = CategorieProduct.objects.filter(name='Restauration').first()
-        assert cat_bar is not None, "Categorie 'Bar' doit exister"
+        assert cat_softs is not None, "Categorie 'Softs' doit exister"
         assert cat_resto is not None, "Categorie 'Restauration' doit exister"
 
         # --- Produits POS de vente ---
@@ -506,7 +486,7 @@ def test_create_test_pos_data_command(tenant):
         assert pdv_bar is not None, "PdV 'Bar' doit exister"
         assert pdv_resto is not None, "PdV 'Restaurant' doit exister"
         assert pdv_bar.products.count() > 0, "PdV 'Bar' doit avoir des produits"
-        assert pdv_bar.categories.filter(pk=cat_bar.pk).exists(), "PdV 'Bar' doit avoir la categorie Bar"
+        assert pdv_bar.products.filter(categorie_pos=cat_softs).exists(), "PdV 'Bar' doit vendre un article de la categorie Softs"
         assert pdv_resto.products.count() > 0, "PdV 'Restaurant' doit avoir des produits"
 
         # --- PV Adhesion (type ADHESION, charge auto les produits adhesion) ---
@@ -533,14 +513,18 @@ def test_create_test_pos_data_command(tenant):
         # The Adhesion POS loads them dynamically via categorie_article=ADHESION.
         # We verify the POS has NO products in M2M (dynamic loading).
 
-        # --- Le PV Cashless ne contient PLUS les adhesions ---
-        # / Cashless POS no longer contains memberships
-        pdv_cashless = PointDeVente.objects.filter(name='Cashless').first()
-        assert pdv_cashless is not None, "PdV 'Cashless' doit exister"
-        adhesions_dans_cashless = pdv_cashless.products.filter(
-            categorie_article=Product.ADHESION,
-        ).count()
-        assert adhesions_dans_cashless == 0, "PdV 'Cashless' ne doit PAS avoir de produits adhesion"
+        # --- Aucun point de vente Cashless visible ---
+        # Le type Cashless n'est plus utilise : les recharges passent par le bouton
+        # « check carte ». Les fixtures n'en creent plus, et la migration laboutik
+        # 0009 cache les anciens.
+        # / No visible Cashless POS: "check card" replaces it.
+        points_de_vente_cashless_visibles = PointDeVente.objects.filter(
+            comportement=PointDeVente.CASHLESS,
+            hidden=False,
+        )
+        assert not points_de_vente_cashless_visibles.exists(), (
+            "Aucun point de vente Cashless ne doit etre visible"
+        )
 
         # --- Le retour de consigne de la demo rembourse le gobelet « Consigne » ---
         # Sans ce lien, la caisse ne sait pas quel prix rendre : pas de tuile.

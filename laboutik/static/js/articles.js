@@ -227,6 +227,24 @@ function manageKey(event) {
 		return
 	}
 
+	// MODE ÉDITION (mode_edition.js) : un toucher ouvre le panneau article, il
+	// n'ajoute jamais au panier. Cette branche passe AVANT la garde du stock
+	// bloquant et la branche « Vider carte » : une tuile « Épuisé » doit s'ouvrir
+	// (on y reçoit du stock). Une tuile billet n'a pas de panneau : rien.
+	// / Edit mode: a tap opens the article panel, never adds to cart. Must stay
+	// before the blocking-stock guard. Ticket tiles have no panel.
+	if (document.body.classList.contains('mode-edition')) {
+		// Article de vente : le panneau de modification. Adhésion, recharge... :
+		// le même panneau, qui renvoie à l'administration (le serveur décide).
+		// / Sale article: the edit panel. Others: the panel points to the admin.
+		const laTuileEstUnArticle = ele.classList.contains('article-deplacable')
+			|| ele.classList.contains('article-admin-seulement')
+		if (laTuileEstUnArticle) {
+			ouvrirLePanneauArticle(ele.dataset.uuid)
+		}
+		return
+	}
+
 	if (ele.classList.contains('article-container')) {
 		const methodeCaisse = ele?.dataset?.methodeCaisse
 		// RE = recharge monnaie / RC = recharge cadeau / TM = recharge temps / VT = vente (service direct)
@@ -278,12 +296,12 @@ function manageKey(event) {
 			addArticle(articleUuid, articlePrice, articleName, articleCurrency)
 		} else {
 			// remboursement carte
-			// Recupere uuid_pv et tag_id_cm depuis #addition-form.
-			// Retrieves uuid_pv and tag_id_cm from #addition-form.
+			// Recupere uuid_pv depuis #addition-form. Le responsable de caisse est
+			// lu dans la session par le serveur.
+			// / Retrieves uuid_pv from #addition-form. The manager comes from the session.
 			const form = document.querySelector('#addition-form')
 			const uuidPv = form.querySelector('input[name="uuid_pv"]').value
-			const tagIdCm = form.querySelector('input[name="tag_id_cm"]').value
-			const params = new URLSearchParams({ uuid_pv: uuidPv, tag_id_cm: tagIdCm })
+			const params = new URLSearchParams({ uuid_pv: uuidPv })
 			htmx.ajax('GET', '/laboutik/paiement/vider_carte/overlay/?' + params.toString(), {
 				target: '#messages',
 				swap: 'innerHTML'
@@ -455,6 +473,25 @@ function syncStockBloquantApresWebSocket() {
 }
 
 /**
+ * Ouvre le panneau article (mode gérant) d'un produit
+ * / Opens the article panel (manager mode) of a product
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * Appelée par manageKey() quand la caisse est en mode édition.
+ * Le serveur (ArticlePanelViewSet.panel) refuse hors mode gérant.
+ * / Called by manageKey() in edit mode. The server refuses outside manager mode.
+ *
+ * @param {string} uuidDuProduit - data-uuid de la tuile
+ */
+function ouvrirLePanneauArticle(uuidDuProduit) {
+	htmx.ajax('GET', '/laboutik/article-panel/' + uuidDuProduit + '/panel/', {
+		target: '#article-panel',
+		swap: 'innerHTML'
+	})
+}
+
+/**
  * Ferme le panel contextuel article (vide son contenu).
  * Appelé par les boutons [✕] dans les partials du panel.
  * / Closes the article context panel (empties its content).
@@ -464,6 +501,376 @@ function syncStockBloquantApresWebSocket() {
  */
 function closeArticlePanel() {
 	document.getElementById('article-panel').innerHTML = ''
+}
+
+/**
+ * Recalcule les badges de quantité des tuiles depuis le panier
+ * / Rebuilds the tiles' quantity badges from the cart
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * Appelée par rechargerLaGrilleDArticles(), après le remplacement des tuiles.
+ * Le badge d'une tuile compte les ajouts de ce produit au panier : c'est la
+ * somme des quantités de ses lignes (#addition-form input[name^="repid-"]).
+ * Une ligne s'appelle repid-<uuid du produit>, ou repid-<uuid>--<uuid du tarif>...
+ * Même règle que addArticle() (articles.js) et addArticleWithPrice() (tarif.js).
+ * / Badge = sum of the product's cart line quantities.
+ */
+function remettreLesBadgesDuPanier() {
+	const quantiteParProduit = {}
+	const inputsDuPanier = document.querySelectorAll('#addition-form input[name^="repid-"]')
+	for (const inputLigne of inputsDuPanier) {
+		const uuidDuProduit = inputLigne.name.replace('repid-', '').split('--')[0]
+		const quantiteDeLaLigne = Number(inputLigne.value) || 0
+		const quantiteDejaComptee = quantiteParProduit[uuidDuProduit] || 0
+		quantiteParProduit[uuidDuProduit] = quantiteDejaComptee + quantiteDeLaLigne
+	}
+
+	for (const uuidDuProduit in quantiteParProduit) {
+		const eleQuantity = document.querySelector(`#article-quantity-number-${uuidDuProduit}`)
+		// Pas de tuile : l'article vient d'être retiré de ce point de vente.
+		// Sa ligne reste au panier. / No tile: article removed from this point of sale.
+		if (!eleQuantity) {
+			continue
+		}
+		eleQuantity.innerText = quantiteParProduit[uuidDuProduit]
+		eleQuantity.classList.add('badge-visible')
+	}
+}
+
+/**
+ * Recharge les tuiles et les catégories de CETTE caisse
+ * / Reloads this POS's tiles and categories
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * Handler de l'événement 'articleModifieDepuisLePanneau'.
+ * FLUX : écran du mode gérant du panneau article (catégorie, points de vente,
+ * tarifs, apparence) -> ArticlePanelViewSet (laboutik/views.py) -> en-tête
+ * HX-Trigger -> htmx émet l'événement -> CETTE FONCTION.
+ * Appelée aussi par mode_edition.js après l'envoi d'un nouvel ordre.
+ *
+ * On redemande la page du point de vente (même URL), puis on ne garde que
+ * l'INTÉRIEUR de #products et de #categories (option select de htmx).
+ * Les conteneurs eux-mêmes restent en place : leurs écouteurs (clic, catégories)
+ * et les instances SortableJS du mode édition sont posés sur eux, ils ne sont
+ * donc pas perdus.
+ * Le panier (#addition) n'est pas touché : la vente en cours est gardée.
+ * Les nouvelles tuiles arrivent avec un badge à 0 : remettreLesBadgesDuPanier()
+ * les recalcule ensuite depuis le panier. INDISPENSABLE : addArticle() lit la
+ * quantité sur le badge. Un badge à 0 ferait repasser une ligne de 3 à 1.
+ * Le script de categories.html est hors de #categories : il n'est pas rejoué.
+ *
+ * La catégorie active est gardée : on la lit AVANT (data-sel, ou « cat-all »
+ * pour « Tous », qui n'a pas de data-sel), on attend les DEUX requêtes, puis on
+ * la remet active et on réapplique le filtre. Sans ça, le menu rechargé
+ * repartirait sur « Tous » et la grille réafficherait toutes les tuiles.
+ *
+ * @return {Promise} résolue quand grille et menu sont rechargés
+ *   (mode_edition.js attend cette promesse pour réactiver SortableJS).
+ * / Re-fetches the POS page and swaps only the children of #products and
+ * #categories, so listeners and the current cart are kept. Badges are then
+ * rebuilt from the cart, because addArticle() reads the quantity from the badge.
+ * The active category is restored once both requests are done.
+ */
+function rechargerLaGrilleDArticles() {
+	// Toute demande partie après ce moment lit la base à jour : l'attente posée
+	// par un message WebSocket (chantier 05) est retirée AU DÉBUT, jamais à la
+	// fin. INDISPENSABLE : la promesse ci-dessous peut ne jamais se résoudre
+	// (requête en échec) ; un message reçu pendant le rechargement repose
+	// l'attente, et un nouveau tour aura lieu.
+	// / Clears the WebSocket "reload pending" flag at the START, never at the end.
+	const marqueurDesArticlesModifies = document.querySelector('#caisse-articles-modifies')
+	if (marqueurDesArticlesModifies) {
+		marqueurDesArticlesModifies.removeAttribute('data-en-attente')
+	}
+
+	const urlDuPointDeVente = window.location.href
+	const categorieActiveAvantLeRechargement = lireLaCategorieActive()
+
+	const rechargementDeLaGrille = remplacerLeContenuEtAttendre('#products', urlDuPointDeVente)
+		.then(remettreLesBadgesDuPanier)
+	const rechargementDuMenu = remplacerLeContenuEtAttendre('#categories', urlDuPointDeVente)
+
+	return Promise.all([rechargementDeLaGrille, rechargementDuMenu]).then(() => {
+		remettreLaCategorieActive(categorieActiveAvantLeRechargement)
+		// Prévient les autres scripts (mode_edition.js : tuile « + »).
+		// / Notifies other scripts (mode_edition.js: "+" tile).
+		document.body.dispatchEvent(new CustomEvent('grilleRechargee'))
+	})
+}
+
+/**
+ * Remplace le contenu d'un conteneur par celui de la page, et attend la FIN
+ * / Replaces a container's content from the page, and waits for the END
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * On attend « htmx:afterSettle », pas la promesse de htmx.ajax : htmx pose les
+ * attributs définitifs des éléments qui ont un id (ex. #category-all) au
+ * « settle », environ 20 ms APRÈS la résolution de la promesse. Une classe posée
+ * avant serait écrasée. Une requête en échec termine aussi l'attente, pour ne
+ * jamais bloquer la caisse.
+ * / Waits for htmx:afterSettle (attributes are applied at settle time, after
+ * the ajax promise). A failed request also ends the wait.
+ *
+ * @param {string} selecteurDuConteneur - ex. '#products'
+ * @param {string} url - la page du point de vente
+ * @return {Promise}
+ */
+function remplacerLeContenuEtAttendre(selecteurDuConteneur, url) {
+	const conteneur = document.querySelector(selecteurDuConteneur)
+	return new Promise((terminer) => {
+		function quandLaRequeteEstFinie(evenement) {
+			if (evenement.target !== conteneur) {
+				return
+			}
+			if (evenement.type === 'htmx:afterSettle' || !evenement.detail.successful) {
+				conteneur.removeEventListener('htmx:afterSettle', quandLaRequeteEstFinie)
+				conteneur.removeEventListener('htmx:afterRequest', quandLaRequeteEstFinie)
+				terminer()
+			}
+		}
+		conteneur.addEventListener('htmx:afterSettle', quandLaRequeteEstFinie)
+		conteneur.addEventListener('htmx:afterRequest', quandLaRequeteEstFinie)
+		htmx.ajax('GET', url, {
+			target: selecteurDuConteneur,
+			select: selecteurDuConteneur + ' > *',
+			swap: 'innerHTML'
+		})
+	})
+}
+
+/**
+ * Lit la catégorie active du menu de gauche
+ * / Reads the active category of the left menu
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * @return {string} le data-sel de la catégorie active (« cat-<id> »),
+ *   ou « cat-all » si c'est « Tous » (#category-all n'a pas de data-sel).
+ */
+function lireLaCategorieActive() {
+	const categorieActive = document.querySelector('#categories .category-item-active')
+	if (!categorieActive) {
+		return 'cat-all'
+	}
+	const selecteurDeLaCategorie = categorieActive.getAttribute('data-sel')
+	if (!selecteurDeLaCategorie) {
+		return 'cat-all'
+	}
+	return selecteurDeLaCategorie
+}
+
+/**
+ * Remet une catégorie active et réapplique son filtre sur la grille
+ * / Re-activates a category and re-applies its filter on the grid
+ *
+ * LOCALISATION : laboutik/static/js/articles.js
+ *
+ * Si la catégorie n'existe plus (plus aucun article), on revient sur « Tous ».
+ * Même effet qu'un toucher dans le menu (categories.html:manageCategories).
+ * / If the category is gone, falls back to "All".
+ *
+ * @param {string} selecteurDeLaCategorie - « cat-<id> » ou « cat-all »
+ */
+function remettreLaCategorieActive(selecteurDeLaCategorie) {
+	let elementDuMenu = null
+	if (selecteurDeLaCategorie !== 'cat-all') {
+		elementDuMenu = document.querySelector(
+			'#categories .category-item[data-sel="' + selecteurDeLaCategorie + '"]'
+		)
+	}
+	if (!elementDuMenu) {
+		elementDuMenu = document.querySelector('#category-all')
+		selecteurDeLaCategorie = 'cat-all'
+	}
+	if (!elementDuMenu) {
+		return
+	}
+
+	for (const categorie of document.querySelectorAll('#categories .category-item')) {
+		categorie.classList.remove('category-item-active')
+	}
+	elementDuMenu.classList.add('category-item-active')
+	articlesDisplayCategory({ detail: { category: selecteurDeLaCategorie } })
+}
+
+/* ------------------------------------------------------------------------- *
+ * RECHARGEMENT DEMANDÉ PAR LES AUTRES CAISSES (chantier 05)                  *
+ * / Reload requested by the other terminals                                  *
+ * ------------------------------------------------------------------------- *
+ * LOCALISATION : laboutik/static/js/articles.js
+ * SPEC : TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/CHANTIER-05-rechargement-par-websocket.md
+ *
+ * FLUX :
+ * 1. Un gérant modifie les articles depuis une caisse. Le serveur envoie à
+ *    toutes les caisses du lieu le marqueur hors bande #caisse-articles-modifies
+ *    avec data-en-attente="true" (wsocket/broadcast.py).
+ * 2. Après chaque message WebSocket, quandUnMessageWebSocketArrive() voit un
+ *    NOUVEAU marqueur (l'ancien a été remplacé) et (re)lance le minuteur :
+ *    5 s de silence plus 0 à 3 s au hasard. Les messages rapprochés (un
+ *    rangement de 30 glissés) ne donnent qu'un seul rechargement, et vingt
+ *    caisses ne demandent pas la page à la même milliseconde.
+ * 3. Quand le minuteur sonne : si la caisse est libre (laCaisseEstLibre), on
+ *    recharge la grille et le menu (rechargerLaGrilleDArticles, jamais la page
+ *    entière). Sinon on revérifie 5 s plus tard, sans appel réseau, tant que
+ *    l'attente reste posée. Ce seul minuteur couvre toutes les fins
+ *    d'occupation : vente finie, panier vidé, popup fermée, mode édition
+ *    terminé.
+ * 4. Coupure du WebSocket : on pose l'attente nous-mêmes (un message a pu être
+ *    manqué). La caisse se recharge au prochain moment libre, connexion revenue.
+ * / One local timer, restarted by each message; reloads only when the POS is free.
+ */
+
+const DELAI_DE_SILENCE_AVANT_RECHARGEMENT_MS = 5000
+const ALEA_MAXIMUM_AVANT_RECHARGEMENT_MS = 3000
+const DELAI_DE_REVERIFICATION_MS = 5000
+
+// Le minuteur en cours (ou null), et le dernier marqueur vu : l'extension ws de
+// htmx REMPLACE le marqueur à chaque message, un nouvel élément veut donc dire
+// un nouveau message « articles modifiés ».
+// / Current timer, and last marker seen (each message replaces the marker).
+let minuteurDuRechargementDemande = null
+let dernierMarqueurDesArticlesModifiesVu = null
+
+/**
+ * Vrai si un rechargement est en attente (marqueur avec data-en-attente="true").
+ * Faux hors de l'écran de vente (pas de marqueur, ex. après « Ventes »).
+ * / True when a reload is pending.
+ */
+function unRechargementEstEnAttente() {
+	const marqueur = document.querySelector('#caisse-articles-modifies')
+	if (!marqueur) {
+		return false
+	}
+	return marqueur.getAttribute('data-en-attente') === 'true'
+}
+
+/**
+ * Vrai si la caisse est libre : on peut recharger sa grille sans gêner une
+ * vente. Toutes les conditions sont lues dans le DOM.
+ * / True when the POS is free: no sale, nothing open.
+ */
+function laCaisseEstLibre() {
+	// WebSocket ouvert (hx_ws_indicator.html) : hors ligne, la requête
+	// échouerait et l'attente serait perdue.
+	// / WebSocket open: offline, the request would fail and lose the flag.
+	if (!window.wsPublicInterface) {
+		return false
+	}
+	// Mode édition : le gérant recharge déjà après chaque modification.
+	// / Edit mode: the manager already reloads after each change.
+	if (document.body.classList.contains('mode-edition')) {
+		return false
+	}
+	// Panier vide : aucune ligne « repid- » (même source que addition.js ; le
+	// total ne suffit pas, un article peut valoir 0 €).
+	// / Empty cart: no "repid-" line.
+	if (document.querySelector('#addition-form input[name^="repid-"]')) {
+		return false
+	}
+	// Aucune popup (paiement, succès, lecture de carte), aucun choix de tarif
+	// (#tarif-overlay vit dans #products : le rechargement l'effacerait), panneau
+	// article fermé.
+	// / No popup, no price picker, article panel closed.
+	const popupDesMessages = document.querySelector('#messages')
+	if (popupDesMessages && popupDesMessages.children.length > 0) {
+		return false
+	}
+	const popupDeConfirmation = document.querySelector('#confirm')
+	if (popupDeConfirmation && popupDeConfirmation.children.length > 0) {
+		return false
+	}
+	if (document.querySelector('#tarif-overlay')) {
+		return false
+	}
+	const panneauArticle = document.querySelector('#article-panel')
+	if (panneauArticle && panneauArticle.children.length > 0) {
+		return false
+	}
+	return true
+}
+
+/**
+ * (Re)programme la vérification. Un appel annule le minuteur précédent : c'est
+ * ce qui regroupe les messages rapprochés.
+ * / (Re)schedules the check; cancels the previous timer.
+ */
+function programmerLaVerificationDuRechargement(delaiEnMillisecondes) {
+	if (minuteurDuRechargementDemande !== null) {
+		clearTimeout(minuteurDuRechargementDemande)
+	}
+	minuteurDuRechargementDemande = setTimeout(
+		verifierEtRechargerSiLaCaisseEstLibre,
+		delaiEnMillisecondes
+	)
+}
+
+/**
+ * Le minuteur sonne : recharge si la caisse est libre, sinon revérifie plus
+ * tard. Le minuteur est oublié AVANT la vérification : un message reçu pendant
+ * le rechargement reprogramme bien un tour.
+ * / Timer fires: reload if free, otherwise check again later.
+ */
+function verifierEtRechargerSiLaCaisseEstLibre() {
+	minuteurDuRechargementDemande = null
+	if (!unRechargementEstEnAttente()) {
+		return
+	}
+	if (!laCaisseEstLibre()) {
+		programmerLaVerificationDuRechargement(DELAI_DE_REVERIFICATION_MS)
+		return
+	}
+	// Annonce pour les lecteurs d'écran, posée sans attendre la fin du
+	// rechargement (sa promesse peut ne jamais se résoudre).
+	// / Screen-reader announcement, set without waiting for the reload.
+	// Vidée puis reposée au tour suivant d'affichage : un lecteur d'écran ne
+	// réannonce pas un texte identique resté en place.
+	// / Cleared then set again: screen readers skip an unchanged text.
+	const annonce = document.querySelector('#caisse-annonce-articles-mis-a-jour')
+	if (annonce) {
+		annonce.textContent = ''
+		requestAnimationFrame(() => {
+			annonce.textContent = annonce.getAttribute('data-texte')
+		})
+	}
+	rechargerLaGrilleDArticles()
+}
+
+/**
+ * Après chaque message WebSocket : un NOUVEAU marqueur en attente relance le
+ * minuteur. Les autres messages (badges de stock, jauges) ne le relancent pas.
+ * / After each WebSocket message: a new pending marker restarts the timer.
+ */
+function quandUnMessageWebSocketArrive() {
+	const marqueur = document.querySelector('#caisse-articles-modifies')
+	if (!marqueur || marqueur === dernierMarqueurDesArticlesModifiesVu) {
+		return
+	}
+	dernierMarqueurDesArticlesModifiesVu = marqueur
+	if (!unRechargementEstEnAttente()) {
+		return
+	}
+	const aleaEnMillisecondes = Math.random() * ALEA_MAXIMUM_AVANT_RECHARGEMENT_MS
+	programmerLaVerificationDuRechargement(
+		DELAI_DE_SILENCE_AVANT_RECHARGEMENT_MS + aleaEnMillisecondes
+	)
+}
+
+/**
+ * Coupure du WebSocket : un message a pu être manqué. On pose l'attente et on
+ * vérifie régulièrement ; le rechargement attend que la connexion revienne
+ * (laCaisseEstLibre) et que la caisse soit libre.
+ * / WebSocket closed: a message may be missed; set the flag, check later.
+ */
+function quandLeWebSocketSeCoupe() {
+	const marqueur = document.querySelector('#caisse-articles-modifies')
+	if (!marqueur) {
+		return
+	}
+	marqueur.setAttribute('data-en-attente', 'true')
+	programmerLaVerificationDuRechargement(DELAI_DE_REVERIFICATION_MS)
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -478,14 +885,13 @@ document.addEventListener('DOMContentLoaded', () => {
 	// from stock badges to article containers.
 	document.body.addEventListener('htmx:wsAfterMessage', syncStockBloquantApresWebSocket)
 
-	// Long press sur un article → charger le panel contextuel via HTMX
-	// / Long press on article → load contextual panel via HTMX
-	document.querySelector('#products').addEventListener('longpress', function (e) {
-		const uuid = e.detail.productUuid
-		if (!uuid) return
-		htmx.ajax('GET', '/laboutik/article-panel/' + uuid + '/panel/', {
-			target: '#article-panel',
-			swap: 'innerHTML'
-		})
-	})
+	// Un écran du mode gérant (panneau article) a modifié l'article : on recharge
+	// les tuiles de cette caisse. / A manager screen changed the article: reload tiles.
+	document.body.addEventListener('articleModifieDepuisLePanneau', rechargerLaGrilleDArticles)
+
+	// Les autres caisses ont modifié les articles (chantier 05) : rechargement au
+	// moment libre. La coupure du WebSocket pose aussi l'attente.
+	// / Other terminals changed the articles: reload when free; same after a disconnect.
+	document.body.addEventListener('htmx:wsAfterMessage', quandUnMessageWebSocketArrive)
+	document.body.addEventListener('htmx:wsClose', quandLeWebSocketSeCoupe)
 })

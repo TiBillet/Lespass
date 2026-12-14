@@ -73,15 +73,19 @@
                     <div class="p-2">{{ resa.get_status_display }}</div>
                     <div class="vr"></div>
                     <div class="p-2">
+                        {% if resa.message_d_annulation_refusee %}
+                        <span class="text-muted small" data-testid="reservation-cancel-refused-{{ resa.uuid }}">{{ resa.message_d_annulation_refusee }}</span>
+                        {% else %}
                         <button
                             class="btn btn-outline-danger btn-sm"
                             hx-post="/my_account/{{ resa.uuid }}/cancel_reservation/"
-                            hx-confirm="{% if resa.total_paid > 0 %}{{ resa.cancel_text }}{% else %}J'annule ma reservation{% endif %}"
+                            hx-confirm="{% if resa.contient_des_billets_de_pass %}{% translate "Cette réservation contient un pass : les billets du pass sur ses autres événements seront annulés aussi." %} {% endif %}{% if resa.total_paid > 0 %}{{ resa.cancel_text }}{% else %}J'annule ma reservation{% endif %}"
                             hx-target="closest .reservation-card"
                             hx-swap="delete"
                             data-testid="reservation-cancel-{{ resa.uuid }}">
                             J'annule ma reservation
                         </button>
+                        {% endif %}
                     </div>
                 </div>
                 {% if resa.options.all|length > 0 %}

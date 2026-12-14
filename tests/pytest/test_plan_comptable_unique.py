@@ -131,12 +131,15 @@ from fabriques_ecran import (  # noqa: E402
     texte_sans_espaces_en_trop,
     textes_des_elements,
 )
+from fabriques_responsable_caisse import (  # noqa: E402
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+)
 from fabriques_vente import creer_tarif_vendu, verifier_egalites  # noqa: E402
 from fedow_connect.models import FedowConfig  # noqa: E402
 from fedow_core.models import Asset  # noqa: E402
 from fedow_public.models import AssetFedowPublic  # noqa: E402
 from laboutik.models import (  # noqa: E402
-    CartePrimaire,
     CompteComptable,
     LaboutikConfiguration,
     MappingMonnaie,
@@ -1007,11 +1010,9 @@ class TestPlanComptableUnique(FastTenantTestCase):
             name="Bières bouton plan unique", compte_comptable=compte_du_bar
         )
 
-        # Les routes de la caisse exigent le module caisse et un admin du lieu.
-        # / Register routes require the register module and a venue admin.
-        configuration = Configuration.get_solo()
-        configuration.module_caisse = True
-        configuration.save()
+        # La route d'admin exige un admin du lieu (pas de caisse ouverte, pas de module
+        # caisse).
+        # / The admin route requires a venue admin (no open register, no register module).
         administrateur, _cree = TibilletUser.objects.get_or_create(
             email="admin-plan-unique@tibillet.localhost",
             defaults={
@@ -1024,7 +1025,9 @@ class TestPlanComptableUnique(FastTenantTestCase):
         navigateur = TenantClient(self.tenant)
         navigateur.force_login(administrateur)
 
-        reponse = navigateur.post("/laboutik/caisse/charger-plan-comptable/")
+        reponse = navigateur.post(
+            reverse("staff_admin:laboutik_comptecomptable_charger_le_plan_par_defaut")
+        )
 
         assert reponse.status_code == 200, reponse.content.decode()[:400]
         compte_du_bar.refresh_from_db()
@@ -1290,6 +1293,39 @@ class TestPlanComptableUnique(FastTenantTestCase):
         assert categorie_creee.compte_comptable.numero_de_compte == "754000"
         produit_crowds_sans_categorie.refresh_from_db()
         assert produit_crowds_sans_categorie.categorie_pos_id == categorie_creee.uuid
+
+    def test_chargement_sans_produit_crowds_ne_cree_pas_la_categorie(self):
+        """Un lieu sans contribution crowds : le chargement du plan ne crée pas la
+        catégorie « Financement participatif ». Elle naîtra à la première contribution.
+        / A venue without crowds contribution: loading does not create the category."""
+        _vider_le_plan_du_lieu()
+        Product.objects.filter(name__iexact="crowdfunding").delete()
+        CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).delete()
+
+        _charger_le_plan_par_la_commande(self.tenant.schema_name)
+
+        assert not CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).exists()
+
+    def test_migration_sans_produit_crowds_ne_cree_pas_la_categorie(self):
+        """Un lieu sans contribution crowds (cas d'un lieu neuf) : la migration ne crée
+        pas la catégorie « Financement participatif ».
+        / A venue without crowds contribution (a new venue): no category created."""
+        Product.objects.filter(name__iexact="crowdfunding").delete()
+        CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).delete()
+
+        _lancer_la_fonction_de_migration(
+            MIGRATION_DES_CROWDS, FONCTION_DE_LA_MIGRATION_DES_CROWDS
+        )
+
+        assert not CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).exists()
 
     def test_migration_relie_la_categorie_des_crowds_et_range_leurs_produits(self):
         """La catégorie existe sans compte : la migration la relie au 754000 et y
@@ -3430,20 +3466,13 @@ class TestPlanComptableUnique(FastTenantTestCase):
             _un_autre_lieu(), categorie=AssetFedowPublic.TOKEN_LOCAL_NOT_FIAT
         )
 
-        # La caisse : un point de vente, la carte primaire du caissier (autorisée sur
-        # ce point de vente), la carte du client. 8 caractères au plus (PIEGES 9.31).
-        # / The register: a point of sale, the cashier's primary card, the card.
+        # La caisse : un point de vente, le responsable de caisse du caissier (autorisé
+        # sur ce point de vente), la carte du client. 8 caractères au plus (PIEGES 9.31).
+        # / The register: a point of sale, the cashier's register manager, the card.
         point_de_vente = _point_de_vente("Comptoir vidage plan unique")
-        identifiant_de_la_carte_primaire = identifiant_unique().upper()
-        carte_du_caissier = CarteCashless.objects.create(
-            tag_id=identifiant_de_la_carte_primaire,
-            number=identifiant_de_la_carte_primaire,
-            uuid=uuid.uuid4(),
+        responsable_du_caissier = creer_un_responsable_de_caisse(
+            points_de_vente=[point_de_vente], edit_mode=False
         )
-        carte_primaire = CartePrimaire.objects.create(
-            carte=carte_du_caissier, edit_mode=False
-        )
-        carte_primaire.points_de_vente.add(point_de_vente)
         identifiant_de_la_carte_du_client = identifiant_unique().upper()
         carte_du_client = CarteCashless.objects.create(
             tag_id=identifiant_de_la_carte_du_client,
@@ -3476,6 +3505,7 @@ class TestPlanComptableUnique(FastTenantTestCase):
         }
 
         navigateur, _administrateur = _navigateur_d_un_admin_du_lieu(self.tenant)
+        ouvrir_la_caisse_en_session(navigateur, responsable_du_caissier)
         with configuration_modifiee(module_caisse=True, module_monnaie_locale=True):
             with taches_celery_enregistrees():
                 with patch.object(FedowConfig, "can_fedow", return_value=True):
@@ -3486,7 +3516,6 @@ class TestPlanComptableUnique(FastTenantTestCase):
                             "/laboutik/paiement/vider_carte/",
                             {
                                 "tag_id": carte_du_client.tag_id,
-                                "tag_id_cm": carte_du_caissier.tag_id,
                                 "uuid_pv": str(point_de_vente.uuid),
                                 "vider_carte": "false",
                             },

@@ -1,0 +1,39 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — ARTICLE GÉRÉ DANS L'ADMINISTRATION
+/ Article panel — article managed in the admin
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_admin_seulement.html
+
+Rendu par ArticlePanelViewSet.panel() (laboutik/views.py) quand l'article n'est pas
+un article de vente (l_article_se_modifie_depuis_la_caisse) : adhésion, billet,
+recharge, retour de consigne, produit technique. Aucun écran de modification :
+ArticlePanelViewSet.initial() les refuse tous pour ces articles.
+/ Not a sale article: no editing screen, a pointer to the admin.
+
+Variables : product, nature_de_l_article (« adhesion », « billet » ou « autre »)
+{% endcomment %}
+<div class="panel-header">
+    <span class="panel-title">{{ product.name }}</span>
+    <button class="panel-close-btn"
+            onclick="closeArticlePanel()"
+            aria-label="{% translate 'Fermer' %}"
+            data-testid="panel-close">
+        ✕
+    </button>
+</div>
+
+<div class="panel-body" data-testid="panel-admin-seulement">
+    <p class="panel-question">
+        {% translate "Seuls les articles de vente se modifient depuis la caisse." %}
+    </p>
+    <p class="panel-aide">
+        {% if nature_de_l_article == "adhesion" %}
+            {% translate "Une adhésion se modifie dans l'administration : ses tarifs ont une durée, et elle est aussi vendue en ligne." %}
+        {% elif nature_de_l_article == "billet" %}
+            {% translate "Un billet se modifie dans l'administration : il est lié à un évènement, et il est aussi vendu en ligne." %}
+        {% else %}
+            {% translate "Cet article est géré par TiBillet ou dans l'administration." %}
+        {% endif %}
+    </p>
+</div>

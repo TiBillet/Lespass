@@ -560,7 +560,7 @@ def test_parcours_monnaie_federee_entre_deux_lieux(
     assert solde_recu == RECOMPENSE_EN_CENTIMES, (
         f"Le Fedow n'a pas verse la recompense de l'adhesion : {solde_recu} jetons de "
         f"« {nom_de_l_asset} », attendu {RECOMPENSE_EN_CENTIMES}. Celery arrete, Fedow "
-        "injoignable ou refus du Fedow : les logs de `lespass_celery` disent pourquoi."
+        "injoignable ou refus du Fedow : les logs de Celery (logs/celery.logs) disent pourquoi."
     )
 
     # Le solde DEPENSABLE chez `festival`, relu sans cache : il compte la monnaie de

@@ -202,6 +202,25 @@ def test_e1_billet_gratuit_ajoute_au_panier_puis_confirme(
         liberer_ce_que_l_acheteur_a_pris(django_shell, email)
 
 
+@pytest.mark.billetterie
+def test_e2_un_anonyme_qui_veut_reserver_part_au_guichet_avant_le_formulaire(
+    page, e2e_slugs
+):
+    """
+    Visiteur anonyme : le bouton de réservation de la page mène directement au guichet
+    de connexion, avant d'ouvrir le formulaire (réserver et le panier exigent d'être
+    connecté ; rien n'est saisi, donc rien n'est perdu).
+    / Anonymous visitor: the page's booking button goes straight to the login desk.
+    """
+    page.goto(f"/event/{e2e_slugs['event_payant_slug']}/")
+    page.wait_for_load_state("domcontentloaded")
+
+    page.locator('[data-testid="booking-open-login"]').click()
+
+    page.wait_for_url(lambda adresse: "/sso/" in adresse, timeout=10_000)
+    expect(page.locator('[data-testid="login-email"]')).to_be_visible()
+
+
 @pytest.mark.adhesion
 def test_e3_une_adhesion_recurrente_est_refusee_par_le_panier(
     page, login_as, django_shell, e2e_slugs
@@ -465,5 +484,5 @@ def test_e6_une_adhesion_payee_par_le_panier_verse_sa_recompense_monnaie(
 
     assert solde_final - solde_de_depart == 500, (
         f"Solde Fedow : {solde_de_depart} → {solde_final}. Le versement passe par Celery "
-        "(lespass_celery doit tourner) puis par le Fedow (joignable ?)."
+        "(Celery doit tourner dans lespass_django) puis par le Fedow (joignable ?)."
     )

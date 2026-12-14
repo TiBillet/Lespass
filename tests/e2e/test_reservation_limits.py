@@ -5,7 +5,8 @@ Tests E2E : limites de réservation (stock, max par utilisateur, adhésion requi
 Conversion de tests/playwright/tests/19-reservation-limits.spec.ts
 
 Scénario couvert / Covered scenario:
-1. Stock épuisé → message "n'est plus disponible" pour un anonyme
+1. Stock épuisé → message "n'est plus disponible" pour un anonyme, qui ne voit
+   que le bouton « Réserver » (anonyme)
 2. Max par tarif atteint → message "nombre maximum de réservations" pour le user
 3. Max par événement atteint → message sur la page event
 4. Tarif réservé aux adhérents → messages anonyme ("Connectez-vous") et
@@ -354,14 +355,22 @@ class TestReservationLimits:
         # La fixture `page` démarre sans cookie de session : anonyme.
         # / Step 3: Anonymous sees out of stock. The `page` fixture starts
         # without a session cookie: anonymous.
-        page.goto(f"/event/{event_slug}/")
+        # Le bouton de la page envoie un anonyme au guichet : on ouvre donc le panneau
+        # par ?openbookingPanel=true, l'adresse de retour du guichet.
+        # / The page button sends an anonymous visitor to the desk: open the panel
+        # through ?openbookingPanel=true, the desk return URL.
+        page.goto(f"/event/{event_slug}/?openbookingPanel=true")
         page.wait_for_load_state("domcontentloaded")
-        _open_booking_panel(page)
+        page.wait_for_selector("#bookingPanel.show", state="visible")
         _expect_price_block_text(
             _price_block(page, price_name),
             "no longer available",
             "n'est plus disponible",
         )
+        # Un anonyme voit les tarifs, mais ne peut que se connecter pour réserver.
+        # / An anonymous visitor sees the prices but can only log in to book.
+        expect(page.locator('[data-testid="booking-login"]')).to_be_visible()
+        expect(page.locator('[data-testid="booking-submit"]')).to_have_count(0)
 
         # --- Étape 4 : Connecté voit le max par tarif atteint ---
         # L'API réservation crée le user avec is_active=False. force_login +
@@ -423,9 +432,11 @@ class TestReservationLimits:
         )
         try:
             anon_page = anon_context.new_page()
-            anon_page.goto(f"/event/{restricted_event_slug}/")
+            # Anonyme : panneau ouvert par ?openbookingPanel=true (voir étape 3).
+            # / Anonymous: panel opened through ?openbookingPanel=true (see step 3).
+            anon_page.goto(f"/event/{restricted_event_slug}/?openbookingPanel=true")
             anon_page.wait_for_load_state("domcontentloaded")
-            _open_booking_panel(anon_page)
+            anon_page.wait_for_selector("#bookingPanel.show", state="visible")
             _expect_price_block_text(
                 _price_block(anon_page, restricted_price_name),
                 "Log in to access this rate",

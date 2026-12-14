@@ -33,7 +33,7 @@ class PromotionalCodeAdmin(ModelAdmin):
         "product",
         "discount_rate",
         "is_active",
-        "usage_count",
+        "nombre_d_utilisations",
         "usage_limit",
         "remaining_uses",
         "date_created",
@@ -45,10 +45,10 @@ class PromotionalCodeAdmin(ModelAdmin):
         "discount_rate",
         "is_active",
         "usage_limit",
-        "usage_count",
+        "nombre_d_utilisations",
     )
 
-    readonly_fields = ("usage_count",)
+    readonly_fields = ("nombre_d_utilisations",)
 
     # Filtre en liste déroulante avec recherche (Unfold), envoyé par le bouton « Filtrer ».
     # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
@@ -64,10 +64,25 @@ class PromotionalCodeAdmin(ModelAdmin):
         if (
                 db_field.name == "product"
         ):  # Replace 'user_field' with your actual field name
+            # Pas de code promo sur un pass. / No promo code on a pass.
             kwargs["queryset"] = Product.objects.filter(
-                archive=False, categorie_article=Product.BILLET
+                archive=False, categorie_article=Product.BILLET, est_un_pass=False
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    @display(description=_("Utilisations"))
+    def nombre_d_utilisations(self, obj):
+        """
+        Colonne et champ en lecture seule : billets vendus avec ce code.
+        Le calcul est dans PromotionalCode.nombre_d_utilisations()
+        (BaseBillet/models.py). Une requête par code affiché.
+        / Column and read-only field: tickets sold with this code.
+        """
+        # Fiche d'ajout : le code n'existe pas encore en base.
+        # / Add form: the code is not in the database yet.
+        if obj._state.adding:
+            return 0
+        return obj.nombre_d_utilisations()
 
     @display(description=_("Remaining uses"))
     def remaining_uses(self, obj):
@@ -152,15 +167,19 @@ class PriceChangeForm(ModelForm):
 
         return recurring_payment
 
-    def clean_prix(self):
-        cleaned_data = self.cleaned_data
+    def clean(self):
+        cleaned_data = super().clean()
+        # Pas de tarif entre 0 et 1 € pour un produit vendu en ligne : minimum
+        # imposé par Stripe. Un article vendu seulement en caisse n'a pas cette
+        # limite (Product.est_vendu_en_ligne). Le produit est celui du formulaire,
+        # sinon celui du tarif modifié.
+        # / No price between 0 and 1 € for an online product (Stripe minimum).
         prix = cleaned_data.get("prix")
-        if 0 < prix < 1:
-            raise forms.ValidationError(
-                _("A rate cannot be between 0€ and 1€"), code="invalid"
-            )
-
-        return prix
+        produit = cleaned_data.get("product") or getattr(self.instance, "product", None)
+        produit_vendu_en_ligne = produit is not None and produit.est_vendu_en_ligne()
+        if produit_vendu_en_ligne and prix is not None and 0 < prix < 1:
+            self.add_error("prix", _("A rate cannot be between 0€ and 1€"))
+        return cleaned_data
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

@@ -30,13 +30,14 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django_tenants.utils import schema_context
 
-from AuthBillet.models import Wallet
+from AuthBillet.models import TibilletUser, Wallet
 from BaseBillet.models import CategorieProduct, Product, Price, Tva
 from Customers.models import Client
 from fedow_connect.fedow_api import CarteInconnueDeFedow
 from laboutik.carte_primaire_ancien_fedow import declarer_la_carte_primaire_a_l_ancien_fedow
 from laboutik.models import (
     CartePrimaire,
+    ResponsableCaisse,
     CompteComptable,
     PointDeVente,
     Printer,
@@ -85,6 +86,66 @@ def _qrcode_uuid_depuis_tag(tag_id):
     return f"{tag_id.lower()}-0000-4000-8000-000000000000"
 
 
+def _declarer_la_carte_de_demo_a_l_ancien_fedow(commande, carte):
+    """
+    Déclare une carte de démo comme carte primaire du lieu auprès de l'ancien Fedow.
+    / Declares a demo card as the venue's primary card on the old Fedow.
+
+    LOCALISATION : laboutik/management/commands/create_test_pos_data.py
+
+    Sans cette déclaration, l'ancien Fedow refuse l'ouverture de la caisse par cette
+    carte, et les vidages qu'elle signe. Un refus ne plante pas la commande, mais
+    s'écrit en rouge. Rattrapage :
+    `declarer_cartes_primaires_ancien_fedow --schema <lieu> --appliquer`.
+    / Without it, the old Fedow refuses the opening and the refunds signed by this
+    card. A refusal does not crash the command but is printed loudly.
+
+    :param commande: la commande en cours (pour écrire dans stdout / stderr)
+    :param carte: CarteCashless à déclarer
+    """
+    try:
+        carte_declaree = declarer_la_carte_primaire_a_l_ancien_fedow(carte)
+        if carte_declaree:
+            commande.stdout.write(f"  Carte primaire {carte.tag_id} déclarée à l'ancien Fedow.")
+    except CarteInconnueDeFedow:
+        commande.stderr.write(commande.style.ERROR(
+            f"  Carte primaire {carte.tag_id} INCONNUE de l'ancien Fedow : "
+            "non déclarée. La créer là-bas, puis lancer la commande "
+            "declarer_cartes_primaires_ancien_fedow."
+        ))
+    except Exception as erreur_de_l_ancien_fedow:
+        commande.stderr.write(commande.style.ERROR(
+            f"  Carte primaire {carte.tag_id} REFUSÉE par l'ancien Fedow : "
+            f"{erreur_de_l_ancien_fedow}. Lancer ensuite la commande "
+            "declarer_cartes_primaires_ancien_fedow."
+        ))
+
+
+def _creer_le_compte_de_demo(email, prenom, nom):
+    """
+    Compte de démo d'un responsable de caisse, créé s'il manque.
+    / Demo account of a register manager, created when missing.
+
+    LOCALISATION : laboutik/management/commands/create_test_pos_data.py
+
+    Créé directement (pas get_or_create_user) : sous schema_context,
+    connection.tenant est un FakeTenant que get_or_create_user ne sait pas rattacher.
+    Ces comptes ne se connectent jamais : l'alignement des cartes sur Fedow (à la
+    connexion) détacherait leur carte, car l'ancien Fedow ne connaît pas ce lien.
+    / Created directly; these accounts never log in (Fedow alignment would detach the card).
+    """
+    compte_de_demo, _compte_cree = TibilletUser.objects.get_or_create(
+        email=email,
+        defaults={
+            "username": email,
+            "espece": TibilletUser.TYPE_HUM,
+            "first_name": prenom,
+            "last_name": nom,
+        },
+    )
+    return compte_de_demo
+
+
 class Command(BaseCommand):
     help = "Cree des donnees de test POS (categories, produits, prix, points de vente) pour un lieu."
 
@@ -128,24 +189,49 @@ class Command(BaseCommand):
         with schema_context(schema):
             self.stdout.write(f"Tenant : {schema}")
 
-            # --- 5 categories de produits ---
-            # update_or_create pour mettre a jour l'icone meme si la categorie existait avant.
-            # / update_or_create to also update the icon on already-existing categories.
-            categorie_bar, _ = CategorieProduct.objects.update_or_create(
-                name="Bar",
+            # --- 7 categories de produits ---
+            # Trois familles de boissons, chacune avec sa couleur et sa TVA :
+            # - Softs : boissons sans alcool, TVA 10 %
+            # - Alcools : bieres, vins, spiritueux, TVA 20 %
+            # - Boissons chaudes : cafe, the, TVA 10 %
+            # Restauration et Snacks : TVA 10 %.
+            # Consigne et Cashless : pas de TVA (un depot rendu, des recharges).
+            # La TVA de la categorie est le taux par defaut propose dans l'admin.
+            # La caisse, elle, lit la TVA du produit (voir « TVA des produits » plus bas).
+            # update_or_create pour mettre a jour icone, couleur et TVA d'une categorie existante.
+            # / 6 product categories. Three drink families, each with its color and VAT:
+            # softs 10 %, alcohols 20 %, hot drinks 10 %. Food and snacks 10 %.
+            # Category VAT is the admin default; the POS reads the product VAT.
+            tva_20, _ = Tva.objects.get_or_create(tva_rate=Decimal("20.00"))
+            tva_10, _ = Tva.objects.get_or_create(tva_rate=Decimal("10.00"))
+
+            # Les anciennes categories « Bar » et « Vins & Spiritueux » sont renommees
+            # sur place : elles gardent leur uuid, donc les ventes deja faites aussi.
+            # Sur une base neuve, ces deux lignes ne font rien.
+            # / Old "Bar" and "Vins & Spiritueux" categories are renamed in place
+            # (same uuid, past sales keep their category). No-op on a fresh database.
+            CategorieProduct.objects.filter(name="Bar").update(name="Softs")
+            CategorieProduct.objects.filter(name="Vins & Spiritueux").update(
+                name="Alcools"
+            )
+
+            categorie_softs, _ = CategorieProduct.objects.update_or_create(
+                name="Softs",
                 defaults={
-                    "icon": "local_bar",
+                    "icon": "local_drink",
                     "couleur_texte": "#FFFFFF",
-                    "couleur_fond": "#3B82F6",
+                    "couleur_fond": "#0891B2",
+                    "tva": tva_10,
                     "poid_liste": 0,
                 },
             )
-            categorie_restauration, _ = CategorieProduct.objects.update_or_create(
-                name="Restauration",
+            categorie_alcools, _ = CategorieProduct.objects.update_or_create(
+                name="Alcools",
                 defaults={
-                    "icon": "restaurant",
+                    "icon": "wine_bar",
                     "couleur_texte": "#FFFFFF",
-                    "couleur_fond": "#EF4444",
+                    "couleur_fond": "#7C3AED",
+                    "tva": tva_20,
                     "poid_liste": 1,
                 },
             )
@@ -155,7 +241,18 @@ class Command(BaseCommand):
                     "icon": "coffee",
                     "couleur_texte": "#FFFFFF",
                     "couleur_fond": "#78350F",
+                    "tva": tva_10,
                     "poid_liste": 2,
+                },
+            )
+            categorie_restauration, _ = CategorieProduct.objects.update_or_create(
+                name="Restauration",
+                defaults={
+                    "icon": "restaurant",
+                    "couleur_texte": "#FFFFFF",
+                    "couleur_fond": "#EF4444",
+                    "tva": tva_10,
+                    "poid_liste": 3,
                 },
             )
             categorie_snacks, _ = CategorieProduct.objects.update_or_create(
@@ -164,16 +261,17 @@ class Command(BaseCommand):
                     "icon": "cookie",
                     "couleur_texte": "#000000",
                     "couleur_fond": "#F59E0B",
-                    "poid_liste": 3,
+                    "tva": tva_10,
+                    "poid_liste": 4,
                 },
             )
-            categorie_vins, _ = CategorieProduct.objects.update_or_create(
-                name="Vins & Spiritueux",
+            categorie_consigne, _ = CategorieProduct.objects.update_or_create(
+                name="Consigne",
                 defaults={
-                    "icon": "wine_bar",
+                    "icon": "recycling",
                     "couleur_texte": "#FFFFFF",
-                    "couleur_fond": "#7C3AED",
-                    "poid_liste": 4,
+                    "couleur_fond": "#475569",
+                    "poid_liste": 5,
                 },
             )
             categorie_cashless, _ = CategorieProduct.objects.update_or_create(
@@ -182,13 +280,13 @@ class Command(BaseCommand):
                     "icon": "account_balance_wallet",
                     "couleur_texte": "#FFFFFF",
                     "couleur_fond": "#10B981",
-                    "poid_liste": 5,
+                    "poid_liste": 6,
                 },
             )
             self.stdout.write(
-                f"  Categories : {categorie_bar}, {categorie_restauration}, "
-                f"{categorie_boissons_chaudes}, {categorie_snacks}, {categorie_vins}, "
-                f"{categorie_cashless}"
+                f"  Categories : {categorie_softs}, {categorie_restauration}, "
+                f"{categorie_boissons_chaudes}, {categorie_snacks}, {categorie_alcools}, "
+                f"{categorie_consigne}, {categorie_cashless}"
             )
 
             # --- Assets fedow_core (monnaie locale, cadeau, temps) ---
@@ -296,53 +394,37 @@ class Command(BaseCommand):
                     )
 
             # --- Produits POS avec prix et icones ---
-            # Chaque produit a une couleur de fond, une couleur de texte et une icone FontAwesome 5.
+            # Chaque produit a une icone Material. Il n'a pas de couleur propre :
+            # la caisse affiche la couleur de sa categorie.
             # / POS products with prices and icons.
-            # Each product has a background color, a text color and a FontAwesome 5 icon.
+            # Each product has a Material icon and no own color: the POS shows its category color.
             products_data = [
-                # --- Bar ---
-                {
-                    "name": "Biere",
-                    "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#F59E0B",
-                    "couleur_texte_pos": "#000000",
-                    "icon_pos": "sports_bar",
-                    "prix": Decimal("5.00"),
-                },
+                # --- Softs (sans alcool) ---
                 {
                     "name": "Coca",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#DC2626",
-                    "couleur_texte_pos": "#FFFFFF",
+                    "categorie_pos": categorie_softs,
                     "icon_pos": "local_drink",
                     "prix": Decimal("3.00"),
                 },
                 {
                     "name": "Eau",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#0EA5E9",
-                    "couleur_texte_pos": "#FFFFFF",
+                    "categorie_pos": categorie_softs,
                     "icon_pos": "water_drop",
                     "prix": Decimal("1.50"),
                 },
                 {
                     "name": "Jus d'orange",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#F97316",
-                    "couleur_texte_pos": "#000000",
+                    "categorie_pos": categorie_softs,
                     "icon_pos": "water_full",
                     "prix": Decimal("3.50"),
                 },
                 {
                     "name": "Limonade",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#FBBF24",
-                    "couleur_texte_pos": "#000000",
+                    "categorie_pos": categorie_softs,
                     "icon_pos": "celebration",
                     "prix": Decimal("2.50"),
                 },
@@ -351,8 +433,6 @@ class Command(BaseCommand):
                     "name": "Pizza",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_restauration,
-                    "couleur_fond_pos": "#16A34A",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "local_pizza",
                     "prix": Decimal("12.00"),
                 },
@@ -360,8 +440,6 @@ class Command(BaseCommand):
                     "name": "Burger",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_restauration,
-                    "couleur_fond_pos": "#B45309",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "restaurant",
                     "prix": Decimal("11.00"),
                 },
@@ -369,8 +447,6 @@ class Command(BaseCommand):
                     "name": "Sandwich",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_restauration,
-                    "couleur_fond_pos": "#D97706",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "bakery_dining",
                     "prix": Decimal("8.00"),
                 },
@@ -378,8 +454,6 @@ class Command(BaseCommand):
                     "name": "Salade",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_restauration,
-                    "couleur_fond_pos": "#22C55E",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "eco",
                     "prix": Decimal("7.00"),
                 },
@@ -388,8 +462,6 @@ class Command(BaseCommand):
                     "name": "Cafe",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_boissons_chaudes,
-                    "couleur_fond_pos": "#78350F",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "coffee",
                     "prix": Decimal("2.00"),
                 },
@@ -397,8 +469,6 @@ class Command(BaseCommand):
                     "name": "The",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_boissons_chaudes,
-                    "couleur_fond_pos": "#15803D",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "emoji_food_beverage",
                     "prix": Decimal("2.50"),
                 },
@@ -406,8 +476,6 @@ class Command(BaseCommand):
                     "name": "Cappuccino",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_boissons_chaudes,
-                    "couleur_fond_pos": "#92400E",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "coffee",
                     "prix": Decimal("3.50"),
                 },
@@ -416,8 +484,6 @@ class Command(BaseCommand):
                     "name": "Chips",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#EAB308",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "donut_small",
                     "prix": Decimal("2.00"),
                 },
@@ -425,8 +491,6 @@ class Command(BaseCommand):
                     "name": "Cacahuetes",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#84CC16",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "potted_plant",
                     "prix": Decimal("1.50"),
                 },
@@ -434,36 +498,35 @@ class Command(BaseCommand):
                     "name": "Cookies",
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#D97706",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "cookie",
                     "prix": Decimal("2.00"),
                 },
-                # --- Vins & Spiritueux ---
+                # --- Alcools : biere, vins, spiritueux ---
+                {
+                    "name": "Biere",
+                    "methode_caisse": Product.VENTE,
+                    "categorie_pos": categorie_alcools,
+                    "icon_pos": "sports_bar",
+                    "prix": Decimal("5.00"),
+                },
                 {
                     "name": "Vin rouge",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_vins,
-                    "couleur_fond_pos": "#7C3AED",
-                    "couleur_texte_pos": "#FFFFFF",
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "wine_bar",
                     "prix": Decimal("5.00"),
                 },
                 {
                     "name": "Vin blanc",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_vins,
-                    "couleur_fond_pos": "#D1FAE5",
-                    "couleur_texte_pos": "#000000",
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "glass_cup",
                     "prix": Decimal("5.00"),
                 },
                 {
                     "name": "Pastis",
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_vins,
-                    "couleur_fond_pos": "#FBBF24",
-                    "couleur_texte_pos": "#000000",
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "local_drink",
                     "prix": Decimal("4.00"),
                 },
@@ -519,9 +582,7 @@ class Command(BaseCommand):
                 name="Blonde Pression",
                 defaults={
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#D97706",
-                    "couleur_texte_pos": "#FFFFFF",
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "sports_bar",
                 },
             )
@@ -557,6 +618,10 @@ class Command(BaseCommand):
                     "  Produit cree : Blonde Pression (Pinte 7€ + Demi 4€, stock 3000cl)"
                 )
             else:
+                # Sur une base existante, la Blonde Pression rejoint aussi les Alcools.
+                # / On an existing database, Blonde Pression also moves to Alcohols.
+                blonde_pression.categorie_pos = categorie_alcools
+                blonde_pression.save(update_fields=["categorie_pos"])
                 self.stdout.write("  Produit existant : Blonde Pression")
 
             # 2. Cacahuetes en vrac — poids_mesure, prix au kg, stock en GR
@@ -567,8 +632,6 @@ class Command(BaseCommand):
                 defaults={
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#84CC16",
-                    "couleur_texte_pos": "#000000",
                     "icon_pos": "potted_plant",
                 },
             )
@@ -605,8 +668,6 @@ class Command(BaseCommand):
                 defaults={
                     "methode_caisse": Product.VENTE,
                     "categorie_pos": categorie_snacks,
-                    "couleur_fond_pos": "#6366F1",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "image",
                 },
             )
@@ -639,9 +700,7 @@ class Command(BaseCommand):
                 name="Vin en vrac",
                 defaults={
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_vins,
-                    "couleur_fond_pos": "#881337",
-                    "couleur_texte_pos": "#FFFFFF",
+                    "categorie_pos": categorie_alcools,
                     "icon_pos": "liquor",
                 },
             )
@@ -682,8 +741,10 @@ class Command(BaseCommand):
 
             produit_vider_carte = get_or_create_product_remboursement()
             produit_vider_carte.categorie_pos = categorie_cashless
-            produit_vider_carte.couleur_fond_pos = "#F97316"
-            produit_vider_carte.couleur_texte_pos = "#FFFFFF"
+            # Pas de couleur propre : la tuile prend la couleur de la categorie Cashless.
+            # / No own color: the tile uses the Cashless category color.
+            produit_vider_carte.couleur_fond_pos = None
+            produit_vider_carte.couleur_texte_pos = None
             produit_vider_carte.icon_pos = "ink_eraser"
             produit_vider_carte.publish = True
             produit_vider_carte.save(
@@ -731,9 +792,7 @@ class Command(BaseCommand):
                 name="Consigne",
                 defaults={
                     "methode_caisse": Product.VENTE,
-                    "categorie_pos": categorie_bar,
-                    "couleur_fond_pos": "#0EA5E9",
-                    "couleur_texte_pos": "#FFFFFF",
+                    "categorie_pos": categorie_consigne,
                     "icon_pos": "recycling",
                 },
             )
@@ -746,17 +805,19 @@ class Command(BaseCommand):
                 )
                 self.stdout.write("  Produit cree : Consigne (1,00 EUR)")
             else:
+                # Sur une base existante, la consigne rejoint sa propre categorie.
+                # / On an existing database, the deposit moves to its own category.
+                produit_consigne.categorie_pos = categorie_consigne
+                produit_consigne.save(update_fields=["categorie_pos"])
                 self.stdout.write("  Produit existant : Consigne")
 
             produit_retour_consigne, retour_cree = Product.objects.get_or_create(
                 name="Retour Consigne",
                 defaults={
                     "methode_caisse": Product.RETOUR_CONSIGNE,
-                    "categorie_pos": categorie_bar,
+                    "categorie_pos": categorie_consigne,
                     "asset": asset_local,
                     "consigne_remboursee": produit_consigne,
-                    "couleur_fond_pos": "#0284C7",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "undo",
                 },
             )
@@ -782,6 +843,8 @@ class Command(BaseCommand):
                 )
                 self.stdout.write("  Produit cree : Retour Consigne (-1,00 EUR)")
             else:
+                produit_retour_consigne.categorie_pos = categorie_consigne
+                produit_retour_consigne.save(update_fields=["categorie_pos"])
                 self.stdout.write("  Produit existant : Retour Consigne")
 
             # --- Produits avec tarifs non-fiduciaires (TIM, FID) ---
@@ -950,8 +1013,6 @@ class Command(BaseCommand):
                 "Cacahuetes en vrac",
                 "Affiche A4",
             ]
-            tva_20, _ = Tva.objects.get_or_create(tva_rate=Decimal("20.00"))
-            tva_10, _ = Tva.objects.get_or_create(tva_rate=Decimal("10.00"))
             Product.objects.filter(
                 name__in=noms_des_produits_d_alcool, methode_caisse=Product.VENTE
             ).update(tva=tva_20)
@@ -973,11 +1034,12 @@ class Command(BaseCommand):
             )
             CategorieProduct.objects.filter(
                 pk__in=[
-                    categorie_bar.pk,
+                    categorie_softs.pk,
                     categorie_restauration.pk,
                     categorie_boissons_chaudes.pk,
                     categorie_snacks.pk,
-                    categorie_vins.pk,
+                    categorie_alcools.pk,
+                    categorie_consigne.pk,
                 ]
             ).update(compte_comptable=compte_des_ventes_de_marchandises)
             self.stdout.write("  Categories de caisse reliees au compte 707000")
@@ -1030,30 +1092,37 @@ class Command(BaseCommand):
                 },
             )
 
-            # PV Cashless : charge automatiquement les recharges (type CASHLESS)
-            # Les articles du M2M sont charges en plus.
-            # / Cashless POS: auto-loads top-up products (CASHLESS type)
-            # M2M articles are loaded in addition.
-            # accepte_especes et accepte_carte_bancaire = True :
-            # les recharges euros (RE) doivent etre payees en especes ou CB.
-            # Les recharges cadeau (RC) et temps (TM) sont gratuites (auto-creditees).
-            # / accepte_especes and accepte_carte_bancaire = True:
-            # euro top-ups (RE) must be paid with cash or card.
-            # Gift (RC) and time (TM) top-ups are free (auto-credited).
-            pdv_cashless, _ = PointDeVente.objects.update_or_create(
-                name="Cashless",
-                defaults={
-                    "icon": "account_balance_wallet",
-                    "comportement": PointDeVente.CASHLESS,
-                    "service_direct": True,
-                    "afficher_les_prix": True,
-                    "accepte_especes": True,
-                    "accepte_carte_bancaire": True,
-                    "accepte_cheque": False,
-                    "accepte_commandes": False,
-                    "poid_liste": 3,
-                },
-            )
+            # EN SOMMEIL : le point de vente Cashless n'est plus cree. Les recharges
+            # et le vidage de carte se font depuis le bouton « check carte », sur
+            # tous les points de vente. Ce code est garde : il pourra servir a vendre
+            # des recharges dans le panier (par exemple recharge + adhesion).
+            # / DORMANT: the Cashless POS is no longer created ("check card" replaces
+            #   it). Kept to sell top-ups in the cart later.
+            #
+            # # PV Cashless : charge automatiquement les recharges (type CASHLESS)
+            # # Les articles du M2M sont charges en plus.
+            # # / Cashless POS: auto-loads top-up products (CASHLESS type)
+            # # M2M articles are loaded in addition.
+            # # accepte_especes et accepte_carte_bancaire = True :
+            # # les recharges euros (RE) doivent etre payees en especes ou CB.
+            # # Les recharges cadeau (RC) et temps (TM) sont gratuites (auto-creditees).
+            # # / accepte_especes and accepte_carte_bancaire = True:
+            # # euro top-ups (RE) must be paid with cash or card.
+            # # Gift (RC) and time (TM) top-ups are free (auto-credited).
+            # pdv_cashless, _ = PointDeVente.objects.update_or_create(
+            #     name="Cashless",
+            #     defaults={
+            #         "icon": "account_balance_wallet",
+            #         "comportement": PointDeVente.CASHLESS,
+            #         "service_direct": True,
+            #         "afficher_les_prix": True,
+            #         "accepte_especes": True,
+            #         "accepte_carte_bancaire": True,
+            #         "accepte_cheque": False,
+            #         "accepte_commandes": False,
+            #         "poid_liste": 3,
+            #     },
+            # )
 
             # PV Adhesion : charge automatiquement tous les produits adhesion (type ADHESION)
             # Les articles du M2M sont charges en plus.
@@ -1093,8 +1162,6 @@ class Command(BaseCommand):
                 defaults={
                     "categorie_article": Product.ADHESION,
                     "publish": True,
-                    "couleur_fond_pos": "#6366F1",
-                    "couleur_texte_pos": "#FFFFFF",
                     "icon_pos": "badge",
                 },
             )
@@ -1141,7 +1208,6 @@ class Command(BaseCommand):
                 if p
             ]
             pdv_mix.products.set(produits_mix)
-            pdv_mix.categories.set([categorie_bar, categorie_cashless])
 
             # Attacher Machine 3D et Pin's au PV Mix (produits non-fiduciaires)
             # Utilise add() plutot que set() pour ne pas ecraser les produits deja definis.
@@ -1153,6 +1219,31 @@ class Command(BaseCommand):
                 pdv_mix.products.add(produit_pins)
             self.stdout.write("  Produits TIM/FID attachés au PV Mix")
 
+            # --- Couleur des articles : celle de leur categorie ---
+            # Un article sans couleur propre prend la couleur de sa categorie
+            # (voir laboutik/views.py, _construire_donnees_articles).
+            # Les get_or_create ci-dessus ne touchent pas un produit qui existe deja.
+            # On vide donc ici les couleurs, pour qu'une base existante suive aussi.
+            # Les recharges (creees par le signal Asset) gardent leur couleur.
+            # / Articles use their category color. Clear own colors here so an
+            # existing database follows too. Top-ups (Asset signal) keep theirs.
+            noms_des_produits_des_fixtures = []
+            for donnees_du_produit in products_data:
+                noms_des_produits_des_fixtures.append(donnees_du_produit["name"])
+            noms_des_produits_des_fixtures += [
+                "Blonde Pression",
+                "Cacahuetes en vrac",
+                "Affiche A4",
+                "Vin en vrac",
+                "Consigne",
+                "Retour Consigne",
+                "Adhesion Test Mix",
+            ]
+            Product.objects.filter(name__in=noms_des_produits_des_fixtures).update(
+                couleur_fond_pos=None, couleur_texte_pos=None
+            )
+            self.stdout.write("  Couleur des articles : celle de leur categorie")
+
             # --- PV Billetterie (type BILLETTERIE) ---
             # Le PV de type BILLETTERIE construit ses articles depuis les events futurs.
             # Pas besoin de creer des Products billet ici — les events de demo_data_v2
@@ -1162,16 +1253,6 @@ class Command(BaseCommand):
             # No need to create ticket Products here — demo_data_v2 events
             # provide articles automatically.
             # M2M articles (Beer, Water) are loaded in addition.
-            categorie_billetterie, _ = CategorieProduct.objects.update_or_create(
-                name="Billetterie",
-                defaults={
-                    "icon": "confirmation_number",
-                    "couleur_texte": "#FFFFFF",
-                    "couleur_fond": "#7C3AED",
-                    "poid_liste": 6,
-                },
-            )
-
             produit_eau = Product.objects.filter(
                 name="Eau", methode_caisse=Product.VENTE
             ).first()
@@ -1193,7 +1274,6 @@ class Command(BaseCommand):
             # / M2M articles: classic drinks available in addition to tickets
             produits_festival = [p for p in [produit_biere, produit_eau] if p]
             pdv_festival.products.set(produits_festival)
-            pdv_festival.categories.set([categorie_billetterie, categorie_bar])
 
             self.stdout.write(
                 f"  PV Accueil Festival (BILLETTERIE) : {pdv_festival.products.count()} articles M2M"
@@ -1203,7 +1283,12 @@ class Command(BaseCommand):
             # / Link products to points of sale
             all_pos_products = Product.objects.filter(methode_caisse__isnull=False)
             bar_products = all_pos_products.filter(
-                categorie_pos__in=[categorie_bar, categorie_vins, categorie_snacks]
+                categorie_pos__in=[
+                    categorie_softs,
+                    categorie_alcools,
+                    categorie_snacks,
+                    categorie_consigne,
+                ]
             )
             restaurant_products = all_pos_products.filter(
                 categorie_pos__in=[categorie_restauration, categorie_boissons_chaudes]
@@ -1211,65 +1296,59 @@ class Command(BaseCommand):
             # Les produits cashless sont geres par le signal Asset, pas par .set()
             # / Cashless products are managed by the Asset signal, not by .set()
 
-            # Bar : boissons froides, vins, snacks
-            # / Bar: cold drinks, wines, snacks
+            # Bar : softs, alcools, snacks, consigne
+            # / Bar: softs, alcohols, snacks, deposit
             pdv_bar.products.set(bar_products)
-            pdv_bar.categories.set([categorie_bar, categorie_vins, categorie_snacks])
 
             # Restaurant : plats et boissons chaudes
             # / Restaurant: dishes and hot drinks
             pdv_restaurant.products.set(restaurant_products)
-            pdv_restaurant.categories.set(
-                [categorie_restauration, categorie_boissons_chaudes]
-            )
 
             # Terrasse : tout sauf les boissons chaudes et cashless
             # / Terrasse: everything except hot drinks and cashless
             terrasse_products = all_pos_products.filter(
                 categorie_pos__in=[
-                    categorie_bar,
+                    categorie_softs,
                     categorie_restauration,
-                    categorie_vins,
+                    categorie_alcools,
                     categorie_snacks,
+                    categorie_consigne,
                 ]
             )
             pdv_terrasse.products.set(terrasse_products)
-            pdv_terrasse.categories.set(
-                [
-                    categorie_bar,
-                    categorie_restauration,
-                    categorie_vins,
-                    categorie_snacks,
-                ]
-            )
 
-            # Cashless : les produits de recharge sont crees par le signal Asset.
-            # Comme les Assets sont crees AVANT les PV, le signal n'a pas pu
-            # les attacher automatiquement. On les ajoute ici.
-            # / Cashless: top-up products are created by the Asset signal.
-            # Since Assets are created BEFORE POS, the signal couldn't
-            # auto-attach them. We add them here.
-            produits_recharge = Product.objects.filter(
-                asset__isnull=False,
-                methode_caisse__in=[
-                    Product.RECHARGE_EUROS,
-                    Product.RECHARGE_CADEAU,
-                    Product.RECHARGE_TEMPS,
-                ],
-            )
-            for produit_recharge in produits_recharge:
-                pdv_cashless.products.add(produit_recharge)
-            # Ajouter le bouton "Vider la carte" au PV Cashless
-            # / Add the "Empty card" button to Cashless POS
-            pdv_cashless.products.add(produit_vider_carte)
-            pdv_cashless.categories.set([categorie_cashless])
+            # EN SOMMEIL : les recharges ne sont plus rattachees au point de vente Cashless. Les recharges
+            # et le vidage de carte se font depuis le bouton « check carte », sur
+            # tous les points de vente. Ce code est garde : il pourra servir a vendre
+            # des recharges dans le panier (par exemple recharge + adhesion).
+            # / DORMANT: top-ups are no longer attached to the Cashless POS ("check card" replaces
+            #   it). Kept to sell top-ups in the cart later.
+            #
+            # # Cashless : les produits de recharge sont crees par le signal Asset.
+            # # Comme les Assets sont crees AVANT les PV, le signal n'a pas pu
+            # # les attacher automatiquement. On les ajoute ici.
+            # # / Cashless: top-up products are created by the Asset signal.
+            # # Since Assets are created BEFORE POS, the signal couldn't
+            # # auto-attach them. We add them here.
+            # produits_recharge = Product.objects.filter(
+            #     asset__isnull=False,
+            #     methode_caisse__in=[
+            #         Product.RECHARGE_EUROS,
+            #         Product.RECHARGE_CADEAU,
+            #         Product.RECHARGE_TEMPS,
+            #     ],
+            # )
+            # for produit_recharge in produits_recharge:
+            #     pdv_cashless.products.add(produit_recharge)
+            # # Ajouter le bouton "Vider la carte" au PV Cashless
+            # # / Add the "Empty card" button to Cashless POS
+            # pdv_cashless.products.add(produit_vider_carte)
 
             self.stdout.write(
                 f"  Points de vente : "
                 f"{pdv_bar} ({bar_products.count()} produits), "
                 f"{pdv_restaurant} ({restaurant_products.count()} produits), "
                 f"{pdv_terrasse} ({terrasse_products.count()} produits), "
-                f"{pdv_cashless} ({pdv_cashless.products.count()} produits), "
                 f"{pdv_adhesion} ({pdv_adhesion.products.count()} produits), "
                 f"{pdv_mix} ({pdv_mix.products.count()} produits), "
                 f"{pdv_festival} ({pdv_festival.products.count()} produits)"
@@ -1298,10 +1377,14 @@ class Command(BaseCommand):
 
             # Un Detail (batch de cartes) pour regrouper les cartes de test
             # / A Detail (card batch) to group test cards
+            # base_url : l'adresse imprimee dans le QR code, avant l'uuid
+            # (« https://<domaine du lieu>/qr/ », convention du CSV des cartes).
+            # / base_url: the address printed in the QR code, before the uuid.
+            adresse_des_qrcodes_de_test = f"https://{tenant_client.get_primary_domain().domain}/qr/"
             detail_test, _ = Detail.objects.get_or_create(
                 slug="test-pos-cards",
                 defaults={
-                    "base_url": "test.tibillet.localhost",
+                    "base_url": adresse_des_qrcodes_de_test,
                     "generation": 1,
                     "origine": tenant_client,
                 },
@@ -1318,43 +1401,35 @@ class Command(BaseCommand):
                     "detail": detail_test,
                 },
             )
-            carte_primaire_cm, carte_primaire_cm_creee = CartePrimaire.objects.get_or_create(
-                carte=carte_cm,
-                defaults={"edit_mode": True},
+            # Une carte primaire est la carte du compte d'un responsable de caisse.
+            # La carte de démo est liée à un compte de démo DÉDIÉ, qui ne se connecte
+            # jamais : l'alignement des cartes sur Fedow (à la connexion) la
+            # détacherait d'un compte qui se connecte, car l'ancien Fedow ne connaît
+            # pas ce lien.
+            # / The demo card is linked to a DEDICATED demo account that never logs in:
+            #   the Fedow alignment at login would detach it from an active account.
+            if carte_cm.user is None:
+                carte_cm.user = _creer_le_compte_de_demo(
+                    "caissier.demo@tibillet.localhost", "Caissier", "Démo"
+                )
+                carte_cm.save(update_fields=["user"])
+
+            responsable_cm, _responsable_cm_cree = ResponsableCaisse.objects.get_or_create(
+                user=carte_cm.user,
+                defaults={"edit_mode": True, "mode_recharge": True},
             )
 
-            # Une carte primaire créée ici est déclarée à l'ancien Fedow (lieu relié
-            # seulement) : la même carte primaire sert aux deux Fedow. Un refus ne
-            # plante pas la commande, mais s'écrit en rouge : sans la déclaration,
-            # l'ancien Fedow refuse les vidages signés par cette carte. Rattrapage :
-            # `declarer_cartes_primaires_ancien_fedow --schema <lieu> --appliquer`.
-            # / A primary card created here is declared to the old Fedow. A refusal
-            # does not crash the command but is printed loudly.
-            if carte_primaire_cm_creee:
-                try:
-                    carte_declaree = declarer_la_carte_primaire_a_l_ancien_fedow(carte_cm)
-                    if carte_declaree:
-                        self.stdout.write(
-                            f"  Carte primaire {tag_id_cm} déclarée à l'ancien Fedow."
-                        )
-                except CarteInconnueDeFedow:
-                    self.stderr.write(self.style.ERROR(
-                        f"  Carte primaire {tag_id_cm} INCONNUE de l'ancien Fedow : "
-                        "non déclarée. La créer là-bas, puis lancer la commande "
-                        "declarer_cartes_primaires_ancien_fedow."
-                    ))
-                except Exception as erreur_de_l_ancien_fedow:
-                    self.stderr.write(self.style.ERROR(
-                        f"  Carte primaire {tag_id_cm} REFUSÉE par l'ancien Fedow : "
-                        f"{erreur_de_l_ancien_fedow}. Lancer ensuite la commande "
-                        "declarer_cartes_primaires_ancien_fedow."
-                    ))
-            carte_primaire_cm.points_de_vente.set(
+            # La carte est déclarée à l'ancien Fedow à CHAQUE lancement : la
+            # déclaration est sans effet si elle est déjà faite (réponse 208), et un
+            # échec passé (Fedow arrêté, carte pas encore créée) se rattrape ainsi.
+            # / Declared on EVERY run: harmless when already done, and a past failure
+            #   gets fixed.
+            _declarer_la_carte_de_demo_a_l_ancien_fedow(self, carte_cm)
+            responsable_cm.points_de_vente.set(
                 [
                     pdv_bar,
                     pdv_restaurant,
                     pdv_terrasse,
-                    pdv_cashless,
                     pdv_adhesion,
                     pdv_mix,
                     pdv_festival,
@@ -1362,10 +1437,130 @@ class Command(BaseCommand):
             )
             if created_cm:
                 self.stdout.write(
-                    f"  Carte primaire creee : {tag_id_cm} (tous les PV, edit_mode=True)"
+                    f"  Responsable de caisse de démo, carte {tag_id_cm} (tous les PV, edit_mode=True)"
                 )
             else:
                 self.stdout.write(f"  Carte primaire existante : {tag_id_cm}")
+
+            # --- Les autres cas d'ouverture de la caisse ---
+            # Le caissier de démo ci-dessus est en mode recharge : il ouvre seulement
+            # par sa carte (laboutik.models.responsables_choisissables_dans_la_liste).
+            # Les responsables suivants couvrent les autres cas :
+            # 1. « Admin Gérant » : liste seulement, mode gérant SANS recharge, tous
+            #    les PV. Son prénom commence par « A » : la liste est triée par prénom
+            #    (ResponsableCaisse.Meta.ordering), il apparaît donc en premier ;
+            # 2. « Gérante Carte Seule » : carte NFC uniquement, absente de la liste ;
+            # 3. « Bénévole Avec Carte » : carte ET liste, sans recharge, deux PV ;
+            # 4. « Bénévole Sans Carte » : liste seulement, aucun droit, un PV ;
+            # 5. une ancienne carte primaire SANS compte : la caisse affiche
+            #    « Carte primaire mais non liée à un responsable ».
+            # Les cartes 2, 3 et 5 existent chez l'ancien Fedow (demo_data_v2,
+            # _seed_cartes_nfc_fedow) et dans le simulateur NFC (laboutik/views.py).
+            # / The other opening cases: manager without top-up (first in the list),
+            #   card only, card + list, list only, and an old primary card without
+            #   an account.
+            cas_des_responsables_de_demo = [
+                {
+                    "tag_id": None,
+                    "email": "admin.gerant@tibillet.localhost",
+                    "prenom": "Admin",
+                    "nom": "Gérant",
+                    "edit_mode": True,
+                    "mode_recharge": False,
+                    "carte_nfc_obligatoire": False,
+                    "points_de_vente": [
+                        pdv_bar,
+                        pdv_restaurant,
+                        pdv_terrasse,
+                        pdv_adhesion,
+                        pdv_mix,
+                        pdv_festival,
+                    ],
+                },
+                {
+                    "tag_id": settings.DEMO_TAGID_CM_CARTE_SEULE,
+                    "email": "gerante.carte-seule@tibillet.localhost",
+                    "prenom": "Gérante",
+                    "nom": "Carte Seule",
+                    "edit_mode": True,
+                    "mode_recharge": True,
+                    "carte_nfc_obligatoire": True,
+                    "points_de_vente": [pdv_bar, pdv_restaurant, pdv_terrasse],
+                },
+                {
+                    "tag_id": settings.DEMO_TAGID_CM_BENEVOLE,
+                    "email": "benevole.avec-carte@tibillet.localhost",
+                    "prenom": "Bénévole",
+                    "nom": "Avec Carte",
+                    "edit_mode": False,
+                    "mode_recharge": False,
+                    "carte_nfc_obligatoire": False,
+                    "points_de_vente": [pdv_bar, pdv_restaurant],
+                },
+                {
+                    "tag_id": None,
+                    "email": "benevole.sans-carte@tibillet.localhost",
+                    "prenom": "Bénévole",
+                    "nom": "Sans Carte",
+                    "edit_mode": False,
+                    "mode_recharge": False,
+                    "carte_nfc_obligatoire": False,
+                    "points_de_vente": [pdv_bar],
+                },
+            ]
+            for cas in cas_des_responsables_de_demo:
+                compte_du_responsable = _creer_le_compte_de_demo(
+                    cas["email"], cas["prenom"], cas["nom"]
+                )
+                if cas["tag_id"] is not None:
+                    carte_du_responsable, _carte_creee = CarteCashless.objects.get_or_create(
+                        tag_id=cas["tag_id"],
+                        defaults={
+                            "uuid": _qrcode_uuid_depuis_tag(cas["tag_id"]),
+                            "number": cas["tag_id"],
+                            "detail": detail_test,
+                        },
+                    )
+                    if carte_du_responsable.user is None:
+                        carte_du_responsable.user = compte_du_responsable
+                        carte_du_responsable.save(update_fields=["user"])
+
+                responsable_de_demo, _responsable_cree = (
+                    ResponsableCaisse.objects.get_or_create(
+                        user=compte_du_responsable,
+                        defaults={
+                            "edit_mode": cas["edit_mode"],
+                            "mode_recharge": cas["mode_recharge"],
+                            "carte_nfc_obligatoire": cas["carte_nfc_obligatoire"],
+                        },
+                    )
+                )
+                responsable_de_demo.points_de_vente.set(cas["points_de_vente"])
+                # Déclarée à chaque lancement, comme la carte du caissier de démo.
+                # / Declared on every run, like the demo cashier's card.
+                if cas["tag_id"] is not None:
+                    _declarer_la_carte_de_demo_a_l_ancien_fedow(self, carte_du_responsable)
+                self.stdout.write(
+                    f"  Responsable de caisse de démo : {cas['prenom']} {cas['nom']}"
+                )
+
+            # Ancienne carte primaire sans compte : une ligne dans l'ancienne table
+            # CartePrimaire, que la migration 0006 n'a pas pu reprendre.
+            # TODO : retirer ce bloc avec la table CartePrimaire (DeleteModel).
+            # / Old primary card without an account, left in the old table.
+            tag_id_sans_compte = settings.DEMO_TAGID_CM_SANS_COMPTE
+            carte_sans_compte, _carte_creee = CarteCashless.objects.get_or_create(
+                tag_id=tag_id_sans_compte,
+                defaults={
+                    "uuid": _qrcode_uuid_depuis_tag(tag_id_sans_compte),
+                    "number": tag_id_sans_compte,
+                    "detail": detail_test,
+                },
+            )
+            CartePrimaire.objects.get_or_create(carte=carte_sans_compte)
+            self.stdout.write(
+                f"  Ancienne carte primaire sans compte : {tag_id_sans_compte}"
+            )
 
             # 2 cartes client (pour tester les paiements NFC en Phase 3)
             # Les tag_id par defaut correspondent au .env de test.
@@ -1389,7 +1584,6 @@ class Command(BaseCommand):
                     self.stdout.write(f"  Carte client existante : {tag_id_client}")
 
             # --- Associer les cartes client 1 et 2 à des users identifiés ---
-            from AuthBillet.models import TibilletUser
             clients_info = [
                 (
                     getattr(settings, "DEMO_TAGID_CLIENT1", "52BE6543").upper().strip(),
@@ -1411,6 +1605,10 @@ class Command(BaseCommand):
                     continue
 
                 if carte_client.user:
+                    # Le rattachement au lieu est rejoue meme si la carte est deja liee :
+                    # une base creee avant cette regle a des users sans client_achat.
+                    # / The venue link is replayed even when the card is already linked.
+                    carte_client.user.client_achat.add(tenant_client)
                     self.stdout.write(f"  Carte {tag_id_client} deja liee a {carte_client.user.email}")
                     continue
 
@@ -1430,6 +1628,12 @@ class Command(BaseCommand):
                     self.stdout.write(f"  User cree : {email_lower}")
                 else:
                     self.stdout.write(f"  User existant : {email_lower}")
+
+                # Rattache le user au lieu (client_achat). Sans ce lien, l'admin
+                # « Utilisateurs » ne le montre pas : HumanUserManager ne garde que les
+                # users dont client_achat contient le lieu courant. add() ne double rien.
+                # / Link the user to the venue: without it, the admin user list hides it.
+                user_client.client_achat.add(tenant_client)
 
                 # Creer le wallet si inexistant
                 if not hasattr(user_client, 'wallet') or not user_client.wallet:

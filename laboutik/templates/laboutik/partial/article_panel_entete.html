@@ -1,0 +1,61 @@
+{% load i18n %}
+{% comment %}
+EN-TÊTE D'UN ÉCRAN DU PANNEAU ARTICLE : « ← Retour », titre, « ✕ »
+/ Article panel screen header: back, title, close
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_entete.html
+
+Inclus par les écrans du mode gérant (catégorie, points de vente, tarifs,
+apparence) avec : {% include "..." with titre=... %}
+« ← Retour » recharge le menu du panneau, ou url_retour si elle est donnée
+(un formulaire de création revient à sa liste). « ✕ » appelle closeArticlePanel()
+(laboutik/static/js/articles.js).
+/ Back reloads the panel menu, or url_retour when given.
+
+Sans article ni url_retour (écrans « Ajouter à <point de vente> » et
+« Catégorie <nom> » : point_de_vente_ajout_article.html, categorie_panel.html),
+il n'y a pas de « ← Retour » : l'écran n'a pas de parent.
+/ No back button without a product nor url_retour (add-article, category).
+
+Variables : product, titre, url_retour (optionnelle)
+{% endcomment %}
+<div class="panel-header" data-loading-states>
+    {% if url_retour or product %}
+    <button class="panel-back-btn"
+            hx-get="{% if url_retour %}{{ url_retour }}{% else %}/laboutik/article-panel/{{ product.uuid }}/panel/{% endif %}"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-back">
+        ← {% translate "Retour" %}
+    </button>
+    {% else %}
+    <span></span>
+    {% endif %}
+    <span class="panel-title" style="text-align: right;">{{ titre }}</span>
+    <button class="panel-close-btn"
+            onclick="closeArticlePanel()"
+            aria-label="{% translate 'Fermer' %}"
+            data-testid="panel-close">
+        ✕
+    </button>
+</div>
+
+{% comment %}
+Message après une action : succès ou erreur. Le panneau entier est remplacé à
+chaque action : role="status" et role="alert" sont annoncés à leur insertion,
+une zone aria-live créée en même temps que son message ne l'est pas toujours.
+/ Feedback after an action. role status/alert are announced on insertion.
+{% endcomment %}
+<div class="panel-feedback-zone">
+    {% if message_feedback %}
+    <div class="stock-feedback stock-feedback-success" role="status" data-testid="panel-feedback-success">
+        {{ message_feedback }}
+    </div>
+    {% endif %}
+    {% if erreur_feedback %}
+    <div class="stock-feedback stock-feedback-error" role="alert" data-testid="panel-feedback-error">
+        {{ erreur_feedback }}
+    </div>
+    {% endif %}
+</div>

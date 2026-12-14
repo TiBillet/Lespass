@@ -15,7 +15,12 @@ Chaque test est marqué `django_db` : transaction annulée à la fin.
 import pytest
 from django_tenants.utils import tenant_context
 
-from fabriques_panier import client_connecte, creer_adhesion, identifiant_unique
+from fabriques_panier import (
+    client_connecte,
+    creer_adhesion,
+    creer_utilisateur,
+    identifiant_unique,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -41,7 +46,12 @@ def envoyer_le_formulaire(tarif, **champs):
         "acknowledge": "on",
     }
     donnees_du_formulaire.update(champs)
-    return client_connecte().post("/memberships/", donnees_du_formulaire, **EN_TETE_HTMX)
+    # Adhérer exige d'être connecté : un POST anonyme reçoit une 403.
+    # / Joining requires a login: an anonymous POST gets a 403.
+    personne_connectee = creer_utilisateur(actif=True)
+    return client_connecte(personne_connectee).post(
+        "/memberships/", donnees_du_formulaire, **EN_TETE_HTMX
+    )
 
 
 def test_un_refus_s_affiche_dans_le_formulaire_sans_recharger_la_page(tenant):

@@ -64,8 +64,10 @@ GET /api/v2/events/?statistics=true&dateFrom=2026-10-01&dateTo=2026-10-31
    cours, la V2 lirait celle de l'événement. À décider une fois la V2 livrée.
 
 ## Points de vigilance
-- **Heure de scan :** `Ticket` garde le statut et l'appareil (`scanned_by`), pas l'heure.
-  Une courbe des entrées demande une migration. Hors périmètre sauf décision contraire.
+- **Heure de scan :** `Ticket` garde l'heure (`scanned_at`) et l'auteur du scan
+  (`scanned_by` pour l'appareil, `scanned_by_user` pour un scan depuis l'admin) depuis le
+  2026-12-06. Les billets scannés avant cette date n'ont pas d'heure : une courbe des
+  entrées doit les ignorer ou les compter à part.
 - **QR code :** ne jamais le publier ici. `Ticket.qrcode()` produit le billet signé.
 - **`identifier` :** dans `reservedTicket`, c'est l'uuid du **tarif**. Dans une ressource
   `Ticket`, ce serait l'uuid du **billet**. À documenter.

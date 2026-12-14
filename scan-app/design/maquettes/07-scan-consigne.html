@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Consigne · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+</head>
+<!--
+MAQUETTE 07 — RETOUR « CONSIGNE » (billet valide avec ticket.scan_instruction)
+/ Mockup 07 — "Instruction" feedback
+
+Aplat zanana plein ecran, icone triangle, mot « Consigne ».
+Le billet EST scanne. La consigne du tarif s'affiche dans un cadre epais.
+L'ecran reste affiche jusqu'au toucher : le portier verifie, puis continue.
+-->
+<body class="ecran" data-testid="ecran-scan">
+  <section class="retour-scan retour-scan--consigne" role="alert" aria-labelledby="retour-scan-mot" data-testid="retour-scan" data-etat="consigne">
+    <div class="retour-scan__tete">
+      <span class="retour-scan__icone icone icone--consigne" aria-hidden="true"></span>
+      <h1 class="retour-scan__mot" id="retour-scan-mot" data-testid="retour-scan-mot">Consigne</h1>
+      <p class="retour-scan__raison" data-testid="retour-scan-raison">Billet validé, à vérifier avant d'entrer</p>
+    </div>
+
+    <p class="retour-scan__consigne" data-testid="retour-scan-consigne">Demander la carte étudiante</p>
+
+    <dl class="retour-scan__details" data-testid="retour-scan-details">
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Titulaire</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-nom">Kévin Técher</dd>
+      </div>
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Tarif</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-tarif">Tarif étudiant · 8,00 €</dd>
+      </div>
+    </dl>
+
+    <div class="retour-scan__actions">
+      <button class="retour-scan__continuer" type="button" data-testid="retour-scan-continuer">
+        C'est vérifié, continuer
+      </button>
+    </div>
+  </section>
+</body>
+</html>

@@ -67,8 +67,8 @@ CONTRAT SUPPOSÉ (ce que ces tests attendent du code)
   contient « Bascule en un clic ».
 - La fenêtre de confirmation : conteneur `role="dialog"` ; bouton de confirmation repéré
   par son `hx-post` vers `configuration-module-toggle`.
-- `Administration.admin.dashboard.dashboard_callback(request, context)` rend toujours les
-  cartes dans `context["groupes_de_domaines"][...]["cartes"]` ; une carte porte tout ce que
+- `Administration.admin.dashboard.groupes_de_domaines_des_modules(request)` rend les
+  cartes dans `groupes_de_domaines[...]["cartes"]` ; une carte porte tout ce que
   son gabarit `admin/partials/dashboard_module_card.html` affiche, raisons comprises.
 / Assumed contract: module path and function name, unchanged admin method signatures,
 logger name, cards carrying their reasons.
@@ -535,16 +535,16 @@ class TestBasculeVersV2(FastTenantTestCase):
 
     def cartes_du_tableau_de_bord(self, configuration):
         """
-        Les cartes du tableau de bord, lues dans le contexte de `dashboard_callback`,
+        Les cartes de la page « Modules », lues dans `groupes_de_domaines_des_modules`,
         rangées par drapeau de module (la carte caisse, type `pos`, sous `module_caisse`).
-        / Dashboard cards from dashboard_callback, indexed by module flag.
+        / Module page cards, indexed by module flag.
         """
-        requete = RequestFactory().get("/admin/")
+        requete = RequestFactory().get("/admin/modules/")
         with patch.object(Configuration, "get_solo", return_value=configuration):
-            contexte = dashboard.dashboard_callback(requete, {})
+            groupes_de_domaines = dashboard.groupes_de_domaines_des_modules(requete)
 
         cartes_par_drapeau = {}
-        for groupe in contexte["groupes_de_domaines"]:
+        for groupe in groupes_de_domaines:
             for carte in groupe["cartes"]:
                 if carte.get("type") == "pos":
                     cartes_par_drapeau["module_caisse"] = carte
@@ -1542,7 +1542,7 @@ class TestBasculeVersV2(FastTenantTestCase):
 
     def test_carte_du_tableau_de_bord_selon_les_raisons(self):
         """
-        Tous les modules éteints, cartes lues dans `dashboard_callback` :
+        Tous les modules éteints, cartes lues dans `groupes_de_domaines_des_modules` :
         - lieu legacy sans raison : les quatre cartes V2 (caisse comprise) s'affichent
           comme pour un lieu v2 (interrupteur, encart BETA), SAUF le lien d'ouverture
           (« Open POS », « Open kiosk ») : absent tant que le lieu est legacy, il

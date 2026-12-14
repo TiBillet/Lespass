@@ -25,7 +25,7 @@ FLUX :
 
 CONTEXTE (_payer_par_nfc) :
 - payment.missing   : montant manquant en euros
-- carte_ref         : 4 derniers caracteres du tag de la carte
+- carte_ref         : numero imprime de la carte (jamais le tag NFC)
 - soldes            : soldes locaux de la carte (_soldes_locaux_pour_affichage)
 - payments_accepted : especes / CB acceptees par le point de vente
 - uuid_transaction  : transaction a completer (vide si aucune)
@@ -62,7 +62,7 @@ CONTEXTE (_payer_par_nfc) :
             {% endif %}
           </span>
           {% if carte_ref %}
-            <span class="card-ref">{% translate "carte" %} ·· {{ carte_ref }}</span>
+            <span class="card-ref">{% translate "carte" %} {{ carte_ref }}</span>
           {% endif %}
         </div>
 

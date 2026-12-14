@@ -21,14 +21,16 @@
   <img alt="Licence" src="https://img.shields.io/badge/licence-AGPLv3-blue">
   <img alt="Django" src="https://img.shields.io/badge/Django-4.2-green">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.11-blue">
-  <img alt="Tests unitaires" src="https://img.shields.io/badge/tests-pytest-brightgreen">
-  <img alt="Tests E2E" src="https://img.shields.io/badge/E2E-Playwright-brightgreen">
+  <a href="./GUIDELINES.md#tests"><img alt="Tests unitaires" src="https://img.shields.io/badge/tests-pytest-brightgreen"></a>
+  <a href="./GUIDELINES.md#tests"><img alt="Tests E2E" src="https://img.shields.io/badge/E2E-Playwright-brightgreen"></a>
 </p>
 
 <!-- CAPTURE : screenshot_hero.png — La capture la plus parlante du projet. Je suggère l'agenda public d'un lieu avec des événements, ou un montage de 2-3 écrans (agenda + caisse + carte NFC). Format large, 1200px minimum. -->
 
 ---
 > **🇬🇧 English speakers:** TiBillet is a federated, open-source toolkit for ticketing, POS, NFC cashless payments, memberships, and local currencies — built as a digital commons by the [Code Commun Cooperative](https://codecommun.coop). [Read more in English →](./README.en.md)
+
+> **🤝 Vous voulez contribuer ?** Un énorme merci d'avance ! TiBillet se veut être un commun numérique centré sur la convivialité humaine. Que vous soyez humain ou agent IA, lisez le fichier de contribution **[GUIDELINES.md](./GUIDELINES.md)** et venez discuter avec nous sur Matrix ou Discord (liens en [bas de page](#contact)).
 
 ---
 
@@ -37,31 +39,73 @@
 
 TiBillet est un ensemble d'outils libres pour les lieux culturels, les festivals, les associations et les tiers-lieux : billetterie en ligne, caisse enregistreuse, cashless par carte NFC, gestion d'adhésions, monnaie locale et monnaie temps.
 
-Mais TiBillet n'est pas qu'un logiciel. C'est un **commun numérique**, construit par et pour les gens qui s'en servent. Plusieurs centaines de lieux et organisations, plus d'une vingtaine en contribution active, une coopérative pensé comme un commun juridique, et l'idée simple que les outils qui font tourner nos lieux de vie ne devraient appartenir à personne d'autre qu'à ceux qui les utilisent.
+Mais TiBillet n'est pas qu'un logiciel. C'est un **commun numérique**, construit par et pour les gens qui s'en servent. Plusieurs centaines de lieux et organisations, plus d'une vingtaine en contribution active, une coopérative pensée comme un commun juridique, et l'idée simple que les outils qui font tourner nos lieux de vie ne devraient appartenir à personne d'autre qu'à ceux qui les utilisent.
 
-**Le principe :** Un outil de création de fédération a travers des agendas et billetteries, une caisse enregistreuse et carte NFC unique, valable dans tout le réseau. Pas de frais d'activation, pas de date d'expiration, pas de dark pattern. Vous rechargez quand vous voulez, vous dépensez où vous voulez, vous vous faites rembourser quand vous voulez. Et la carte sert aussi de carte d'adhésion, de porte-monnaie local et/ou de monnaie temps.
+**Le principe :** Un outil de création de fédération à travers des agendas et billetteries, une caisse enregistreuse et carte NFC unique, valable dans tout le réseau. Pas de frais d'activation, pas de date d'expiration, pas de dark pattern. Vous rechargez quand vous voulez, vous dépensez où vous voulez, vous vous faites rembourser quand vous voulez. Et la carte sert aussi de carte d'adhésion, de porte-monnaie local et/ou de monnaie temps.
 
-**Alternatives à :** Weezevent, HelloAsso, Cyclos, L'Addition, Ulule, Caisses et POS JVC... 
+**Alternatives à :** Weezevent, HelloAsso, Cyclos, L'Addition, Ulule, tout logiciel de caisse et de restauration...
 
-Mais TiBillet va encore plus loin car pensé pour créer des fédérations : Une billetterie peut se fédérer à d'autres pour créer des agendas communs. Des caisses peuvent lire les mêmes cartes NFC pour faire des monnaies locales. Des collectifs peuvent fédérér des producteurs pour créer une caisse sociale alimentaire.
+Mais TiBillet va encore plus loin car pensé pour créer des fédérations : une billetterie peut se fédérer à d'autres pour créer des agendas communs. Des caisses peuvent lire les mêmes cartes NFC pour faire des monnaies locales. Des collectifs peuvent fédérer des producteurs pour créer une caisse sociale alimentaire.
+
+TiBillet se connecte au **fediverse** : les événements sont publiés sur [Mobilizon](https://joinmobilizon.org) et annoncés sur [Mastodon](https://joinmastodon.org).
 
 
 ---
 
 ## Fonctionnalités
 
-|     | Module                      | Description                                                                                                 | Détails                        |
-| --- | --------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| 🎫  | **Billetterie & Agenda**    | Événements, tarifs, réservations en ligne, QR codes, scan à l'entrée                                        | [→ BaseBillet/](./BaseBillet/) |
-| 🏪  | **Caisse enregistreuse**    | Point de vente tactile, grille d'articles, multi-moyens de paiement, conforme LNE                           | [→ laboutik/](./laboutik/)     |
-| 💳  | **Cashless NFC**            | Carte sans contact, rechargement en ligne ou sur place, paiement fédéré multi-lieux : Cashless de festival. | [→ fedow_core/](./fedow_core/) |
-| 🤝  | **Adhésions**               | Cotisations en ligne ou sur place, vérification au scan, tarifs préférentiels                               | [→ BaseBillet/](./BaseBillet/) |
-| 🪙  | **Monnaie locale & temps**  | Euros, monnaie cadeau, monnaie temps — plusieurs devises sur une seule carte                                | [→ fedow_core/](./fedow_core/) |
-| 📊  | **Rapports & comptabilité** | Clôtures de caisse, export FEC, bilans billetterie, PDF et CSV                                              | [→ laboutik/](./laboutik/)     |
-| 📦  | **Inventaire**              | Stock par produit, alertes, journal de mouvements, mise à jour temps réel                                   | [→ inventaire/](./inventaire/) |
-| 🗳️ | **Budget contributif**      | Initiatives, votes, financement participatif, co-rémunération transparente, suivi d'engagement bénévoles.   | [→ crowds/](./crowds/)         |
-| 🖨️ | **Impression thermique**    | Tickets, reçus, clôtures — Sunmi Cloud, LAN, imprimante interne, impréssion de commande en cuisine          | [→ laboutik/](./laboutik/)     |
-| 🌐  | **API sémantique**          | Schema.org / JSON-LD, clé API, endpoints REST                                                               | [→ api_v2/](./api_v2/)         |
+Chaque lieu active seulement les modules dont il a besoin. Ils sont rangés en cinq domaines, comme dans l'administration.
+
+### 🌐 Espace en ligne — ce que votre public retrouve sur votre site
+
+| Module | Ce qu'il fait | Code |
+| --- | --- | --- |
+| **Agenda et billetterie** | Publier vos événements et vendre les billets : tarifs, codes promo, QR codes, scan à l'entrée. | [BaseBillet/](./BaseBillet/) |
+| **Site web personnalisé** | Composer les pages publiques du lieu à partir de blocs prêts à l'emploi. | [pages/](./pages/) |
+| **Adhésion, abonnement et pass** | Proposer des adhésions, abonnements et pass, et suivre qui en fait partie. Vérification au scan, tarifs préférentiels. | [BaseBillet/](./BaseBillet/) |
+| **Réservation de ressources** | Ouvrir vos salles, machines et équipements à la réservation par créneaux. | [booking/](./booking/) |
+| **Bénévolat** | Publier les jours où vous avez besoin de monde : chacun s'inscrit en un clic. | [booking/](./booking/) |
+| **Groupes et reconnaissance** | Ranger les personnes en groupes (cuisinier, stagiaire, adhérent), reconnaître leur engagement et leur écrire par groupe. | [openbadge/](./openbadge/) |
+
+### 🏪 Laboutik — prendre les commandes et encaisser au bar comme en cuisine
+
+| Module | Ce qu'il fait | Code |
+| --- | --- | --- |
+| **Caisse & restaurant** | Point de vente tactile, grille d'articles, plusieurs moyens de paiement, commandes envoyées en cuisine. | [laboutik/](./laboutik/) |
+| **Inventaire** | Stock par article, seuil d'alerte, journal des mouvements, mise à jour en temps réel. | [inventaire/](./inventaire/) |
+| **Rapports et comptabilité** | Clôtures de caisse, plan comptable, export FEC, bilans billetterie, PDF et CSV. | [comptabilite/](./comptabilite/) |
+| **Impression thermique** | Tickets, reçus, clôtures, bons de commande en cuisine : Sunmi Cloud, réseau local, imprimante intégrée. | [laboutik/printing/](./laboutik/printing/) |
+
+> **Attestation légale de caisse.** Pour une instance hébergée par la coopérative (sur [tibillet.coop](https://tibillet.coop)), la coopérative TiBillet peut fournir sur demande l'attestation de conformité obligatoire demandée par l'administration fiscale. Écrivez-nous à [contact@tibillet.re](mailto:contact@tibillet.re).
+
+### 🔗 Réseau — relier votre lieu, faire circuler les monnaies, annoncer vos événements
+
+| Module | Ce qu'il fait | Code |
+| --- | --- | --- |
+| **Fédération et agenda participatif** | Partager vos événements avec le réseau TiBillet et laisser le public en proposer. Carte publique des lieux du réseau. | [BaseBillet/](./BaseBillet/) · [seo/](./seo/) |
+| **Monnaies locales, temps, SSA et cashless** | Faire circuler monnaies locales, monnaie temps et SSA sur une même carte NFC, valable dans tout le réseau. Recharge en ligne ou sur place, paiement multi-lieux. | [fedow_core/](./fedow_core/) |
+| **Newsletter** | Envoyer à votre public les événements de l'agenda et les rappels d'adhésion (Ghost, Brevo). | [newsletter/](./newsletter/) |
+| **Réseaux sociaux** | Annoncer vos événements sur Instagram et Mastodon, et les copier sur Mobilizon. | [reseaux_sociaux/](./reseaux_sociaux/) |
+
+### 🤝 Contributions — financer et décider ensemble des initiatives du lieu
+
+| Module | Ce qu'il fait | Code |
+| --- | --- | --- |
+| **Financement participatif et budgets contributifs** | Initiatives, votes, financement participatif, co-rémunération transparente. | [crowds/](./crowds/) |
+
+### 🖥️ Matériel — les machines du lieu
+
+| Module | Ce qu'il fait | Code |
+| --- | --- | --- |
+| **Kiosque : borne libre-service** | Laisser le public recharger sa carte seul, par carte bancaire. | [kiosk/](./kiosk/) |
+| **Tireuses connectées** | Servir à la tireuse avec la carte : accès par badge, volumes comptés, écran d'affichage. | [controlvanne/](./controlvanne/) |
+| **Appli Scan** | Appli mobile pour scanner les billets et les adhésions à l'entrée. | [scan-app/](./scan-app/) |
+| **Caisse sur tablette ou Raspberry Pi** | Applications de caisse pour terminal Android avec lecteur NFC, et pour Raspberry Pi ou ordinateur. | [Android](./laboutik_client_android_v2/) · [Pi](./laboutik_client_pi_desktop_v2/) |
+
+### Et aussi
+
+- **API sémantique** : vocabulaire schema.org / JSON-LD, clé API, endpoints REST. [→ api_v2/](./api_v2/)
+- **Récap du matin et alertes** : un e-mail quotidien aux admins du lieu, avec les points qui demandent leur attention. [→ alertes/](./alertes/)
 
 <!-- CAPTURES : Pour chaque module, une capture dans le dossier Presentation/ ou docs/img/. Format suggéré : 800x500px, thème clair. Voici la liste :
 
@@ -90,7 +134,7 @@ L'ancienne documentation EN/FR est toujours disponible ici : https://tibillet.gi
 
 ## En production, pour de vrai
 
-TiBillet n'est pas un prototype. C'est un outil en production depuis 2018, né au [Manapany Festival](https://www.manapany-festival.re/) à La Réunion, aujourd'hui déployé sur plusieurs dizaines de lieux — des cafés associatifs aux festivals de 15 000 personnes.
+TiBillet n'est pas un prototype. C'est un outil en production depuis 2018, né au [Manapany Festival](https://www.manapany-festival.re/) à La Réunion, aujourd'hui déployé sur plusieurs centaines de lieux — des cafés associatifs aux festivals de 15 000 personnes.
 
 Quelques exemples de ce que TiBillet rend possible aujourd'hui :
 
@@ -127,12 +171,9 @@ docker network create frontend
 # Lancer la stack (le premier lancement build l'image : compter ~15 min) :
 docker compose up -d
 
-# Données de démo / dev (base remise à zéro, fixtures installées).
-# Arrêter Celery pendant le flush : sinon il crée la Configuration du lieu en même
-# temps que `install` -> IntegrityError "BaseBillet_configuration_pkey".
-docker compose stop lespass_celery
+# Données de démo / dev (base remise à zéro, fixtures installées). flush.sh arrête
+# Celery pendant le flush, puis le relance à la fin.
 docker exec lespass_django ./flush.sh --no-runserver
-docker compose start lespass_celery
 
 # Lancer le serveur de dev (aussi pour les fois suivantes, sans refaire le flush)
 docker exec -ti lespass_django bash -ic rsp
@@ -152,95 +193,60 @@ Pour les détails d'installation, de configuration et de déploiement en product
 
 ---
 
-## Tests
+## Tests et mise en production
 
-La suite se lance via `make` (logique : `scripts/lancer_tests.sh`) ; `make help` liste
-toutes les commandes et les familles E2E. Les tests qui appellent le vrai Stripe (mode
-test) tournent a chaque fois : aucun test n'est ignore, ce qui ne peut pas tourner ECHOUE.
-
-```bash
-make test          # Python (~11 min) — modeles, vues, API, paiements Stripe reels compris
-make e2e           # E2E navigateur (~14 min) — Playwright, exige `stripe listen` dans byobu
-make e2e-visible adhesion   # une famille E2E, dans un Chromium visible (liste : make help)
-make coverage      # pytest + couverture du code (total + rapport HTML dans htmlcov/)
-
-make test ARGS="tests/pytest/test_stripe_refund.py -k panier"   # cibler
-make e2e-visible LENTEUR=1500 ARGS="tests/e2e/test_panier_flow.py"   # suivre pas a pas (ms entre deux actions)
-make coverage FICHIERS="BaseBillet/services_panier.py"   # detail ligne a ligne de ces fichiers
-```
-
-Les deux suites exigent le serveur live (le script le verifie) : une partie des
-tests l'appelle en HTTP.
-
-**Prerequis de `make e2e` et `make e2e-visible`** : le serveur Django tourne derriere Traefik
-(alias `rsp` dans le pane byobu — `manage.py runserver` en mode daphne, requis
-pour les WebSockets), et Chromium est installe dans le conteneur :
-
-```bash
-# Le venv Poetry n'est pas /DjangoFiles/.venv : on demande son chemin a Poetry.
-VENV=$(docker exec lespass_django poetry env info -p)
-docker exec -u root lespass_django "$VENV/bin/playwright" install-deps chromium
-docker exec lespass_django poetry run playwright install chromium
-```
-
-**Ordre conseille** : lancer les E2E **avant** pytest. Les E2E creent de vraies
-ventes dans le tenant de developpement, qu'un test pytest comptant large peut
-ramasser.
-
-Voir `tests/README.md` pour la documentation complete (architecture, pieges,
-variables d'environnement) et `tests/PIEGES.md` pour les pieges deja rencontres.
-
-Carte Stripe de test : `4242 4242 4242 4242`, exp `12/42`, CVC `424`.
+Lancer les tests : [GUIDELINES.md › Tests](./GUIDELINES.md#tests). Mettre à jour la production : [GUIDELINES.md › Mettre à jour la production](./GUIDELINES.md#mettre-a-jour-la-production).
 
 ---
 
-## Mettre a jour la production
+## Architecture technique
 
-Le code arrive en production en deux temps : une **release** (l'image Docker du commit,
-construite sur la machine du mainteneur et poussee sur Docker Hub), puis la **mise a jour**
-du serveur, sans coupure : migration dans un conteneur jetable pendant que l'ancien code
-sert, puis workers gunicorn remplaces un par un. Sans migration a faire, `make update` prend
-la voie courte : pas besoin de release, une a deux minutes.
-
-```bash
-# Machine du mainteneur : main pousse, VERSION incremente sur main (docker login fait)
-make release                 # construit origin/main, quelle que soit la branche courante, et pousse :latest et :$VERSION
-REFAIRE_LA_BASE=1 make release   # idem en reconstruisant tout (systeme, venv)
-
-# Nouveau serveur, une fois : .env (secrets generes, valeurs A_REMPLIR), dossiers, controles
-make env                     # relancable : ne remplace jamais un .env existant, refait les controles
-
-# Serveur de production, dans byobu, a toute heure (attend la fin d'une sauvegarde en cours)
-make update                  # met la prod a jour sur le dernier commit pousse
-make update MIGRER=1         # force la migration (MIGRER=0 la saute ; EXECUTEUR=standard : un lieu apres l'autre)
-make update COMPLET=1        # sans migration, passe quand meme par l'image de la release
-make update_nuit             # programme make update a 02:05 avec at, cible figee maintenant (memes variables)
-```
-
-`make update` s'arrete avant de toucher a quoi que ce soit si les dependances, le
-`dockerfile`, le compose, supervisor ou nginx ont change : c'est alors une « grosse mise
-a jour », avec une coupure planifiee. Le journal de chaque passage est dans
-`logs/mise_a_jour_*.journal`. Detail (verrou avec la sauvegarde, grosse mise a jour, retour en
-arriere) : `TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md`.
-
----
-
-## Architecture
-
-TiBillet est en cours d'unification en **mono-repo**. Les trois services historiques (Lespass, LaBoutik, Fedow) deviennent un seul projet Django multi-tenant :
+Le **mono-repo** est presque terminé : les trois services historiques (Lespass, LaBoutik, Fedow) deviennent un seul projet Django multi-tenant, fait d'une trentaine d'apps.
 
 ```
 TiBillet (mono-repo)
-├── BaseBillet/      Billetterie, adhésions, événements
-├── laboutik/        Caisse enregistreuse, POS
-├── fedow_core/      Portefeuille fédéré, tokens, multi-devises
-├── crowds/          Budget contributif, financement participatif
-├── inventaire/      Gestion de stock POS
-├── api_v2/          API sémantique schema.org
-├── Administration/  Admin Django (Unfold)
-├── AuthBillet/      Authentification, SSO
-├── PaiementStripe/  Paiements, webhooks Stripe
-└── ...
+│
+├── Socle
+│   ├── Customers/        Les lieux (tenants django-tenants) et leurs domaines
+│   ├── AuthBillet/       Comptes utilisateurs, connexion, SSO
+│   ├── Administration/   Admin Django (Unfold), tableau de bord, récap du matin
+│   ├── root_billet/      Configuration globale de l'instance
+│   ├── onboard/          Création d'un compte lieu
+│   ├── wsocket/          WebSocket (Django Channels)
+│   └── alertes/          Alertes envoyées aux admins
+│
+├── Espace en ligne
+│   ├── BaseBillet/       Événements, billets, adhésions, réservations, panier
+│   ├── pages/            Site web par blocs
+│   ├── booking/          Réservation de ressources, plannings de bénévoles
+│   ├── openbadge/        Groupes et reconnaissance
+│   ├── crowds/           Budget contributif, financement participatif
+│   ├── seo/              Cache SEO, carte publique du réseau, observatoire
+│   └── tibrss/           Flux RSS
+│
+├── Caisse et matériel
+│   ├── laboutik/         Caisse enregistreuse, impression
+│   ├── inventaire/       Stocks
+│   ├── comptabilite/     Clôtures, plan comptable, exports
+│   ├── kiosk/            Bornes libre-service
+│   ├── controlvanne/     Tireuses connectées
+│   ├── discovery/        Appairage des terminaux par code PIN
+│   └── QrcodeCashless/   Cartes NFC
+│
+├── Monnaies et paiements
+│   ├── fedow_core/       Portefeuille fédéré, tokens, multi-devises
+│   ├── fedow_public/     Monnaies partagées entre lieux
+│   ├── fedow_connect/    Client de l'ancien serveur Fedow
+│   └── PaiementStripe/   Paiements, abonnements, webhooks Stripe
+│
+├── Communication
+│   ├── newsletter/       Newsletter (Ghost, Brevo)
+│   └── reseaux_sociaux/  Instagram, Mastodon, Mobilizon
+│
+└── API
+    ├── api_v2/           API sémantique schema.org / JSON-LD
+    ├── ApiBillet/        API v1 (historique)
+    └── MetaBillet/       Annuaire des événements et produits entre lieux
 ```
 
 **Stack :** Django 4.2, Python 3.11, PostgreSQL 13 (multi-tenant via django-tenants), Redis, Celery, HTMX + Bootstrap 5, Django Channels (WebSocket).

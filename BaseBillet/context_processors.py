@@ -4,14 +4,19 @@ Context processors BaseBillet.
 
 Expose le panier courant a tous les templates via {{ panier }}.
 / Exposes the current cart to all templates via {{ panier }}.
+
+Expose aussi l'adresse de la documentation via {{ DOCUMENTATION_URL }}.
+/ Also exposes the documentation address via {{ DOCUMENTATION_URL }}.
 """
 from datetime import datetime
 import logging
 from decimal import Decimal
 
+from django.conf import settings
 from django.utils.functional import SimpleLazyObject
 
 from booking.models import Resource
+from booking.montants import montant_d_un_creneau
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +152,23 @@ def _build_items_with_details(panier):
             except Event.DoesNotExist:
                 continue
 
+            detail['annulation_par_le_client_refusee'] = event.annulation_par_le_client_desactivee
+
+            # Pass : ses événements, et le prix facturé (la somme des prix par événement).
+            # / Pass: its events and the billed price.
+            if product.est_un_pass:
+                evenements_du_pass = []
+                for ligne_du_pass in product.lignes_du_pass():
+                    evenements_du_pass.append(ligne_du_pass.evenement)
+                    # Le pass est indivisible : un seul événement qui refuse suffit.
+                    # / The pass is indivisible: one refusing event is enough.
+                    if ligne_du_pass.evenement.annulation_par_le_client_desactivee:
+                        detail['annulation_par_le_client_refusee'] = True
+                detail['evenements_du_pass'] = evenements_du_pass
+                detail['prix_du_pass'] = product.prix_total_du_pass()
+                if price.free_price and item.get('custom_amount'):
+                    detail['prix_du_pass'] = Decimal(str(item['custom_amount']))
+
             # Code promo : le panier affiche le prix avant remise, le prix remisé et le code,
             # calculés comme au paiement (PanierSession.code_promo_du_billet,
             # montant_apres_remise).
@@ -174,6 +196,18 @@ def _build_items_with_details(panier):
                 detail['total_estimation'] = item.get("total_estimation")
                 detail['hours'] = item.get("hours")
 
+                # Montant d'un créneau, par le même calcul que le total (booking/montants.py) :
+                # la ligne du panier se lit « N × montant d'un créneau = total », et tombe juste.
+                # Un montant libre est rangé en heure : le calcul le ramène au créneau.
+                # / One slot's amount, by the same computation as the total: the cart line
+                # reads "N × slot amount = total" and adds up.
+                prix_horaire_du_tarif = price.prix
+                if price.free_price:
+                    prix_horaire_du_tarif = item.get("custom_amount")
+                detail['montant_par_creneau'] = montant_d_un_creneau(
+                    prix_horaire_du_tarif, item.get("slot_duration_minutes")
+                )
+
             except (Resource.DoesNotExist, ValueError, TypeError):
                 continue
 
@@ -181,3 +215,20 @@ def _build_items_with_details(panier):
     return result
 
 
+
+
+def documentation_context(request):
+    """
+    Expose l'adresse de la documentation a tous les gabarits : {{ DOCUMENTATION_URL }}.
+    / Exposes the documentation address to every template: {{ DOCUMENTATION_URL }}.
+
+    LOCALISATION : BaseBillet/context_processors.py
+
+    L'adresse est ecrite une seule fois, dans TiBillet/settings.py (DOCUMENTATION_URL).
+    Ce context processor est declare dans TEMPLATES, juste au-dessus.
+    Un gabarit rendu SANS la requete ne passe pas par ici : sa vue doit fournir
+    DOCUMENTATION_URL elle-meme (ex : onboard/tasks.py, Administration/admin/products.py).
+    / The address is written once, in settings. A template rendered WITHOUT the request
+    skips this processor: its caller must provide DOCUMENTATION_URL itself.
+    """
+    return {"DOCUMENTATION_URL": settings.DOCUMENTATION_URL}

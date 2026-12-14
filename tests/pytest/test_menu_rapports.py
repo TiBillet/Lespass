@@ -164,3 +164,37 @@ def test_menu_ventes_comptabilite_montre_le_rapport_des_ventes_sans_l_ancien(
         "Module caisse inactif : le rapport caisse ne doit apparaître nulle part. "
         f"Trouvé dans : {sections_qui_montrent_la_caisse}"
     )
+
+
+@pytest.mark.django_db
+def test_envoi_des_rapports_est_dans_la_configuration_generale_sous_les_comptes(
+    lieu_lespass,
+):
+    """
+    « Envoi des rapports » (les réglages du récap du matin) est dans « Configuration
+    générale », juste sous « Comptes utilisateur ». Il n'est plus dans « Ventes &
+    comptabilité ».
+    / "Envoi des rapports" sits in "Configuration générale", right under the user
+      accounts, and no longer in "Sales & accounting".
+    """
+    with tenant_context(lieu_lespass):
+        lien_des_comptes = reverse("staff_admin:AuthBillet_humanuser_changelist")
+        lien_de_l_envoi_des_rapports = reverse(
+            "staff_admin:comptabilite_configurationdesrapports_changelist"
+        )
+
+    sections = _sections_avec_module_caisse(lieu_lespass, module_caisse=True)
+    sections_par_titre = {}
+    for section in sections:
+        sections_par_titre[str(section.get("title", ""))] = section
+
+    liens_de_la_configuration = _liens_de_la_section(
+        sections_par_titre[_("Configuration générale")]
+    )
+    position_des_comptes = liens_de_la_configuration.index(lien_des_comptes)
+    assert liens_de_la_configuration[position_des_comptes + 1] == (
+        lien_de_l_envoi_des_rapports
+    )
+
+    liens_des_ventes = _liens_de_la_section(sections_par_titre[_("Sales & accounting")])
+    assert lien_de_l_envoi_des_rapports not in liens_des_ventes

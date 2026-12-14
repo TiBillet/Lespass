@@ -1,0 +1,39 @@
+{% comment %}
+MODE ÉDITION — RÉPONSE À L'AJOUT D'UN ARTICLE AU POINT DE VENTE
+/ Edit mode — response to adding an article to the point of sale
+
+LOCALISATION : laboutik/templates/laboutik/partial/point_de_vente_ajout_article_reponse.html
+
+Rendue par ModeEditionViewSet.ajout_article() (POST) — laboutik/views.py.
+
+La ligne touchée se retire seule (hx-swap="delete" sur la ligne,
+point_de_vente_ajout_article_liste.html) : les lignes du dessous remontent, le
+reste de l'écran ne bouge pas. Cette réponse ne contient donc que des morceaux
+« hors bande » (hx-swap-oob), qui remplacent chacun l'élément de même id :
+- le message, en bas de l'écran (#point-de-vente-ajout-message) ;
+- la liste, SEULEMENT quand elle est vide, pour afficher « Tous les articles
+  du lieu sont déjà dans ce point de vente » (ou « Aucun article ne correspond »).
+/ Only out-of-band parts: the message, and the list when it is now empty.
+
+Variables : point_de_vente, recherche, lignes, message_feedback, erreur_feedback
+{% endcomment %}
+{% load i18n %}
+{# role="status" et role="alert" sont annoncés à leur insertion. #}
+{# / role status/alert are announced on insertion.                 #}
+<div id="point-de-vente-ajout-message" class="ajout-message" hx-swap-oob="true">
+    {% if message_feedback %}
+    <div class="stock-feedback stock-feedback-success" role="status" data-testid="panel-feedback-success">
+        {{ message_feedback }}
+    </div>
+    {% endif %}
+    {% if erreur_feedback %}
+    <div class="stock-feedback stock-feedback-error" role="alert" data-testid="panel-feedback-error">
+        {{ erreur_feedback }}
+    </div>
+    {% endif %}
+</div>
+{% if not lignes %}
+<div id="point-de-vente-ajout-liste" class="ajout-liste" aria-live="polite" hx-swap-oob="true">
+    {% include "laboutik/partial/point_de_vente_ajout_article_liste.html" %}
+</div>
+{% endif %}

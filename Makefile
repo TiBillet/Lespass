@@ -9,7 +9,8 @@
 # goals, so they are declared as no-op targets and passed to the script.
 FAMILLES_E2E := $(shell sed -n 's/^ *\([a-z_]*\): famille E2E.*/\1/p' pytest.ini | tr '_' '-')
 FAMILLES_DEMANDEES := $(filter $(FAMILLES_E2E),$(MAKECMDGOALS))
-CIBLES := help test e2e e2e-visible coverage release env update update_nuit
+CIBLES := help test e2e e2e-visible coverage release env update update_nuit check secours secours-stop restore turbo-on turbo-off \
+	bench bench-preparer bench-recharger bench-rendre bench-arreter
 
 # Un mot inconnu arrete tout AVANT de lancer quoi que ce soit : sinon une faute de frappe
 # (make e2e-visible adhesio) lancerait d'abord toute la suite.
@@ -39,6 +40,17 @@ help:
 	@echo "  make env           PROD : cree le .env (secrets generes, A_REMPLIR), les dossiers, et controle le serveur"
 	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image)"
 	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis)"
+	@echo "  make check         PROD : la derniere sauvegarde borg est-elle restaurable ? (fraicheur, contenu, dump lu en entier)"
+	@echo "  make secours       AUTRE SERVEUR : remonte une sauvegarde dans une copie jetable sans Internet et prouve qu'elle repond (ARCHIVE=<nom>)"
+	@echo "  make secours-stop  arrete la copie de secours et efface ./backup/secours/"
+	@echo "  make restore       PROD ou serveur neuf : remplace la base et www par une sauvegarde, l'ancien etat est garde (ARCHIVE=<nom>)"
+	@echo "  make turbo-off     BANC : coupe le turbo du processeur (sudo), avant un banc de charge"
+	@echo "  make turbo-on      BANC : remet le turbo du processeur (sudo), apres le banc"
+	@echo "  make bench-preparer  BANC : pile neuve + fixtures + argent + instantane (ECHELLE=petite|moyenne|complete)"
+	@echo "  make bench           BANC : recharge l'instantane, mesure, JSON + compte rendu HTML (ARGS=\"--duree 300\")"
+	@echo "  make bench-recharger BANC : recharge le dernier instantane depuis zero (dump SQL)"
+	@echo "  make bench-rendre    BANC : refait les comptes rendus HTML a partir des JSON"
+	@echo "  make bench-arreter   BANC : arrete la pile du banc (garde ses volumes)"
 	@echo ""
 	@echo "  Familles E2E (avec make e2e ou make e2e-visible, cumulables) :"
 	@sed -n 's/^ *\([a-z_]*\): famille E2E — \(.*\)/\1|\2/p' pytest.ini \
@@ -67,6 +79,45 @@ e2e-visible:
 coverage:
 	@FICHIERS="$(FICHIERS)" $(LANCER) couverture $(ARGS)
 
+# Banc de charge (TECH_DOC/SESSIONS/CHARGE/SPEC.md §5.1) : le turbo fait varier la vitesse
+# du processeur avec la chaleur et le nombre de coeurs occupes. Coupe, deux relances du
+# banc donnent des chiffres comparables. Seul sudo est ici : le banc lui-meme n'en demande
+# jamais, il lit seulement l'etat du turbo. Le fichier n'existe que sur un processeur Intel
+# pilote par intel_pstate.
+# / Load bench: turbo off makes runs comparable. Only these targets use sudo.
+FICHIER_TURBO := /sys/devices/system/cpu/intel_pstate/no_turbo
+
+turbo-off:
+	@test -f $(FICHIER_TURBO) || { echo "Pas de $(FICHIER_TURBO) : processeur non pilote par intel_pstate."; exit 1; }
+	@echo 1 | sudo tee $(FICHIER_TURBO) > /dev/null
+	@echo "Turbo coupe (no_turbo = $$(cat $(FICHIER_TURBO))). Penser a make turbo-on apres le banc."
+
+turbo-on:
+	@test -f $(FICHIER_TURBO) || { echo "Pas de $(FICHIER_TURBO) : processeur non pilote par intel_pstate."; exit 1; }
+	@echo 0 | sudo tee $(FICHIER_TURBO) > /dev/null
+	@echo "Turbo remis (no_turbo = $$(cat $(FICHIER_TURBO)))."
+
+# Banc de charge : la logique vit dans benchmark/scripts/ (banc.sh, mesurer.py), le
+# Makefile ne fait que la nommer. Voir benchmark/README.md et TECH_DOC/SESSIONS/CHARGE/SPEC.md.
+# / Load bench: logic lives in benchmark/scripts/, the Makefile only names it.
+ECHELLE ?= moyenne
+BANC := bash benchmark/scripts/banc.sh
+
+bench-preparer:
+	@$(BANC) preparer $(ECHELLE)
+
+bench:
+	@$(BANC) mesurer $(ARGS)
+
+bench-recharger:
+	@$(BANC) recharger
+
+bench-rendre:
+	@python3 benchmark/scripts/rendre_comptes_rendus.py
+
+bench-arreter:
+	@$(BANC) arreter
+
 # Machine du mainteneur : construit l'image d'origin/main (quelle que soit la branche
 # courante) et la pousse sur Docker Hub, tags latest et $VERSION. REFAIRE_LA_BASE=1
 # reconstruit tout (systeme, venv). / Maintainer's machine: builds and pushes origin/main.
@@ -83,6 +134,23 @@ env:
 # / Production only: the procedure lives in the script.
 update:
 	@bash scripts/mise_a_jour_prod.sh
+
+# Controle de la derniere sauvegarde, dans le conteneur comme cron/saveDb.sh (borg et
+# BORG_* y sont). Telecharge tout le dump : une fois par jour suffit.
+# / Checks the latest backup, inside the container like cron/saveDb.sh.
+check:
+	@docker exec lespass_django /DjangoFiles/cron/check_backup.sh
+
+# Secours et restauration : TECH_DOC/SESSIONS/SAUVEGARDE/SPEC.md. ARCHIVE vide = la derniere.
+# / Rescue drill and restore. Empty ARCHIVE = the latest.
+secours:
+	@ARCHIVE="$(ARCHIVE)" bash scripts/secours_sauvegarde.sh
+
+secours-stop:
+	@bash scripts/secours_sauvegarde.sh stop
+
+restore:
+	@ARCHIVE="$(ARCHIVE)" bash scripts/restaurer_sauvegarde.sh
 
 # Programme `make update` a 02:05 avec at, une heure creuse. Plus de fenetre horaire : le
 # verrou partage avec la sauvegarde les tient a l'ecart l'une de l'autre. at garde le

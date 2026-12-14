@@ -61,6 +61,9 @@ de l'admin est appelée avec un `render` bouchonné, qui garde son contexte.
 Lancer / Run : make test ARGS="tests/pytest/test_recap_en_cours_coherence_admin.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django est dans /DjangoFiles a l'interieur du conteneur.
@@ -165,6 +168,58 @@ def lignes_d_un_tableau_de_l_admin(sections_de_l_admin, testid):
                     rangees.append(cellules)
                 return rangees
     raise AssertionError(f"Tableau {testid} absent du rapport de l'admin.")
+
+
+def quantite_totale_affichee(quantite_vendue, quantite_offerte):
+    """
+    La quantité totale d'un article (vendue + offerte), écrite comme l'écran
+    « Ventes » l'écrit. Sans offert, c'est la quantité vendue telle quelle (« 0,350
+    kg » compris). Avec un offert, les articles sont à la pièce : on additionne deux
+    nombres entiers.
+    / Total quantity (sold + offered) as the Sales screen writes it.
+    """
+    # « 0 », ou « 0,000 kg » pour une pesée : le nombre avant l'unité.
+    # / "0", or "0,000 kg" for a weighing: the number before the unit.
+    nombre_offert = Decimal(quantite_offerte.split(" ")[0].replace(",", "."))
+    if nombre_offert == 0:
+        return quantite_vendue
+    return str(int(quantite_vendue) + int(nombre_offert))
+
+
+def articles_du_detail_de_l_admin(sections_de_l_admin):
+    """
+    Les articles du détail des ventes de l'admin (un tableau par catégorie, chantier
+    08) : [article, quantité totale, total TTC] par produit. L'admin sépare la
+    quantité vendue et la quantité offerte ; l'écran « Ventes » donne leur somme.
+    Les lignes « Sous-total » ne sont pas des articles. Les colonnes sont lues par
+    leur titre : les colonnes de coût n'existent que si le rapport a des coûts.
+    / The admin detail's items: [item, total quantity, total incl. tax] per product.
+    """
+    articles = []
+    for section in sections_de_l_admin:
+        for tableau in section["tableaux"]:
+            if not tableau["testid"].startswith("detail-categorie-"):
+                continue
+            position_de_la_quantite = tableau["colonnes"].index("Qté vendue")
+            position_de_l_offert = tableau["colonnes"].index("Qté offerte")
+            position_du_ttc = tableau["colonnes"].index("Total TTC")
+            for ligne in tableau["lignes"]:
+                libelle = ligne[0]["texte"]
+                if libelle == "Sous-total":
+                    continue
+                articles.append(
+                    [
+                        texte_sans_espaces_en_trop(libelle),
+                        texte_sans_espaces_en_trop(
+                            quantite_totale_affichee(
+                                ligne[position_de_la_quantite]["texte"],
+                                ligne[position_de_l_offert]["texte"],
+                            )
+                        ),
+                        texte_sans_espaces_en_trop(ligne[position_du_ttc]["texte"]),
+                    ]
+                )
+    return articles
 
 
 def texte(montant_attendu):
@@ -274,6 +329,9 @@ class TestRecapEnCoursCoherentAvecLAdmin(FastTenantTestCase):
         self.administrateur.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE="fr")
         self.client_http.force_login(self.administrateur)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.administrateur)
 
     def _remettre_le_fond_de_caisse_a_zero(self):
         """Le fond de caisse revient au défaut. / Cash float back to default."""
@@ -503,10 +561,25 @@ class TestRecapEnCoursCoherentAvecLAdmin(FastTenantTestCase):
 
         # Par moyen de paiement : mêmes lignes, même ordre (calcul à la main).
         # / By payment method: same rows, same order.
+        # L'admin ajoute le nom de la monnaie au moyen cashless (« Monnaie locale —
+        # TiBeer ») et une ligne « Offert » hors somme (chantier 08) : on compare les
+        # lignes des moyens, libellé de l'écran au début de celui de l'admin.
+        # / The admin adds the currency name and an "Offered" line: compare the method
+        #   rows, the screen label starting the admin's.
         lignes_par_moyen = lignes_d_un_tableau_de_la_page(page, "recap-totaux-moyen")
-        assert lignes_par_moyen == lignes_d_un_tableau_de_l_admin(
+        lignes_par_moyen_de_l_admin = []
+        for libelle_de_l_admin, montant_de_l_admin in lignes_d_un_tableau_de_l_admin(
             sections_de_l_admin, "chiffre-affaires-par-moyen"
-        )
+        ):
+            if libelle_de_l_admin.startswith("Offert"):
+                continue
+            lignes_par_moyen_de_l_admin.append([libelle_de_l_admin, montant_de_l_admin])
+        assert len(lignes_par_moyen) == len(lignes_par_moyen_de_l_admin)
+        for ligne_de_l_ecran, ligne_de_l_admin in zip(
+            lignes_par_moyen, lignes_par_moyen_de_l_admin
+        ):
+            assert ligne_de_l_admin[0].startswith(ligne_de_l_ecran[0])
+            assert ligne_de_l_admin[1] == ligne_de_l_ecran[1]
         assert lignes_par_moyen == [
             ["Espèces", texte(euros("15,50"))],
             ["Carte bancaire", texte(euros("0,00"))],
@@ -585,17 +658,7 @@ class TestRecapEnCoursCoherentAvecLAdmin(FastTenantTestCase):
         page = self._page_du_recap(vue="detail_articles")
         sections_de_l_admin = self._sections_du_rapport_de_l_admin()
 
-        articles_de_l_admin = []
-        for (
-            _categorie,
-            produit,
-            quantite,
-            ttc,
-            _ht,
-            _offert,
-            _cout,
-        ) in lignes_d_un_tableau_de_l_admin(sections_de_l_admin, "detail-ventes-par-produit"):
-            articles_de_l_admin.append([produit, quantite, ttc])
+        articles_de_l_admin = articles_du_detail_de_l_admin(sections_de_l_admin)
 
         # Les rangées de catégorie ont deux cellules (la première sur deux colonnes) :
         # seules les rangées d'article en ont trois.
@@ -629,10 +692,14 @@ class TestRecapEnCoursCoherentAvecLAdmin(FastTenantTestCase):
         ligne_du_chiffre_d_affaires = lignes_de_la_synthese[0]
         ligne_des_recharges = lignes_de_la_synthese[1]
 
+        # La ligne « Offert » de l'admin est hors du chiffre d'affaires (chantier 08).
+        # / The admin "Offered" line is outside the revenue.
         montants_par_moyen_de_l_admin = []
-        for _libelle, montant in lignes_d_un_tableau_de_l_admin(
+        for libelle, montant in lignes_d_un_tableau_de_l_admin(
             sections_de_l_admin, "chiffre-affaires-par-moyen"
         ):
+            if libelle.startswith("Offert"):
+                continue
             montants_par_moyen_de_l_admin.append(montant)
         assert ligne_du_chiffre_d_affaires == (
             ["Chiffre d'affaires"] + montants_par_moyen_de_l_admin + [texte(euros("24,50"))]

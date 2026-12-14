@@ -138,13 +138,18 @@ Variables attendues :
         {# TiBillet (HTMX, CHANTIER-04). La réponse remplit #wizard-instance-result. #}
         {# / On blur, ask the server whether this email already manages a TiBillet #}
         {# instance. The response fills #wizard-instance-result. #}
+        {# POST, jamais GET : l'email ne doit pas passer dans une URL. Le champ est #}
+        {# dans le formulaire : hx-params n'envoie que lui, pas tout le formulaire. #}
+        {# / POST, never GET: the email must not be in a URL. hx-params sends only #}
+        {# this field, not the whole form. #}
         <input type="email" id="email_proposeur" name="email_proposeur"
                class="form-control form-control-lg"
                value="{{ initial.email_proposeur|default:'' }}"
                required autocomplete="email"
                placeholder="{% translate 'vous@exemple.org' %}"
                aria-describedby="email_proposeur_help"
-               hx-get="{% url 'event-wizard-check-instance' %}"
+               hx-post="{% url 'event-wizard-check-instance' %}"
+               hx-params="email_proposeur"
                hx-trigger="change"
                hx-target="#wizard-instance-result"
                hx-swap="innerHTML"

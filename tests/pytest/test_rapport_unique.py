@@ -217,7 +217,10 @@ from BaseBillet.services_vente import (  # noqa: E402
     ouvrir_vente,
     tarif_vendu_d_un_produit_systeme,
 )
-from comptabilite.presentation import sections_pour_affichage  # noqa: E402
+from comptabilite.presentation import (  # noqa: E402
+    lignes_du_tiroir,
+    sections_pour_affichage,
+)
 from comptabilite.rapport import RapportDesVentes  # noqa: E402
 from fabriques_panier import (  # noqa: E402
     ajouter_un_tarif,
@@ -3531,6 +3534,7 @@ class TestRapportDesVentes(FastTenantTestCase):
             "corrections_en_centimes": 0,
             "sorties_en_centimes": 2000,
             "solde_theorique_en_centimes": 1850,
+            "recharges_en_especes_en_centimes": 0,
         }
 
     def test_caisse_especes_ignore_les_especes_hors_caisse_v2(self):
@@ -3625,6 +3629,7 @@ class TestRapportDesVentes(FastTenantTestCase):
             "corrections_en_centimes": 0,
             "sorties_en_centimes": 0,
             "solde_theorique_en_centimes": 350,
+            "recharges_en_especes_en_centimes": 0,
         }
         assert especes_de_la_section_3["total_en_centimes"] == 1300
 
@@ -3655,6 +3660,7 @@ class TestRapportDesVentes(FastTenantTestCase):
             "corrections_en_centimes": -350,
             "sorties_en_centimes": 0,
             "solde_theorique_en_centimes": 0,
+            "recharges_en_especes_en_centimes": 0,
         }
 
     # ------------------------------------------------------------------
@@ -4215,6 +4221,9 @@ class TestRapportDesVentes(FastTenantTestCase):
                 "total_ht_en_centimes": 583,
                 "offert_en_centimes": 350,
                 "cout_achat_en_centimes": 360,
+                "quantite_offerte": "1.000000",
+                "quantite_au_cout_connu": "3.000000",
+                "au_cout_inconnu": False,
             },
             str(concert.produit.uuid): {
                 "nom": concert.produit.name,
@@ -4225,6 +4234,9 @@ class TestRapportDesVentes(FastTenantTestCase):
                 "total_ht_en_centimes": 4739,
                 "offert_en_centimes": 0,
                 "cout_achat_en_centimes": 0,
+                "quantite_offerte": "0.000000",
+                "quantite_au_cout_connu": "0.000000",
+                "au_cout_inconnu": True,
             },
             str(adhesion.produit.uuid): {
                 "nom": adhesion.produit.name,
@@ -4235,6 +4247,9 @@ class TestRapportDesVentes(FastTenantTestCase):
                 "total_ht_en_centimes": 2000,
                 "offert_en_centimes": 0,
                 "cout_achat_en_centimes": 0,
+                "quantite_offerte": "0.000000",
+                "quantite_au_cout_connu": "0.000000",
+                "au_cout_inconnu": True,
             },
         }
 
@@ -5279,6 +5294,7 @@ class TestRapportDesVentes(FastTenantTestCase):
         assert set(toutes_les_sections.keys()) == {
             "en_tete",
             "chiffre_affaires",
+            "indicateurs",
             "reglements",
             "caisse_especes",
             "reconciliation",
@@ -5340,3 +5356,155 @@ class TestRapportDesVentes(FastTenantTestCase):
         assert "rapport.totaux_caisse_et_en_ligne()" in texte_du_conftest
         assert "rapport.perimetre_de_l_article(" in texte_du_conftest
         assert "rapport._" not in texte_du_conftest
+
+    # ------------------------------------------------------------------
+    # Chantier 08 : indicateurs, recharges en espèces, détail par produit
+    # / Chantier 08: indicators, cash top-ups, detail by product
+    # ------------------------------------------------------------------
+
+    def test_indicateurs_paniers_moyen_median_et_cartes_nfc(self):
+        """
+        Section « indicateurs » (chantier 08) :
+        - carte A : une recharge de 20,00 € en CB (pas un panier : hors chiffre
+          d'affaires) et une bière à 5,00 € en monnaie locale ;
+        - carte B : un sirop à 1,51 € en monnaie locale ;
+        - un jus à 3,50 € en espèces, sans carte.
+        Paniers 500, 151, 350 : nombre 3, moyen 1001 / 3 = 333,67 → 334, médian 350.
+        Cartes NFC utilisées : 2.
+        / Indicators: three baskets (top-up excluded), average, median, two cards.
+        """
+        monnaie_locale = self._monnaie(NOM_DE_LA_MONNAIE_LOCALE, Asset.TLF)
+        carte_a = self._carte_d_un_client(monnaie_locale, 0)
+        carte_b = self._carte_d_un_client(monnaie_locale, 0)
+        tarif_de_la_recharge = creer_tarif_vendu(
+            nom="Recharge",
+            prix_en_euros="20.00",
+            taux_tva="0.00",
+            methode_caisse=Product.RECHARGE_EUROS,
+        )
+        tarif_de_la_biere = creer_tarif_vendu(
+            nom="Biere", prix_en_euros="5.00", taux_tva="20.00"
+        )
+        tarif_du_sirop = creer_tarif_vendu(
+            nom="Sirop", prix_en_euros="1.51", taux_tva="20.00"
+        )
+        self._vente_sur_la_carte(
+            carte_a,
+            tarif_de_la_recharge,
+            2000,
+            "0",
+            {"moyen": PaymentMethod.CC, "montant": 2000},
+        )
+        self._vente_sur_la_carte(
+            carte_a,
+            tarif_de_la_biere,
+            500,
+            "20",
+            {
+                "moyen": PaymentMethod.LOCAL_EURO,
+                "montant": 500,
+                "asset": monnaie_locale.uuid,
+            },
+        )
+        self._vente_sur_la_carte(
+            carte_b,
+            tarif_du_sirop,
+            151,
+            "20",
+            {
+                "moyen": PaymentMethod.LOCAL_EURO,
+                "montant": 151,
+                "asset": monnaie_locale.uuid,
+            },
+        )
+        self._vendre_un_jus_en_especes()
+
+        indicateurs = self._rapport().section_indicateurs()
+
+        assert indicateurs == {
+            "nombre_de_paniers": 3,
+            "panier_moyen_en_centimes": 334,
+            "panier_median_en_centimes": 350,
+            "nombre_de_cartes_nfc": 2,
+        }
+
+    def test_tiroir_porte_les_recharges_payees_en_especes(self):
+        """
+        Le tiroir (chantier 08) : une recharge de 20,00 € et un jus à 3,50 €, payés en
+        espèces au même point de vente. Espèces reçues 2350, dont recharges en espèces
+        2000 : l'affichage écrit « Ventes en espèces » 350 et « Recharges en
+        espèces » 2000, et le solde ne change pas.
+        / Cash drawer: a cash top-up is split from cash sales; the balance holds.
+        """
+        point_de_vente = self._point_de_vente("Bar tiroir recharges")
+        tarif_de_la_recharge = creer_tarif_vendu(
+            nom="Recharge",
+            prix_en_euros="20.00",
+            taux_tva="0.00",
+            methode_caisse=Product.RECHARGE_EUROS,
+        )
+        vente_de_la_recharge = fabriquer_vente_encaissee(
+            origine=SaleOrigin.LABOUTIK,
+            point_de_vente=point_de_vente,
+            articles=[
+                {
+                    "pricesold": tarif_de_la_recharge,
+                    "quantite": Decimal("1"),
+                    "prix_unitaire": 2000,
+                    "taux_tva": Decimal("0"),
+                },
+            ],
+            reglements=[{"moyen": PaymentMethod.CASH, "montant": 2000}],
+        )
+        verifier_egalites(vente_de_la_recharge)
+        self._vendre_un_jus_en_especes(point_de_vente=point_de_vente)
+
+        caisse_especes = self._rapport().section_caisse_especes()
+        assert caisse_especes["especes_recues_en_centimes"] == 2350
+        assert caisse_especes["recharges_en_especes_en_centimes"] == 2000
+
+        montants_par_libelle = {}
+        for ligne_du_tiroir in lignes_du_tiroir(caisse_especes):
+            montants_par_libelle[ligne_du_tiroir["libelle"]] = ligne_du_tiroir[
+                "montant_en_centimes"
+            ]
+        assert montants_par_libelle["Ventes en espèces"] == 350
+        assert montants_par_libelle["Recharges en espèces"] == 2000
+        assert (
+            montants_par_libelle["Solde théorique"]
+            == caisse_especes["solde_theorique_en_centimes"]
+        )
+
+    def test_detail_par_produit_quantite_offerte_et_cout_inconnu(self):
+        """
+        Le détail par produit (chantier 08) : deux jus offerts (prix d'achat 1,20 €)
+        et un jus vendu sans prix d'achat. Quantité 3, dont 2 offerts ; quantité au
+        coût connu 2 ; un article vendu au coût inconnu.
+        / Detail by product: offered quantity, quantity with known cost, unknown cost.
+        """
+        vente_offerte = fabriquer_vente_encaissee(
+            origine=SaleOrigin.LABOUTIK,
+            articles=[
+                {
+                    "pricesold": self.tarif_du_jus,
+                    "quantite": Decimal("2"),
+                    "prix_unitaire": 350,
+                    "taux_tva": Decimal("20"),
+                    "prix_achat": 120,
+                    "offert_en_totalite": True,
+                },
+            ],
+        )
+        verifier_egalites(vente_offerte)
+        self._vendre_un_jus_en_especes()
+
+        ventes_par_produit = self._rapport().section_detail()["ventes_par_produit"]
+        ligne_du_jus = ventes_par_produit[
+            str(self.tarif_du_jus.productsold.product.uuid)
+        ]
+
+        assert ligne_du_jus["quantite"] == "3.000000"
+        assert ligne_du_jus["quantite_offerte"] == "2.000000"
+        assert ligne_du_jus["quantite_au_cout_connu"] == "2.000000"
+        assert ligne_du_jus["au_cout_inconnu"] is True
+        assert ligne_du_jus["cout_achat_en_centimes"] == 240

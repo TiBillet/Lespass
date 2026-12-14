@@ -9,6 +9,8 @@ et l'interface caisse (navigateur). Il est utilise pour :
 - Repondre aux pings du navigateur (mesure de latence)
 - Pousser des mises a jour de jauge billetterie (jauge_update)
 - Pousser des mises a jour de badges stock (stock_update)
+- Prevenir que les articles ont change (articles_modifies) : la caisse se
+  recharge des qu'elle est libre (laboutik/static/js/articles.js)
 - Envoyer des notifications aux caisses connectees (notification)
 
 FLUX :
@@ -37,6 +39,7 @@ from django.template.loader import get_template
 from django_tenants.utils import tenant_context
 
 from AuthBillet.models import TibilletUser
+from TiBillet.identifiants_pour_les_logs import uuid_court
 from laboutik.printing.base import nom_du_groupe_websocket
 
 logger = logging.getLogger(__name__)
@@ -146,6 +149,17 @@ class LaboutikConsumer(AsyncWebsocketConsumer):
         Reçoit une mise à jour de stock depuis le group Redis
         et la pousse au navigateur (OOB swap des badges stock).
         / Receives a stock update from the Redis group and pushes it to the browser.
+        """
+        await self.send(text_data=event["html"])
+
+    async def articles_modifies(self, event):
+        """
+        Reçoit « les articles ont changé » depuis le group du lieu et pousse au
+        navigateur le marqueur hors bande (hx_articles_modifies.html). La caisse
+        se recharge quand elle est libre (articles.js).
+        / Receives "articles changed" and pushes the OOB marker to the browser.
+
+        Envoyé par wsocket/broadcast.py:prevenir_les_caisses_que_les_articles_ont_change().
         """
         await self.send(text_data=event["html"])
 
@@ -382,11 +396,12 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         # DEBUG=True would expose this socket to anyone. Rule mirrors IsKioskTerminal:
         # Kiosk device owning the payment, OR tenant admin (demo/debug supervision).
         if not await self.connexion_autorisee():
-            logger.error(f"{self.room_name} {self.user} ERROR WEBSOCKET ACCESS REFUSED")
+            # L'UUID court et pas str(user) : c'est l'e-mail. / Short UUID, not str(user): it is the email.
+            logger.error(f"{self.room_name} user {uuid_court(self.user.pk)} ERROR WEBSOCKET ACCESS REFUSED")
             await self.close()
             return
 
-        logger.info(f"{self.room_name} {self.user} connected")
+        logger.info(f"{self.room_name} user {uuid_court(self.user.pk)} connected")
 
         # Join room group
         await self.channel_layer.group_add(self.room_name, self.channel_name)

@@ -1,0 +1,73 @@
+{% load i18n %}
+{% comment %}
+LISTE DES ARTICLES À AJOUTER AU POINT DE VENTE
+/ List of articles to add to the point of sale
+
+LOCALISATION : laboutik/templates/laboutik/partial/point_de_vente_ajout_article_liste.html
+
+Incluse par point_de_vente_ajout_article.html, et rendue seule par
+ModeEditionViewSet.ajout_article_formulaire() quand la recherche demande
+liste_seulement=1. Chaque bouton envoie un POST (produit_uuid, uuid_pv, et la
+recherche q) : voir point_de_vente_ajout_article.html, qui explique le hx-sync
+(indispensable).
+
+APRÈS LE POST, la ligne se retire seule : hx-swap="delete swap:250ms".
+Pendant les 250 ms, htmx lui pose la classe htmx-swapping : elle s'efface et
+se replie (mode_edition.css), les lignes du dessous remontent en douceur. Puis
+htmx la supprime. Le message arrive hors bande, en bas de l'écran
+(point_de_vente_ajout_article_reponse.html).
+/ After the POST the row fades and collapses (htmx-swapping), then is deleted.
+
+Une ligne = une mini-tuile (couleur et icône que la tuile affichera,
+apparence_de_l_article), le nom, la catégorie et la TVA. « Pas de tarif en caisse »
+prévient que l'article n'aura pas de tuile.
+/ One row = mini tile (real color and icon), name, category, VAT.
+
+Variables : point_de_vente, lignes
+{% endcomment %}
+{% for ligne in lignes %}
+<button class="ajout-ligne"
+        hx-post="/laboutik/mode-edition/articles/"
+        hx-vals='{"produit_uuid": "{{ ligne.produit.uuid }}", "uuid_pv": "{{ point_de_vente.uuid }}"}'
+        hx-include="#point-de-vente-ajout-recherche"
+        hx-target="this"
+        hx-swap="delete swap:250ms"
+        hx-sync="closest .panel-body:replace"
+        data-loading-disable
+        style="--ordre: {{ forloop.counter0 }}"
+        data-testid="point-de-vente-ajout-article-{{ ligne.produit.uuid }}">
+    <span class="mini-tuile"
+          style="--mini-tuile-fond: {{ ligne.apparence.couleur_fond }}; --mini-tuile-encre: {{ ligne.apparence.couleur_texte }};"
+          aria-hidden="true">
+        {% if ligne.apparence.icone %}
+            <span class="material-symbols-outlined">{{ ligne.apparence.icone }}</span>
+        {% else %}
+            {{ ligne.produit.name|first|upper }}
+        {% endif %}
+    </span>
+    <span class="ajout-ligne-texte">
+        <span class="ajout-ligne-nom">{{ ligne.produit.name }}</span>
+        <span class="ajout-ligne-detail">
+            {% if ligne.produit.categorie_pos %}{{ ligne.produit.categorie_pos.name }}{% else %}{% translate "Sans catégorie" %}{% endif %}
+            <span aria-hidden="true">·</span>
+            {% if ligne.produit.tva %}
+                {% blocktrans with taux=ligne.produit.tva.tva_rate|floatformat:"-2" %}TVA {{ taux }} %{% endblocktrans %}
+            {% else %}
+                {% translate "TVA non définie" %}
+            {% endif %}
+        </span>
+        {% if not ligne.a_un_tarif_vendable %}
+            <span class="ajout-ligne-alerte">{% translate "Pas de tarif en caisse : pas de tuile" %}</span>
+        {% endif %}
+    </span>
+    <span class="material-symbols-outlined ajout-ligne-plus" aria-hidden="true">add_circle</span>
+</button>
+{% empty %}
+<p class="ajout-vide" data-testid="point-de-vente-ajout-aucun-article">
+    {% if recherche %}
+        {% translate "Aucun article ne correspond à cette recherche." %}
+    {% else %}
+        {% translate "Tous les articles du lieu sont déjà dans ce point de vente." %}
+    {% endif %}
+</p>
+{% endfor %}

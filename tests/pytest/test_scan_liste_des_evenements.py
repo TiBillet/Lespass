@@ -1,0 +1,136 @@
+"""
+Tests de la liste des événements à scanner (GET /scan/events/).
+/ Tests of the list of events to scan.
+
+LOCALISATION : tests/pytest/test_scan_liste_des_evenements.py
+
+LA RÈGLE TESTÉE
+L'application Scan liste les événements du lieu :
+- publiés OU NON (un événement dépublié se scanne encore le soir même) ;
+- non archivés, sans parent ;
+- début dans les dernières 24 h ou plus tard, OU fin pas encore passée.
+Chaque événement porte sa clé publique (`public_key_pem`), pour le scan hors ligne.
+/ Lists published or unpublished, non-archived events within a 24 h window.
+"""
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from django_tenants.utils import tenant_context
+from rest_framework.test import APIRequestFactory
+
+from BaseBillet.models import Event
+from BaseBillet.views_scan import list_events as vue_liste_des_evenements
+from fabriques_panier import identifiant_unique
+from test_scan_instruction_au_scan import creer_un_billet_valide_avec_instruction
+
+pytestmark = pytest.mark.django_db
+
+
+def creer_un_evenement(debut, fin=None, publie=True, archive=False):
+    """
+    Crée un événement de test. À appeler dans un `tenant_context`.
+    / Creates a test event.
+    """
+    return Event.objects.create(
+        name=f"TEST_scan evenement {identifiant_unique()}",
+        datetime=debut,
+        end_datetime=fin,
+        published=publie,
+        archived=archive,
+    )
+
+
+def uuids_des_evenements_listes(cle_en_clair):
+    """
+    Appelle GET /scan/events/ et rend (réponse, ensemble des uuid listés).
+    / Calls GET /scan/events/ and returns (response, set of listed uuids).
+    """
+    requete = APIRequestFactory().get(
+        "/scan/events/", HTTP_AUTHORIZATION=f"Api-Key {cle_en_clair}"
+    )
+    reponse = vue_liste_des_evenements.as_view()(requete)
+    uuids_listes = set()
+    for evenement_liste in reponse.data["results"]:
+        uuids_listes.add(evenement_liste["uuid"])
+    return reponse, uuids_listes
+
+
+def test_un_evenement_non_publie_est_liste_avec_sa_cle_publique(tenant):
+    """
+    Un événement dépublié de ce soir est listé, avec published false et sa clé publique.
+    / An unpublished event of tonight is listed, with its public key.
+    """
+    with tenant_context(tenant):
+        _billet, cle_en_clair = creer_un_billet_valide_avec_instruction("")
+        evenement_non_publie = creer_un_evenement(
+            debut=timezone.now() - timedelta(hours=1), publie=False
+        )
+        reponse, uuids_listes = uuids_des_evenements_listes(cle_en_clair)
+
+    assert reponse.status_code == 200
+    assert str(evenement_non_publie.uuid) in uuids_listes
+    evenement_liste = next(
+        resultat
+        for resultat in reponse.data["results"]
+        if resultat["uuid"] == str(evenement_non_publie.uuid)
+    )
+    assert evenement_liste["published"] is False
+    assert evenement_liste["public_key_pem"].startswith("-----BEGIN PUBLIC KEY-----")
+
+
+def test_un_evenement_commence_il_y_a_20_heures_sans_fin_est_liste(tenant):
+    """
+    Une soirée commencée la veille, sans heure de fin, reste listée.
+    / An event started 20 h ago without end is still listed.
+    """
+    with tenant_context(tenant):
+        _billet, cle_en_clair = creer_un_billet_valide_avec_instruction("")
+        evenement_d_hier_soir = creer_un_evenement(
+            debut=timezone.now() - timedelta(hours=20)
+        )
+        _reponse, uuids_listes = uuids_des_evenements_listes(cle_en_clair)
+
+    assert str(evenement_d_hier_soir.uuid) in uuids_listes
+
+
+def test_un_evenement_de_plus_de_24_heures_sans_fin_n_est_pas_liste(tenant):
+    """
+    Un événement commencé il y a 30 h, sans heure de fin, n'est plus listé.
+    / An event started 30 h ago without end is not listed.
+    """
+    with tenant_context(tenant):
+        _billet, cle_en_clair = creer_un_billet_valide_avec_instruction("")
+        evenement_passe = creer_un_evenement(debut=timezone.now() - timedelta(hours=30))
+        _reponse, uuids_listes = uuids_des_evenements_listes(cle_en_clair)
+
+    assert str(evenement_passe.uuid) not in uuids_listes
+
+
+def test_un_evenement_de_plusieurs_jours_pas_encore_fini_est_liste(tenant):
+    """
+    Un festival commencé il y a 3 jours et qui finit demain est listé.
+    / A multi-day event that ends tomorrow is listed.
+    """
+    with tenant_context(tenant):
+        _billet, cle_en_clair = creer_un_billet_valide_avec_instruction("")
+        festival_en_cours = creer_un_evenement(
+            debut=timezone.now() - timedelta(days=3),
+            fin=timezone.now() + timedelta(days=1),
+        )
+        _reponse, uuids_listes = uuids_des_evenements_listes(cle_en_clair)
+
+    assert str(festival_en_cours.uuid) in uuids_listes
+
+
+def test_un_evenement_archive_n_est_pas_liste(tenant):
+    """Un événement archivé n'est pas listé. / An archived event is not listed."""
+    with tenant_context(tenant):
+        _billet, cle_en_clair = creer_un_billet_valide_avec_instruction("")
+        evenement_archive = creer_un_evenement(
+            debut=timezone.now() + timedelta(hours=2), archive=True
+        )
+        _reponse, uuids_listes = uuids_des_evenements_listes(cle_en_clair)
+
+    assert str(evenement_archive.uuid) not in uuids_listes

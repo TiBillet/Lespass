@@ -24,6 +24,9 @@ Lancement / Run:
 LOCALISATION : tests/pytest/test_stock_negatif.py
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 # Le code Django est dans /DjangoFiles a l'interieur du conteneur.
@@ -348,6 +351,48 @@ class TestCreerLignesArticlesRetourTuple(FastTenantTestCase):
         assert len(lignes) == 1
         assert produits_stock_negatif == []
 
+    def test_pas_d_alerte_stock_negatif_si_le_stock_est_masque_en_caisse(self):
+        """Stock masque sur la tuile (afficher_en_caisse=False) : la vente qui fait
+        passer le stock sous 0 ne remonte pas d'alerte. L'alerte montrerait la
+        quantite au caissier. Le stock est quand meme decompte.
+        / Hidden stock: no negative-stock alert, but the stock is still decremented."""
+        from django.db import transaction as db_transaction
+
+        from laboutik.views import _creer_lignes_articles
+
+        # Stock 200g masque, on vend 500g — vente hors stock autorisee
+        # / Hidden 200g stock, sell 500g — out-of-stock allowed
+        stock_masque = Stock.objects.create(
+            product=self.produit,
+            quantite=200,
+            unite=UniteStock.GR,
+            autoriser_vente_hors_stock=True,
+            afficher_en_caisse=False,
+        )
+
+        articles_panier = [
+            {
+                "product": self.produit,
+                "price": self.prix,
+                "quantite": 1,
+                "prix_centimes": 600,  # 500g a 12€/kg = 6€
+                "weight_amount": 500,
+            }
+        ]
+
+        with db_transaction.atomic():
+            lignes, produits_stock_negatif = _creer_lignes_articles(
+                articles_panier, "espece"
+            )
+
+        assert len(lignes) == 1
+        assert produits_stock_negatif == []
+
+        # Le stock masque est toujours compte : 200 - 500 = -300
+        # / The hidden stock is still counted
+        stock_masque.refresh_from_db()
+        assert stock_masque.quantite == -300
+
 
 class TestFlowPaiementStock(FastTenantTestCase):
     """Tests du flow HTTP complet : blocage 400 et alerte 200.
@@ -410,6 +455,9 @@ class TestFlowPaiementStock(FastTenantTestCase):
 
         self.c = TenantClient(self.tenant)
         self.c.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.c, self.admin)
 
     def _post_paiement_vrac(self, weight_amount):
         """POST paiement especes pour weight_amount grammes de cacahuetes.
@@ -480,7 +528,7 @@ class TestFlowPaiementStock(FastTenantTestCase):
         assert 'data-testid="alerte-stock-negatif"' in contenu
         assert "Cacahuetes flow" in contenu
         assert "-49800" in contenu  # 200 - 50000 = -49800
-        assert "clic long" in contenu  # Le hint mainteneur
+        assert "bouton Modifier" in contenu  # Le hint mainteneur
 
         # La LigneArticle est bien creee
         # / LigneArticle is created

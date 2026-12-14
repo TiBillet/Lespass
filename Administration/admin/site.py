@@ -2,12 +2,12 @@ import logging
 
 from django.contrib import messages
 from django.db import models
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseNotAllowed, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from unfold.sites import UnfoldAdminSite
 
-from Administration.utils import clean_html
+from Administration.utils import clean_html, normaliser_html_editeur
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 
 logger = logging.getLogger(__name__)
@@ -16,6 +16,11 @@ logger = logging.getLogger(__name__)
 def sanitize_textfields(instance: models.Model) -> None:
     """Sanitize all TextField values on a model instance in-place using clean_html.
     Only string values are sanitized; None and non-string values are ignored.
+
+    Nettoie chaque TextField (clean_html, contre le XSS), puis range le HTML
+    (normaliser_html_editeur : lignes vides de début et de fin, blocs vides,
+    listes coupées). Le texte se répare donc au premier enregistrement.
+    / Sanitizes each TextField, then tidies the HTML.
     """
     # pass
     for field in instance._meta.get_fields():
@@ -24,7 +29,8 @@ def sanitize_textfields(instance: models.Model) -> None:
             if hasattr(instance, field_name):
                 value = getattr(instance, field_name)
                 if isinstance(value, str) and value:
-                    setattr(instance, field_name, clean_html(value))
+                    html_nettoye = clean_html(value)
+                    setattr(instance, field_name, normaliser_html_editeur(html_nettoye))
 
 
 class StaffAdminSite(UnfoldAdminSite):
@@ -39,6 +45,30 @@ class StaffAdminSite(UnfoldAdminSite):
         """
         messages.add_message(request, messages.WARNING, _("Please login to access this page."))
         return HttpResponseRedirect('/')
+
+    def logout(self, request, extra_context=None):
+        """
+        Bouton « Se déconnecter » de l'admin : déconnexion de partout.
+        / Admin logout button: logs the person out everywhere.
+
+        LOCALISATION : Administration/admin/site.py
+
+        `AdminSite.logout` ne ferme que la session de ce navigateur. Avant lui,
+        `deconnecter_de_partout()` ferme toutes les sessions du compte : tous
+        les lieux et le guichet (AuthBillet/models.py). Même règle que la vue
+        `deconnexion` du site (BaseBillet/views.py).
+        / Closes every session of the account, then Django's admin logout.
+
+        POST obligatoire : Django 4.2 accepte encore le GET sur la déconnexion
+        de l'admin. En GET, une page d'un autre site pourrait déconnecter la
+        personne de partout. Le bouton d'Unfold envoie un POST avec le jeton CSRF.
+        / POST only: Django 4.2 still accepts GET here, a third-party page could fire it.
+        """
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if request.user.is_authenticated:
+            request.user.deconnecter_de_partout()
+        return super().logout(request, extra_context)
 
     def has_permission(self, request):
         return TenantAdminPermissionWithRequest(request)
@@ -62,9 +92,22 @@ class StaffAdminSite(UnfoldAdminSite):
         """
         from django.urls import path
 
-        from Administration.admin.dashboard import page_de_domaine, page_de_module
+        from Administration.admin.dashboard import (
+            page_de_domaine,
+            page_de_module,
+            page_des_modules,
+        )
+        from seo.views_observatoire import page_observatoire
 
         routes_des_modules = [
+            # La page « Modules » : les cartes et les interrupteurs de tous les
+            # modules (menu « Configuration generale »).
+            # / The "Modules" page: every module card and switch.
+            path(
+                "modules/",
+                self.admin_view(page_des_modules),
+                name="page_des_modules",
+            ),
             path(
                 "module/<slug:slug>/",
                 self.admin_view(page_de_module),
@@ -74,6 +117,15 @@ class StaffAdminSite(UnfoldAdminSite):
                 "domaine/<slug:cle>/",
                 self.admin_view(page_de_domaine),
                 name="page_de_domaine",
+            ),
+            # Observatoire des instances : LECTURE SEULE, reservee au superadmin
+            # (controle dans la vue : admin_view laisse passer tout admin du lieu).
+            # Aucune route ne lance le calcul (cf. TECH_DOC/SESSIONS/OBSERVATOIRE/).
+            # / Instance observatory: read-only, superadmin only (checked in the view).
+            path(
+                "observatoire/",
+                self.admin_view(page_observatoire),
+                name="observatoire",
             ),
         ]
         return routes_des_modules + super().get_urls()

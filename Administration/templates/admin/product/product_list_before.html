@@ -3,6 +3,9 @@
 {% include "admin/help/help_display_before_template.html" %}
 
 <div class="border border-base-300 border-dashed mb-4 p-3 rounded dark:border-base-700">
-    {% component "unfold/components/title.html" with component_class="CheckStripeComponent" %}
-    {% endcomponent %}
+    {# Rien entre component et endcomponent, pas meme un retour a la ligne : Unfold #}
+    {# prendrait ces espaces pour le contenu et effacerait le texte de CheckStripeComponent. #}
+    {# / Nothing between component and endcomponent, not even a newline: Unfold would #}
+    {# take that whitespace as the content and wipe CheckStripeComponent's text. #}
+    {% component "unfold/components/title.html" with component_class="CheckStripeComponent" %}{% endcomponent %}
 </div>

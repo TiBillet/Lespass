@@ -1,0 +1,33 @@
+{% extends 'emails/base.html' %}
+{% load i18n %}
+{% comment %}
+MAIL : INVITATION D'UN RESPONSABLE DE CAISSE / Register manager invitation
+LOCALISATION : BaseBillet/templates/emails/invitation_responsable_caisse.html
+Envoyé par : laboutik/tasks.py (envoyer_l_invitation_au_responsable_de_caisse),
+à la création d'un responsable de caisse dans l'admin.
+
+Le bouton mène à la connexion du lieu (/connexion/), qui passe par le guichet de
+connexion commun (code reçu par mail), puis revient sur la page du lieu.
+Aucun code ni lien de connexion dans ce mail.
+/ The button leads to the venue login, through the shared login desk.
+
+Variables : organisation, url_de_connexion.
+{% endcomment %}
+
+{% block texte_d_apercu %}{% blocktranslate trimmed %}Vous êtes responsable de caisse chez {{ organisation }}.{% endblocktranslate %}{% endblock %}
+
+{% block contenu %}
+    {% blocktranslate asvar titre trimmed %}Vous êtes responsable de caisse chez {{ organisation }}.{% endblocktranslate %}
+    {% include "emails/composants/titre.html" with texte=titre %}
+
+    <tr>
+        <td style="padding:0 0 16px; font:400 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#17141a;">
+            {% translate "Vous pouvez ouvrir la caisse du lieu. Connectez-vous une première fois pour activer votre compte." %}
+        </td>
+    </tr>
+
+    {% translate "Me connecter" as texte_du_bouton %}
+    {% include "emails/composants/bouton.html" with url=url_de_connexion texte=texte_du_bouton centre=True %}
+{% endblock %}
+
+{% block raison_du_mail %}{% blocktranslate trimmed %}Vous recevez ce mail car un gestionnaire de {{ organisation }} vous a nommé responsable de caisse. Si vous ne le connaissez pas, ignorez ce mail.{% endblocktranslate %}{% endblock %}

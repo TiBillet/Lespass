@@ -29,6 +29,10 @@ class PingSerializer(serializers.Serializer):
         required=False,
         help_text=_("UUID of the tap (optional, for association check)."),
     )
+    # Adresse du Pi sur le réseau du lieu. Facultative : un Pi pas encore mis à
+    # jour ne l'envoie pas.
+    # / Pi address on the venue network. Optional: an old Pi does not send it.
+    ip_locale = serializers.IPAddressField(required=False)
 
 
 class AuthorizeSerializer(serializers.Serializer):

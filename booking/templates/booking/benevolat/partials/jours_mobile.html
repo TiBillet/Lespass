@@ -30,6 +30,7 @@ affiche les mêmes besoins.
             <h3 class="bv-jour" style="--remplissage: {{ jour.remplissage }}">
                 {{ jour.date|date:"l j F"|capfirst }}
                 <small>{{ jour.etat }}</small>
+                {% include "booking/benevolat/partials/bouton_ajouter_un_creneau.html" with suffixe="mobile-" %}
             </h3>
             {% include "booking/benevolat/partials/evenements_du_jour.html" with suffixe="mobile-" %}
             {% for case in jour.cases %}

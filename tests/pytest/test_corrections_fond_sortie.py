@@ -22,6 +22,9 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_corrections_fond_sortie.py -v
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 sys.path.insert(0, '/DjangoFiles')
@@ -139,6 +142,9 @@ class TestCorrectionsFondSortie(FastTenantTestCase):
         # Client HTTP avec session admin / HTTP client with admin session
         self.c = TenantClient(self.tenant)
         self.c.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.c, self.admin)
 
     # ----------------------------------------------------------------------- #
     #  Helpers : une vente reglee, une cloture journaliere                     #
@@ -581,7 +587,6 @@ class TestCorrectionsFondSortie(FastTenantTestCase):
         """
         response = self.c.post('/laboutik/caisse/creer-sortie-de-caisse/', {
             'uuid_pv': str(self.pv.uuid),
-            'tag_id_cm': 'TAG123',
         })
 
         assert response.status_code == 400
@@ -595,7 +600,7 @@ class TestCorrectionsFondSortie(FastTenantTestCase):
         # / HTMX back button targeting the form with preserved uuid_pv
         assert 'data-testid="alerte-vz-btn-retour"' in contenu
         assert f'uuid_pv={self.pv.uuid}' in contenu
-        assert 'tag_id_cm=TAG123' in contenu
+        assert 'tag_id_cm' not in contenu
         assert 'hx-target="#ventes-zone"' in contenu
 
         # Plus d'usage du vieux partial hx_messages.html dans ce flow

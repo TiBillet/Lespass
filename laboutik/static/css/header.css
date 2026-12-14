@@ -345,6 +345,8 @@ Connection indicator - Indicateur de connection
 	font-weight: 700;
 	font-size: 13px;
 	white-space: nowrap;
+	/* « Synchro » est un lien <a> : pas de soulignement. / "Synchro" is a link. */
+	text-decoration: none;
 }
 .hdr-nav-btn .ico { font-size: 16px; }
 .hdr-nav-btn:active { background: var(--noir03); color: var(--blanc02); }

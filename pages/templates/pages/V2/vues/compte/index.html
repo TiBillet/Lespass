@@ -51,7 +51,7 @@ modules (R11).
                         <div class="callout__text">
                             <p><strong>{% translate "Don't panic! You've got time left…" %}</strong></p>
                             <p>
-                                {% translate 'TiBillet works on a <a href="https://tibillet.github.io/documentation_v3/">melting funds</a> principle.' %}
+                                {% blocktranslate %}TiBillet fonctionne sur un principe de <a href="{{ DOCUMENTATION_URL }}">monnaie fondante</a>.{% endblocktranslate %}
                                 {% translate "You can get your leftover balance back for 14 months after your last Pass card use." %}
                                 {% translate "We send a reminder a month before expiration." %}
                             </p>
@@ -67,7 +67,7 @@ modules (R11).
                     <p><strong>{% translate "Confirm the refund request?" %}</strong></p>
                     <button type="button" class="btn btn-primaire"
                             data-bs-dismiss="offcanvas"
-                            hx-get="/my_account/refund_online/" hx-indicator="#tibillet-spinner">
+                            hx-post="/my_account/refund_online/" hx-indicator="#tibillet-spinner">
                         {% translate "Send request" %}</button>
                     <button type="button" class="btn btn--secondary" data-bs-dismiss="offcanvas">
                         {% translate "Cancel" %}
@@ -151,7 +151,7 @@ modules (R11).
                                     {% blocktranslate asvar question_carte_perdue with numero=card.number_printed %}Déclarer la carte {{ numero }} perdue ? Elle sera détachée de votre compte : plus personne ne pourra payer avec. Votre solde reste sur votre compte, et vous pourrez lier une nouvelle carte.{% endblocktranslate %}
                                     <button type="button" class="link"
                                             aria-label="{% translate 'I lost my card' %}"
-                                            hx-get="/my_account/{{ card.number_printed }}/lost_my_card/"
+                                            hx-post="/my_account/{{ card.number_printed }}/lost_my_card/"
                                             hx-confirm="{{ question_carte_perdue }}"
                                             hx-disabled-elt="this"
                                             data-testid="compte-carte-perdue"
@@ -217,6 +217,11 @@ modules (R11).
                             <span class="shortcut__text"><span class="shortcut__name">{% translate 'Mes créneaux bénévoles' %}</span></span>
                         </a>
                     {% endif %}
+                    {% if config.module_openbadge %}
+                        <a class="shortcut" href="/my_account/openbadges/" data-testid="btn-mes-badges">
+                            <span class="shortcut__text"><span class="shortcut__name">{% translate 'Mes groupes' %}</span></span>
+                        </a>
+                    {% endif %}
                     {# Raccourci « Ma carte Pass » retiré de cette liste (décision du #}
                     {# mainteneur : cinq entrées). La page reste atteignable par son #}
                     {# adresse ET par « Lier une carte » quand aucune carte n'est liée. #}
@@ -225,9 +230,14 @@ modules (R11).
                     <a class="shortcut" href="/my_account/profile/" hx-get="/my_account/profile/" hx-target="body" hx-push-url="true">
                         <span class="shortcut__text"><span class="shortcut__name">{% translate 'My settings' %}</span></span>
                     </a>
-                    <a class="shortcut" href="/deconnexion/">
-                        <span class="shortcut__text"><span class="shortcut__name">{% translate 'Log out' %}</span></span>
-                    </a>
+                    {# Déconnexion de partout : POST + jeton CSRF (voir BaseBillet/views.py, deconnexion). #}
+                    {# / Logout everywhere: POST + CSRF token. #}
+                    <form method="post" action="/deconnexion/" class="shortcut-formulaire">
+                        {% csrf_token %}
+                        <button type="submit" class="shortcut shortcut--bouton" data-testid="bouton-deconnexion">
+                            <span class="shortcut__text"><span class="shortcut__name">{% translate 'Log out' %}</span></span>
+                        </button>
+                    </form>
                 </div>
             </nav>
 

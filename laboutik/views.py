@@ -19,11 +19,13 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib.auth import login
 from django.db import transaction as db_transaction
+from django.template.defaultfilters import floatformat
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 from django.views.decorators.csrf import csrf_exempt
 from django_htmx.http import HttpResponseClientRedirect
 import segno
@@ -42,6 +44,7 @@ from django.db.models import (
     Exists,
     IntegerField,
     OuterRef,
+    Max,
     Min,
     Value,
     When,
@@ -77,17 +80,20 @@ from django.utils import timezone as dj_timezone
 
 from BaseBillet.models import (
     DUREE_D_UN_PAIEMENT_EN_COURS,
+    BrevoConfig,
+    CategorieProduct,
     Configuration,
     Event,
+    GhostConfig,
     LigneArticle,
     Membership,
     Price,
     PriceSold,
     Product,
-    ProductSold,
     SaleOrigin,
     PaymentMethod,
     Ticket,
+    Tva,
 )
 from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.permissions import HasLaBoutikAccess, HasLaBoutikTerminalAccess
@@ -98,6 +104,7 @@ from BaseBillet.services_vente import (
     ajouter_reglement,
     appliquer_le_paiement_a_un_article,
     calculer_montants_article,
+    obtenir_ou_creer_produit_vendu,
     ouvrir_vente,
     tarif_vendu_d_un_produit_systeme,
 )
@@ -125,9 +132,13 @@ from comptabilite.tasks import (
     demander_l_email_automatique_si_configure,
 )
 from laboutik.models import (
+    CartePrimaire,
     LaboutikConfiguration,
     PointDeVente,
-    CartePrimaire,
+    ResponsableCaisse,
+    carte_primaire_la_plus_ancienne_du_lieu,
+    responsable_de_la_carte,
+    responsables_choisissables_dans_la_liste,
     Table,
     CorrectionPaiement,
     ImpressionLog,
@@ -199,20 +210,77 @@ from laboutik.affichage_des_ventes import (
     reglements_pour_l_affichage,
 )
 from laboutik.printing.formatters import formatter_ticket_cloture, formatter_ticket_x
-from laboutik.plan_comptable import taux_de_tva_du_produit
+from laboutik.historique_admin import (
+    AJOUT,
+    noter_dans_l_historique_de_l_admin,
+)
+from laboutik.plan_comptable import (
+    METHODES_CAISSE_DES_RECHARGES,
+    CompteComptableManquant,
+    ConsigneRembourseeManquante,
+    compte_pour_produit,
+    comptes_du_plan_par_defaut_du_lieu,
+    taux_de_tva_du_produit,
+)
 from laboutik.printing.tasks import imprimer_async, imprimer_commande
 from laboutik.serializers import (
     ClientIdentificationSerializer,
     CartePrimaireSerializer,
+    OuvertureParResponsableSerializer,
     PanierSerializer,
     ClotureSerializer,
+    PanneauArticleCategorieSerializer,
+    PanneauArticleCouleurSerializer,
+    PanneauArticleIconeSerializer,
+    PanneauArticleNouveauPointDeVenteSerializer,
+    PanneauArticleNouvelleCategorieSerializer,
+    PanneauArticleTarifSerializer,
+    PanneauArticleNouveauTarifSerializer,
+    PanneauQuantiteCompteeSerializer,
     RechargeMontantLibreSerializer,
+    AppuiZoneRechargeClientSerializer,
+    SaisieQuantiteStockSerializer,
+    TYPES_DE_STOCK_DU_PANNEAU,
+    UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK,
+    categories_proposees_dans_le_panneau,
+    AjoutArticleAuPointDeVenteSerializer,
+    filtre_des_articles_modifiables_depuis_la_caisse,
+    l_article_se_modifie_depuis_la_caisse,
+    CategorieModifierSerializer,
+    articles_ajoutables_au_point_de_vente,
+    OrdreDesCategoriesSerializer,
+    OrdreDesProduitsSerializer,
+)
+from laboutik.ordre_affichage import (
+    redistribuer_les_places_des_categories,
+    redistribuer_les_places_des_produits,
 )
 from laboutik.reports import MOYENS_HORS_ARGENT
-from inventaire.models import Stock, TypeMouvement
+from laboutik.permissions import (
+    ACTIONS_DE_L_ECRAN_D_OUVERTURE,
+    HasResponsableCaisseEnSession,
+)
+from laboutik.carte_primaire_ancien_fedow import (
+    declarer_la_carte_primaire_a_l_ancien_fedow,
+)
+from laboutik.session_caisse import (
+    fermer_la_session_de_caisse,
+    ouvrir_la_session_de_caisse,
+    responsable_de_la_session,
+)
+from inventaire.models import (
+    Stock,
+    TypeMouvement,
+    UniteStock,
+    stock_suivi_du_produit_ou_none,
+)
 from inventaire.serializers import MouvementRapideSerializer
 from inventaire.services import StockService
-from wsocket.broadcast import broadcast_stock_update, donnees_badge_stock
+from wsocket.broadcast import (
+    broadcast_stock_update,
+    donnees_badge_stock,
+    prevenir_les_caisses_que_les_articles_ont_change,
+)
 from laboutik.validation_des_lignes import (
     encaisser_et_valider,
     etat_du_stock_a_la_caisse,
@@ -226,6 +294,7 @@ from laboutik.integrity import (
     calculer_total_ht,
     vente_couverte_par_cloture,
 )
+from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
 
 
 # --------------------------------------------------------------------------- #
@@ -248,12 +317,26 @@ PAYMENT_METHOD_TRANSLATIONS = {
     "": _("inconnu"),
 }
 
-# Catégorie par défaut quand un produit n'a pas de categorie_pos
-# Default category when a product has no categorie_pos
+# Catégories de repli quand un produit n'a pas de categorie_pos.
+# Une adhesion sans categorie va dans « Adhésions », le reste dans « Divers ».
+# Chacune a son bouton de filtre dans la caisse, s'il y a des articles dedans
+# (voir _construire_donnees_categories).
+# gettext_lazy et pas _ : ces dicts sont crees au chargement du module.
+# _ (gettext) figerait la langue du demarrage.
+# / Fallback categories for products without categorie_pos. Lazy translation:
+#   these dicts are built at import time.
 CATEGORIE_PAR_DEFAUT = {
     "id": "default",
-    "name": "Divers",
+    "name": gettext_lazy("Divers"),
     "icon": "category",
+    "icone_type": "ms",
+    "couleur_backgr": "#FFFFFF",
+    "couleur_texte": "#333333",
+}
+CATEGORIE_ADHESIONS_PAR_DEFAUT = {
+    "id": "adhesions",
+    "name": gettext_lazy("Adhésions"),
+    "icon": "card_membership",
     "icone_type": "ms",
     "couleur_backgr": "#FFFFFF",
     "couleur_texte": "#333333",
@@ -325,7 +408,7 @@ def _lire_version():
     return "?"
 
 
-def _construire_state(point_de_vente=None, carte_primaire_obj=None, user=None):
+def _construire_state(point_de_vente=None, responsable=None, user=None):
     """
     Construit le dictionnaire "state" à chaque requête.
     Builds the "state" dictionary on each request.
@@ -334,7 +417,7 @@ def _construire_state(point_de_vente=None, carte_primaire_obj=None, user=None):
     State is read client-side (JS) via stateJson to drive the interface.
 
     :param point_de_vente: le PV affiche, si on est sur l'interface caisse
-    :param carte_primaire_obj: la carte du responsable de caisse, si elle est posee
+    :param responsable: le ResponsableCaisse de la session, ou None (écran d'ouverture, pas encore de responsable)
     :param user: l'utilisateur de la requete — sert a trouver l'imprimante du terminal
     """
     config = Configuration.get_solo()
@@ -354,6 +437,9 @@ def _construire_state(point_de_vente=None, carte_primaire_obj=None, user=None):
                 {"tag_id": settings.DEMO_TAGID_CLIENT2, "name": _("Carte client 2")},
                 {"tag_id": settings.DEMO_TAGID_CLIENT3, "name": _("Carte client 3")},
                 {"tag_id": settings.DEMO_TAGID_CLIENT4, "name": _("Carte inconnue")},
+                {"tag_id": settings.DEMO_TAGID_CM_CARTE_SEULE, "name": _("Carte primaire (carte seule)")},
+                {"tag_id": settings.DEMO_TAGID_CM_BENEVOLE, "name": _("Carte primaire bénévole")},
+                {"tag_id": settings.DEMO_TAGID_CM_SANS_COMPTE, "name": _("Carte primaire sans compte")},
             ],
         },
     }
@@ -375,7 +461,7 @@ def _construire_state(point_de_vente=None, carte_primaire_obj=None, user=None):
         # passageModeGerant: allows the cashier to switch to manager mode
         state["passageModeGerant"] = True
         state["mode_gerant"] = (
-            carte_primaire_obj.edit_mode if carte_primaire_obj else False
+            responsable.edit_mode if responsable is not None else False
         )
 
     # --- Le canal d'impression de CE terminal ---
@@ -440,7 +526,30 @@ def _formater_stock_lisible(quantite, unite):
     return str(quantite)
 
 
-def _build_stock_context(product, stock, message_feedback=None, erreur_feedback=None):
+def _messages_d_erreur_du_serializer(serializer):
+    """
+    Les messages d'erreur d'un serializer invalide, en une seule phrase.
+    / The error messages of an invalid serializer, as one sentence.
+
+    LOCALISATION : laboutik/views.py
+
+    Le message vient toujours du serializer : une seule source par erreur.
+    Utilise par les écrans du panneau article (ArticlePanelViewSet).
+    / Messages always come from the serializer: one source per error.
+
+    :param serializer: serializer DRF sur lequel is_valid() a renvoyé False
+    :return: str
+    """
+    messages_erreur = []
+    for erreurs_du_champ in serializer.errors.values():
+        for erreur in erreurs_du_champ:
+            messages_erreur.append(str(erreur))
+    return " ".join(messages_erreur)
+
+
+def _build_stock_context(
+    product, stock, message_feedback=None, erreur_feedback=None, unite_choisie=None
+):
     """
     Construit le contexte pour le template article_panel_stock.html.
     Convertit les unités de base en unités pratiques pour l'affichage.
@@ -448,6 +557,9 @@ def _build_stock_context(product, stock, message_feedback=None, erreur_feedback=
     Converts base units to practical units for display.
 
     LOCALISATION : laboutik/views.py
+
+    :param unite_choisie: unité cochée lors de la dernière action (ex : "kg").
+        Elle reste cochée après l'envoi. None = unité de base.
     """
     quantite_lisible = _formater_stock_lisible(stock.quantite, stock.unite)
     seuil_lisible = ""
@@ -462,6 +574,15 @@ def _build_stock_context(product, stock, message_feedback=None, erreur_feedback=
         "GR": "g",
     }
     unite_saisie = unite_saisie_map.get(stock.unite, stock.unite)
+
+    # Boutons d'unité (g/kg ou cl/L). Liste vide pour un stock en pièces.
+    # Une unité cochée inconnue (ou absente) revient à l'unité de base.
+    # / Unit buttons (g/kg or cl/L). Empty list for a stock in pieces.
+    choix_unites_saisie = list(
+        UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK.get(stock.unite, {}).keys()
+    )
+    if choix_unites_saisie and unite_choisie not in choix_unites_saisie:
+        unite_choisie = choix_unites_saisie[0]
 
     # Déterminer l'état du stock / Determine stock state
     if stock.est_en_rupture():
@@ -488,6 +609,8 @@ def _build_stock_context(product, stock, message_feedback=None, erreur_feedback=
         "quantite_lisible": quantite_lisible,
         "seuil_lisible": seuil_lisible,
         "unite_saisie": unite_saisie,
+        "choix_unites_saisie": choix_unites_saisie,
+        "unite_choisie": unite_choisie,
         "etat": etat,
         "derniers_mouvements": derniers_mouvements,
         "message_feedback": message_feedback,
@@ -720,7 +843,9 @@ def _retirer_les_tarifs_en_points_non_vendables(produit):
     produit.prix_euros = tarifs_en_euros_seulement
 
 
-def _construire_donnees_articles(point_de_vente_instance, events_billetterie=None):
+def _construire_donnees_articles(
+    point_de_vente_instance, events_billetterie=None, afficher_les_recharges=False
+):
     """
     Construit la liste de dicts articles au format attendu par les templates.
     Builds the list of article dicts in the format expected by templates.
@@ -731,6 +856,10 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
     _tarifs_vendables_a_la_caisse). Les produits sans tarif sont ignorés.
     Each product must have at least one POS-sellable price. Products without a
     price are skipped.
+
+    :param afficher_les_recharges: True si la carte primaire du caissier est en
+        « mode recharge ». Sinon, les tuiles de recharge ne sont pas construites.
+        / True when the cashier's primary card is in top-up mode.
 
     """
     # Prefetch filtré : les tarifs vendables a la caisse, les euros d'abord.
@@ -776,9 +905,13 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
         if product.methode_caisse == Product.RECHARGE_TEMPS:
             continue
 
-        # Produits de recharge sans Asset lie, ou Asset archive/inactif → ne pas afficher
-        # / Top-up products without linked Asset, or archived/inactive Asset → skip
+        # Produits de recharge : pas de tuile si le caissier n'a pas le droit de
+        # recharger, ou si l'Asset lie manque, est archive ou inactif.
+        # / Top-up products: no tile without the top-up right, or without an
+        #   active, non-archived linked Asset.
         if product.methode_caisse in METHODES_RECHARGE:
+            if not afficher_les_recharges:
+                continue
             if (
                 product.asset is None
                 or product.asset.archive
@@ -831,6 +964,8 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
                 "couleur_backgr": categorie_pos.couleur_fond or "#17a2b8",
                 "couleur_texte": categorie_pos.couleur_texte,
             }
+        elif product.categorie_article == Product.ADHESION:
+            categorie_dict = CATEGORIE_ADHESIONS_PAR_DEFAUT
         else:
             categorie_dict = CATEGORIE_PAR_DEFAUT
 
@@ -904,11 +1039,21 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
         autoriser_hors_stock_pm = True
         if a_poids_mesure:
             try:
+                # L'unité se lit même sur un stock non suivi (actif=False) :
+                # elle dit si l'article se vend en kg ou en L.
+                # La quantité et le blocage ne comptent que si le stock est suivi.
+                # / The unit is read even on an untracked stock; quantity and
+                # blocking only count when the stock is tracked.
                 stock_du_produit_pm = product.stock_inventaire
-                stock_disponible_pm = quantite_disponible_a_la_caisse(
-                    stock_du_produit_pm, quantites_reservees
-                )
-                autoriser_hors_stock_pm = stock_du_produit_pm.autoriser_vente_hors_stock
+                if stock_du_produit_pm.actif:
+                    # Le stock disponible : le stock reel moins le stock reserve.
+                    # / Available stock: real stock minus reserved stock.
+                    stock_disponible_pm = quantite_disponible_a_la_caisse(
+                        stock_du_produit_pm, quantites_reservees
+                    )
+                    autoriser_hors_stock_pm = (
+                        stock_du_produit_pm.autoriser_vente_hors_stock
+                    )
                 if stock_du_produit_pm.unite == "GR":
                     unite_saisie_label = "g"
                     prix_reference_label = "/kg"
@@ -991,15 +1136,21 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
             # because they are not euros but gift/time currency units.
             "est_recharge_gratuite": product.methode_caisse
             in METHODES_RECHARGE_GRATUITES,
+            # Mode édition : la tuile se glisse et ouvre le panneau article
+            # seulement pour un article de vente. Sinon, elle est fixe et son
+            # panneau renvoie à l'administration (cotton/articles.html).
+            # / Edit mode: only sale articles are draggable and editable.
+            "modifiable_en_caisse": l_article_se_modifie_depuis_la_caisse(product),
         }
 
         # --- Données stock pour l'affichage dans la tuile POS ---
-        # Si le produit a un Stock lié, on enrichit le dict avec l'état du stock.
-        # Sinon, stock_quantite=None signifie "pas de gestion de stock".
-        # / If the product has a linked Stock, enrich the dict with stock state.
+        # Si le produit a un Stock suivi, on enrichit le dict avec l'état du stock.
+        # Sinon (pas de Stock, ou Stock non suivi), stock_quantite=None
+        # signifie "pas de gestion de stock".
+        # / If the product has a tracked Stock, enrich the dict with stock state.
         # Otherwise, stock_quantite=None means "no stock management".
-        try:
-            stock_du_produit = product.stock_inventaire
+        stock_du_produit = stock_suivi_du_produit_ou_none(product)
+        if stock_du_produit is not None:
             # Le stock disponible : le stock reel moins le stock reserve.
             # / Available stock: real stock minus reserved stock.
             etat_a_la_caisse = etat_du_stock_a_la_caisse(
@@ -1013,10 +1164,13 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
             article_dict["stock_autoriser_hors_stock"] = (
                 stock_du_produit.autoriser_vente_hors_stock
             )
+            article_dict["stock_afficher_en_caisse"] = (
+                stock_du_produit.afficher_en_caisse
+            )
             article_dict["stock_quantite_lisible"] = _formater_stock_lisible(
                 etat_a_la_caisse["quantite"], stock_du_produit.unite
             )
-        except Stock.DoesNotExist:
+        else:
             article_dict["stock_quantite"] = None
 
         articles.append(article_dict)
@@ -1177,20 +1331,57 @@ def _construire_donnees_articles(point_de_vente_instance, events_billetterie=Non
     return articles
 
 
-def _construire_donnees_categories(point_de_vente_instance, events_billetterie=None):
+def _construire_donnees_categories(
+    point_de_vente_instance, articles, events_billetterie=None
+):
     """
-    Construit la liste de dicts catégories au format attendu par les templates.
-    Pour un PV BILLETTERIE, ajoute les events futurs comme pseudo-catégories
-    avec date et mini-jauge (filtre CSS cat-{event_uuid}).
-    / Builds the list of category dicts in the format expected by templates.
-    For a BILLETTERIE POS, adds future events as pseudo-categories
-    with date and mini-gauge (CSS filter cat-{event_uuid}).
+    Construit les boutons de filtre a gauche de la caisse (« Tous » est dans le template).
+    / Builds the filter buttons on the left of the POS ("All" is in the template).
 
     LOCALISATION : laboutik/views.py
+
+    Les boutons viennent des categories des ARTICLES AFFICHES, deja construits par
+    _construire_donnees_articles(). Une tuile masquee (recharge sans « mode
+    recharge », produit sans tarif vendable...) ne cree donc pas de bouton vide.
+    / Buttons come from the categories of the DISPLAYED articles, so a hidden tile
+    never creates an empty button.
+
+    Ordre des boutons :
+    1. les categories des articles, triees par poid_liste puis nom ;
+    2. « Adhésions » puis « Divers » : articles sans categorie, s'il y en a ;
+    3. PV BILLETTERIE : les evenements a venir, avec date et mini-jauge.
+    Le filtre se fait cote navigateur sur la classe CSS cat-<id> de chaque tuile
+    (laboutik/static/js/articles.js).
+    / Order: real categories, then fallback buttons, then events.
+
+    :param point_de_vente_instance: le PointDeVente affiche
+    :param articles: la liste rendue par _construire_donnees_articles()
+    :param events_billetterie: le resultat de _charger_events_billetterie(), ou None
+    :return: list de dicts {id, name, icon, icone_type, ...}
     """
-    # Catégories classiques du M2M (Bar, etc.) — toujours chargées
-    # / Classic M2M categories (Bar, etc.) — always loaded
-    categories_qs = point_de_vente_instance.categories.order_by("poid_liste", "name")
+    # --- 1. Lire les categories des articles affiches ---
+    # / Read the categories of the displayed articles
+    identifiants_des_categories_des_articles = set()
+    il_y_a_des_adhesions_sans_categorie = False
+    il_y_a_des_articles_sans_categorie = False
+    # Une tuile billet porte l'uuid de son evenement comme categorie. Aucune
+    # CategorieProduct n'a cet uuid : la requete plus bas l'ignore. Le bouton de
+    # l'evenement est ajoute a l'etape 3.
+    # / A ticket tile carries its event uuid as category: the query ignores it.
+    for article in articles:
+        identifiant_de_la_categorie = article["categorie"]["id"]
+        if identifiant_de_la_categorie == CATEGORIE_ADHESIONS_PAR_DEFAUT["id"]:
+            il_y_a_des_adhesions_sans_categorie = True
+        elif identifiant_de_la_categorie == CATEGORIE_PAR_DEFAUT["id"]:
+            il_y_a_des_articles_sans_categorie = True
+        else:
+            identifiants_des_categories_des_articles.add(identifiant_de_la_categorie)
+
+    # Une seule requete, pour avoir l'ordre choisi dans l'admin (poid_liste).
+    # / One query, to get the admin-chosen order (poid_liste).
+    categories_qs = CategorieProduct.objects.filter(
+        uuid__in=identifiants_des_categories_des_articles
+    ).order_by("poid_liste", "name")
     categories = []
     for categorie in categories_qs:
         # Icone Material (defaut : grille) / Material icon (default: grid)
@@ -1202,10 +1393,26 @@ def _construire_donnees_categories(point_de_vente_instance, events_billetterie=N
                 "name": categorie.name,
                 "icon": icone_cat,
                 "icone_type": icone_type_cat,
+                # Couleur du liseré dans le menu (cotton/categories.html).
+                # Vide = liseré vert par défaut.
+                # / Sidebar stripe color. Empty = default green stripe.
+                "couleur_fond": categorie.couleur_fond,
+                # Une vraie CategorieProduct : elle se glisse en mode édition
+                # (classe category-item-deplacable, mode_edition.js). Les boutons de
+                # repli et les évènements n'ont pas cette clé : ils restent en place.
+                # / A real category: draggable in edit mode. Fallbacks and events are not.
+                "deplacable": True,
             }
         )
 
-    # PV BILLETTERIE : ajouter les events futurs comme pseudo-catégories
+    # --- 2. Les boutons de repli, pour les articles sans categorie ---
+    # / Fallback buttons, for articles without a category
+    if il_y_a_des_adhesions_sans_categorie:
+        categories.append(CATEGORIE_ADHESIONS_PAR_DEFAUT)
+    if il_y_a_des_articles_sans_categorie:
+        categories.append(CATEGORIE_PAR_DEFAUT)
+
+    # --- 3. PV BILLETTERIE : les evenements a venir, comme pseudo-categories ---
     # La jauge event dans la sidebar = jauge globale (toutes catégories confondues)
     # / BILLETTERIE POS: add future events as pseudo-categories
     # Event gauge in sidebar = global gauge (all rates combined)
@@ -1248,26 +1455,51 @@ def _construire_donnees_categories(point_de_vente_instance, events_billetterie=N
     return categories
 
 
-def _charger_carte_primaire(tag_id):
+def _trouver_le_responsable_de_la_carte(tag_id):
     """
-    Cherche une carte primaire à partir d'un tag NFC.
-    Retourne (carte_primaire_obj, erreur_str). Si erreur_str n'est pas None, la carte n'a pas été trouvée.
-    / Looks up a primary card from an NFC tag. Returns (primary_card_obj, error_str).
+    Cherche le responsable de caisse à partir d'un tag NFC.
+    / Looks up the cash register manager from an NFC tag.
+
+    LOCALISATION : laboutik/views.py
+
+    La carte primaire n'est pas un objet en base : c'est la carte du compte d'un
+    responsable. On remonte donc tag -> carte -> compte -> responsable.
+    / The primary card is not stored: tag -> card -> account -> manager.
+
+    Lecture locale pure : appelée hors de tout bloc atomic par carte_primaire(),
+    après le rapatriement éventuel de la carte.
+    / Pure local read.
+
+    :param tag_id: tag NFC lu par le lecteur (str)
+    :return: (responsable, carte, erreur_str). erreur_str vaut None si trouvé.
     """
     try:
         carte_cashless = CarteCashless.objects.get(tag_id=tag_id)
     except CarteCashless.DoesNotExist:
-        return None, _("Carte inconnue")
+        return None, None, _("Carte inconnue")
 
-    try:
-        carte_primaire_obj = CartePrimaire.objects.get(carte=carte_cashless)
-    except CartePrimaire.DoesNotExist:
-        return None, _("Carte non primaire")
+    responsable = responsable_de_la_carte(carte_cashless)
+    if responsable is None:
+        # Une ancienne carte primaire sans compte n'a pas été reprise en
+        # responsable par la migration 0006. On le dit à la caisse, pour que
+        # le lieu crée le responsable dans l'administration.
+        # / An old primary card without account was not turned into a manager.
+        # TODO : retirer ce test avec la table CartePrimaire (DeleteModel).
+        # / TODO: remove this check with the CartePrimaire table.
+        carte_etait_une_ancienne_carte_primaire = CartePrimaire.objects.filter(
+            carte=carte_cashless
+        ).exists()
+        if carte_etait_une_ancienne_carte_primaire:
+            return None, carte_cashless, _(
+                "Carte primaire mais non liée à un responsable. "
+                "Merci de créer un responsable dans l'administration."
+            )
+        return None, carte_cashless, _("Carte non primaire")
 
-    return carte_primaire_obj, None
+    return responsable, carte_cashless, None
 
 
-def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
+def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire):
     """
     Demande à l'ancien Fedow si la carte est encore une carte primaire de ce lieu.
     Retourne None si oui, sinon le message d'erreur à afficher.
@@ -1276,26 +1508,26 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
 
     LOCALISATION : laboutik/views.py
 
-    Appelée par CaisseViewSet.carte_primaire(), à l'ouverture de la caisse, une fois la
-    carte primaire trouvée en local. Même comportement que LaBoutik V1
-    (../LaBoutik/webview/views.py) : l'ancien Fedow fait autorité. Il peut retirer une
-    carte primaire sans prévenir la caisse (VOID de la carte, carte perdue).
-    L'ancien Fedow calcule `is_primary` pour le lieu qui signe la requête.
+    Appelée par CaisseViewSet.carte_primaire(), à l'ouverture de la caisse par
+    badge, et par la tireuse (controlvanne/billing.py). L'ancien Fedow fait
+    autorité : il peut retirer une carte primaire sans prévenir la caisse (VOID de
+    la carte, carte perdue). Il calcule `is_primary` pour le lieu qui signe la
+    requête.
 
     FLUX :
-    1. Lieu non relié à l'ancien Fedow : ouverture refusée, rien n'est supprimé.
+    1. Lieu non relié à l'ancien Fedow : refus.
     2. On lit la carte sur l'ancien Fedow (`NFCcard.retrieve`). Serveur injoignable,
-       erreur HTTP, réponse illisible ou carte inconnue : ouverture refusée, rien
-       n'est supprimé.
-    3. `is_primary` faux : la carte primaire locale est supprimée, ouverture refusée.
-       Suppression locale seulement : l'ancien Fedow ne la connaît déjà plus comme
-       carte primaire, on ne lui renvoie rien.
-    4. `is_primary` vrai : None, la caisse s'ouvre.
+       erreur HTTP, réponse illisible ou carte inconnue : refus.
+    3. `is_primary` faux : refus. Rien n'est supprimé en local : la carte primaire
+       n'est pas un objet en base. Un admin la redéclare en enregistrant à nouveau
+       le responsable (Administration/admin/laboutik.py).
+    4. `is_primary` vrai : None.
+    / Unlinked venue, read error or is_primary false: refused, nothing deleted.
 
-    :param carte_primaire_obj: CartePrimaire trouvée en local
+    :param carte_primaire: CarteCashless du responsable
     :return: None si la carte est confirmée, sinon le message d'erreur (str)
     """
-    tag_id_de_la_carte = carte_primaire_obj.carte.tag_id
+    tag_id_de_la_carte = carte_primaire.tag_id
 
     # Garde indispensable : on teste can_fedow() AVANT de créer FedowAPI. Sur un lieu
     # sans place Fedow, sa création lancerait create_place() (un appel réseau).
@@ -1303,15 +1535,15 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
     lieu_relie_a_l_ancien_fedow = FedowConfig.get_solo().can_fedow()
     if not lieu_relie_a_l_ancien_fedow:
         logger.error(
-            f"carte_primaire : ouverture refusée pour la carte {tag_id_de_la_carte}, "
+            f"carte_primaire : ouverture refusée pour la carte {carte_courte(tag_id_de_la_carte)}, "
             f"le lieu n'est pas relié à l'ancien Fedow."
         )
         return _("Ce lieu n'est pas relié à Fedow : prévenez un responsable.")
 
-    # Toute erreur de lecture refuse l'ouverture sans rien supprimer : on ne sait pas
-    # si la carte est encore primaire. Le message est le même pour toutes les causes,
-    # la cause réelle part dans le journal.
-    # / Any read error refuses the opening without deleting anything.
+    # Toute erreur de lecture refuse l'ouverture : on ne sait pas si la carte est
+    # encore primaire. Le message est le même pour toutes les causes, la cause
+    # réelle part dans le journal.
+    # / Any read error refuses the opening.
     message_verification_impossible = _(
         "Impossible de vérifier la carte primaire auprès de Fedow. "
         "Réessayez dans un instant, puis prévenez un responsable si cela recommence."
@@ -1322,14 +1554,14 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
     # / Separate branch for a clearer log: the manager reads "unknown card".
     except CarteInconnueDeFedow as erreur_carte_inconnue:
         logger.error(
-            f"carte_primaire : ouverture refusée, carte {tag_id_de_la_carte} "
+            f"carte_primaire : ouverture refusée, carte {carte_courte(tag_id_de_la_carte)} "
             f"inconnue de l'ancien Fedow : {erreur_carte_inconnue}"
         )
         return message_verification_impossible
     except Exception as erreur_de_l_ancien_fedow:
         logger.error(
             f"carte_primaire : ouverture refusée, lecture de la carte "
-            f"{tag_id_de_la_carte} sur l'ancien Fedow en échec : "
+            f"{carte_courte(tag_id_de_la_carte)} sur l'ancien Fedow en échec : "
             f"{type(erreur_de_l_ancien_fedow).__name__} {erreur_de_l_ancien_fedow}"
         )
         return message_verification_impossible
@@ -1337,16 +1569,135 @@ def _verifier_carte_primaire_aupres_de_l_ancien_fedow(carte_primaire_obj):
     carte_encore_primaire = fiche_de_la_carte["is_primary"]
     if not carte_encore_primaire:
         logger.warning(
-            f"carte_primaire : la carte {tag_id_de_la_carte} n'est plus primaire pour "
-            f"ce lieu sur l'ancien Fedow. Carte primaire locale supprimée."
+            f"carte_primaire : la carte {carte_courte(tag_id_de_la_carte)} n'est pas "
+            f"déclarée primaire pour ce lieu sur l'ancien Fedow."
         )
-        carte_primaire_obj.delete()
         return _(
-            "Cette carte n'est plus une carte primaire pour ce lieu. "
-            "Prévenez un responsable."
+            "Cette carte n'est pas déclarée comme carte primaire auprès de Fedow. "
+            "Un admin doit enregistrer à nouveau ce responsable de caisse."
         )
 
     return None
+
+
+def _le_responsable_peut_recharger(request):
+    """
+    Le responsable de la caisse a-t-il le droit de recharger une carte cashless ?
+    / May the register's manager top up a cashless card?
+
+    LOCALISATION : laboutik/views.py
+
+    Règle métier : le droit vient de la case « Mode recharge » du responsable de
+    caisse (ResponsableCaisse.mode_recharge), lue EN BASE via la session. Un point
+    de vente Cashless ne donne pas ce droit.
+    Sans le droit : pas de zone « Recharger » au check carte, pas de tuile de
+    recharge sur la grille, et le serveur refuse toute recharge.
+    Un responsable en mode recharge n'ouvre la caisse que par sa carte primaire
+    (laboutik.models.responsables_choisissables_dans_la_liste).
+    / The right comes from the manager's "top-up mode" box, read from the database
+    through the session. Such a manager opens the register only with the card.
+
+    Utilise par / Used by : PaiementViewSet.retour_carte(),
+    PaiementViewSet.recharge_carte(), _extraire_articles_du_panier(),
+    CaisseViewSet.point_de_vente()
+
+    :return: bool
+    """
+    responsable = responsable_de_la_session(request)
+    return responsable.mode_recharge
+
+
+def _responsable_en_mode_gerant(request):
+    """
+    Le responsable de la caisse est-il en mode gérant ?
+    / Is the register's manager in manager mode?
+
+    LOCALISATION : laboutik/views.py
+
+    Le droit vient de la case « Mode gérant » du responsable de caisse
+    (ResponsableCaisse.edit_mode), lue EN BASE via la session.
+    Il ouvre le mode édition, le panneau article et tous ses écrans : Stock,
+    Catégorie, Points de vente, Tarifs, Apparence.
+    / The right comes from ResponsableCaisse.edit_mode, read from the database.
+    / It opens edit mode, the article panel and all its screens.
+
+    Utilise par / Used by : ArticlePanelViewSet._verifier_mode_gerant()
+
+    :return: bool
+    """
+    responsable = responsable_de_la_session(request)
+    return responsable.edit_mode
+
+
+def _carte_qui_signe(request):
+    """
+    La carte primaire qui signe les opérations sur l'ancien Fedow, ou None.
+    / The primary card that signs operations on the old Fedow, or None.
+
+    LOCALISATION : laboutik/views.py
+
+    L'ancien Fedow exige une carte primaire du lieu pour débiter du FED
+    (`_debiter_legacy`) ou vider une carte (`_vider_la_carte_sur_l_ancien_fedow`).
+    Dans l'ordre :
+    1. la carte du responsable de la session (c'est la carte badgée, quand on a
+       ouvert par badge : une carte par compte) ;
+    2. sinon la carte primaire la plus ancienne du lieu (même règle que la tireuse).
+    / The session manager's card, else the venue's oldest.
+
+    :return: CarteCashless ou None
+    """
+    responsable = responsable_de_la_session(request)
+    carte_du_responsable = responsable.carte_primaire()
+    if carte_du_responsable is not None:
+        return carte_du_responsable
+
+    return carte_primaire_la_plus_ancienne_du_lieu()
+
+
+def _tag_de_la_carte_qui_signe(request):
+    """
+    Le tag de `_carte_qui_signe`, ou "" s'il n'y en a pas : `_debiter_legacy`
+    refuse alors l'opération.
+    / The tag of _carte_qui_signe, or "" (then _debiter_legacy refuses).
+    """
+    carte = _carte_qui_signe(request)
+    if carte is None:
+        return ""
+    return carte.tag_id
+
+
+def _declarer_la_carte_du_responsable_sans_bloquer(responsable):
+    """
+    Déclare la carte du responsable à l'ancien Fedow, sans bloquer l'ouverture.
+    / Declares the manager's card to the old Fedow, without blocking the opening.
+
+    LOCALISATION : laboutik/views.py
+
+    Appelée à l'ouverture PAR LA LISTE. La carte d'un responsable peut avoir été
+    liée APRÈS la création du responsable (ou remplacée après une perte) : elle
+    n'est alors pas déclarée primaire chez l'ancien Fedow, qui refuserait les
+    débits FED et les vidages qu'elle signe. La déclaration est idempotente
+    (réponse 208 si déjà faite).
+    Une erreur ne bloque pas : on ouvre par la liste sans avoir besoin de Fedow.
+    Elle part dans le journal.
+    Le badge, lui, ne déclare rien : une carte posée que Fedow ne confirme pas
+    (carte perdue, VOID) doit être refusée.
+    / Called on opening BY THE LIST. Idempotent. Never blocks. The badge path never
+      declares: an unconfirmed tapped card must be refused.
+
+    :param responsable: ResponsableCaisse
+    """
+    carte_du_responsable = responsable.carte_primaire()
+    if carte_du_responsable is None:
+        return
+    try:
+        declarer_la_carte_primaire_a_l_ancien_fedow(carte_du_responsable)
+    except Exception as erreur_de_l_ancien_fedow:
+        logger.error(
+            f"Ouverture par la liste : carte {carte_courte(carte_du_responsable.number)} "
+            f"du responsable {uuid_court(responsable.uuid)} non déclarée à l'ancien Fedow : "
+            f"{type(erreur_de_l_ancien_fedow).__name__} {erreur_de_l_ancien_fedow}"
+        )
 
 
 def obtenir_wallet_carte_depuis_fedow(carte):
@@ -1399,7 +1750,7 @@ def obtenir_wallet_carte_depuis_fedow(carte):
         # PAS de wallet local, sinon on creerait un doublon deconnecte de Fedow.
         # / Fedow doesn't know the card / is down: do NOT create a local wallet.
         logger.warning(
-            f"obtenir_wallet_carte_depuis_fedow : carte {carte.tag_id} inconnue de Fedow"
+            f"obtenir_wallet_carte_depuis_fedow : carte {carte_courte(carte.tag_id)} inconnue de Fedow"
         )
         return None
 
@@ -1409,7 +1760,9 @@ def obtenir_wallet_carte_depuis_fedow(carte):
         uuid=serialized["wallet_uuid"],
         defaults={
             "origin": connection.tenant,
-            "name": f"Wallet carte {carte.tag_id}",
+            # Le numero imprime, jamais le tag NFC : ce nom s'affiche dans l'admin.
+            # / Printed number, never the NFC tag: this name shows in the admin.
+            "name": f"Wallet carte {carte.number}",
         },
     )
 
@@ -1456,7 +1809,7 @@ def _obtenir_ou_creer_wallet(carte):
     wallet = obtenir_wallet_carte_depuis_fedow(carte)
     if wallet is None:
         raise Exception(
-            f"Carte {carte.tag_id} inconnue de Fedow (ou Fedow indisponible). "
+            f"Carte {carte_courte(carte.tag_id)} inconnue de Fedow (ou Fedow indisponible). "
             f"Elle doit etre provisionnee dans Fedow avant usage."
         )
     return wallet
@@ -1906,7 +2259,7 @@ def _carte_pour_l_ecran_de_succes(
     :param fed_avant_paiement_centimes: FED de la carte avant le débit (int)
     :param fed_disponible: bool rendu par lire_depensable_fed_frais
     :param fed_debite_centimes: FED débité par cette vente sur cette carte (int)
-    :return: dict {tag_id, soldes, solde_total_centimes, reseau_indisponible}
+    :return: dict {numero_imprime, soldes, solde_total_centimes, reseau_indisponible}
     """
     carte.refresh_from_db()
     wallet_de_la_carte = _obtenir_ou_creer_wallet(carte)
@@ -1946,8 +2299,10 @@ def _carte_pour_l_ecran_de_succes(
         not fed_disponible and FedowConfig.get_solo().can_fedow()
     )
 
+    # Le numero imprime, jamais le tag NFC : l'ecran est visible par le client.
+    # / Printed number, never the NFC tag: the screen is visible to the customer.
     return {
-        "tag_id": carte.tag_id,
+        "numero_imprime": carte.number,
         "soldes": soldes_de_la_carte,
         "solde_total_centimes": solde_total_centimes,
         "reseau_indisponible": reseau_indisponible,
@@ -2002,7 +2357,7 @@ def _debiter_legacy(carte, tag_id_carte_primaire, montant_centimes, uuid_transac
     jeton_fed = _jeton_fed_de_la_fiche(fiche_de_la_carte)
     if jeton_fed is None or jeton_fed["value"] < montant_centimes:
         raise Exception(
-            f"Débit legacy : FED insuffisant sur la carte {carte.tag_id} "
+            f"Débit legacy : FED insuffisant sur la carte {carte_courte(carte.tag_id)} "
             f"pour {montant_centimes} centimes"
         )
 
@@ -2153,12 +2508,12 @@ def _vider_la_carte_sur_l_ancien_fedow(carte_client, tag_id_carte_primaire, vide
             uuids_des_transactions.append(str(transaction_rendue["uuid"]))
         logger.error(
             f"INCIDENT ancien Fedow vidé, catégories illisibles — "
-            f"carte={carte_client.tag_id} "
+            f"carte={carte_courte(carte_client.tag_id)} "
             f"transactions_ancien_fedow={', '.join(uuids_des_transactions)} : "
             f"régularisation manuelle requise. ({erreur_de_lecture})"
         )
         raise CarteVideeSurLAncienFedowReponseIllisible(
-            f"Carte {carte_client.tag_id} vidée sur l'ancien Fedow, réponse illisible."
+            f"Carte {carte_courte(carte_client.tag_id)} vidée sur l'ancien Fedow, réponse illisible."
         ) from erreur_de_lecture
 
     return transactions_de_l_ancien_fedow
@@ -2285,7 +2640,7 @@ def _ecrire_la_vente_du_vidage(
         origine=SaleOrigin.LABOUTIK,
         nature=Vente.Nature.VIDAGE_CARTE,
         point_de_vente=point_de_vente,
-        operateur=_operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+        operateur=_operateur_de_la_caisse(request),
         client=client_de_la_vente,
         carte=carte_client,
     )
@@ -2408,7 +2763,7 @@ def _lire_la_carte_sur_l_ancien_fedow(carte_client):
     except Exception as erreur_de_lecture:
         logger.warning(
             f"Aperçu du vidage : ancien Fedow injoignable pour la carte "
-            f"{carte_client.tag_id} : {erreur_de_lecture}"
+            f"{carte_courte(carte_client.tag_id)} : {erreur_de_lecture}"
         )
         return SimpleNamespace(statut="injoignable", jetons=[])
 
@@ -2476,7 +2831,7 @@ def _lire_les_soldes_restants_sur_l_ancien_fedow(carte_client):
     except Exception as erreur_de_lecture:
         logger.warning(
             f"Nouveau solde après vidage : ancien Fedow injoignable pour la carte "
-            f"{carte_client.tag_id} : {erreur_de_lecture}"
+            f"{carte_courte(carte_client.tag_id)} : {erreur_de_lecture}"
         )
         return SimpleNamespace(statut="injoignable", lignes=[])
 
@@ -2581,30 +2936,27 @@ def _render_erreur_toast(request, msg):
     return render(request, "laboutik/partial/hx_messages.html", contexte)
 
 
-def _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv):
+def _valider_acces_au_point_de_vente(request, uuid_pv):
     """
-    Vérifie que la carte primaire a accès au point de vente demandé.
-    Checks that the primary card has access to the requested point of sale.
+    Vérifie que le responsable de la caisse a accès au point de vente demandé.
+    Checks that the register's manager has access to the requested point of sale.
 
     LOCALISATION : laboutik/views.py
 
-    :param tag_id_carte_manager: tag_id de la carte primaire (opérateur)
+    Le responsable est lu dans la session (laboutik/session_caisse.py), jamais
+    dans un paramètre envoyé par le navigateur. La permission
+    HasResponsableCaisseEnSession garantit qu'il y en a un.
+    / The manager comes from the session; the permission guarantees there is one.
+
+    :param request: la requête
     :param uuid_pv: UUID du point de vente
-    :raises PermissionDenied: si la carte n'a pas accès au PV
+    :raises PermissionDenied: si le responsable n'a pas accès au PV
     """
-    if not tag_id_carte_manager:
-        # Pas de carte primaire (accès admin session) → pas de restriction PV
-        # No primary card (admin session access) → no PV restriction
-        return
-
-    carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_manager)
-    if erreur is not None:
-        raise PermissionDenied(erreur)
-
-    pv_autorise = carte_primaire_obj.points_de_vente.filter(uuid=uuid_pv).exists()
+    responsable = responsable_de_la_session(request)
+    pv_autorise = responsable.points_de_vente.filter(uuid=uuid_pv).exists()
     if not pv_autorise:
         logger.warning(
-            f"Carte primaire {tag_id_carte_manager} n'a pas accès au PV {uuid_pv}"
+            f"Responsable de caisse {uuid_court(responsable.uuid)} n'a pas accès au PV {uuid_pv}"
         )
         raise PermissionDenied(_("Accès non autorisé à ce point de vente"))
 
@@ -2656,7 +3008,10 @@ def _produits_de_recharge_du_lieu():
     REGLE (decision du 2026-09-18) : la recharge est possible depuis TOUS les
     points de vente, pas seulement ceux qui contiennent le produit (Cashless).
     La vente reste enregistree sur le point de vente ou elle a lieu.
-    / Top-ups are allowed from EVERY POS, not only those holding the product.
+    MAIS : seul un responsable en « mode recharge » peut recharger (voir
+    _le_responsable_peut_recharger).
+    / Top-ups are allowed from EVERY POS, not only those holding the product,
+    but only for a cashier in top-up mode.
 
     Un produit est retenu s'il est publie, non archive, et lie a un Asset
     actif et non archive (meme regle que l'ecran de vente).
@@ -2696,6 +3051,8 @@ def _construire_contexte_recharge(
     uuid_produit_choisi="",
     uuid_prix_choisi="",
     montant_libre_saisi=None,
+    uuids_des_ajouts=None,
+    valider_le_cumul=False,
 ):
     """
     Prepare les donnees de la zone « Recharger » de la popup check carte.
@@ -2704,29 +3061,46 @@ def _construire_contexte_recharge(
     LOCALISATION : laboutik/views.py
 
     La zone avance par etapes. Chaque clic renvoie la zone entiere,
-    recalculee ici (HTMX, pas d'etat cote JS) :
+    recalculee ici (HTMX en POST, pas d'etat cote JS) :
     1. Choisir QUOI : une tuile par produit de recharge du lieu
-       (monnaie locale RE, cadeau RC, temps TM), depuis n'importe quel PV.
-    2. Choisir COMBIEN : les tarifs du produit (1, 5, 10, Libre...).
+       (monnaie locale RE, cadeau RC, temps TM), depuis n'importe quel PV,
+       si le responsable est en mode recharge (sinon retour_carte passe None).
+    2. Choisir COMBIEN : des boutons « +1 », « +5 », « +10 » (les tarifs fixes du
+       produit). Chaque appui ajoute son montant au cumul. Le serveur relit la
+       liste des appuis a chaque fois (uuids_des_ajouts) : le total affiche est
+       toujours calcule ici. Un bouton « Effacer » remet le cumul a zero.
+       Un appui sur le cumul (valider_le_cumul) passe a l'etape 4.
     3. Montant libre : un champ de saisie (seulement si le tarif est libre).
     4. Confirmer : le montant, le solde apres recharge, puis
        - RE (payante) : les tuiles des moyens de paiement du point de vente ;
        - RC / TM (offertes) : un bouton « Offrir ».
     La recharge elle-meme n'est PAS faite ici : les boutons de l'etape 4
     postent vers payer() ou identifier_client(), qui existent deja.
+    La vente garde le detail : une ligne par tarif, avec sa quantite
+    (deux appuis sur « +5 » = 2 x le tarif « 5 »).
     / The zone moves step by step (what, how much, free amount, confirm).
-    The top-up itself is done by the existing payer() / identifier_client().
+    "+1 / +5 / +10" taps add up; the server recomputes the total from the list
+    of taps. The top-up itself is done by the existing payer() / identifier_client().
+    The sale keeps one line per price, with its quantity.
 
     Utilise par / Used by : PaiementViewSet.retour_carte() et
     PaiementViewSet.recharge_carte() → laboutik/partial/hx_card_recharge.html
 
     :param carte: CarteCashless scannee
     :param point_de_vente: PointDeVente courant, ou None (pas de recharge alors).
+        retour_carte() passe None si le responsable n'est pas en mode recharge
+        (voir _le_responsable_peut_recharger).
     :param uuid_produit_choisi: uuid (str) du produit choisi a l'etape 1
-    :param uuid_prix_choisi: uuid (str) du tarif choisi a l'etape 2
+    :param uuid_prix_choisi: uuid (str) du tarif LIBRE choisi a l'etape 2
     :param montant_libre_saisi: centimes (int) valides par le serializer, ou None
+    :param uuids_des_ajouts: liste des uuid (str) des tarifs fixes appuyes, dans
+        l'ordre. Un uuid qui n'est pas un tarif fixe du produit est ignore.
+    :param valider_le_cumul: True quand le caissier appuie sur le cumul
     :return: dict pour le template (voir les cles en bas)
     """
+    if uuids_des_ajouts is None:
+        uuids_des_ajouts = []
+
     contexte_recharge = {
         "tag_id": carte.tag_id,
         "uuid_pv": str(point_de_vente.uuid) if point_de_vente else "",
@@ -2734,8 +3108,15 @@ def _construire_contexte_recharge(
         "produit_choisi": None,
         "tarifs": [],
         "tarif_choisi": None,
+        # Le cumul des appuis sur « +1 », « +5 », « +10 » (etape 2)
+        # / The sum of the "+1 / +5 / +10" taps (step 2)
+        "ajouts_csv": "",
+        "cumul_centimes": 0,
         "montant_a_saisir": False,
         "montant_centimes": None,
+        # Les champs « repid- » du formulaire de l'etape 4 : un par tarif.
+        # / The step 4 form "repid-" fields: one per price.
+        "lignes_du_formulaire": [],
         "solde_apres_centimes": None,
         "moyens_paiement": [],
         # Cle d'idempotence du formulaire #card-recharge-form (hx_card_recharge.html).
@@ -2783,38 +3164,99 @@ def _construire_contexte_recharge(
         "est_offert": produit_est_offert,
     }
 
-    # 2. Les tarifs du produit choisi
-    # / 2. The chosen product's prices
-    tarif_choisi_en_base = None
+    # 2a. Les tarifs fixes du produit choisi, ranges par uuid, et le tarif libre choisi
+    # / 2a. The chosen product's fixed prices by uuid, and the chosen free price
+    tarifs_fixes_par_uuid = {}
+    tarif_libre_choisi_en_base = None
     for tarif in produit_choisi_en_base.prix_euros:
-        if str(tarif.uuid) == uuid_prix_choisi:
-            tarif_choisi_en_base = tarif
+        if tarif.free_price:
+            if str(tarif.uuid) == uuid_prix_choisi:
+                tarif_libre_choisi_en_base = tarif
+        else:
+            tarifs_fixes_par_uuid[str(tarif.uuid)] = tarif
+
+    # 2b. Le cumul : on relit chaque appui. Un uuid inconnu est ignore.
+    # / 2b. The sum: re-read every tap. An unknown uuid is ignored.
+    uuids_des_ajouts_valides = []
+    quantite_par_uuid_de_tarif = {}
+    cumul_centimes = 0
+    for uuid_de_l_ajout in uuids_des_ajouts:
+        tarif_de_l_ajout = tarifs_fixes_par_uuid.get(uuid_de_l_ajout)
+        if tarif_de_l_ajout is None:
+            continue
+        uuids_des_ajouts_valides.append(uuid_de_l_ajout)
+        quantite_deja_comptee = quantite_par_uuid_de_tarif.get(uuid_de_l_ajout, 0)
+        quantite_par_uuid_de_tarif[uuid_de_l_ajout] = quantite_deja_comptee + 1
+        cumul_centimes += int(round(tarif_de_l_ajout.prix * 100))
+
+    ajouts_csv = ",".join(uuids_des_ajouts_valides)
+    contexte_recharge["ajouts_csv"] = ajouts_csv
+    contexte_recharge["cumul_centimes"] = cumul_centimes
+
+    # 2c. Les boutons de l'etape 2. Chaque bouton fixe connait la liste des appuis
+    #     qu'il enverra : la liste actuelle, plus lui-meme.
+    # / 2c. Step 2 buttons. Each fixed button knows the tap list it will send.
+    for tarif in produit_choisi_en_base.prix_euros:
+        if ajouts_csv:
+            ajouts_apres_cet_appui = f"{ajouts_csv},{tarif.uuid}"
+        else:
+            ajouts_apres_cet_appui = str(tarif.uuid)
         contexte_recharge["tarifs"].append(
             {
                 "uuid": str(tarif.uuid),
                 "prix_euros": tarif.prix,
                 "est_libre": tarif.free_price,
+                "ajouts_apres_cet_appui": ajouts_apres_cet_appui,
             }
         )
 
-    if tarif_choisi_en_base is None:
-        return contexte_recharge
-
-    contexte_recharge["tarif_choisi"] = {
-        "uuid": str(tarif_choisi_en_base.uuid),
-        "est_libre": tarif_choisi_en_base.free_price,
-        "minimum_euros": tarif_choisi_en_base.prix,
-    }
-
-    # 3. Le montant : le prix du tarif, ou le montant libre saisi.
-    # / 3. The amount: the price, or the typed free amount.
-    if tarif_choisi_en_base.free_price:
+    # 3. Le montant et les lignes de la vente :
+    #    - le tarif libre choisi : une ligne, au montant saisi ;
+    #    - le cumul valide : une ligne par tarif fixe appuye, avec sa quantite.
+    # / 3. Amount and sale lines: free price (one line) or validated sum (one
+    #   line per fixed price, with its quantity).
+    articles_de_la_recharge = []
+    if tarif_libre_choisi_en_base is not None:
+        contexte_recharge["tarif_choisi"] = {
+            "uuid": str(tarif_libre_choisi_en_base.uuid),
+            "est_libre": True,
+            "minimum_euros": tarif_libre_choisi_en_base.prix,
+        }
         if montant_libre_saisi is None:
             contexte_recharge["montant_a_saisir"] = True
             return contexte_recharge
         montant_centimes = montant_libre_saisi
+        contexte_recharge["lignes_du_formulaire"].append(
+            {
+                "uuid_du_tarif": str(tarif_libre_choisi_en_base.uuid),
+                "quantite": 1,
+                "montant_libre_centimes": montant_libre_saisi,
+            }
+        )
+        articles_de_la_recharge.append(
+            {"product": produit_choisi_en_base, "price": tarif_libre_choisi_en_base, "quantite": 1}
+        )
+    elif valider_le_cumul and cumul_centimes > 0:
+        montant_centimes = cumul_centimes
+        for uuid_du_tarif, quantite in quantite_par_uuid_de_tarif.items():
+            contexte_recharge["lignes_du_formulaire"].append(
+                {
+                    "uuid_du_tarif": uuid_du_tarif,
+                    "quantite": quantite,
+                    "montant_libre_centimes": None,
+                }
+            )
+            articles_de_la_recharge.append(
+                {
+                    "product": produit_choisi_en_base,
+                    "price": tarifs_fixes_par_uuid[uuid_du_tarif],
+                    "quantite": quantite,
+                }
+            )
     else:
-        montant_centimes = int(round(tarif_choisi_en_base.prix * 100))
+        # Etape 2 : on affiche les boutons et le cumul en cours
+        # / Step 2: show the buttons and the current sum
+        return contexte_recharge
 
     contexte_recharge["montant_centimes"] = montant_centimes
 
@@ -2830,13 +3272,8 @@ def _construire_contexte_recharge(
     # sans le cashless (regle de _determiner_moyens_paiement pour RE).
     # / Payment methods for a paid top-up: the POS ones, without cashless.
     if not produit_est_offert:
-        article_recharge = {
-            "product": produit_choisi_en_base,
-            "price": tarif_choisi_en_base,
-            "quantite": 1,
-        }
         contexte_recharge["moyens_paiement"] = _determiner_moyens_paiement(
-            point_de_vente, [article_recharge]
+            point_de_vente, articles_de_la_recharge
         )
 
     return contexte_recharge
@@ -2977,33 +3414,32 @@ def _currency_data_du_panier(articles_panier):
     }
 
 
-def _panier_peut_etre_offert(articles_panier, tag_id_carte_manager):
+def _panier_peut_etre_offert(articles_panier, request):
     """
     Le panier peut-il etre offert (tuile et paiement OFFRIR) ?
     / Can the cart be gifted (GIFT tile and payment)?
 
     LOCALISATION : laboutik/views.py
 
-    Oui si la carte primaire du caissier est en mode gerant, LU EN BASE
-    (CartePrimaire.edit_mode), jamais une valeur envoyee par le navigateur.
+    Oui si le responsable de la caisse est en mode gerant, LU EN BASE via la
+    session (ResponsableCaisse.edit_mode), jamais une valeur envoyee par le
+    navigateur.
     Non, meme en mode gerant, pour :
     - un retour de consigne : c'est un remboursement, pas une vente ;
     - une recharge en euros : offrir creerait de la monnaie locale remboursable ;
     - un panier en points ou en temps : il se paie uniquement par carte NFC.
-    / Yes when the cashier's primary card is in manager mode (read from the
-    database). Never for a deposit return, a euro top-up or a points cart.
+    / Yes when the register's manager is in manager mode (read from the database
+    through the session). Never for a deposit return, a euro top-up or a points cart.
 
     Appelee par / Called by : moyens_paiement(), _rendre_popup_paiement_client_identifie(),
     _executer_paiement() (garde serveur / server guard).
 
     :param articles_panier: liste de dicts de _extraire_articles_du_panier()
-    :param tag_id_carte_manager: tag de la carte primaire (POST « tag_id_cm »)
+    :param request: la requete (le responsable est dans sa session)
     :return: bool
     """
-    if not tag_id_carte_manager:
-        return False
-    carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_manager)
-    if erreur is not None or not carte_primaire_obj.edit_mode:
+    responsable = responsable_de_la_session(request)
+    if not responsable.edit_mode:
         return False
     if _panier_contient_retour_consigne(articles_panier):
         return False
@@ -3379,28 +3815,20 @@ def _raison_du_refus_du_partage(articles_panier, moyens_paiement):
     return None
 
 
-def _operateur_de_la_caisse(request, tag_id_carte_manager):
+def _operateur_de_la_caisse(request):
     """
-    La personne qui encaisse, pour `Vente.operateur` : le titulaire de la carte
-    primaire présentée s'il est connu, sinon l'utilisateur connecté à la caisse
-    (administrateur du lieu ou terminal).
-    / Who collects the money: the primary card holder if known, else the logged-in user.
+    La personne qui encaisse, enregistrée comme opérateur (vente, clôture, sortie
+    de caisse, fond de caisse, correction, commande) : le compte du responsable de
+    caisse de la session. La permission HasResponsableCaisseEnSession garantit
+    qu'il y en a un.
+    / Who collects the money: the session manager's account.
 
     LOCALISATION : laboutik/views.py
 
-    :param request: la requête de paiement
-    :param tag_id_carte_manager: tag de la carte primaire (POST « tag_id_cm »), ou ""
-    :return: TibilletUser ou None
+    :param request: la requête
+    :return: TibilletUser
     """
-    if tag_id_carte_manager:
-        carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_manager)
-        carte_primaire_trouvee = erreur is None
-        if carte_primaire_trouvee and carte_primaire_obj.carte.user is not None:
-            return carte_primaire_obj.carte.user
-
-    if request.user.is_authenticated:
-        return request.user
-    return None
+    return responsable_de_la_session(request).user
 
 
 def _panier_melange_recharge_cadeau_et_autres_articles(articles_panier):
@@ -3434,6 +3862,56 @@ def _panier_melange_recharge_cadeau_et_autres_articles(articles_panier):
 #  CaisseViewSet — pages principales                                          #
 # --------------------------------------------------------------------------- #
 
+def _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(viewset, exc):
+    """
+    Caisse pas encore ouverte : renvoie vers l'écran d'ouverture, sinon None.
+    / Register not opened yet: sends back to the opening screen, else None.
+
+    LOCALISATION : laboutik/views.py
+
+    Appelée par le `handle_exception` des 4 ViewSets de la caisse (Caisse, Paiement,
+    Commande, ArticlePanel). Quand la permission HasResponsableCaisseEnSession
+    refuse (aucun responsable dans la session, admin du lieu compris), un 403 JSON
+    ne s'afficherait pas : htmx ne remplace rien sur un 403, le bouton ne ferait
+    rien. Cas réel : le déploiement en plein service, ou un responsable supprimé.
+    On renvoie donc vers l'écran d'ouverture : HX-Redirect pour une requête htmx,
+    redirection classique sinon. `type_app` est gardé : sans lui, l'application
+    Android ne charge pas cordova.js, et le lecteur NFC ne marche pas.
+    / htmx swaps nothing on a 403: redirect to the opening screen instead, keeping
+      type_app (needed by the Android app to load cordova.js).
+
+    :param viewset: le ViewSet qui a levé l'exception
+    :param exc: l'exception
+    :return: HttpResponse ou None
+    """
+    acces_refuse = isinstance(
+        exc, (exceptions_drf.PermissionDenied, exceptions_drf.NotAuthenticated)
+    )
+    if not acces_refuse:
+        return None
+    # Les actions de l'écran d'ouverture ne demandent pas de responsable : un refus
+    # y vient du contrôle du terminal. Il garde sa réponse habituelle.
+    # / Opening-screen actions need no manager: a refusal there keeps its response.
+    if viewset.action in ACTIONS_DE_L_ECRAN_D_OUVERTURE:
+        return None
+
+    requete = viewset.request
+    # Pas connecté du tout : ce n'est pas une caisse fermée, c'est un refus (403).
+    # / Not logged in at all: a plain refusal (403).
+    if not requete.user or not requete.user.is_authenticated:
+        return None
+    if responsable_de_la_session(requete) is not None:
+        return None
+
+    type_app = requete.GET.get("type_app") or requete.POST.get("type_app") or "unknown"
+    url_de_l_ecran_d_ouverture = (
+        f"{reverse('laboutik-caisse-list')}?{urlencode({'type_app': type_app})}"
+    )
+    if requete.htmx:
+        return HttpResponseClientRedirect(url_de_l_ecran_d_ouverture)
+    return HttpResponseRedirect(url_de_l_ecran_d_ouverture)
+
+
 # Liens affichés quand l'accès à la caisse est refusé (voir CaisseViewSet.handle_exception)
 # / Links shown when POS access is denied (see CaisseViewSet.handle_exception)
 URL_DE_TELECHARGEMENT_APPLICATION_ANDROID = "https://nuage.codecommun.coop/s/SdcdkDcWYRPETpf"
@@ -3452,7 +3930,10 @@ class CaisseViewSet(viewsets.ViewSet):
     - point_de_vente()  → interface POS (service direct, tables, kiosk) / POS interface
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
+    # HasResponsableCaisseEnSession : un responsable a ouvert la caisse (laboutik/permissions.py).
+    # / Paired terminal or venue admin, then: a manager opened the register.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
 
     def handle_exception(self, exc):
         """
@@ -3471,6 +3952,12 @@ class CaisseViewSet(viewsets.ViewSet):
         (HTMX, POST, exports) gardent la réponse DRF habituelle.
         / Only `list` is affected. Other POS routes keep the usual DRF response.
         """
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+
         acces_refuse = isinstance(
             exc, (exceptions_drf.PermissionDenied, exceptions_drf.NotAuthenticated)
         )
@@ -3500,9 +3987,15 @@ class CaisseViewSet(viewsets.ViewSet):
     def list(self, request):
         """
         GET /laboutik/caisse/
-        Affiche la page d'attente de la carte primaire (carte du responsable de caisse).
-        Displays the primary card waiting page (cash register manager's card).
+        Écran d'ouverture de la caisse : carte primaire, ou choix dans la liste des
+        responsables (si LaboutikConfiguration.ouverture_sans_carte).
+        / Register opening screen: primary card, or pick in the managers list.
+
+        Arriver sur cet écran FERME la session de caisse : le responsable précédent
+        est oublié. C'est le geste « changer de responsable ».
+        / Reaching this screen CLOSES the register session.
         """
+        fermer_la_session_de_caisse(request)
 
         # pour le chargement des assets de cordova (plugins)
         type_app = request.GET.get("type_app", "unknown")
@@ -3513,8 +4006,55 @@ class CaisseViewSet(viewsets.ViewSet):
             "stateJson": dumps(state),
             "method": request.method,
             "type_app": type_app,
+            "ouverture_sans_carte": LaboutikConfiguration.get_solo().ouverture_sans_carte,
         }
         return render(request, "laboutik/views/ask_primary_card.html", context)
+
+    def _ouvrir_et_rediriger_vers_le_premier_point_de_vente(
+        self, request, responsable, methode_d_ouverture, type_app
+    ):
+        """
+        Pose la session de caisse, puis redirige vers le premier point de vente
+        visible du responsable (tri par poid_liste). Sans point de vente : message.
+        / Opens the register session, then redirects to the manager's first POS.
+
+        LOCALISATION : laboutik/views.py
+
+        Commun aux deux ouvertures : carte_primaire() et ouvrir_par_responsable().
+        Comportement original de LaBoutik : pas de page de choix intermédiaire.
+        L'URL ne porte AUCUN identifiant de carte : le responsable est dans la session.
+        / Shared by both openings. The URL carries no card identifier.
+
+        :param methode_d_ouverture: "carte" ou "liste" (pour le journal)
+        :param type_app: "cordova" / "pi" / "desktop" / "unknown"
+        """
+        premier_point_de_vente = (
+            responsable.points_de_vente.filter(hidden=False)
+            .order_by("poid_liste")
+            .first()
+        )
+        if premier_point_de_vente is None:
+            logger.debug("ouverture de caisse : aucun PV configuré pour ce responsable")
+            return render(
+                request,
+                "laboutik/partial/hx_primary_card_message.html",
+                {
+                    "msg": _("Aucun point de vente configuré"),
+                },
+            )
+
+        ouvrir_la_session_de_caisse(request, responsable)
+
+        logger.info(
+            f"Caisse ouverte : responsable {uuid_court(responsable.uuid)}, "
+            f"méthode {methode_d_ouverture}, compte connecté {uuid_court(request.user.pk)}"
+        )
+
+        parametres_de_l_url = urlencode(
+            {"uuid_pv": premier_point_de_vente.uuid, "type_app": type_app}
+        )
+        url_point_de_vente = reverse("laboutik-caisse-point_de_vente")
+        return HttpResponseClientRedirect(f"{url_point_de_vente}?{parametres_de_l_url}")
 
     @action(
         detail=False,
@@ -3525,17 +4065,18 @@ class CaisseViewSet(viewsets.ViewSet):
     def carte_primaire(self, request):
         """
         POST /laboutik/caisse/carte_primaire/
-        Reçoit le tag NFC scanné, vérifie la carte, et redirige vers le PV.
-        Receives the scanned NFC tag, checks the card, and redirects to POS.
+        Reçoit le tag NFC scanné, trouve le responsable de caisse, et ouvre la caisse.
+        Receives the scanned NFC tag, finds the register manager, opens the register.
 
         - Carte inconnue → "Carte inconnue" / unknown card
-        - Carte non primaire → "Carte non primaire" / not a primary card
+        - Ancienne carte primaire (table CartePrimaire) sans responsable →
+          "Carte primaire mais non liée à un responsable…"
+        - Carte sans compte, ou compte sans responsable → "Carte non primaire"
         - L'ancien Fedow ne confirme pas la carte → ouverture refusée
           (voir _verifier_carte_primaire_aupres_de_l_ancien_fedow)
           / old Fedow does not confirm the card → opening refused
         - 0 PV visible → "Aucun point de vente configuré" / no visible POS configured
-        - 1 PV visible ou plus → redirection vers le premier PV (tri par poid_liste),
-          sans écran de choix / redirect to the first POS (sorted by poid_liste)
+        - Sinon → session posée, redirection vers le premier PV (tri par poid_liste)
         """
         # Valider le tag NFC avec le serializer DRF (règle stack-ccc)
         # Validate the NFC tag with DRF serializer (stack-ccc rule)
@@ -3552,23 +4093,23 @@ class CaisseViewSet(viewsets.ViewSet):
                 },
             )
 
-        tag_id_carte_manager = serializer.validated_data["tag_id"]
-        logger.debug(f"carte_primaire: tag_id reçu = {tag_id_carte_manager}")
+        tag_id_de_la_carte_posee = serializer.validated_data["tag_id"]
+        logger.debug(f"carte_primaire: tag_id reçu = {carte_courte(tag_id_de_la_carte_posee)}")
 
         # TODO: à faire valider par le "serializer" ?
         # "cordova" / "pi" / "desktop"
         type_app = request.POST.get("type_app", "unknown").strip()
 
         # Une carte inconnue en local est demandée à l'ancien Fedow, puis rapatriée.
-        # C'est fait ICI, hors de tout bloc atomic : _charger_carte_primaire reste une
-        # lecture locale pure, car d'autres appelants l'utilisent DANS des blocs atomic.
+        # C'est fait ICI, hors de tout bloc atomic : _trouver_le_responsable_de_la_carte
+        # reste une lecture locale pure.
         # / A card unknown locally is fetched from the old Fedow, outside any atomic
-        # block: _charger_carte_primaire stays a pure local read.
+        # block: _trouver_le_responsable_de_la_carte stays a pure local read.
         try:
-            trouver_ou_rapatrier_la_carte(tag_id_carte_manager)
+            trouver_ou_rapatrier_la_carte(tag_id_de_la_carte_posee)
         except CarteCashless.DoesNotExist:
-            # _charger_carte_primaire répond « Carte inconnue » juste en dessous.
-            # / _charger_carte_primaire answers "Unknown card" just below.
+            # _trouver_le_responsable_de_la_carte répond « Carte inconnue » juste en dessous.
+            # / _trouver_le_responsable_de_la_carte answers "Unknown card" just below.
             pass
         except (FedowInjoignable, CarteDUnLieuNonMigre) as refus_de_la_carte:
             return render(
@@ -3579,9 +4120,11 @@ class CaisseViewSet(viewsets.ViewSet):
                 },
             )
 
-        # Chercher la carte primaire depuis le tag NFC
-        # Look up the primary card from the NFC tag
-        carte_primaire_obj, erreur = _charger_carte_primaire(tag_id_carte_manager)
+        # Carte -> compte -> responsable de caisse
+        # / Card -> account -> register manager
+        responsable, carte_posee, erreur = _trouver_le_responsable_de_la_carte(
+            tag_id_de_la_carte_posee
+        )
         if erreur is not None:
             logger.debug(f"carte_primaire: {erreur}")
             return render(
@@ -3593,11 +4136,10 @@ class CaisseViewSet(viewsets.ViewSet):
             )
 
         # L'ancien Fedow fait autorité : il confirme que la carte est encore primaire
-        # pour ce lieu. Sinon la caisse ne s'ouvre pas (et la carte primaire locale est
-        # supprimée si l'ancien Fedow l'a retirée).
+        # pour ce lieu. Sinon la caisse ne s'ouvre pas par cette carte.
         # / The old Fedow is authoritative: it confirms the card is still primary here.
         erreur_de_l_ancien_fedow = _verifier_carte_primaire_aupres_de_l_ancien_fedow(
-            carte_primaire_obj
+            carte_posee
         )
         if erreur_de_l_ancien_fedow is not None:
             return render(
@@ -3608,36 +4150,91 @@ class CaisseViewSet(viewsets.ViewSet):
                 },
             )
 
-        # Points de vente accessibles (non masqués) — évalué une seule fois
-        # Accessible points of sale (not hidden) — evaluated once
-        pvs = list(
-            carte_primaire_obj.points_de_vente.filter(hidden=False).order_by(
-                "poid_liste"
-            )
+        return self._ouvrir_et_rediriger_vers_le_premier_point_de_vente(
+            request, responsable, "carte", type_app
         )
-        nombre_de_pvs = len(pvs)
 
-        if nombre_de_pvs == 0:
-            logger.debug("carte_primaire: Aucun PV configuré")
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="liste_responsables",
+        url_name="liste_responsables",
+    )
+    def liste_responsables(self, request):
+        """
+        GET /laboutik/caisse/liste_responsables/
+        Partiel de l'écran d'ouverture : un bouton par responsable de caisse.
+        / Opening screen partial: one button per register manager.
+
+        Refusé si l'ouverture sans carte est décochée dans la configuration.
+        / Refused when opening without a card is disabled.
+        """
+        if not LaboutikConfiguration.get_solo().ouverture_sans_carte:
+            raise PermissionDenied(_("Ouverture sans carte désactivée"))
+
+        context = {
+            "responsables": responsables_choisissables_dans_la_liste(),
+            "type_app": request.GET.get("type_app", "unknown"),
+        }
+        return render(request, "laboutik/partial/hx_liste_responsables.html", context)
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="ouvrir_par_responsable",
+        url_name="ouvrir_par_responsable",
+    )
+    def ouvrir_par_responsable(self, request):
+        """
+        POST /laboutik/caisse/ouvrir_par_responsable/
+        Ouvre la caisse pour le responsable choisi dans la liste, sans carte.
+        / Opens the register for the manager picked in the list, without a card.
+
+        Le serveur refuse si l'ouverture sans carte est décochée : cacher le bouton
+        ne suffit pas, un POST forcé passerait.
+        Pas d'appel à l'ancien Fedow : aucune carte n'est posée.
+        / Refused when disabled: hiding the button is not enough.
+        """
+        if not LaboutikConfiguration.get_solo().ouverture_sans_carte:
+            raise PermissionDenied(_("Ouverture sans carte désactivée"))
+
+        serializer = OuvertureParResponsableSerializer(data=request.data)
+        if not serializer.is_valid():
+            premiere_erreur = next(iter(serializer.errors.values()))[0]
             return render(
                 request,
                 "laboutik/partial/hx_primary_card_message.html",
                 {
-                    "msg": _("Aucun point de vente configuré"),
+                    "msg": str(premiere_erreur),
                 },
             )
 
-        # Toujours rediriger vers le premier PV de la liste (tri par poid_liste).
-        # Comportement original de LaBoutik : pas de page de choix intermediaire.
-        # Always redirect to the first POS in the list (sorted by poid_liste).
-        pv = pvs[0]
-        url_point_de_vente = reverse("laboutik-caisse-point_de_vente")
-        request.session["client_id"] = 123
-        url_avec_params = (
-            f"{url_point_de_vente}?uuid_pv={pv.uuid}&tag_id_cm={tag_id_carte_manager}&type_app={type_app}"
+        # Même règle que la liste : un responsable que la liste cache (carte NFC
+        # uniquement, mode recharge) est introuvable ici, même par un POST forcé.
+        # / Same rule as the list, even for a forced POST.
+        responsable = (
+            responsables_choisissables_dans_la_liste()
+            .filter(uuid=serializer.validated_data["responsable_uuid"])
+            .first()
         )
-        logger.debug(f"carte_primaire: Redirection vers {url_avec_params}")
-        return HttpResponseClientRedirect(url_avec_params)
+        if responsable is None:
+            return render(
+                request,
+                "laboutik/partial/hx_primary_card_message.html",
+                {
+                    "msg": _("Responsable de caisse introuvable"),
+                },
+            )
+
+        # La carte du responsable doit pouvoir signer les débits FED et les
+        # vidages sur l'ancien Fedow (voir _tag_de_la_carte_qui_signe).
+        # / The manager's card must be able to sign on the old Fedow.
+        _declarer_la_carte_du_responsable_sans_bloquer(responsable)
+
+        type_app = serializer.validated_data["type_app"]
+        return self._ouvrir_et_rediriger_vers_le_premier_point_de_vente(
+            request, responsable, "liste", type_app
+        )
 
     @action(
         detail=False,
@@ -3657,7 +4254,6 @@ class CaisseViewSet(viewsets.ViewSet):
         - Kiosk → interface borne libre-service / self-service kiosk interface
         """
         uuid_pv = request.GET.get("uuid_pv")
-        tag_id_carte_manager = request.GET.get("tag_id_cm")
         type_app = request.GET.get("type_app", "unknown")
 
         # Récupérer l'UUID de table (mode restaurant uniquement)
@@ -3671,22 +4267,13 @@ class CaisseViewSet(viewsets.ViewSet):
         except (PointDeVente.DoesNotExist, ValueError):
             raise Http404(_("Point de vente introuvable"))
 
-        # --- Vérifier que la carte primaire a accès au PV ---
-        # --- Check that the primary card has access to the PV ---
-        _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv)
+        # --- Vérifier que le responsable de la caisse a accès au PV ---
+        # --- Check that the register's manager has access to the PV ---
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
-        # --- Charger la carte primaire (opérateur de caisse) ---
-        # --- Load the primary card (POS operator) ---
-        carte_primaire_obj = None
-        pvs_list = []
-        if tag_id_carte_manager:
-            carte_primaire_obj, _erreur = _charger_carte_primaire(tag_id_carte_manager)
-            if carte_primaire_obj is not None:
-                pvs_list = list(
-                    carte_primaire_obj.points_de_vente.filter(hidden=False)
-                    .order_by("poid_liste")
-                    .values_list("uuid", "name", "poid_liste", "icon")
-                )
+        # --- Le responsable de caisse (opérateur), lu dans la session ---
+        # --- The register manager (operator), read from the session ---
+        responsable = responsable_de_la_session(request)
 
         # --- Pré-charger les events billetterie en 3 requêtes max ---
         # --- Pre-load billetterie events in max 3 queries ---
@@ -3696,16 +4283,28 @@ class CaisseViewSet(viewsets.ViewSet):
 
         # --- Construire les données articles et catégories ---
         # --- Build article and category data ---
+        # Les tuiles de recharge ne s'affichent que pour un responsable en
+        # « mode recharge » (même règle que le serveur).
+        # / Top-up tiles only show for a manager in top-up mode (same rule as the server).
+        le_responsable_peut_recharger = _le_responsable_peut_recharger(request)
         articles = _construire_donnees_articles(
-            pv, events_billetterie=events_billetterie
+            pv,
+            events_billetterie=events_billetterie,
+            afficher_les_recharges=le_responsable_peut_recharger,
         )
+        # Les boutons de categorie viennent des articles affiches.
+        # / Category buttons come from the displayed articles.
         categories = _construire_donnees_categories(
-            pv, events_billetterie=events_billetterie
+            pv, articles, events_billetterie=events_billetterie
         )
+        # Mode gérant : TVA et compte comptable de chaque tuile, affichés en mode
+        # édition. / Manager mode: VAT and account of each tile, shown in edit mode.
+        if responsable.edit_mode:
+            _ajouter_la_tva_et_le_compte_aux_tuiles(articles)
 
-        # --- Construire le state (enrichi avec PV + carte primaire) ---
-        # --- Build state (enriched with POS + primary card) ---
-        state = _construire_state(pv, carte_primaire_obj, user=request.user)
+        # --- Construire le state (enrichi avec PV + responsable) ---
+        # --- Build state (enriched with POS + manager) ---
+        state = _construire_state(pv, responsable, user=request.user)
 
         # --- Choisir le template selon le mode du point de vente ---
         # --- Choose the template based on the point of sale mode ---
@@ -3819,28 +4418,9 @@ class CaisseViewSet(viewsets.ViewSet):
             "articles": articles,
         }
 
-        # --- Construire le dict carte au format attendu par les templates ---
-        # --- Build card dict in the format expected by templates ---
-        card_dict = {
-            "tag_id": tag_id_carte_manager or "",
-            "name": str(
-                carte_primaire_obj.carte.number or carte_primaire_obj.carte.tag_id
-            )
-            if carte_primaire_obj
-            else "",
-            "mode_gerant": carte_primaire_obj.edit_mode
-            if carte_primaire_obj
-            else False,
-            "pvs_list": [
-                {
-                    "uuid": str(uuid),
-                    "name": name,
-                    "poid_liste": poid,
-                    "icon": icon or "",
-                }
-                for uuid, name, poid, icon in pvs_list
-            ],
-        }
+        # --- Le dict « card » (responsable) au format attendu par les templates ---
+        # --- The "card" dict (manager) in the format expected by templates ---
+        card_dict = _construire_card_dict(responsable)
 
         # --- Tables (mode restaurant) ---
         # --- Tables (restaurant mode) ---
@@ -3980,7 +4560,7 @@ class CaisseViewSet(viewsets.ViewSet):
             # / Table grid over the sales screen
             "afficher_la_grille_des_tables": afficher_la_grille_des_tables,
             "url_de_la_grille_des_tables": _url_de_la_grille_des_tables(
-                str(pv.uuid), tag_id_carte_manager or "", type_app
+                str(pv.uuid), type_app
             ),
             "laboutik_config": laboutik_config,
             # Mode ecole : active le bandeau SIMULATION dans header.html (LNE exigence 5)
@@ -4017,11 +4597,11 @@ class CaisseViewSet(viewsets.ViewSet):
         formulaire classique : rechargement complet de la page.
 
         Corps (POST form) :
-        - uuid_pv, tag_id_cm, type_app : le point de vente et la carte primaire
+        - uuid_pv, type_app : le point de vente et le type d'appareil
         - nouvelle_table : nom de la table (peut etre vide)
 
         FLUX :
-        1. Verifie le point de vente et l'acces de la carte primaire.
+        1. Verifie le point de vente et l'acces du responsable de la session.
         2. Cree la Table : statut LIBRE, ephemere.
            Nom vide -> « Table N ». Nom deja pris -> on reprend cette table
            (desarchivee si besoin) au lieu d'en creer une seconde.
@@ -4030,7 +4610,6 @@ class CaisseViewSet(viewsets.ViewSet):
            Le GET apres le POST evite de recreer la table si on recharge la page.
         """
         uuid_pv = request.POST.get("uuid_pv")
-        tag_id_carte_manager = request.POST.get("tag_id_cm", "")
         type_app = request.POST.get("type_app", "unknown")
 
         try:
@@ -4038,7 +4617,7 @@ class CaisseViewSet(viewsets.ViewSet):
         except (PointDeVente.DoesNotExist, ValueError):
             raise Http404(_("Point de vente introuvable"))
 
-        _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv)
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
         nom_de_la_nouvelle_table = request.POST.get("nouvelle_table", "").strip()[:200]
 
@@ -4064,7 +4643,6 @@ class CaisseViewSet(viewsets.ViewSet):
 
         parametres_de_la_table_choisie = urlencode({
             "uuid_pv": str(pv.uuid),
-            "tag_id_cm": tag_id_carte_manager,
             "type_app": type_app,
             "id_table": str(table_choisie.uuid),
         })
@@ -4217,49 +4795,37 @@ class CaisseViewSet(viewsets.ViewSet):
 
         uuid_pv = serializer.validated_data["uuid_pv"]
 
-        # --- 2. Seule une carte primaire en MODE GERANT peut cloturer ---
-        # La J couvre tout le lieu : la carte n'a pas besoin d'etre liee au point
-        # de vente d'ou elle clique. Le mode gerant est LU EN BASE
-        # (CartePrimaire.edit_mode), jamais une valeur envoyee par le navigateur.
-        # Sans carte primaire (session admin) : pas de restriction.
+        # --- 2. Seul un responsable en MODE GERANT peut cloturer ---
+        # La J couvre tout le lieu : le responsable n'a pas besoin d'avoir acces
+        # au point de vente d'ou il clique. Le mode gerant est LU EN BASE via la
+        # session (ResponsableCaisse.edit_mode), jamais une valeur envoyee par le
+        # navigateur.
         # Le refus est rendu dans #messages (HX-Retarget) : la popup s'affiche
         # par-dessus l'ecran Ventes, qui reste en place.
-        # / 2. Only a primary card in MANAGER MODE may close. The J covers the
-        #   whole venue: no point of sale link needed. Read from the database.
-        #   No card (admin session): no restriction. Refusal rendered in #messages.
-        tag_id_carte_manager = request.POST.get("tag_id_cm", "")
-        if tag_id_carte_manager:
-            carte_primaire_obj, erreur_de_carte = _charger_carte_primaire(
-                tag_id_carte_manager
+        # / 2. Only a manager in MANAGER MODE may close (read from the database
+        #   through the session).
+        responsable = responsable_de_la_session(request)
+        if not responsable.edit_mode:
+            logger.warning(
+                f"Cloture refusee : le responsable {uuid_court(responsable.uuid)} "
+                f"n'est pas en mode gerant."
             )
-            carte_en_mode_gerant = (
-                carte_primaire_obj is not None and carte_primaire_obj.edit_mode
+            context_erreur = {
+                "msg_type": "warning",
+                "msg_content": _(
+                    "Seul un responsable en mode gérant peut clôturer les caisses."
+                ),
+                "selector_bt_retour": "#messages",
+            }
+            reponse_de_refus = render(
+                request,
+                "laboutik/partial/hx_messages.html",
+                context_erreur,
+                status=400,
             )
-            if not carte_en_mode_gerant:
-                logger.warning(
-                    f"Cloture refusee : la carte {tag_id_carte_manager} "
-                    f"n'est pas une carte primaire en mode gerant."
-                )
-                if erreur_de_carte is not None:
-                    message_de_refus = erreur_de_carte
-                else:
-                    message_de_refus = _(
-                        "Seule une carte en mode gérant peut clôturer les caisses."
-                    )
-                context_erreur = {
-                    "msg_type": "warning",
-                    "msg_content": message_de_refus,
-                    "selector_bt_retour": "#messages",
-                }
-                reponse_de_refus = render(
-                    request,
-                    "laboutik/partial/hx_messages.html",
-                    context_erreur,
-                    status=400,
-                )
-                reponse_de_refus["HX-Retarget"] = "#messages"
-                reponse_de_refus["HX-Reswap"] = "outerHTML"
-                return reponse_de_refus
+            reponse_de_refus["HX-Retarget"] = "#messages"
+            reponse_de_refus["HX-Reswap"] = "outerHTML"
+            return reponse_de_refus
 
         # --- 3. Charger le point de vente ---
         # --- 3. Load the point of sale ---
@@ -4313,7 +4879,6 @@ class CaisseViewSet(viewsets.ViewSet):
                     "additions": additions_non_encaissees,
                     "ventes_en_pause": ventes_en_pause_a_la_cloture,
                     "uuid_pv": str(uuid_pv),
-                    "tag_id_cm": tag_id_carte_manager,
                 },
             )
             # Le bouton de cloture vise #ventes-zone : l'alerte va dans #messages.
@@ -4328,7 +4893,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # entourer cet appel d'un `atomic()` : il leverait RuntimeError.
         # / 4. The venue's single J. OUTSIDE any transaction: never wrap this call in
         #   atomic() (durable step inside).
-        operateur = request.user if request.user.is_authenticated else None
+        operateur = _operateur_de_la_caisse(request)
         cloture = creer_la_cloture_journaliere_de_la_caisse(
             responsable=operateur,
             point_de_vente=point_de_vente,
@@ -4428,7 +4993,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # --- 8. L'ecran du Z ---
         # L'essentiel du rapport stocke dans la J, mis en forme par
         # `comptabilite/presentation.py` (aucune regle d'affichage recopiee ici) :
-        # chiffre d'affaires, reglements, tiroir, phrase de reconciliation. Le Z
+        # chiffre d'affaires, encaissements par moyen, tiroir, reconciliation. Le Z
         # couvre aussi les ventes en ligne : le reste est sur la fiche de l'admin,
         # que la caisse n'ouvre pas.
         # / The Z screen: the essential sections of the J's stored report, formatted
@@ -4485,7 +5050,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # La demande d'impression part au broker (Celery). Un broker en panne ne doit
         # pas donner une erreur 500 : l'erreur est journalisee et la caisse le dit.
         # / The print request goes to the broker; a broken broker gives a message.
-        operateur = request.user if request.user.is_authenticated else None
+        operateur = _operateur_de_la_caisse(request)
         try:
             ticket_z_data = _ticket_z_avec_sa_trace(cloture, operateur)
             imprimer_async.delay(
@@ -4920,71 +5485,6 @@ class CaisseViewSet(viewsets.ViewSet):
     #  Load the default chart of accounts (adds what is missing)               #
     # ----------------------------------------------------------------------- #
 
-    @action(
-        detail=False,
-        methods=["post"],
-        url_path="charger-plan-comptable",
-        url_name="charger_plan_comptable",
-    )
-    def charger_plan_comptable(self, request):
-        """
-        POST /laboutik/caisse/charger-plan-comptable/
-        Ajoute au lieu ce qui manque du plan comptable par defaut. N'efface rien :
-        les comptes existants et les liens des categories restent.
-        / Adds to the venue what is missing from the default chart of accounts.
-        Erases nothing: existing accounts and category links remain.
-
-        LOCALISATION : laboutik/views.py
-
-        Appele par le bandeau de la liste des comptes de l'admin
-        (Administration/templates/admin/comptable/changelist_before.html).
-        Le chargement lui-meme : laboutik/plan_comptable.py.
-        / Called by the admin accounts list banner. Loading: laboutik/plan_comptable.py.
-        """
-        from laboutik.models import CompteComptable
-        from laboutik.plan_comptable import charger_le_plan_comptable_par_defaut
-
-        nombre_de_comptes_avant = CompteComptable.objects.count()
-
-        try:
-            avertissements = charger_le_plan_comptable_par_defaut()
-        except Exception as e:
-            logger.error(f"Erreur chargement plan comptable : {e}")
-            return render(
-                request,
-                "laboutik/partial/hx_messages.html",
-                {
-                    "msg_type": "warning",
-                    "msg_content": str(e),
-                },
-                status=500,
-            )
-
-        nombre_de_comptes_ajoutes = (
-            CompteComptable.objects.count() - nombre_de_comptes_avant
-        )
-        message = _(
-            "%(nombre)s compte(s) ajouté(s) au plan comptable. Rien n'a été effacé."
-        ) % {
-            "nombre": nombre_de_comptes_ajoutes,
-        }
-
-        # Un avertissement (ex. numero de TVA deja pris) est montre au gestionnaire.
-        # / A warning (e.g. VAT number already taken) is shown to the manager.
-        type_du_message = "success"
-        if avertissements:
-            type_du_message = "warning"
-            message = f"{message} {' '.join(avertissements)}"
-
-        return render(
-            request,
-            "laboutik/partial/hx_messages.html",
-            {
-                "msg_type": type_du_message,
-                "msg_content": message,
-            },
-        )
-
     # ----------------------------------------------------------------------- #
     #  Fond de caisse — lecture et modification du montant initial              #
     #  Cash float — read and update initial drawer amount                      #
@@ -5044,7 +5544,7 @@ class CaisseViewSet(viewsets.ViewSet):
             HistoriqueFondDeCaisse.objects.create(
                 ancien_montant=config.fond_de_caisse,
                 nouveau_montant=montant_centimes,
-                operateur=request.user if request.user.is_authenticated else None,
+                operateur=_operateur_de_la_caisse(request),
                 point_de_vente=point_de_vente_pour_historique,
             )
 
@@ -5066,9 +5566,8 @@ class CaisseViewSet(viewsets.ViewSet):
         # Propager les params ventes pour le bouton retour
         # / Propagate sales params for the back button
         uuid_pv = request.GET.get("uuid_pv", request.POST.get("uuid_pv", ""))
-        tag_id_cm = request.GET.get("tag_id_cm", request.POST.get("tag_id_cm", ""))
         type_app = request.GET.get("type_app", request.POST.get("type_app", ""))
-        params_ventes = _construire_params_ventes(uuid_pv, tag_id_cm, type_app)
+        params_ventes = _construire_params_ventes(uuid_pv, type_app)
 
         context = {
             "montant_actuel_euros": f"{montant_actuel_euros:.2f}",
@@ -5100,9 +5599,8 @@ class CaisseViewSet(viewsets.ViewSet):
         # Recuperer le PV depuis le query param (le menu Ventes le passe)
         # / Get PV from query param (Sales menu passes it)
         uuid_pv = request.GET.get("uuid_pv", "")
-        tag_id_cm = request.GET.get("tag_id_cm", "")
         type_app = request.GET.get("type_app", "")
-        params_ventes = _construire_params_ventes(uuid_pv, tag_id_cm, type_app)
+        params_ventes = _construire_params_ventes(uuid_pv, type_app)
 
         # Le tiroir du service en cours : la section « caisse especes » du rapport des
         # ventes unique (la meme que le ticket X et la J), mise en forme par
@@ -5124,10 +5622,9 @@ class CaisseViewSet(viewsets.ViewSet):
 
         context = {
             "uuid_pv": uuid_pv,
-            # tag_id_cm et type_app sont renvoyes en champs caches par le formulaire,
+            # type_app est renvoye en champ cache par le formulaire,
             # pour que creer_sortie_de_caisse puisse reconstruire params_ventes.
-            # / Sent back as hidden fields so creer_sortie_de_caisse can rebuild params_ventes.
-            "tag_id_cm": tag_id_cm,
+            # / Sent back as a hidden field so creer_sortie_de_caisse can rebuild params_ventes.
             "type_app": type_app,
             "coupures": _COUPURES_POUR_TEMPLATE,
             "coupures_paires": _COUPURES_PAIRES_POUR_TEMPLATE,
@@ -5161,16 +5658,13 @@ class CaisseViewSet(viewsets.ViewSet):
         LOCALISATION : laboutik/views.py
         """
         # URL de retour vers le formulaire de sortie de caisse, conservant uuid_pv
-        # et tag_id_cm pour reconstruire le contexte (PV courant + carte manager).
+        # et type_app. Le responsable est dans la session.
         # Calcule en debut de vue pour etre disponible dans tous les renders d'erreur.
-        # / Back URL to the cash withdrawal form, preserving uuid_pv and tag_id_cm.
+        # / Back URL to the cash withdrawal form, preserving uuid_pv and type_app.
         # Computed early to be available in all error renders.
         uuid_pv_brut = request.POST.get("uuid_pv", "")
-        tag_id_cm_brut = request.POST.get("tag_id_cm", "")
         type_app_brut = request.POST.get("type_app", "")
-        params_ventes = _construire_params_ventes(
-            uuid_pv_brut, tag_id_cm_brut, type_app_brut
-        )
+        params_ventes = _construire_params_ventes(uuid_pv_brut, type_app_brut)
         back_url_form = reverse("laboutik-caisse-sortie_de_caisse")
         if params_ventes:
             back_url_form = f"{back_url_form}?{params_ventes}"
@@ -5251,7 +5745,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # / Create the cash withdrawal
         SortieCaisse.objects.create(
             point_de_vente=point_de_vente,
-            operateur=request.user if request.user.is_authenticated else None,
+            operateur=_operateur_de_la_caisse(request),
             montant_total=montant_total_centimes,
             ventilation=ventilation,
             note=note,
@@ -6121,13 +6615,14 @@ def _contexte_de_l_ecran_du_z(cloture):
 
     LOCALISATION : laboutik/views.py
 
-    L'ecran montre le chiffre d'affaires, les reglements (argent, cashless, hors
-    argent : offerts et points), le tiroir (caisse especes) et la phrase de
-    reconciliation. Aucun lien vers l'admin ni aucun telechargement : ils sont
-    reserves a l'admin. Aucune regle d'affichage n'est recopiee ici : les sections
-    viennent telles quelles de `sections_pour_affichage`.
-    / Revenue, payments, cash drawer, reconciliation sentence. No admin link nor
-      download. No display rule is copied here.
+    L'ecran montre le chiffre d'affaires, les encaissements par moyen (argent et
+    cashless : le total « Carte bancaire » se compare au ticket du terminal de
+    paiement), le tiroir (caisse especes) et la phrase de reconciliation. Aucun lien
+    vers l'admin ni aucun telechargement : ils sont reserves a l'admin. Aucune regle
+    d'affichage n'est recopiee ici : les sections viennent telles quelles de
+    `sections_pour_affichage`.
+    / Revenue, collections by method, cash drawer, reconciliation sentence. No admin
+      link nor download. No display rule is copied here.
 
     :param cloture: la `comptabilite.ClotureCaisse` (J) creee par le bouton
     :return: dict de contexte
@@ -6148,7 +6643,7 @@ def _contexte_de_l_ecran_du_z(cloture):
             cloture.total_general
         ),
         "section_chiffre_affaires": sections_par_cle.get("chiffre_affaires"),
-        "section_reglements": sections_par_cle.get("reglements"),
+        "section_encaissements": sections_par_cle.get("encaissements"),
         "section_caisse_especes": sections_par_cle.get("caisse_especes"),
         "phrase_de_reconciliation": phrase_de_reconciliation,
     }
@@ -6572,7 +7067,7 @@ def _additions_partagees_pour_l_ecran_ventes(request):
 
     « Reprendre » ouvre la caisse du point de vente de l'addition avec
     ?partage=<uuid de la vente> : point_de_vente() rouvre alors sa page de partage.
-    La carte primaire et type_app viennent de l'ecran Ventes (son URL).
+    type_app vient de l'ecran Ventes (son URL). Le responsable vient de la session.
 
     Appelee par / Called by : recap_en_cours(), VentesEnPauseViewSet.supprimer()
 
@@ -6587,7 +7082,6 @@ def _additions_partagees_pour_l_ecran_ventes(request):
         parametres_de_la_caisse = urlencode(
             {
                 "uuid_pv": str(addition["point_de_vente"].uuid),
-                "tag_id_cm": request.GET.get("tag_id_cm", ""),
                 "type_app": request.GET.get("type_app", "unknown"),
                 "partage": str(addition["vente"].uuid),
             }
@@ -6598,7 +7092,7 @@ def _additions_partagees_pour_l_ecran_ventes(request):
     return additions
 
 
-def _construire_params_ventes(uuid_pv, tag_id_cm, type_app):
+def _construire_params_ventes(uuid_pv, type_app):
     """
     Construit la query string a propager dans toutes les URLs des vues Ventes.
     / Builds the query string propagated in every Sales view URL.
@@ -6607,45 +7101,83 @@ def _construire_params_ventes(uuid_pv, tag_id_cm, type_app):
 
     Les onglets Ventes font un hx-push-url avec "?vue=...&{{ params_ventes }}".
     Si un parametre manque ici, il disparait de l'URL du navigateur.
-    C'est pour ca qu'on garde les 3 parametres : uuid_pv, tag_id_cm et type_app.
+    On garde uuid_pv et type_app. Le responsable de caisse n'y est JAMAIS : il
+    est dans la session (laboutik/session_caisse.py).
     Sans uuid_pv, on renvoie une chaine vide (pas de point de vente a propager).
-    / Sales tabs push "?vue=...&{{ params_ventes }}" to the URL.
-    A missing param here disappears from the browser URL.
+    / Sales tabs push "?vue=...&{{ params_ventes }}" to the URL. The manager is
+    never in it: it lives in the session.
 
     :param uuid_pv: UUID du point de vente courant (str, peut etre vide)
-    :param tag_id_cm: tag de la carte primaire (str, peut etre vide)
     :param type_app: type d'application cliente (str, peut etre vide)
-    :return: "uuid_pv=...&tag_id_cm=...&type_app=..." ou ""
+    :return: "uuid_pv=...&type_app=..." ou ""
     """
     if not uuid_pv:
         return ""
 
     parametres_a_propager = {
         "uuid_pv": uuid_pv,
-        "tag_id_cm": tag_id_cm,
         "type_app": type_app,
     }
     return urlencode(parametres_a_propager)
 
 
+def _construire_card_dict(responsable):
+    """
+    Construit le dict « card » des gabarits : le responsable de la caisse.
+    / Builds the templates' "card" dict: the register manager.
+
+    LOCALISATION : laboutik/views.py
+
+    Le nom « card » vient de LaBoutik V1 (la carte primaire). Il ne contient
+    plus aucun identifiant de carte : rien de secret ne part dans le HTML.
+    / The name comes from V1. It no longer holds any card identifier.
+
+    Clés :
+    - name : nom du responsable ;
+    - mode_gerant : la tuile OFFRIR, la clôture et les actions de gérant (le
+      serveur revérifie dans cloturer()) ;
+    - pvs_list : les points de vente visibles du responsable (menu, logo).
+
+    :param responsable: ResponsableCaisse de la session
+    :return: dict
+    """
+    points_de_vente_visibles = (
+        responsable.points_de_vente.filter(hidden=False)
+        .order_by("poid_liste")
+        .values_list("uuid", "name", "poid_liste", "icon")
+    )
+    pvs_list = []
+    for uuid, name, poid, icon in points_de_vente_visibles:
+        pvs_list.append(
+            {
+                "uuid": str(uuid),
+                "name": name,
+                "poid_liste": poid,
+                "icon": icon or "",
+            }
+        )
+
+    return {
+        "name": responsable.nom_affiche(),
+        "mode_gerant": responsable.edit_mode,
+        "pvs_list": pvs_list,
+    }
+
+
 def _construire_contexte_ventes(request):
     """
     Construit le contexte commun des vues Ventes (header + params retour).
-    Les params uuid_pv et tag_id_cm sont propages dans les URLs HTMX
+    Les params uuid_pv et type_app sont propages dans les URLs HTMX
     pour que le bouton Retour et les onglets fonctionnent.
     / Builds common context for Sales views (header + return params).
-    uuid_pv and tag_id_cm params are propagated in HTMX URLs
-    so that the Back button and tabs work.
 
     LOCALISATION : laboutik/views.py
     """
     uuid_pv = request.GET.get("uuid_pv", "")
-    tag_id_cm = request.GET.get("tag_id_cm", "")
 
-    # Charger le PV et la carte primaire pour le header
-    # / Load POS and primary card for the header
+    # Charger le PV pour le header, et le responsable depuis la session
+    # / Load POS for the header, and the manager from the session
     pv_dict = {"id": uuid_pv, "name": "", "icon": "", "comportement": "D"}
-    card_dict = {"tag_id": tag_id_cm, "name": "", "mode_gerant": False, "pvs_list": []}
 
     if uuid_pv:
         try:
@@ -6656,32 +7188,12 @@ def _construire_contexte_ventes(request):
         except (PointDeVente.DoesNotExist, ValueError):
             pass
 
-    if tag_id_cm:
-        carte_primaire_obj, _erreur = _charger_carte_primaire(tag_id_cm)
-        if carte_primaire_obj is not None:
-            card_dict["name"] = str(
-                carte_primaire_obj.carte.number or carte_primaire_obj.carte.tag_id
-            )
-            card_dict["mode_gerant"] = carte_primaire_obj.edit_mode
-            pvs_list = list(
-                carte_primaire_obj.points_de_vente.filter(hidden=False)
-                .order_by("poid_liste")
-                .values_list("uuid", "name", "poid_liste", "icon")
-            )
-            card_dict["pvs_list"] = [
-                {
-                    "uuid": str(uuid),
-                    "name": name,
-                    "poid_liste": poid,
-                    "icon": icon or "",
-                }
-                for uuid, name, poid, icon in pvs_list
-            ]
+    card_dict = _construire_card_dict(responsable_de_la_session(request))
 
     # Params a propager dans toutes les URLs HTMX des vues Ventes
     # / Params to propagate in all HTMX URLs of Sales views
     type_app = request.GET.get("type_app", "")
-    params_ventes = _construire_params_ventes(uuid_pv, tag_id_cm, type_app)
+    params_ventes = _construire_params_ventes(uuid_pv, type_app)
 
     # URL de retour vers l'interface POS
     # / Return URL to the POS interface
@@ -7130,7 +7642,7 @@ def _quantite_et_prix_unitaire_de_la_ligne(article):
     return (int(article["quantite"]), int(article["prix_centimes"]))
 
 
-def _extraire_articles_du_panier(donnees_post, point_de_vente):
+def _extraire_articles_du_panier(donnees_post, point_de_vente, recharge_permise=False):
     """
     Extrait les articles du formulaire POST et les charge depuis la DB.
     Extracts articles from the POST form and loads them from DB.
@@ -7148,29 +7660,56 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
 
     :param donnees_post: QueryDict ou dict des données POST
     :param point_de_vente: instance PointDeVente (pour filtrer les produits autorisés)
+    :param recharge_permise: True si le responsable de la caisse est en « mode
+        recharge » (`_le_responsable_peut_recharger(request)`). Sinon, un panier
+        avec une recharge est refusé (ValueError).
     :return: liste de dicts {'product', 'price', 'quantite', 'prix_centimes', 'custom_amount_centimes', 'weight_amount'}
     """
     articles_extraits = PanierSerializer.extraire_articles_du_post(donnees_post)
     if not articles_extraits:
         return []
 
-    # Charger tous les produits du PV en une seule requête (avec tarifs préchargés)
+    # Charge en une seule requete les produits DU PANIER qui sont dans ce PV, avec
+    # leurs tarifs precharges. Jamais tout le PV : un panier contient 1 a 3 articles,
+    # un PV peut en avoir des dizaines, et cette fonction tourne deux fois par vente
+    # (moyens_paiement, puis payer).
     # Memes tarifs que les tuiles (voir _tarifs_vendables_a_la_caisse) : un POST
     # force avec un autre tarif est donc refuse aussi.
-    # / Load all POS products in one query. Same prices as the tiles.
+    # / Load, in one query, the CART's products that belong to this POS, with their
+    # prices. Never the whole POS. Same prices as the tiles.
     prix_euros_prefetch = Prefetch(
         "prices",
         queryset=_tarifs_vendables_a_la_caisse(),
         to_attr="prix_euros",
     )
+
+    # Les identifiants du panier qui sont des UUID de produit.
+    # Les autres sont ecartes ICI seulement, et traites plus bas comme avant :
+    # - un billet a un identifiant compose « {event_uuid}__{price_uuid} », charge a part ;
+    # - un identifiant faux ferait planter le filtre `uuid__in` (ValidationError, 500) :
+    #   l'article finit refuse plus bas (« non trouve dans le PV »).
+    # / Cart ids that are product UUIDs. Others are skipped here only: tickets are
+    # loaded below, a bad id would crash `uuid__in` and is refused below.
+    uuids_des_produits_du_panier = []
+    for article_data in articles_extraits:
+        identifiant_de_l_article = article_data["uuid"]
+        try:
+            uuid_module.UUID(identifiant_de_l_article)
+        except ValueError:
+            continue
+        uuids_des_produits_du_panier.append(identifiant_de_l_article)
+
     # Produits du PV : ceux avec methode_caisse (articles POS) OU categorie_article=ADHESION
     # Les adhesions n'ont pas forcement de methode_caisse (elles sont identifiees par categorie_article).
+    # Le filtre sur le PV reste : un produit d'un autre PV glisse dans le panier est refuse.
     # / POS products: those with methode_caisse (POS articles) OR categorie_article=ADHESION
     # Memberships don't necessarily have methode_caisse (identified by categorie_article).
-    produits_du_pv = {
+    # The POS filter stays: a product from another POS is refused.
+    produits_du_panier_presents_dans_le_pv = {
         str(p.uuid): p
         for p in point_de_vente.products.filter(
-            Q(methode_caisse__isnull=False) | Q(categorie_article=Product.ADHESION)
+            Q(methode_caisse__isnull=False) | Q(categorie_article=Product.ADHESION),
+            uuid__in=uuids_des_produits_du_panier,
         )
         .select_related("stock_inventaire")
         .prefetch_related(prix_euros_prefetch)
@@ -7225,7 +7764,7 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
         # --- Articles POS classiques : chercher par Product UUID ---
         # / Standard POS articles: look up by Product UUID
         if produit is None:
-            produit = produits_du_pv.get(uuid_str)
+            produit = produits_du_panier_presents_dans_le_pv.get(uuid_str)
 
         # --- Recharges : acceptees depuis TOUS les points de vente ---
         # Un produit de recharge du lieu est accepte meme s'il n'est pas dans
@@ -7255,6 +7794,16 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
                 f"Produit {produit.name} (recharge temps) refusé : fonction désactivée"
             )
             continue
+
+        # Une recharge n'est acceptee que si le responsable de la caisse est en
+        # « mode recharge », LU EN BASE par l'appelant (session). Sans ce controle,
+        # un POST force rechargerait une carte sans le droit : l'ecran cache la
+        # recharge, il ne l'interdit pas.
+        # / A top-up is accepted only when the register's manager is in top-up
+        #   mode, read from the database by the caller (session).
+        if produit.methode_caisse in METHODES_RECHARGE:
+            if not recharge_permise:
+                raise ValueError(_("Ce responsable de caisse n'a pas le droit de recharger."))
 
         _retirer_les_tarifs_en_points_non_vendables(produit)
 
@@ -7390,6 +7939,17 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
         if produit.methode_caisse == Product.RETOUR_CONSIGNE:
             prix_en_centimes = _prix_de_la_consigne_remboursee_en_centimes(produit)
 
+        # Pass : un article par événement, au prix de sa ligne. La vente a donc une ligne
+        # et une réservation par événement.
+        # / Pass: one article per event, at its line price.
+        if est_billet and produit.est_un_pass:
+            articles_panier.extend(
+                _deplier_l_article_pass(
+                    produit, prix_obj, quantite, event_billet, custom_amount_centimes
+                )
+            )
+            continue
+
         articles_panier.append(
             {
                 "product": produit,
@@ -7404,6 +7964,70 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente):
         )
 
     return articles_panier
+
+
+def _deplier_l_article_pass(
+    produit_pass, tarif_pass, quantite, evenement_de_la_tuile, montant_saisi_en_centimes=None
+):
+    """
+    Transforme l'article « pass » de la caisse en un article billet par événement, avec
+    les mêmes identifiants de pass. Refuse (ValueError) si l'événement de la tuile n'est
+    pas dans le pass, si le pass n'est plus vendable au comptoir, ou si le stock est épuisé.
+    Au comptoir, le pass se vend encore le premier jour, après le début de l'événement.
+    Pass à prix libre : `montant_saisi_en_centimes` (pour un pass, minimum déjà vérifié)
+    est réparti entre les événements (services_pass.repartir_le_montant_du_pass).
+    / Turns the register "pass" article into one ticket article per event.
+
+    LOCALISATION : laboutik/views.py
+    """
+    from BaseBillet.services_pass import deplier_le_pass, repartir_le_montant_du_pass
+
+    pass_deplie = deplier_le_pass(produit_pass, quantite)
+    evenements_du_pass = []
+    for ligne_du_pass in pass_deplie["lignes_du_pass"]:
+        evenements_du_pass.append(ligne_du_pass.evenement)
+
+    if evenement_de_la_tuile not in evenements_du_pass:
+        raise ValueError(_("Cet événement ne fait pas partie du pass."))
+    if not produit_pass.pass_est_vendable(quantite_demandee=quantite, vente_au_comptoir=True):
+        raise ValueError(
+            _("Le pass « %(pass)s » n'est plus disponible.") % {"pass": produit_pass.name}
+        )
+
+    # Vérifié ici pour un message clair au caissier : l'erreur levée plus tard, sous
+    # verrou, par _creer_billets_depuis_panier n'est pas rattrapée par la vue.
+    # / Checked here for a clear message: the later check under lock is not caught.
+    if tarif_pass.out_of_stock(quantite_demandee=quantite):
+        raise ValueError(
+            _("Plus de pass « %(pass)s » disponible.") % {"pass": produit_pass.name}
+        )
+
+    parts_en_centimes = []
+    for ligne_du_pass in pass_deplie["lignes_du_pass"]:
+        parts_en_centimes.append(int(round(ligne_du_pass.prix * 100)))
+    if tarif_pass.free_price and montant_saisi_en_centimes is not None:
+        parts_en_centimes = repartir_le_montant_du_pass(
+            pass_deplie["lignes_du_pass"], montant_saisi_en_centimes
+        )
+
+    articles_du_pass = []
+    for numero_de_la_ligne, ligne_du_pass in enumerate(pass_deplie["lignes_du_pass"]):
+        part_en_centimes = parts_en_centimes[numero_de_la_ligne]
+        articles_du_pass.append(
+            {
+                "product": produit_pass,
+                "price": tarif_pass,
+                "quantite": quantite,
+                "prix_centimes": part_en_centimes,
+                "custom_amount_centimes": None,
+                "weight_amount": None,
+                "est_billet": True,
+                "event": ligne_du_pass.evenement,
+                "prix_dans_le_pass": Decimal(part_en_centimes) / 100,
+                "identifiants_des_passes": pass_deplie["identifiants_des_passes"],
+            }
+        )
+    return articles_du_pass
 
 
 def _calculer_total_panier_centimes(articles_panier):
@@ -7484,6 +8108,173 @@ def _construire_recapitulatif_articles(articles_panier, prenom_client, nom_clien
     return articles_pour_recapitulatif
 
 
+def _produits_de_recharge_payante_du_lieu():
+    """
+    Les recharges payantes (RE) du lieu, chacune avec ses tarifs fixes.
+    / The venue's paid top-ups (RE), each with its fixed prices.
+
+    LOCALISATION : laboutik/views.py
+
+    Sert a la zone « Ajouter une recharge » de l'ecran « client identifie ».
+    Seules les recharges PAYANTES y sont proposees : une recharge offerte
+    (cadeau, temps) ne peut pas etre dans un panier payant
+    (_panier_melange_recharge_cadeau_et_autres_articles).
+    Le tarif libre n'est pas propose : seulement « +1 », « +5 », « +10 »...
+    / Only PAID top-ups: a gift top-up cannot be in a paid cart. No free price.
+
+    :return: liste de tuples (Product, [Price fixes])
+    """
+    produits_avec_leurs_tarifs_fixes = []
+    for produit in _produits_de_recharge_du_lieu():
+        if produit.methode_caisse != Product.RECHARGE_EUROS:
+            continue
+        tarifs_fixes = []
+        for tarif in produit.prix_euros:
+            if not tarif.free_price:
+                tarifs_fixes.append(tarif)
+        if tarifs_fixes:
+            produits_avec_leurs_tarifs_fixes.append((produit, tarifs_fixes))
+    return produits_avec_leurs_tarifs_fixes
+
+
+def _la_zone_de_recharge_du_client_est_permise(
+    request, point_de_vente, articles_panier, tag_id, panier_a_recharges
+):
+    """
+    La zone « Ajouter une recharge » s'affiche-t-elle a l'ecran « client identifie » ?
+    / Is the "Add a top-up" zone shown on the identified-client screen?
+
+    LOCALISATION : laboutik/views.py
+
+    Toutes les conditions, testees sur le panier RECU (avant l'ajout d'une ligne) :
+    - un point de vente connu ;
+    - une carte posee (tag_id) : la recharge credite une carte. Un client
+      identifie par email seul ne la voit pas ;
+    - le panier de la grille ne contient pas deja de recharge (drapeau
+      panier_a_recharges) : ainsi, toutes les recharges du panier viennent de
+      la zone, et « Retirer la recharge » ne touche qu'a elles ;
+    - le responsable est en « mode recharge » (lu en base via la session) ;
+    - le panier est en euros : pas de recharge dans un panier en points.
+    / All conditions, tested on the RECEIVED cart: known POS, scanned card, no
+      top-up from the grid, manager in top-up mode, euro cart.
+
+    Spec : TECH_DOC/SESSIONS/RECHARGE_CAISSE/CHANTIER-02-recharge-au-panier-client-identifie.md
+
+    :return: bool
+    """
+    if point_de_vente is None:
+        return False
+    if not tag_id:
+        return False
+    if panier_a_recharges:
+        return False
+    if not _le_responsable_peut_recharger(request):
+        return False
+    try:
+        monnaie_du_panier = _monnaie_du_panier(articles_panier)
+    except ValueError:
+        return False
+    if monnaie_du_panier is not None:
+        return False
+    return True
+
+
+def _appliquer_l_appui_de_la_zone_de_recharge(
+    donnees_du_panier,
+    recharge_choisie,
+    retirer_les_recharges,
+    produits_de_recharge_payante,
+):
+    """
+    Modifie la COPIE du POST selon l'appui fait dans la zone « Ajouter une recharge ».
+    / Updates the POST COPY with the tap made in the "Add a top-up" zone.
+
+    LOCALISATION : laboutik/views.py
+
+    L'appui est deja valide par AppuiZoneRechargeClientSerializer
+    (laboutik/serializers.py) : recharge_choisie est un couple (Product, Price)
+    permis, jamais une valeur venue telle quelle du POST.
+    - « +5 » (recharge_choisie) : ajoute 1 au champ repid-<produit>--<tarif>.
+    - « Retirer la recharge » : supprime les lignes de toutes les recharges
+      payantes du lieu (repid- et custom-).
+    Les champs repid- des recharges vivent dans #addition-form, dans le conteneur
+    #addition-recharges-du-client (cotton/addition.html), rempli par le serveur.
+    / "+5" adds 1 to repid-<product>--<price>; "Remove" deletes every paid top-up
+      line. The tap is already validated by the serializer.
+
+    :param donnees_du_panier: copie modifiable du POST (QueryDict.copy())
+    :param recharge_choisie: tuple (Product, Price) valide, ou None
+    :param retirer_les_recharges: bool
+    :param produits_de_recharge_payante: liste de _produits_de_recharge_payante_du_lieu()
+    """
+    if retirer_les_recharges:
+        uuids_des_recharges = []
+        for produit, _tarifs_fixes in produits_de_recharge_payante:
+            uuids_des_recharges.append(str(produit.uuid))
+        for nom_du_champ in list(donnees_du_panier.keys()):
+            for prefixe in ("repid-", "custom-"):
+                if not nom_du_champ.startswith(prefixe):
+                    continue
+                uuid_du_produit = nom_du_champ[len(prefixe):].split("--")[0]
+                if uuid_du_produit in uuids_des_recharges:
+                    del donnees_du_panier[nom_du_champ]
+        return
+
+    if recharge_choisie is None:
+        return
+
+    produit, tarif = recharge_choisie
+    nom_du_champ = f"repid-{produit.uuid}--{tarif.uuid}"
+    quantite_deja_au_panier = int(donnees_du_panier.get(nom_du_champ) or 0)
+    donnees_du_panier[nom_du_champ] = str(quantite_deja_au_panier + 1)
+
+
+def _contexte_de_la_zone_de_recharge_du_client(articles_panier, reaffichage_apres_un_appui):
+    """
+    Les donnees de la zone « Ajouter une recharge » pour le gabarit.
+    / Data of the "Add a top-up" zone for the template.
+
+    LOCALISATION : laboutik/views.py
+
+    - produits : une ligne par recharge payante du lieu, avec ses tarifs fixes
+      (boutons « +1 », « +5 »...). Le nom est affiche s'il y en a plusieurs.
+    - champs_des_recharges : les champs caches repid- des recharges deja au
+      panier, que le serveur renvoie hors bande dans #addition-recharges-du-client.
+    - reaffichage_apres_un_appui : la popup est deja a l'ecran. Le gabarit coupe
+      alors son animation d'entree, sinon elle clignote a chaque appui.
+    / One row per paid top-up with its fixed prices, the hidden repid- fields of
+      the top-ups already in the cart (sent out of band), and whether the popup is
+      re-rendered after a tap (no entrance animation then).
+
+    :return: dict
+    """
+    produits = []
+    for produit, tarifs_fixes in _produits_de_recharge_payante_du_lieu():
+        tarifs = []
+        for tarif in tarifs_fixes:
+            tarifs.append({"uuid": str(tarif.uuid), "prix_euros": tarif.prix})
+        produits.append(
+            {"uuid": str(produit.uuid), "nom": produit.asset.name, "tarifs": tarifs}
+        )
+
+    champs_des_recharges = []
+    for article in articles_panier:
+        if article["product"].methode_caisse != Product.RECHARGE_EUROS:
+            continue
+        champs_des_recharges.append(
+            {
+                "nom": f"repid-{article['product'].uuid}--{article['price'].uuid}",
+                "quantite": article["quantite"],
+            }
+        )
+
+    return {
+        "produits": produits,
+        "champs_des_recharges": champs_des_recharges,
+        "reaffichage_apres_un_appui": reaffichage_apres_un_appui,
+    }
+
+
 def _rendre_popup_paiement_client_identifie(
     request,
     point_de_vente,
@@ -7498,6 +8289,7 @@ def _rendre_popup_paiement_client_identifie(
     panier_a_recharges,
     panier_a_adhesions,
     panier_a_billets,
+    zone_de_recharge_du_client=None,
 ):
     """
     Affiche la popup de paiement, une fois le client identifie.
@@ -7519,6 +8311,10 @@ def _rendre_popup_paiement_client_identifie(
       Il n'y a rien a encaisser.
     / Two special cases: card already scanned (CASHLESS pays at once),
     free cart (a single VALIDATE button).
+
+    zone_de_recharge_du_client : dict de _contexte_de_la_zone_de_recharge_du_client(),
+    ou None si la zone « Ajouter une recharge » n'est pas permise.
+    / The "Add a top-up" zone data, or None when not allowed.
 
     Appelee par / Called by : PaiementViewSet.identifier_client()
     """
@@ -7582,9 +8378,7 @@ def _rendre_popup_paiement_client_identifie(
         # / GIFT tile for the manager (gifted membership, ticket).
         # Une addition de table s'offre aussi (MOYENS_D_UNE_ADDITION_DE_TABLE).
         # / A table bill can be gifted too.
-        "mode_gerant": _panier_peut_etre_offert(
-            articles_panier, request.POST.get("tag_id_cm", "")
-        )
+        "mode_gerant": _panier_peut_etre_offert(articles_panier, request)
         and "gift" in _moyens_d_une_addition_de_table(["gift"], request.POST),
         # Pas de tuile « Partager » ici : un panier qui demande le client (recharge,
         # adhesion, billet) ne se partage pas (_raison_du_refus_du_partage).
@@ -7609,6 +8403,10 @@ def _rendre_popup_paiement_client_identifie(
         # Voir _executer_avec_cle_idempotence().
         # / New key each time payment methods are shown.
         "cle_idempotence_paiement": uuid_module.uuid4(),
+        # Zone « Ajouter une recharge » (None = cachee) et les champs caches des
+        # recharges deja ajoutees, renvoyes hors bande dans #addition-form.
+        # / "Add a top-up" zone (None = hidden) and its out-of-band hidden fields.
+        "zone_de_recharge_du_client": zone_de_recharge_du_client,
     }
     return render(request, "laboutik/partial/hx_display_type_payment.html", context)
 
@@ -7733,11 +8531,10 @@ def _valider_stock_panier(articles_panier):
         if article.get("deja_commande", False):
             continue
 
-        try:
-            stock = produit.stock_inventaire
-        except Stock.DoesNotExist:
-            # Pas de gestion de stock pour ce produit, rien a verifier
-            # / No stock management for this product, nothing to check
+        stock = stock_suivi_du_produit_ou_none(produit)
+        if stock is None:
+            # Pas de stock suivi pour ce produit, rien a verifier
+            # / No tracked stock for this product, nothing to check
             continue
 
         if stock.autoriser_vente_hors_stock:
@@ -7984,13 +8781,10 @@ def _creer_lignes_articles(
         prix_centimes = article["prix_centimes"]
         weight_amount = article.get("weight_amount")
 
-        # ProductSold : snapshot du produit au moment de la vente
-        # ProductSold: product snapshot at the time of sale
-        product_sold, _ = ProductSold.objects.get_or_create(
-            product=produit,
-            event=None,
-            defaults={"categorie_article": produit.categorie_article},
-        )
+        # ProductSold : snapshot du produit au moment de la vente. Un seul par
+        # produit, meme quand deux caisses le vendent en meme temps (verrou).
+        # / ProductSold: product snapshot at the time of sale, one per product.
+        product_sold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
 
         # PriceSold : photo du prix catalogue au moment de la vente.
         # On la cherche par (produit vendu, tarif, prix) : la billetterie en ligne cree une
@@ -8097,17 +8891,14 @@ def _creer_lignes_articles(
         # (laboutik/validation_des_lignes.py:valider_les_lignes_de_la_vente).
         # / Only for a line without a sale; a sale's line takes its stock out when
         #   the sale is settled.
-        # Si le produit a un Stock lié, on décrémente automatiquement.
+        # Si le produit a un Stock suivi, on décrémente automatiquement.
         # Après décrémentation, on relit le stock depuis la DB
         # (F() ne met pas à jour l'instance en mémoire).
         # / If the product has a linked Stock, auto-decrement.
         # After decrement, re-read stock from DB (F() doesn't update in-memory instance).
-        try:
-            stock_du_produit = produit.stock_inventaire
-        except Stock.DoesNotExist:
-            # Pas de gestion de stock pour ce produit — comportement normal
-            # / No stock management for this product — normal behavior
-            stock_du_produit = None
+        # None : pas de stock, ou stock non suivi (actif=False) — comportement normal
+        # / None: no stock, or untracked stock — normal behavior
+        stock_du_produit = stock_suivi_du_produit_ou_none(produit)
 
         # Un retour de consigne ne sort rien du stock : le gobelet REVIENT. Décrémenter
         # ici retirerait un gobelet de l'inventaire au moment même où le client en
@@ -8147,9 +8938,11 @@ def _creer_lignes_articles(
 
             # Si le stock vient de passer en negatif, prevenir le caissier
             # via une alerte sur l'ecran de validation de la vente.
+            # Pas d'alerte si le stock est masque en caisse : l'alerte montre
+            # la quantite, et revient a chaque vente tant que le stock est negatif.
             # / If stock just went negative, warn the cashier via an alert
-            # on the sale validation screen.
-            if stock_devenu_negatif:
+            # on the sale validation screen. No alert when the stock is hidden.
+            if stock_devenu_negatif and stock_du_produit.afficher_en_caisse:
                 produits_stock_negatif.append(
                     {
                         "name": produit.name,
@@ -8452,13 +9245,10 @@ def _creer_lignes_articles_cascade(
         prix_obj = article_dict["price"]
         weight_amount = article_dict.get("weight_amount")
 
-        # ProductSold : snapshot du produit au moment de la vente
-        # ProductSold: product snapshot at the time of sale
-        product_sold, _ = ProductSold.objects.get_or_create(
-            product=produit,
-            event=None,
-            defaults={"categorie_article": produit.categorie_article},
-        )
+        # ProductSold : snapshot du produit au moment de la vente. Un seul par
+        # produit, meme quand deux caisses le vendent en meme temps (verrou).
+        # / ProductSold: product snapshot at the time of sale, one per product.
+        product_sold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
 
         # PriceSold : photo du prix catalogue au moment de la vente.
         # On la cherche par (produit vendu, tarif, prix) : la billetterie en ligne cree une
@@ -8581,8 +9371,66 @@ def _creer_lignes_articles_cascade(
     return toutes_les_lignes_creees
 
 
+def _contexte_newsletter_du_lieu(panier_a_adhesions):
+    """
+    Dit si le formulaire d'identification doit proposer la newsletter, et au nom de qui.
+    / Tells whether the identification form offers the newsletter, and on whose behalf.
+
+    LOCALISATION : laboutik/views.py
+
+    La case n'apparait que si les deux conditions sont vraies :
+    1. Le panier contient une adhesion. Seule l'adhesion porte le choix
+       (Membership.newsletter). Sur un panier de billets seuls, la case ne ferait rien.
+    2. Une cle Ghost ou Brevo est renseignee. C'est la meme regle que le formulaire
+       d'adhesion en ligne (BaseBillet/views.py). On teste la presence reelle de la cle :
+       un champ vide via l'admin vaut '' (pas None).
+    / Shown only if the cart holds a membership AND a Ghost or Brevo key is set.
+
+    :param panier_a_adhesions: bool, le panier contient au moins une adhesion.
+        Les vues recoivent ce drapeau en texte ("True"/"False") : elles le convertissent
+        en bool AVANT l'appel. Le texte "False" serait vrai dans un {% if %}.
+    :return: dict a fusionner dans le contexte de hx_formulaire_identification_client.html
+    """
+    newsletter_branchee = bool(GhostConfig.get_solo().ghost_key) or bool(
+        BrevoConfig.get_solo().api_key
+    )
+    newsletter_active = panier_a_adhesions is True and newsletter_branchee
+    nom_du_lieu = ""
+    if newsletter_active:
+        nom_du_lieu = Configuration.get_solo().organisation or ""
+    return {
+        "newsletter_active": newsletter_active,
+        "nom_du_lieu": nom_du_lieu,
+    }
+
+
+def _le_client_accepte_la_newsletter(request):
+    """
+    Lit le choix « Je veux recevoir des nouvelles » pose dans #addition-form.
+    / Reads the "I want to receive news" choice stored in #addition-form.
+
+    LOCALISATION : laboutik/views.py
+
+    Le champ cache `newsletter_adhesion` est ajoute par
+    hx_formulaire_identification_client.html, et retire entre deux ventes par
+    addition.js:additionOublierLeClient(). Absent = pas d'inscription (opt-in explicite).
+    / Hidden field added by the identification form, cleared between sales.
+    Absent = no subscription (explicit opt-in).
+
+    :param request: HttpRequest du paiement
+    :return: bool
+    """
+    return request.POST.get("newsletter_adhesion", "") == "true"
+
+
 def _creer_ou_renouveler_adhesion(
-    user, product, price, contribution_value=None, first_name=None, last_name=None
+    user,
+    product,
+    price,
+    contribution_value=None,
+    first_name=None,
+    last_name=None,
+    newsletter=False,
 ):
     """
     Crée ou renouvelle une adhésion (Membership) pour un utilisateur.
@@ -8614,6 +9462,9 @@ def _creer_ou_renouveler_adhesion(
     :param contribution_value: Decimal montant payé (prix libre). Si None, utilise price.prix.
     :param first_name: str prénom du membre (optionnel)
     :param last_name: str nom du membre (optionnel)
+    :param newsletter: bool, le client a coche « Je veux recevoir des nouvelles ».
+        Au renouvellement, un oui s'ajoute mais un non n'efface pas un oui donne avant.
+        / Ticked "I want news". On renewal, a yes is added, a no never erases a past yes.
     :return: Membership ou None
     """
     if user is None:
@@ -8653,6 +9504,9 @@ def _creer_ou_renouveler_adhesion(
         if last_name:
             membership_existante.last_name = last_name
             champs_a_mettre_a_jour.append("last_name")
+        if newsletter:
+            membership_existante.newsletter = True
+            champs_a_mettre_a_jour.append("newsletter")
         membership_existante.save(update_fields=champs_a_mettre_a_jour)
         return membership_existante
 
@@ -8667,6 +9521,8 @@ def _creer_ou_renouveler_adhesion(
         contribution_value=valeur_contribution,
         first_name=first_name or "",
         last_name=last_name or "",
+        # Opt-in explicite, comme en ligne / Explicit opt-in, like online
+        newsletter=newsletter,
     )
     return nouvelle_adhesion
 
@@ -8754,7 +9610,7 @@ def _fedow_a_deja_lie_la_carte(carte, user):
         carte_chez_fedow = FedowAPI().NFCcard.card_tag_id_retrieve(carte.tag_id)
     except Exception as erreur_lecture:
         logger.warning(
-            f"Verification post-echec impossible pour la carte {carte.tag_id} : "
+            f"Verification post-echec impossible pour la carte {carte_courte(carte.tag_id)} : "
             f"{erreur_lecture}"
         )
         return False
@@ -8812,7 +9668,7 @@ def _identifier_adherent(request, articles_panier, tag_id_de_la_carte=None):
             user_adhesion = carte_client.user
         except (CarteCashless.DoesNotExist, FedowInjoignable, CarteDUnLieuNonMigre) as carte_non_trouvee:
             logger.warning(
-                f"Carte NFC {tag_id_client} introuvable pour adhesion : {carte_non_trouvee}"
+                f"Carte NFC {carte_courte(tag_id_client)} introuvable pour adhesion : {carte_non_trouvee}"
             )
 
     # --- Identification 2 : l'email saisi au comptoir ---
@@ -8901,7 +9757,7 @@ def _declarer_adherent_au_reseau(user_adhesion, carte_client, ip_du_client):
         )
     except Exception as erreur_declaration:
         logger.error(
-            f"Adhesion POS : declaration de {user_adhesion.email} a Fedow impossible : "
+            f"Adhesion POS : declaration de {uuid_court(user_adhesion.pk)} a Fedow impossible : "
             f"{erreur_declaration}"
         )
         raise ValueError(_(
@@ -8931,7 +9787,7 @@ def _declarer_adherent_au_reseau(user_adhesion, carte_client, ip_du_client):
                 #   under another owner. Merge nothing locally, but the membership is still
                 #   owed and needs no wallet. The card's balance stays untouched.
                 logger.warning(
-                    f"Adhesion POS : liaison de la carte {carte_a_lier.tag_id} refusee "
+                    f"Adhesion POS : liaison de la carte {carte_courte(carte_a_lier.tag_id)} refusee "
                     f"par le reseau : {erreur_liaison}"
                 )
                 avertissements.append(_(
@@ -8944,8 +9800,8 @@ def _declarer_adherent_au_reseau(user_adhesion, carte_client, ip_du_client):
                 # caisse) : le refus est un faux negatif, la fusion locale doit avoir lieu.
                 # / The network had ALREADY linked it to this member: false negative.
                 logger.info(
-                    f"Adhesion POS : carte {carte_a_lier.tag_id} deja liee a "
-                    f"{user_adhesion.email} sur le reseau, on poursuit la fusion locale."
+                    f"Adhesion POS : carte {carte_courte(carte_a_lier.tag_id)} deja liee a "
+                    f"{uuid_court(user_adhesion.pk)} sur le reseau, on poursuit la fusion locale."
                 )
 
     return {
@@ -9058,7 +9914,7 @@ def _rattacher_la_carte_a_l_adherent(adherent, ip_du_client):
     ) as erreur_liaison:
         logger.warning(
             f"Adhesion POS complement : fusion locale de la carte "
-            f"{carte_de_l_adherent.tag_id} impossible : {erreur_liaison}"
+            f"{carte_courte(carte_de_l_adherent.tag_id)} impossible : {erreur_liaison}"
         )
         adherent["avertissements"].append(_(
             "La carte n'a pas pu etre rattachee au membre. L'adhesion "
@@ -9165,7 +10021,7 @@ def _creer_adhesions_depuis_panier(
             # / Race between two tills, or a balance moving under our feet. No merge, but
             #   the membership is still owed: create it and warn the cashier.
             logger.warning(
-                f"Adhesion POS : fusion locale de la carte {carte_client.tag_id} "
+                f"Adhesion POS : fusion locale de la carte {carte_courte(carte_client.tag_id)} "
                 f"impossible : {erreur_liaison}"
             )
             adherent["avertissements"].append(_(
@@ -9201,6 +10057,7 @@ def _creer_adhesions_depuis_panier(
             contribution_value=contribution,
             first_name=prenom,
             last_name=nom,
+            newsletter=_le_client_accepte_la_newsletter(request),
         )
 
         # Rattacher la Membership a sa LigneArticle
@@ -9348,7 +10205,7 @@ def _creer_billets_depuis_panier(request, articles_panier, lignes_articles=None)
             carte_client = CarteCashless.objects.get(tag_id=tag_id_client)
             user_billet = carte_client.user
         except CarteCashless.DoesNotExist:
-            logger.warning(f"Carte NFC {tag_id_client} introuvable pour billetterie")
+            logger.warning(f"Carte NFC {carte_courte(tag_id_client)} introuvable pour billetterie")
 
     email_client = request.POST.get("email_adhesion", "").strip().lower()
     if email_client and user_billet is None:
@@ -9381,13 +10238,14 @@ def _creer_billets_depuis_panier(request, articles_panier, lignes_articles=None)
             }
         articles_par_event[event_uuid]["articles"].append(article)
 
-    # --- Construire un index LigneArticle par product_uuid pour le rattachement ---
-    # / Build a LigneArticle index by product_uuid for linking
+    # --- Index des LigneArticle par product_uuid, pour le rattachement ---
+    # Une LISTE par produit : un pass a une ligne par événement.
+    # / A LIST per product: a pass has one line per event.
     lignes_par_product = {}
     if lignes_articles:
         for ligne in lignes_articles:
             product_uuid = str(ligne.pricesold.productsold.product.uuid)
-            lignes_par_product[product_uuid] = ligne
+            lignes_par_product.setdefault(product_uuid, []).append(ligne)
 
     reservations_creees = []
 
@@ -9450,31 +10308,41 @@ def _creer_billets_depuis_panier(request, articles_panier, lignes_articles=None)
 
             # ProductSold avec event renseigne (contrairement aux ventes classiques)
             # / ProductSold with event set (unlike standard sales)
-            product_sold, _created = ProductSold.objects.get_or_create(
-                product=product,
-                event=event_locked,
-                defaults={"categorie_article": product.categorie_article},
+            product_sold = obtenir_ou_creer_produit_vendu(
+                produit=product,
+                evenement=event_locked,
             )
 
             # PriceSold : photo du prix catalogue, cherchee par (produit vendu, tarif, prix),
             # doublons possibles (une photo par montant vendu en ligne, code promo).
             # / PriceSold: catalogue price snapshot; duplicates are allowed.
+            # Billet de pass : photo au prix de sa ligne, pour que Ticket.paid() rende la part
+            # de cet événement et pas le pass entier.
+            # / Pass ticket: snapshot at its line price, so Ticket.paid() returns its share.
+            prix_du_billet = article.get("prix_dans_le_pass", price.prix)
             price_sold = PriceSold.objects.filter(
                 productsold=product_sold,
                 price=price,
-                prix=price.prix,
+                prix=prix_du_billet,
             ).first()
             if price_sold is None:
                 price_sold = PriceSold.objects.create(
                     productsold=product_sold,
                     price=price,
-                    prix=price.prix,
+                    prix=prix_du_billet,
                 )
 
-            for _i in range(quantite):
+            identifiants_des_passes = article.get("identifiants_des_passes")
+            if identifiants_des_passes is None:
+                identifiants_des_passes = []
+                for _numero_du_billet in range(quantite):
+                    identifiants_des_passes.append(None)
+
+            for numero_du_billet in range(quantite):
                 ticket = Ticket.objects.create(
                     reservation=reservation,
                     pricesold=price_sold,
+                    pass_vendu=identifiants_des_passes[numero_du_billet],
                     status=Ticket.NOT_SCANNED,
                     first_name=prenom or user_billet.first_name or "",
                     last_name=nom or user_billet.last_name or "",
@@ -9488,9 +10356,20 @@ def _creer_billets_depuis_panier(request, articles_panier, lignes_articles=None)
 
             # Rattacher la LigneArticle a la reservation
             # / Link the LigneArticle to the reservation
+            # Première ligne libre du produit au prix unitaire de l'article, sinon la
+            # première ligne libre.
+            # / First free line of the product at the article's unit price, else the first.
             product_uuid = str(product.uuid)
-            ligne_correspondante = lignes_par_product.get(product_uuid)
+            lignes_libres_du_produit = lignes_par_product.get(product_uuid, [])
+            ligne_correspondante = None
+            for ligne_libre in lignes_libres_du_produit:
+                if ligne_libre.amount == article["prix_centimes"]:
+                    ligne_correspondante = ligne_libre
+                    break
+            if ligne_correspondante is None and lignes_libres_du_produit:
+                ligne_correspondante = lignes_libres_du_produit[0]
             if ligne_correspondante:
+                lignes_libres_du_produit.remove(ligne_correspondante)
                 ligne_correspondante.reservation = reservation
                 ligne_correspondante.save(update_fields=["reservation"])
 
@@ -9802,7 +10681,9 @@ def _refus_si_moyen_interdit_pour_une_table(request, code_du_moyen, panier_gratu
     )
 
 
-def _articles_du_panier_et_de_l_addition(donnees_post, point_de_vente):
+def _articles_du_panier_et_de_l_addition(
+    donnees_post, point_de_vente, recharge_permise=False
+):
     """
     Les articles a encaisser : le panier, plus l'addition de la table s'il y en a une.
     / The articles to collect: the cart, plus the table bill if any.
@@ -9818,10 +10699,15 @@ def _articles_du_panier_et_de_l_addition(donnees_post, point_de_vente):
 
     :param donnees_post: request.POST
     :param point_de_vente: PointDeVente
+    :param recharge_permise: transmis tel quel a `_extraire_articles_du_panier`
+        (True seulement si le responsable est en mode recharge,
+        voir _le_responsable_peut_recharger)
     :return: liste de dicts au format de `_extraire_articles_du_panier`
     :raises ValueError: comme `_extraire_articles_du_panier`
     """
-    articles_du_panier = _extraire_articles_du_panier(donnees_post, point_de_vente)
+    articles_du_panier = _extraire_articles_du_panier(
+        donnees_post, point_de_vente, recharge_permise=recharge_permise
+    )
 
     table, vente_de_l_addition = _addition_de_table_postee(donnees_post)
     if vente_de_l_addition is None:
@@ -10060,7 +10946,7 @@ def _reponse_vente_incoherente(request, erreur_d_egalite):
     )
 
 
-def _url_de_la_grille_des_tables(uuid_pv, tag_id_carte_manager, type_app):
+def _url_de_la_grille_des_tables(uuid_pv, type_app):
     """
     L'adresse du point de vente sans id_table : la grille des tables.
     / The POS address without id_table: the table grid.
@@ -10068,7 +10954,6 @@ def _url_de_la_grille_des_tables(uuid_pv, tag_id_carte_manager, type_app):
     parametres_de_la_grille = urlencode(
         {
             "uuid_pv": uuid_pv,
-            "tag_id_cm": tag_id_carte_manager,
             "type_app": type_app,
         }
     )
@@ -10091,7 +10976,6 @@ def _bandeau_de_table_hors_bande(request, table, donnees_post):
         "addition_de_table": resume_de_l_addition(table),
         "url_de_la_grille_des_tables": _url_de_la_grille_des_tables(
             donnees_post.get("uuid_pv", ""),
-            donnees_post.get("tag_id_cm", ""),
             donnees_post.get("type_app", "unknown"),
         ),
         "hors_bande": True,
@@ -10210,12 +11094,11 @@ def _ouvrir_la_vente_de_caisse(
             carte=carte_client,
         )
 
-    tag_id_carte_manager = request.POST.get("tag_id_cm", "")
     return ouvrir_vente(
         origine=SaleOrigin.LABOUTIK,
         nature=nature_de_la_vente,
         point_de_vente=point_de_vente,
-        operateur=_operateur_de_la_caisse(request, tag_id_carte_manager),
+        operateur=_operateur_de_la_caisse(request),
         client=client_de_la_vente,
         carte=carte_client,
         idempotency_key=str(uuid_transaction),
@@ -10281,7 +11164,6 @@ class ViderCarteSerializer(serializers.Serializer):
     """
 
     tag_id = serializers.CharField(max_length=8)
-    tag_id_cm = serializers.CharField(max_length=8)
     uuid_pv = serializers.UUIDField()
     vider_carte = serializers.BooleanField(required=False, default=False)
     # Choix fait dans la popup retour carte (hx_card_feedback.html).
@@ -10295,9 +11177,6 @@ class ViderCarteSerializer(serializers.Serializer):
     )
 
     def validate_tag_id(self, value):
-        return value.strip().upper()
-
-    def validate_tag_id_cm(self, value):
         return value.strip().upper()
 
 
@@ -10323,7 +11202,20 @@ class PaiementViewSet(viewsets.ViewSet):
     - retour_carte()   → affiche le solde de la carte scannée / shows the scanned card balance
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
+    # HasResponsableCaisseEnSession : un responsable a ouvert la caisse (laboutik/permissions.py).
+    # / Paired terminal or venue admin, then: a manager opened the register.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture (voir la fonction).
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
 
     # ----------------------------------------------------------------------- #
     #  Garde stock au clic : texte du refus                                    #
@@ -10376,10 +11268,7 @@ class PaiementViewSet(viewsets.ViewSet):
         produit = get_object_or_404(
             Product, uuid=serializer.validated_data["product_uuid"]
         )
-        try:
-            stock = produit.stock_inventaire
-        except Stock.DoesNotExist:
-            stock = None
+        stock = stock_suivi_du_produit_ou_none(produit)
 
         # Pas de stock gere, ou vente hors stock autorisee : l'ajout etait permis.
         # Le badge de la tuile etait en retard sur la base.
@@ -10475,10 +11364,9 @@ class PaiementViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=404
             )
 
-        # --- Vérifier que la carte primaire a accès au PV ---
-        # --- Check that the primary card has access to the PV ---
-        tag_id_carte_manager = request.POST.get("tag_id_cm", "")
-        _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv)
+        # --- Vérifier que le responsable de la caisse a accès au PV ---
+        # --- Check that the register's manager has access to the PV ---
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
         state = _construire_state(point_de_vente, user=request.user)
 
@@ -10488,7 +11376,9 @@ class PaiementViewSet(viewsets.ViewSet):
         # / With a table: the cart + the table bill.
         try:
             articles_panier = _articles_du_panier_et_de_l_addition(
-                request.POST, point_de_vente
+                request.POST,
+                point_de_vente,
+                recharge_permise=_le_responsable_peut_recharger(request),
             )
         except ValueError as e:
             context_erreur = {
@@ -10599,12 +11489,12 @@ class PaiementViewSet(viewsets.ViewSet):
         # / Payment methods as CSV for propagation through HTMX templates
         moyens_paiement_csv = ",".join(moyens_paiement_disponibles)
 
-        # Tuile OFFRIR : carte primaire en mode gerant et panier offrable.
-        # / GIFT tile: manager-mode primary card and giftable cart.
+        # Tuile OFFRIR : responsable en mode gerant et panier offrable.
+        # / GIFT tile: manager-mode register manager and giftable cart.
         # Une addition de table s'offre aussi (MOYENS_D_UNE_ADDITION_DE_TABLE).
         # / A table bill can be gifted too.
         est_mode_gerant = _panier_peut_etre_offert(
-            articles_panier, tag_id_carte_manager
+            articles_panier, request
         ) and "gift" in _moyens_d_une_addition_de_table(["gift"], request.POST)
 
         # Tuile PARTAGER : le panier peut etre partage (_raison_du_refus_du_partage).
@@ -10815,10 +11705,9 @@ class PaiementViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=404
             )
 
-        # --- Vérifier que la carte primaire a accès au PV ---
-        # --- Check that the primary card has access to the PV ---
-        tag_id_carte_manager = donnees_paiement.get("tag_id_cm", "")
-        _valider_carte_primaire_pour_pv(tag_id_carte_manager, uuid_pv)
+        # --- Vérifier que le responsable de la caisse a accès au PV ---
+        # --- Check that the register's manager has access to the PV ---
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
         state = _construire_state(point_de_vente, user=request.user)
 
@@ -10848,7 +11737,9 @@ class PaiementViewSet(viewsets.ViewSet):
         # / With a table: the cart + the table bill.
         try:
             articles_panier = _articles_du_panier_et_de_l_addition(
-                request.POST, point_de_vente
+                request.POST,
+                point_de_vente,
+                recharge_permise=_le_responsable_peut_recharger(request),
             )
         except ValueError as e:
             context_erreur = {
@@ -10919,6 +11810,14 @@ class PaiementViewSet(viewsets.ViewSet):
         if consigne_dans_panier:
             total_en_euros = abs(total_en_euros)
             total_centimes = abs(total_centimes)
+        donnees_paiement["total"] = total_centimes
+
+        # Le total affiche a l'ecran de succes (payment.total) est celui du SERVEUR.
+        # Le champ « total » du formulaire est calcule par le JS a partir des lignes
+        # affichees : il ignore les recharges ajoutees par la zone de l'ecran
+        # « client identifie » (champs caches sans ligne d'affichage).
+        # / The success screen total is the SERVER total; the form's "total" field
+        #   ignores the top-ups added from the identified-client zone.
         donnees_paiement["total"] = total_centimes
 
         moyen_paiement_code = donnees_paiement.get("moyen_paiement", "")
@@ -11098,7 +11997,7 @@ class PaiementViewSet(viewsets.ViewSet):
         # --- Panier offert : gratuit (billet a 0 €) ou OFFRIR du gerant ---
         # Le bouton « Valider » d'un panier gratuit et la tuile OFFRIR envoient
         # moyen_paiement=gift : la vente est enregistree « Offert » (FREE).
-        # Le serveur decide seul : le total recalcule vaut 0, ou la carte primaire
+        # Le serveur decide seul : le total recalcule vaut 0, ou le responsable
         # est en mode gerant (lu en base) et le panier est offrable. Sans cette
         # garde, un POST force offrirait n'importe quel panier.
         # / Gifted cart: free (0 € ticket) or the manager's GIFT. The server alone
@@ -11106,7 +12005,7 @@ class PaiementViewSet(viewsets.ViewSet):
         if moyen_paiement_code == "gift":
             panier_est_gratuit = total_centimes == 0 and len(articles_panier) > 0
             panier_offert_par_le_gerant = _panier_peut_etre_offert(
-                articles_panier, donnees_paiement.get("tag_id_cm", "")
+                articles_panier, request
             )
             if not panier_est_gratuit and not panier_offert_par_le_gerant:
                 context_erreur = {
@@ -11830,9 +12729,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 origine=SaleOrigin.LABOUTIK,
                 nature=Vente.Nature.AVOIR,
                 point_de_vente=point_de_vente,
-                operateur=_operateur_de_la_caisse(
-                    request, request.POST.get("tag_id_cm", "")
-                ),
+                operateur=_operateur_de_la_caisse(request),
                 client=carte_client.user,
                 carte=carte_client,
                 idempotency_key=str(uuid_transaction),
@@ -12177,10 +13074,10 @@ class PaiementViewSet(viewsets.ViewSet):
                 context_insuffisant = {
                     "currency_data": CURRENCY_DATA,
                     "payment": donnees_paiement,
-                    "card": {"name": carte_client.tag_id},
-                    # Reference courte « ·· 4F2A » et soldes en pastilles
-                    # / Short reference and balances as pills
-                    "carte_ref": carte_client.tag_id[-4:],
+                    "card": {"name": carte_client.number},
+                    # Numero imprime (jamais le tag NFC) et soldes en pastilles
+                    # / Printed number (never the NFC tag) and balances as pills
+                    "carte_ref": carte_client.number,
                     "soldes": _soldes_locaux_pour_affichage(wallet_client),
                     "monnaie_name": asset_cible.name,
                     # Il manque des points : le popup affiche leur nom, et ne
@@ -12360,6 +13257,8 @@ class PaiementViewSet(viewsets.ViewSet):
             context_complement = {
                 "action": "initUrlAddition();",
                 "tag_id_carte1": tag_id_client,
+                # Affiche a l'ecran a la place du tag NFC. / Shown instead of the NFC tag.
+                "numero_imprime_carte1": carte_client.number,
                 "detail_cascade": detail_cascade_affichage,
                 "cascade_carte1_json": cascade_json,
                 "total_nfc_carte1": total_nfc,
@@ -12400,7 +13299,7 @@ class PaiementViewSet(viewsets.ViewSet):
             try:
                 transactions_legacy = _debiter_legacy(
                     carte_client,
-                    request.POST.get("tag_id_cm", ""),
+                    _tag_de_la_carte_qui_signe(request),
                     montant_legacy,
                     uuid_transaction,
                 )
@@ -12439,7 +13338,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 uuids_des_transactions_legacy.append(str(transaction_legacy[3]))
             message_d_incident_legacy = (
                 f"INCIDENT legacy débité sans LigneArticle — "
-                f"uuid_transaction={uuid_transaction} carte={carte_client.tag_id} "
+                f"uuid_transaction={uuid_transaction} carte={carte_courte(carte_client.tag_id)} "
                 f"montant_legacy={montant_legacy} "
                 f"transactions_legacy={', '.join(uuids_des_transactions_legacy)} : "
                 f"régularisation manuelle requise."
@@ -12553,9 +13452,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         nature=Vente.Nature.VENTE,
                         unite=unite_de_la_vente,
                         point_de_vente=point_de_vente,
-                        operateur=_operateur_de_la_caisse(
-                            request, request.POST.get("tag_id_cm", "")
-                        ),
+                        operateur=_operateur_de_la_caisse(request),
                         client=client_de_la_vente,
                         carte=carte_client,
                         idempotency_key=str(uuid_transaction),
@@ -12731,7 +13628,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         ) as erreur_liaison:
                             logger.warning(
                                 f"Adhesion POS NFC : fusion locale de la carte "
-                                f"{carte_client.tag_id} impossible : {erreur_liaison}"
+                                f"{carte_courte(carte_client.tag_id)} impossible : {erreur_liaison}"
                             )
                             adherent["avertissements"].append(_(
                                 "La carte n'a pas pu etre rattachee au membre. L'adhesion "
@@ -12743,6 +13640,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             membre_adhesion,
                             article_ad["product"],
                             article_ad["price"],
+                            newsletter=_le_client_accepte_la_newsletter(request),
                         )
                         # Payee en points : l'adhesion garde le moyen NON_MONETAIRE,
                         # et `contribution_value` le prix du tarif, en unites de la
@@ -12795,10 +13693,10 @@ class PaiementViewSet(viewsets.ViewSet):
             context_insuffisant = {
                 "currency_data": CURRENCY_DATA,
                 "payment": donnees_paiement,
-                "card": {"name": carte_client.tag_id},
-                # Reference courte « ·· 4F2A » et soldes en pastilles
-                # / Short reference and balances as pills
-                "carte_ref": carte_client.tag_id[-4:],
+                "card": {"name": carte_client.number},
+                # Numero imprime (jamais le tag NFC) et soldes en pastilles
+                # / Printed number (never the NFC tag) and balances as pills
+                "carte_ref": carte_client.number,
                 "soldes": _soldes_locaux_pour_affichage(wallet_client),
                 "monnaie_name": nom_monnaie_fallback,
                 "payments_accepted": {
@@ -12834,7 +13732,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 )
             logger.error(
                 f"Vente NFC refusée (égalité rompue) — uuid_transaction={uuid_transaction} "
-                f"carte={carte_client.tag_id} : {erreur_d_egalite}"
+                f"carte={carte_courte(carte_client.tag_id)} : {erreur_d_egalite}"
             )
             context_erreur = {
                 "action": "initUrlAddition();",
@@ -13010,6 +13908,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "panier_a_adhesions": panier_a_adhesions,
             "panier_a_billets": panier_a_billets,
             "moyens_paiement_csv": moyens_paiement_csv,
+            **_contexte_newsletter_du_lieu(panier_a_adhesions == "True"),
         }
         return render(
             request,
@@ -13073,13 +13972,66 @@ class PaiementViewSet(viewsets.ViewSet):
         total_en_euros = 0
         total_centimes = 0
         point_de_vente = None
+        zone_de_recharge_permise = False
+        reaffichage_apres_un_appui = False
         uuid_pv = request.POST.get("uuid_pv")
         if uuid_pv:
             try:
                 point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
+                recharge_permise = _le_responsable_peut_recharger(request)
                 articles_panier = _articles_du_panier_et_de_l_addition(
-                    request.POST, point_de_vente
+                    request.POST,
+                    point_de_vente,
+                    recharge_permise=recharge_permise,
                 )
+
+                # Zone « Ajouter une recharge » : ses conditions se testent sur le
+                # panier RECU. Un appui (« +5 » ou « Retirer ») modifie une copie
+                # du POST, puis le panier est extrait a nouveau.
+                # / "Add a top-up" zone: conditions tested on the RECEIVED cart. A tap
+                #   edits a POST copy, then the cart is extracted again.
+                zone_de_recharge_permise = _la_zone_de_recharge_du_client_est_permise(
+                    request,
+                    point_de_vente,
+                    articles_panier,
+                    tag_id,
+                    panier_a_recharges,
+                )
+                # L'appui est valide par un serializer. Un appui invalide (valeur
+                # forgee, recharge offerte, tarif libre) est ignore : la popup est
+                # reaffichee sans nouvelle ligne.
+                # / The tap is validated by a serializer. An invalid tap is ignored.
+                recharge_choisie = None
+                retirer_les_recharges = False
+                produits_de_recharge_payante = []
+                if zone_de_recharge_permise:
+                    produits_de_recharge_payante = _produits_de_recharge_payante_du_lieu()
+                    serializer_de_l_appui = AppuiZoneRechargeClientSerializer(
+                        data=request.POST,
+                        context={"produits_de_recharge_payante": produits_de_recharge_payante},
+                    )
+                    if serializer_de_l_appui.is_valid():
+                        recharge_choisie = serializer_de_l_appui.validated_data.get(
+                            "recharge_du_client"
+                        )
+                        retirer_les_recharges = serializer_de_l_appui.validated_data.get(
+                            "retirer_les_recharges_du_client", False
+                        )
+                if recharge_choisie is not None or retirer_les_recharges:
+                    reaffichage_apres_un_appui = True
+                    donnees_du_panier = request.POST.copy()
+                    _appliquer_l_appui_de_la_zone_de_recharge(
+                        donnees_du_panier,
+                        recharge_choisie,
+                        retirer_les_recharges,
+                        produits_de_recharge_payante,
+                    )
+                    articles_panier = _articles_du_panier_et_de_l_addition(
+                        donnees_du_panier,
+                        point_de_vente,
+                        recharge_permise=recharge_permise,
+                    )
+
                 total_centimes = _calculer_total_panier_centimes(articles_panier)
                 total_en_euros = total_centimes / 100
             except (PointDeVente.DoesNotExist, ValueError):
@@ -13132,10 +14084,14 @@ class PaiementViewSet(viewsets.ViewSet):
                     "prenom": prenom,
                     "nom": nom,
                     "erreur": premiere_erreur,
+                    # Garde la case newsletter cochee si le formulaire revient en erreur
+                    # / Keep the newsletter box ticked if the form comes back with an error
+                    "newsletter_cochee": request.POST.get("newsletter_adhesion", ""),
                     "panier_a_recharges": panier_a_recharges,
                     "panier_a_adhesions": panier_a_adhesions,
                     "panier_a_billets": panier_a_billets,
                     "moyens_paiement_csv": moyens_paiement_csv,
+                    **_contexte_newsletter_du_lieu(panier_a_adhesions),
                 }
                 return render(
                     request,
@@ -13188,9 +14144,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     origine=SaleOrigin.LABOUTIK,
                     nature=Vente.Nature.VENTE,
                     point_de_vente=point_de_vente,
-                    operateur=_operateur_de_la_caisse(
-                        request, request.POST.get("tag_id_cm", "")
-                    ),
+                    operateur=_operateur_de_la_caisse(request),
                     client=carte.user,
                     carte=carte,
                 )
@@ -13234,13 +14188,18 @@ class PaiementViewSet(viewsets.ViewSet):
                 "original_payment": None,
                 "uuid_transaction": "",
                 "uuid_pv": uuid_pv or "",
-                # Infos supplementaires pour l'ecran de succes NFC
-                # / Additional info for NFC success screen
-                "carte_tag_id": carte.tag_id,
                 "articles_pour_recapitulatif": articles_pour_recapitulatif,
             }
             return render(
                 request, "laboutik/partial/hx_return_payment_success.html", context
+            )
+
+        # Donnees de la zone « Ajouter une recharge », ou None si elle est cachee.
+        # / "Add a top-up" zone data, or None when hidden.
+        zone_de_recharge_du_client = None
+        if zone_de_recharge_permise:
+            zone_de_recharge_du_client = _contexte_de_la_zone_de_recharge_du_client(
+                articles_panier, reaffichage_apres_un_appui
             )
 
         # User identifie → ecran recapitulatif avec articles et boutons de paiement
@@ -13274,6 +14233,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 panier_a_recharges=panier_a_recharges,
                 panier_a_adhesions=panier_a_adhesions,
                 panier_a_billets=panier_a_billets,
+                zone_de_recharge_du_client=zone_de_recharge_du_client,
             )
 
         # ------------------------------------------------------------------
@@ -13314,6 +14274,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     "panier_a_adhesions": panier_a_adhesions,
                     "panier_a_billets": panier_a_billets,
                     "moyens_paiement_csv": moyens_paiement_csv,
+                    **_contexte_newsletter_du_lieu(panier_a_adhesions),
                 }
                 return render(
                     request,
@@ -13342,12 +14303,13 @@ class PaiementViewSet(viewsets.ViewSet):
                 moyens_paiement_du_post=moyens_paiement,
                 client_email="",
                 client_prenom=_("Carte anonyme"),
-                client_nom=carte.tag_id,
+                client_nom=carte.number,
                 client_solde=solde_carte,
                 tag_id=tag_id,
                 panier_a_recharges=panier_a_recharges,
                 panier_a_adhesions=panier_a_adhesions,
                 panier_a_billets=panier_a_billets,
+                zone_de_recharge_du_client=zone_de_recharge_du_client,
             )
 
         # Aucune info → formulaire vierge
@@ -13357,6 +14319,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "panier_a_adhesions": panier_a_adhesions,
             "panier_a_billets": panier_a_billets,
             "moyens_paiement_csv": moyens_paiement_csv,
+            **_contexte_newsletter_du_lieu(panier_a_adhesions),
         }
         return render(
             request,
@@ -13416,23 +14379,26 @@ class PaiementViewSet(viewsets.ViewSet):
 
     @action(
         detail=False,
-        methods=["get"],
+        methods=["post"],
         url_path="lire_nfc_complement",
         url_name="lire_nfc_complement",
     )
     def lire_nfc_complement(self, request):
         """
-        GET /laboutik/paiement/lire_nfc_complement/
+        POST /laboutik/paiement/lire_nfc_complement/
         Affiche l'écran d'attente NFC pour la 2ème carte (complément).
-        Les données cascade de la carte1 sont propagées via query params.
-        / Displays the NFC wait screen for the 2nd card (complement).
-        Card1 cascade data is propagated via query params.
+        Les données de la carte 1 (tag, cascade, total) arrivent dans le corps du
+        POST, depuis les champs cachés de #complement-form (hx_complement_paiement.html).
+        POST et non GET : le tag de la carte du client ne doit jamais passer dans une
+        URL (journaux d'accès du serveur et du proxy).
+        / Displays the NFC wait screen for the 2nd card (complement). Card 1 data
+          comes in the POST body. POST, not GET: the card tag must never be in a URL.
 
         LOCALISATION : laboutik/views.py
         """
-        tag_id_carte1 = request.GET.get("tag_id_carte1", "")
-        cascade_carte1_json = request.GET.get("cascade_carte1", "[]")
-        total_nfc_carte1 = request.GET.get("total_nfc_carte1", "0")
+        tag_id_carte1 = request.POST.get("tag_id_carte1", "")
+        cascade_carte1_json = request.POST.get("cascade_carte1", "[]")
+        total_nfc_carte1 = request.POST.get("total_nfc_carte1", "0")
 
         context = {
             "tag_id_carte1": tag_id_carte1,
@@ -13540,7 +14506,9 @@ class PaiementViewSet(viewsets.ViewSet):
         # / With a table: the cart + the table bill.
         try:
             articles_panier = _articles_du_panier_et_de_l_addition(
-                request.POST, point_de_vente
+                request.POST,
+                point_de_vente,
+                recharge_permise=_le_responsable_peut_recharger(request),
             )
         except ValueError as e:
             context_erreur = {
@@ -13874,7 +14842,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 try:
                     transactions_legacy = _debiter_legacy(
                         carte1,
-                        request.POST.get("tag_id_cm", ""),
+                        _tag_de_la_carte_qui_signe(request),
                         montant_legacy,
                         uuid_transaction,
                     )
@@ -13915,7 +14883,7 @@ class PaiementViewSet(viewsets.ViewSet):
             if lignes_legacy:
                 message_d_incident_legacy = (
                     f"INCIDENT legacy débité sans LigneArticle (complément, atomic échoué) — "
-                    f"uuid_transaction={uuid_transaction} carte={carte1.tag_id} "
+                    f"uuid_transaction={uuid_transaction} carte={carte_courte(carte1.tag_id)} "
                     f"montant_legacy={montant_legacy} "
                     f"transactions_legacy={', '.join(uuids_des_transactions_legacy)} : "
                     f"régularisation manuelle requise."
@@ -13969,9 +14937,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             origine=SaleOrigin.LABOUTIK,
                             nature=Vente.Nature.VENTE,
                             point_de_vente=point_de_vente,
-                            operateur=_operateur_de_la_caisse(
-                                request, request.POST.get("tag_id_cm", "")
-                            ),
+                            operateur=_operateur_de_la_caisse(request),
                             client=client_de_la_vente,
                             carte=carte1,
                             idempotency_key=str(uuid_transaction),
@@ -14169,6 +15135,7 @@ class PaiementViewSet(viewsets.ViewSet):
                                     "prenom_adhesion", ""
                                 ).strip(),
                                 last_name=request.POST.get("nom_adhesion", "").strip(),
+                                newsletter=_le_client_accepte_la_newsletter(request),
                             )
                             if membership:
                                 product_uuid_ad = str(article_ad["product"].uuid)
@@ -14224,7 +15191,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     logger.error(message_d_incident_legacy)
                 logger.error(
                     f"Vente complément refusée (égalité rompue) — "
-                    f"uuid_transaction={uuid_transaction} carte={carte1.tag_id} : "
+                    f"uuid_transaction={uuid_transaction} carte={carte_courte(carte1.tag_id)} : "
                     f"{erreur_d_egalite}"
                 )
                 context_erreur = {
@@ -14256,7 +15223,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 if lignes_legacy:
                     logger.error(
                         f"INCIDENT : débit legacy orphelin (complément, exception atomic) — "
-                        f"carte={carte1.tag_id} montant_legacy_centimes={montant_legacy} "
+                        f"carte={carte_courte(carte1.tag_id)} montant_legacy_centimes={montant_legacy} "
                         f"transactions_legacy={', '.join(uuids_des_transactions_legacy)} "
                         f"uuid_transaction={uuid_transaction} exception={e}"
                     )
@@ -14503,7 +15470,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 try:
                     transactions_legacy_c2 = _debiter_legacy(
                         carte2,
-                        request.POST.get("tag_id_cm", ""),
+                        _tag_de_la_carte_qui_signe(request),
                         montant_legacy_c2,
                         uuid_transaction,
                     )
@@ -14554,14 +15521,14 @@ class PaiementViewSet(viewsets.ViewSet):
                 for asset_d, montant_d in debits_affichage_c1.items():
                     detail_cascade_affichage.append(
                         {
-                            "name": f"{asset_d.name} ({tag_id_carte1})",
+                            "name": f"{asset_d.name} ({carte1.number})",
                             "montant_euros": f"{montant_d / 100:.2f}",
                         }
                     )
                 for asset_d, montant_d in debits_affichage_c2.items():
                     detail_cascade_affichage.append(
                         {
-                            "name": f"{asset_d.name} ({tag_id_carte2})",
+                            "name": f"{asset_d.name} ({carte2.number})",
                             "montant_euros": f"{montant_d / 100:.2f}",
                         }
                     )
@@ -14573,7 +15540,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 if montant_legacy_c1 > 0:
                     detail_cascade_affichage.append(
                         {
-                            "name": f"TiBillet ({tag_id_carte1})",
+                            "name": f"TiBillet ({carte1.number})",
                             "montant_euros": f"{montant_legacy_c1 / 100:.2f}",
                         }
                     )
@@ -14596,6 +15563,10 @@ class PaiementViewSet(viewsets.ViewSet):
                     # formulaire pour regler le reste en especes / CB.
                     # / Card 2: shown in the bill, and sent back by the form.
                     "tag_id_carte2": tag_id_carte2,
+                    # Affiches a l'ecran a la place des tags NFC.
+                    # / Shown instead of the NFC tags.
+                    "numero_imprime_carte1": carte1.number,
+                    "numero_imprime_carte2": carte2.number,
                     "total_nfc_carte2_euros": f"{total_nfc_carte2_centimes / 100:.2f}",
                     "detail_cascade": detail_cascade_affichage,
                     "cascade_carte1_json": cascade_json_rerender,
@@ -14674,7 +15645,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 try:
                     transactions_legacy_c1 = _debiter_legacy(
                         carte1,
-                        request.POST.get("tag_id_cm", ""),
+                        _tag_de_la_carte_qui_signe(request),
                         montant_legacy_c1,
                         uuid_transaction,
                     )
@@ -14698,7 +15669,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             f"INCIDENT legacy débité sans LigneArticle (2ème carte, "
                             f"débit legacy de la carte 1 échoué) — "
                             f"uuid_transaction={uuid_transaction} "
-                            f"carte2={carte2.tag_id} "
+                            f"carte2={carte_courte(carte2.tag_id)} "
                             f"montant_legacy={montant_legacy_c2} "
                             f"transactions_legacy="
                             f"{', '.join(uuids_des_transactions_legacy_c2)} : "
@@ -14742,12 +15713,12 @@ class PaiementViewSet(viewsets.ViewSet):
             debits_legacy_a_journaliser = []
             if transactions_legacy_c1:
                 debits_legacy_a_journaliser.append(
-                    f"carte1={carte1.tag_id} montant_legacy={montant_legacy_c1} "
+                    f"carte1={carte_courte(carte1.tag_id)} montant_legacy={montant_legacy_c1} "
                     f"transactions_legacy={', '.join(uuids_des_transactions_legacy_c1)}"
                 )
             if transactions_legacy_c2:
                 debits_legacy_a_journaliser.append(
-                    f"carte2={carte2.tag_id} montant_legacy={montant_legacy_c2} "
+                    f"carte2={carte_courte(carte2.tag_id)} montant_legacy={montant_legacy_c2} "
                     f"transactions_legacy={', '.join(uuids_des_transactions_legacy_c2)}"
                 )
             message_d_incident_legacy = ""
@@ -14811,9 +15782,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             origine=SaleOrigin.LABOUTIK,
                             nature=Vente.Nature.VENTE,
                             point_de_vente=point_de_vente,
-                            operateur=_operateur_de_la_caisse(
-                                request, request.POST.get("tag_id_cm", "")
-                            ),
+                            operateur=_operateur_de_la_caisse(request),
                             client=client_de_la_vente,
                             carte=carte1,
                             idempotency_key=str(uuid_transaction),
@@ -15069,6 +16038,7 @@ class PaiementViewSet(viewsets.ViewSet):
                                     "prenom_adhesion", ""
                                 ).strip(),
                                 last_name=request.POST.get("nom_adhesion", "").strip(),
+                                newsletter=_le_client_accepte_la_newsletter(request),
                             )
                             if membership:
                                 product_uuid_ad = str(article_ad["product"].uuid)
@@ -15125,8 +16095,8 @@ class PaiementViewSet(viewsets.ViewSet):
                     logger.error(message_d_incident_legacy)
                 logger.error(
                     f"Vente 2ème carte refusée (égalité rompue) — "
-                    f"uuid_transaction={uuid_transaction} carte1={carte1.tag_id} "
-                    f"carte2={carte2.tag_id} : {erreur_d_egalite}"
+                    f"uuid_transaction={uuid_transaction} carte1={carte_courte(carte1.tag_id)} "
+                    f"carte2={carte_courte(carte2.tag_id)} : {erreur_d_egalite}"
                 )
                 context_erreur = {
                     "action": "initUrlAddition();",
@@ -15324,14 +16294,19 @@ class PaiementViewSet(viewsets.ViewSet):
         prenom_carte = carte.user.first_name if carte.user else None
         couleur_fond = "--success" if email_carte else "--warning"
 
-        # 6. Zone « Recharger » : les produits de recharge du lieu, toujours
-        #    proposes des que le point de vente courant est connu. uuid_pv vient
-        #    de #addition-form (hx-include sur #form-check-nfc, voir hx_check_card.html).
-        # 6. "Top up" zone: the venue top-up products, always offered as soon as
-        #    the current POS is known. uuid_pv comes from #addition-form.
+        # 6. Zone « Recharger » : les produits de recharge du point de vente courant.
+        #    uuid_pv vient de #addition-form (hx-include sur #form-check-nfc, voir
+        #    hx_check_card.html). Le responsable vient de la session.
+        #    La zone ne s'affiche que si le responsable est en mode recharge,
+        #    et seulement avec un PV valide.
+        # 6. "Top up" zone: the current POS top-up products. uuid_pv comes from
+        #    #addition-form, the manager from the session. Shown only if the
+        #    manager is in top-up mode, and only with a valid POS.
+        la_recharge_est_permise = _le_responsable_peut_recharger(request)
+
         point_de_vente_courant = None
         uuid_pv_recu = request.POST.get("uuid_pv", "").strip()
-        if uuid_pv_recu:
+        if uuid_pv_recu and la_recharge_est_permise:
             try:
                 point_de_vente_courant = PointDeVente.objects.get(uuid=uuid_pv_recu)
             except (PointDeVente.DoesNotExist, ValueError, DjangoValidationError):
@@ -15346,6 +16321,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "fed_disponible": solde["fed_disponible"],
             "adhesions": adhesions,
             "tag_id": tag_id_scanne,
+            "numero_imprime": carte.number,
             "background": couleur_fond,
             "state": state,
             "recharge": contexte_recharge,
@@ -15355,13 +16331,13 @@ class PaiementViewSet(viewsets.ViewSet):
 
     @action(
         detail=False,
-        methods=["get"],
+        methods=["post"],
         url_path="recharge_carte",
         url_name="recharge_carte",
     )
     def recharge_carte(self, request):
         """
-        GET /laboutik/paiement/recharge_carte/
+        POST /laboutik/paiement/recharge_carte/
         Renvoie la zone « Recharger » de la popup check carte, a l'etape demandee.
         / Returns the "Top up" zone of the card check popup, at the requested step.
 
@@ -15369,18 +16345,38 @@ class PaiementViewSet(viewsets.ViewSet):
 
         FLUX :
         1. hx_card_feedback.html inclut hx_card_recharge.html (etape 1 : quoi)
-        2. Chaque tuile / bouton de la zone fait un hx-get ici avec :
-           tag_id, uuid_pv, produit, prix, montant (montant libre en euros)
+        2. Chaque tuile / bouton de la zone fait un hx-post ici avec :
+           tag_id, uuid_pv, produit, prix (tarif libre), montant (montant libre
+           en euros), ajouts (uuids des tarifs appuyes, separes par des virgules),
+           valider_le_cumul ("1" quand on appuie sur le cumul)
         3. On recalcule la zone avec _construire_contexte_recharge()
         4. Le partial remplace #card-recharge-zone (outerHTML)
         La recharge elle-meme part ensuite vers payer() (RE) ou
         identifier_client() (RC / TM) : rien n'est ecrit en base ici.
-        / Each tap re-renders the zone. Nothing is written to the DB here.
+
+        POST et non GET : le tag de la carte du client ne doit jamais passer dans
+        une URL (journaux d'acces du serveur et du proxy, Sentry).
+        Le droit de recharger (case « Mode recharge » du responsable) est verifie
+        a CHAQUE appel : la zone montre le solde de la carte du client.
+        / POST, not GET: the client card tag must never be in a URL (access logs,
+          Sentry). The top-up right is checked on EVERY call.
         """
-        tag_id_de_la_carte = request.GET.get("tag_id", "").strip().upper()
-        uuid_pv_recu = request.GET.get("uuid_pv", "").strip()
-        uuid_produit_choisi = request.GET.get("produit", "").strip()
-        uuid_prix_choisi = request.GET.get("prix", "").strip()
+        if not _le_responsable_peut_recharger(request):
+            raise PermissionDenied(_("Vous n'avez pas le droit de recharger une carte."))
+
+        tag_id_de_la_carte = request.POST.get("tag_id", "").strip().upper()
+        uuid_pv_recu = request.POST.get("uuid_pv", "").strip()
+        uuid_produit_choisi = request.POST.get("produit", "").strip()
+        uuid_prix_choisi = request.POST.get("prix", "").strip()
+        valider_le_cumul = request.POST.get("valider_le_cumul", "") == "1"
+
+        # Les appuis sur « +1 », « +5 », « +10 », separes par des virgules.
+        # / The "+1 / +5 / +10" taps, comma separated.
+        uuids_des_ajouts = []
+        for morceau in request.POST.get("ajouts", "").split(","):
+            uuid_nettoye = morceau.strip()
+            if uuid_nettoye:
+                uuids_des_ajouts.append(uuid_nettoye)
 
         carte = get_object_or_404(CarteCashless, tag_id=tag_id_de_la_carte)
 
@@ -15398,16 +16394,18 @@ class PaiementViewSet(viewsets.ViewSet):
             point_de_vente_courant,
             uuid_produit_choisi=uuid_produit_choisi,
             uuid_prix_choisi=uuid_prix_choisi,
+            uuids_des_ajouts=uuids_des_ajouts,
+            valider_le_cumul=valider_le_cumul,
         )
 
         # Montant libre envoye : on le valide (serializer), minimum = prix de base du tarif
         # / Free amount sent: validate it (serializer), minimum = base price
-        montant_libre_envoye = "montant" in request.GET
+        montant_libre_envoye = "montant" in request.POST
         tarif_choisi = contexte_recharge["tarif_choisi"]
         if montant_libre_envoye and tarif_choisi and tarif_choisi["est_libre"]:
             minimum_centimes = int(round(tarif_choisi["minimum_euros"] * 100))
             serializer_montant = RechargeMontantLibreSerializer(
-                data={"montant": request.GET.get("montant", "")},
+                data={"montant": request.POST.get("montant", "")},
                 context={"minimum_centimes": minimum_centimes},
             )
             if serializer_montant.is_valid():
@@ -15420,7 +16418,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 )
             else:
                 contexte_recharge["erreur_montant"] = serializer_montant.errors["montant"][0]
-                contexte_recharge["montant_saisi"] = request.GET.get("montant", "")
+                contexte_recharge["montant_saisi"] = request.POST.get("montant", "")
 
         return render(
             request,
@@ -15441,17 +16439,15 @@ class PaiementViewSet(viewsets.ViewSet):
         / Renders the NFC scan overlay for card refund.
         """
         uuid_pv = request.GET.get("uuid_pv", "")
-        tag_id_cm = request.GET.get("tag_id_cm", "")
 
         pv = None
         if uuid_pv:
             pv = PointDeVente.objects.filter(uuid=uuid_pv).first()
 
-        # Contexte minimal : pv + card.tag_id via tag_id_cm query param.
-        # / Minimal context: pv + card.tag_id via tag_id_cm query param.
+        # Contexte minimal : le point de vente. Le responsable est dans la session.
+        # / Minimal context: the POS. The manager lives in the session.
         contexte = {
             "pv": pv,
-            "card": {"tag_id": tag_id_cm},
         }
         return render(
             request,
@@ -15488,7 +16484,6 @@ class PaiementViewSet(viewsets.ViewSet):
         from fedow_core.models import Token
 
         tag_id = request.POST.get("tag_id", "").strip().upper()
-        tag_id_cm = request.POST.get("tag_id_cm", "").strip().upper()
         uuid_pv = request.POST.get("uuid_pv", "")
 
         # Choix deja fait dans la popup retour carte (hx_card_feedback.html) :
@@ -15499,8 +16494,9 @@ class PaiementViewSet(viewsets.ViewSet):
         if action_carte not in ("cloturer", "vider"):
             action_carte = ""
 
-        # Protection self-refund.
-        if tag_id and tag_id == tag_id_cm:
+        # Protection self-refund : on ne vide pas la carte qui signe le vidage.
+        # / Self-refund guard: never empty the card that signs the emptying.
+        if tag_id and tag_id == _tag_de_la_carte_qui_signe(request):
             return _render_erreur_toast(
                 request,
                 _("Ne peut pas vider une carte primaire."),
@@ -15592,7 +16588,6 @@ class PaiementViewSet(viewsets.ViewSet):
             "il_y_a_quelque_chose_a_reprendre": il_y_a_quelque_chose_a_reprendre,
             "total_centimes": argent_a_rendre_en_centimes,
             "tag_id": tag_id,
-            "tag_id_cm": tag_id_cm,
             "uuid_pv": uuid_pv,
             "action_carte": action_carte,
         }
@@ -15636,7 +16631,6 @@ class PaiementViewSet(viewsets.ViewSet):
         serializer.is_valid(raise_exception=True)
 
         tag_id_client = serializer.validated_data["tag_id"]
-        tag_id_cm = serializer.validated_data["tag_id_cm"]
         uuid_pv = serializer.validated_data["uuid_pv"]
         vider_carte_flag = serializer.validated_data["vider_carte"]
         action_carte = serializer.validated_data["action_carte"]
@@ -15649,9 +16643,16 @@ class PaiementViewSet(viewsets.ViewSet):
         elif action_carte == "vider":
             vider_carte_flag = False
 
+        # La carte qui signe le vidage sur l'ancien Fedow (voir _carte_qui_signe).
+        # / The card that signs the emptying on the old Fedow.
+        carte_qui_signe = _carte_qui_signe(request)
+        tag_de_la_carte_qui_signe = ""
+        if carte_qui_signe is not None:
+            tag_de_la_carte_qui_signe = carte_qui_signe.tag_id
+
         # Protection self-refund (meme check qu'en preview).
         # / Self-refund protection (same check as preview).
-        if tag_id_client == tag_id_cm:
+        if tag_id_client == tag_de_la_carte_qui_signe:
             return _render_erreur_toast(
                 request,
                 _("Ne peut pas vider une carte primaire."),
@@ -15664,20 +16665,20 @@ class PaiementViewSet(viewsets.ViewSet):
         except (FedowInjoignable, CarteDUnLieuNonMigre) as refus_de_la_carte:
             return _render_erreur_toast(request, refus_de_la_carte.message_pour_l_ecran)
 
-        carte_primaire_obj, erreur_cp = _charger_carte_primaire(tag_id_cm)
-        if erreur_cp:
-            return _render_erreur_toast(request, erreur_cp)
-
         pv = PointDeVente.objects.filter(uuid=uuid_pv).first()
         if pv is None:
             return _render_erreur_toast(request, _("PV introuvable."))
 
-        # Controle d'acces : la carte primaire doit pouvoir operer sur ce PV.
-        # / Access control: primary card must have access to this POS.
-        if not pv.cartes_primaires.filter(pk=carte_primaire_obj.pk).exists():
+        # Controle d'acces : le responsable de la caisse doit avoir acces a ce PV.
+        # / Access control: the register manager must have access to this POS.
+        responsable = responsable_de_la_session(request)
+        le_responsable_a_acces_au_pv = responsable.points_de_vente.filter(
+            pk=pv.pk
+        ).exists()
+        if not le_responsable_a_acces_au_pv:
             return _render_erreur_toast(
                 request,
-                _("Cette carte caissier n'a pas acces a ce PV."),
+                _("Ce responsable de caisse n'a pas accès à ce point de vente."),
             )
 
         receiver_wallet = WalletService.get_or_create_wallet_tenant(connection.tenant)
@@ -15689,7 +16690,7 @@ class PaiementViewSet(viewsets.ViewSet):
         try:
             reponse_de_l_ancien_fedow = _vider_la_carte_sur_l_ancien_fedow(
                 carte_client,
-                carte_primaire_obj.carte.tag_id,
+                tag_de_la_carte_qui_signe,
                 vider_carte_flag,
             )
         except CarteVideeSurLAncienFedowReponseIllisible:
@@ -15706,7 +16707,7 @@ class PaiementViewSet(viewsets.ViewSet):
             )
         except Exception as erreur_ancien_fedow:
             logger.warning(
-                f"Vidage de la carte {carte_client.tag_id} sur l'ancien Fedow échoué, "
+                f"Vidage de la carte {carte_courte(carte_client.tag_id)} sur l'ancien Fedow échoué, "
                 f"rien n'est fait : {erreur_ancien_fedow}"
             )
             return _render_erreur_toast(
@@ -15745,7 +16746,7 @@ class PaiementViewSet(viewsets.ViewSet):
         if carte_videe_sur_l_ancien_fedow:
             message_d_incident_ancien_fedow = (
                 f"INCIDENT ancien Fedow vidé sans vidage local (atomic local échoué) — "
-                f"carte={carte_client.tag_id} "
+                f"carte={carte_courte(carte_client.tag_id)} "
                 f"montant_argent={total_tlf_ancien_fedow + total_fed_ancien_fedow} "
                 f"transactions_ancien_fedow="
                 f"{', '.join(uuids_des_transactions_de_l_ancien_fedow)} : "
@@ -15766,7 +16767,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     receiver_wallet=receiver_wallet,
                     ip=request.META.get("REMOTE_ADDR", "0.0.0.0"),
                     vider_carte=vider_carte_flag,
-                    primary_card=carte_primaire_obj.carte,
+                    primary_card=carte_qui_signe,
                     ancien_fedow_a_repris_des_jetons=ancien_fedow_a_repris_des_jetons,
                     carte_videe_sur_l_ancien_fedow=carte_videe_sur_l_ancien_fedow,
                 )
@@ -16094,9 +17095,9 @@ class PaiementViewSet(viewsets.ViewSet):
         from laboutik.printing.formatters import formatter_ticket_vente
         from laboutik.printing.tasks import imprimer_async
 
-        # Operateur = user connecte (admin session)
-        # / Operator = logged-in user (admin session)
-        operateur = request.user if request.user.is_authenticated else None
+        # Operateur = le responsable de la caisse (sinon l'admin connecte)
+        # / Operator = the register manager (else the logged-in admin)
+        operateur = _operateur_de_la_caisse(request)
 
         ticket_data = formatter_ticket_vente(vente, operateur)
 
@@ -16326,7 +17327,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 request, _("Ligne d'article introuvable"), status=404
             )
 
-        operateur = request.user if request.user.is_authenticated else None
+        operateur = _operateur_de_la_caisse(request)
 
         # --- Tout se joue sous le verrou de la vente d'origine ---
         # Deux envois du meme formulaire (double clic, deux caisses) passent l'un
@@ -16529,7 +17530,20 @@ class PartageViewSet(viewsets.ViewSet):
     3. Derniere part -> ecran de succes habituel (hx_return_payment_success.html).
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
+    # HasResponsableCaisseEnSession : un responsable a ouvert la caisse (laboutik/permissions.py).
+    # / Paired terminal or venue admin, then: a manager opened the register.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture (voir la fonction).
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
 
     # ----------------------------------------------------------------------- #
     #  Lecture de l'addition / Reading the bill                                #
@@ -16730,7 +17744,6 @@ class PartageViewSet(viewsets.ViewSet):
         context = {
             "titre": titre,
             "uuid_pv": str(point_de_vente.uuid),
-            "tag_id_cm": request.POST.get("tag_id_cm", ""),
             "type_app": request.POST.get("type_app", ""),
             "id_table": str(addition["table"].uuid) if addition["table"] else "",
             "uuid_addition": (
@@ -16776,13 +17789,13 @@ class PartageViewSet(viewsets.ViewSet):
         )
 
     def _point_de_vente_du_post(self, request):
-        """Le point de vente du POST, apres verification de la carte primaire."""
+        """Le point de vente du POST, apres verification de l'acces du responsable."""
         uuid_pv = request.POST.get("uuid_pv")
         try:
             point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
         except (PointDeVente.DoesNotExist, ValueError, DjangoValidationError):
             return None
-        _valider_carte_primaire_pour_pv(request.POST.get("tag_id_cm", ""), uuid_pv)
+        _valider_acces_au_point_de_vente(request, uuid_pv)
         return point_de_vente
 
     # ----------------------------------------------------------------------- #
@@ -16926,7 +17939,7 @@ class PartageViewSet(viewsets.ViewSet):
                 return _refus_sur_la_page(_formater_erreurs_stock(erreurs_stock))
 
         cle_de_la_part = uuid_transaction_impose or uuid_module.uuid4()
-        operateur = _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", ""))
+        operateur = _operateur_de_la_caisse(request)
         produits_stock_negatif = []
         est_la_derniere_part = False
         montant_de_la_part = 0
@@ -17141,7 +18154,7 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
        - « Supprimer » -> supprimer() : l'encadre est re-rendu.
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
 
     def _message(self, request, texte, type_de_message="warning", action="", statut_http=400):
         """Message dans #messages. / Message in #messages."""
@@ -17203,7 +18216,7 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
             point_de_vente = PointDeVente.objects.get(uuid=uuid_pv)
         except (PointDeVente.DoesNotExist, ValueError, DjangoValidationError):
             return self._message(request, _("Point de vente introuvable"), statut_http=404)
-        _valider_carte_primaire_pour_pv(request.POST.get("tag_id_cm", ""), uuid_pv)
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
         if request.POST.get("id_table", ""):
             return self._message(
@@ -17234,7 +18247,7 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         with db_transaction.atomic():
             vente_en_pause = ouvrir_la_vente_en_pause(
                 point_de_vente,
-                _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+                _operateur_de_la_caisse(request),
             )
             _ecrire_les_lignes_dans_la_vente(
                 vente_en_pause, articles_du_panier, point_de_vente, uuid_module.uuid4()
@@ -17273,13 +18286,13 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         if vente_en_pause.point_de_vente is None:
             return self._message(request, _("Point de vente introuvable"), statut_http=404)
 
-        tag_id_cm = request.GET.get("tag_id_cm", "")
-        _valider_carte_primaire_pour_pv(tag_id_cm, str(vente_en_pause.point_de_vente.uuid))
+        _valider_acces_au_point_de_vente(
+            request, str(vente_en_pause.point_de_vente.uuid)
+        )
 
         parametres_de_la_caisse = urlencode(
             {
                 "uuid_pv": str(vente_en_pause.point_de_vente.uuid),
-                "tag_id_cm": tag_id_cm,
                 "type_app": request.GET.get("type_app", "unknown"),
                 "reprendre": str(vente_en_pause.uuid),
             }
@@ -17303,23 +18316,21 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         partial/_ventes_en_pause.html). Rien n'a ete vendu : ses lignes O et sa vente
         sont effacees, son stock reserve redevient disponible.
 
-        Meme controle que reprendre() : la carte primaire doit avoir acces au point
-        de vente de la vente en pause (sinon PermissionDenied, 403).
-        / Same check as reprendre(): the primary card must access the sale's POS.
+        Meme controle que reprendre() : le responsable de la session doit avoir acces
+        au point de vente de la vente en pause (sinon PermissionDenied, 403).
+        / Same check as reprendre(): the session manager must access the sale's POS.
         """
         vente_en_pause = self._vente_en_pause_postee(request)
         if vente_en_pause is not None:
             if vente_en_pause.point_de_vente is not None:
-                _valider_carte_primaire_pour_pv(
-                    request.GET.get("tag_id_cm", ""),
-                    str(vente_en_pause.point_de_vente.uuid),
+                _valider_acces_au_point_de_vente(
+                    request, str(vente_en_pause.point_de_vente.uuid)
                 )
             # Relue sous verrou : une autre caisse a pu la reprendre entre-temps.
             # / Re-read under lock: another terminal may have resumed it.
             supprimer_la_vente_en_pause(str(vente_en_pause.uuid))
         params_ventes = _construire_params_ventes(
             request.GET.get("uuid_pv", ""),
-            request.GET.get("tag_id_cm", ""),
             request.GET.get("type_app", ""),
         )
         return render(
@@ -17349,7 +18360,7 @@ class CommandeViewSet(viewsets.ViewSet):
     Le paiement passe par PaiementViewSet (id_table), le partage par PartageViewSet.
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
 
     # ----------------------------------------------------------------------- #
     #  2 bis. Ajouter le panier de la caisse a l'addition d'une table          #
@@ -17394,7 +18405,7 @@ class CommandeViewSet(viewsets.ViewSet):
         except (PointDeVente.DoesNotExist, ValueError, DjangoValidationError):
             return _erreur(_("Point de vente introuvable"), 404)
 
-        _valider_carte_primaire_pour_pv(request.POST.get("tag_id_cm", ""), uuid_pv)
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
         try:
             table = Table.objects.get(uuid=request.POST.get("id_table"), archive=False)
@@ -17435,7 +18446,7 @@ class CommandeViewSet(viewsets.ViewSet):
         :return: tuple (table, reponse_d_erreur)
         """
         uuid_pv = request.POST.get("uuid_pv")
-        _valider_carte_primaire_pour_pv(request.POST.get("tag_id_cm", ""), uuid_pv)
+        _valider_acces_au_point_de_vente(request, uuid_pv)
 
         try:
             return (
@@ -17495,7 +18506,7 @@ class CommandeViewSet(viewsets.ViewSet):
         avec tout #addition-form (hx-include).
 
         Corps (POST form, #addition-form) :
-        - uuid_pv, tag_id_cm, type_app : le point de vente et la carte primaire
+        - uuid_pv, type_app : le point de vente et le type d'appareil
         - id_table : la table choisie
         - repid-<product>--<price> : les articles du panier
 
@@ -17579,7 +18590,7 @@ class CommandeViewSet(viewsets.ViewSet):
             vente_de_l_addition = ouvrir_l_addition_de_la_table(
                 table,
                 point_de_vente,
-                _operateur_de_la_caisse(request, request.POST.get("tag_id_cm", "")),
+                _operateur_de_la_caisse(request),
             )
             # Les lignes d'un envoi partagent son uuid (uuid_transaction).
             # / A send's lines share its uuid.
@@ -17765,7 +18776,6 @@ class CommandeViewSet(viewsets.ViewSet):
         reponse = HttpResponse(status=204)
         reponse["HX-Redirect"] = _url_de_la_grille_des_tables(
             request.POST.get("uuid_pv", ""),
-            request.POST.get("tag_id_cm", ""),
             request.POST.get("type_app", "unknown"),
         )
         return reponse
@@ -17773,24 +18783,64 @@ class CommandeViewSet(viewsets.ViewSet):
 
 class ArticlePanelViewSet(viewsets.ViewSet):
     """
-    Panel contextuel article POS — menu d'actions + vue stock.
-    Ouvert par un long press sur une tuile article.
-    / Article context panel for POS — actions menu + stock view.
-    Opened by a long press on an article tile.
+    Panel contextuel article POS — menu d'actions et ses écrans.
+    Ouvert par un toucher sur une tuile, en mode édition (mode_edition.js).
+    / Article context panel for POS — actions menu and its screens.
+    Opened by a tap on a tile, in edit mode.
 
     LOCALISATION : laboutik/views.py
 
-    URLS :
+    DROITS : tout le panneau est réservé au responsable de caisse en MODE GÉRANT.
+    Chaque méthode appelle _verifier_mode_gerant() (403 sinon). La caisse ne
+    propose le mode édition qu'à lui (common_user_interface.html).
+    / The whole panel is manager mode only: every method checks it (403 otherwise).
+
+    URLS (voir laboutik/urls.py) :
         GET  /laboutik/article-panel/{product_uuid}/panel/  → menu principal
         GET  /laboutik/article-panel/{product_uuid}/stock/   → vue stock
         POST /laboutik/article-panel/{product_uuid}/stock/{action}/ → action stock
+        Catégorie, points de vente, tarifs, apparence : article-panel/<uuid>/...
 
     TEMPLATES :
         laboutik/partial/article_panel.html       → menu principal
         laboutik/partial/article_panel_stock.html  → vue stock détaillée
+        laboutik/partial/article_panel_*.html      → écrans du mode gérant
     """
 
-    permission_classes = [HasLaBoutikTerminalAccess]
+    # HasLaBoutikTerminalAccess : terminal appairé ou admin du lieu.
+    # HasResponsableCaisseEnSession : un responsable a ouvert la caisse (laboutik/permissions.py).
+    # / Paired terminal or venue admin, then: a manager opened the register.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture (voir la fonction).
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
+
+    def initial(self, request, *args, **kwargs):
+        """
+        GARDE CENTRALE — seuls les articles de vente se modifient depuis la caisse
+        (l_article_se_modifie_depuis_la_caisse : jamais une adhésion, un billet,
+        une recharge ni un produit technique). INDISPENSABLE : elle couvre TOUS
+        les écrans et toutes les actions du panneau, y compris un POST forgé,
+        sans dépendre de chaque méthode. Seul le menu (« panel ») passe : pour un
+        autre article, il affiche « se modifie dans l'administration ».
+        / Central guard: only sale articles; covers every screen and action.
+
+        Lancée par DRF avant la méthode, après les permissions (initial()).
+        """
+        super().initial(request, *args, **kwargs)
+        uuid_de_l_article = kwargs.get("product_uuid")
+        if uuid_de_l_article is None or self.action == "panel":
+            return
+        product = get_object_or_404(Product, uuid=uuid_de_l_article)
+        if not l_article_se_modifie_depuis_la_caisse(product):
+            raise PermissionDenied(_("Cet article se modifie dans l'administration."))
 
     ACTIONS_AUTORISEES = ["reception", "perte", "ajustement"]
 
@@ -17806,24 +18856,91 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         GET — Menu principal du panel contextuel.
         / GET — Main menu of the context panel.
         """
-        product = get_object_or_404(Product, uuid=product_uuid)
-        stock = Stock.objects.filter(product=product).first()
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(
+            Product.objects.select_related(
+                "categorie_pos__tva", *RELATIONS_POUR_LA_TVA_ET_LE_COMPTE
+            ),
+            uuid=product_uuid,
+        )
+        # Adhésion, billet, recharge, produit technique : pas de menu, un renvoi
+        # vers l'administration (voir initial()).
+        # / Not a sale article: no menu, a pointer to the admin.
+        if not l_article_se_modifie_depuis_la_caisse(product):
+            nature_de_l_article = "autre"
+            if product.categorie_article == Product.ADHESION:
+                nature_de_l_article = "adhesion"
+            elif product.categorie_article in [Product.BILLET, Product.FREERES]:
+                nature_de_l_article = "billet"
+            return render(
+                request,
+                "laboutik/partial/article_panel_admin_seulement.html",
+                {"product": product, "nature_de_l_article": nature_de_l_article},
+            )
+        # Le bouton Stock est toujours actif : son écran porte l'interrupteur du
+        # suivi. Stock suivi : le bouton montre ce qui reste (même texte et mêmes
+        # couleurs que la pastille des tuiles). Sinon : « non suivi ».
+        # / The Stock button is always active. Tracked stock: the button shows
+        #   what is left. Otherwise: "non suivi".
+        stock_suivi = stock_suivi_du_produit_ou_none(product)
+        le_stock_est_suivi = stock_suivi is not None
+        stock_restant = None
+        if le_stock_est_suivi:
+            stock_restant = {
+                "quantite_lisible": _formater_stock_lisible(
+                    stock_suivi.quantite, stock_suivi.unite
+                ),
+                "en_alerte": stock_suivi.est_en_alerte(),
+                "en_rupture": stock_suivi.est_en_rupture(),
+            }
+
+        # Bouton « Points de vente » : les noms des points de vente visibles qui
+        # proposent l'article. / The visible points of sale offering the article.
+        noms_des_points_de_vente = list(
+            product.points_de_vente.filter(hidden=False)
+            .order_by("name")
+            .values_list("name", flat=True)
+        )
 
         context = {
             "product": product,
-            "has_stock": stock is not None,
+            "le_stock_est_suivi": le_stock_est_suivi,
+            "stock_restant": stock_restant,
+            "noms_des_points_de_vente": noms_des_points_de_vente,
+            # Fiche en tête du menu : mini-tuile, catégorie, TVA de l'article.
+            # / Card at the top of the menu: mini tile, category, VAT.
+            "apparence": apparence_de_l_article(product),
+            # TVA et compte comptable que la vente prendra (règles de l'export).
+            # / VAT and account the sale will use (export rules).
+            "compta": tva_et_compte_de_l_article(
+                product,
+                comptes_du_plan_par_defaut_du_lieu(),
+                Configuration.get_solo().vat_taxe,
+            ),
         }
         return render(request, "laboutik/partial/article_panel.html", context)
 
     def stock_detail(self, request, product_uuid):
         """
-        GET — Vue stock détaillée avec formulaire d'actions.
-        / GET — Detailed stock view with action form.
+        GET — Écran Stock. Trois états, selon l'interrupteur « Suivre le stock » :
+        - stock suivi (ON) : quantité, opérations, vente hors stock ;
+        - stock désactivé (OFF) : formulaire « Reprendre le suivi » ;
+        - pas de stock (OFF) : formulaire « Commencer le suivi ».
+        / GET — Stock screen: tracked (ON), deactivated or missing (OFF).
         """
+        self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        stock = get_object_or_404(Stock, product=product)
-        context = _build_stock_context(product, stock)
-        return render(request, "laboutik/partial/article_panel_stock.html", context)
+        stock_du_produit = Stock.objects.filter(product=product).first()
+
+        le_stock_est_suivi = stock_du_produit is not None and stock_du_produit.actif
+        if le_stock_est_suivi:
+            context = _build_stock_context(product, stock_du_produit)
+            return render(request, "laboutik/partial/article_panel_stock.html", context)
+
+        context = self._contexte_stock_non_suivi(product, stock_du_produit)
+        return render(
+            request, "laboutik/partial/article_panel_stock_non_suivi.html", context
+        )
 
     def stock_action(self, request, product_uuid, action):
         """
@@ -17831,12 +18948,34 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         Retourne la vue stock mise à jour + header HX-Trigger.
         / POST — Execute a stock action. Returns updated stock view + HX-Trigger header.
         """
+        self._verifier_mode_gerant(request)
+
         # Valider l'action contre la whitelist / Validate action against whitelist
         if action not in self.ACTIONS_AUTORISEES:
             return HttpResponse("Action invalide", status=400)
 
         product = get_object_or_404(Product, uuid=product_uuid)
-        stock = get_object_or_404(Stock, product=product)
+        stock = get_object_or_404(Stock, product=product, actif=True)
+
+        # Conversion de la saisie (ex : 1,5 kg) en unité de base (1500 g).
+        # L'unité cochée reste cochée dans l'écran renvoyé, même en cas d'erreur.
+        # / Convert the typed quantity (e.g. 1.5 kg) into the base unit (1500 g).
+        serializer_de_saisie = SaisieQuantiteStockSerializer(
+            data=request.POST, context={"unite_du_stock": stock.unite}
+        )
+        saisie_valide = serializer_de_saisie.is_valid()
+        unite_choisie = serializer_de_saisie.data.get("unite_choisie", "")
+        if not saisie_valide:
+            context = _build_stock_context(
+                product,
+                stock,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer_de_saisie),
+                unite_choisie=unite_choisie,
+            )
+            return render(request, "laboutik/partial/article_panel_stock.html", context)
+        quantite_en_unite_de_base = serializer_de_saisie.validated_data[
+            "quantite_en_unite_de_base"
+        ]
 
         # L'ajustement utilise AjustementSerializer (stock_reel >= 0)
         # Les autres utilisent MouvementRapideSerializer (quantite >= 1)
@@ -17848,26 +18987,27 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             # Le formulaire POS envoie "quantite" → on mappe vers "stock_reel"
             # / POS form sends "quantite" → map to "stock_reel"
             data_ajustement = {
-                "stock_reel": request.POST.get("quantite", ""),
+                "stock_reel": quantite_en_unite_de_base,
                 "motif": request.POST.get("motif", ""),
             }
             serializer = AjustementSerializer(data=data_ajustement)
         else:
-            serializer = MouvementRapideSerializer(data=request.POST)
+            data_mouvement = {
+                "quantite": quantite_en_unite_de_base,
+                "motif": request.POST.get("motif", ""),
+            }
+            serializer = MouvementRapideSerializer(data=data_mouvement)
 
         if not serializer.is_valid():
-            messages_erreur = []
-            for champ, erreurs in serializer.errors.items():
-                for erreur in erreurs:
-                    messages_erreur.append(str(erreur))
-            erreur_feedback = " ".join(messages_erreur)
-
             context = _build_stock_context(
-                product, stock, erreur_feedback=erreur_feedback
+                product,
+                stock,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                unite_choisie=unite_choisie,
             )
             return render(request, "laboutik/partial/article_panel_stock.html", context)
 
-        utilisateur = request.user if request.user.is_authenticated else None
+        utilisateur = _operateur_de_la_caisse(request)
         motif = serializer.validated_data.get("motif", "")
 
         if action == "ajustement":
@@ -17903,8 +19043,11 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         }
         quantite_lisible = _formater_stock_lisible(stock.quantite, stock.unite)
         message = f"{label_action[action]} effectuée. Stock : {quantite_lisible}"
+        noter_dans_l_historique_de_l_admin(request, product, message)
 
-        context = _build_stock_context(product, stock, message_feedback=message)
+        context = _build_stock_context(
+            product, stock, message_feedback=message, unite_choisie=unite_choisie
+        )
         response = render(request, "laboutik/partial/article_panel_stock.html", context)
         response["HX-Trigger"] = "stockUpdated"
         return response
@@ -17914,8 +19057,9 @@ class ArticlePanelViewSet(viewsets.ViewSet):
         POST — Bascule autoriser_vente_hors_stock sur le stock.
         / POST — Toggle autoriser_vente_hors_stock on stock.
         """
+        self._verifier_mode_gerant(request)
         product = get_object_or_404(Product, uuid=product_uuid)
-        stock = get_object_or_404(Stock, product=product)
+        stock = get_object_or_404(Stock, product=product, actif=True)
 
         stock.autoriser_vente_hors_stock = not stock.autoriser_vente_hors_stock
         stock.save(update_fields=["autoriser_vente_hors_stock"])
@@ -17928,11 +19072,1075 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             _("autorisée") if stock.autoriser_vente_hors_stock else _("bloquée")
         )
         message = f"{_('Vente hors stock')} : {etat_label}"
+        noter_dans_l_historique_de_l_admin(request, product, message)
 
         context = _build_stock_context(product, stock, message_feedback=message)
         response = render(request, "laboutik/partial/article_panel_stock.html", context)
         response["HX-Trigger"] = "stockUpdated"
         return response
+
+    # --- Interrupteur « Suivre le stock » / Stock tracking switch ---------- #
+    #
+    # FLUX / FLOW :
+    # - ON vers OFF : l'interrupteur ouvre un écran de confirmation (GET), qui
+    #   explique les conséquences. « Arrêter le suivi » (POST) appelle
+    #   StockService.desactiver_suivi : la quantité est figée, le journal gardé.
+    # - OFF vers ON : l'interrupteur ouvre un écran de confirmation (GET) qui
+    #   demande la quantité comptée.
+    #   Stock désactivé : StockService.reprendre_suivi l'enregistre comme un
+    #   ajustement. Pas de stock : unité et quantité de départ,
+    #   StockService.creer_stock_initial crée le stock.
+    # Les services préviennent toutes les caisses par WebSocket. La réponse
+    # recharge aussi la grille de CETTE caisse (blocage en rupture, pastille).
+    # / Switch flow: confirmation before OFF; counted quantity required for ON.
+
+    def _contexte_stock_non_suivi(
+        self,
+        product,
+        stock_du_produit,
+        message_feedback=None,
+        erreur_feedback=None,
+        quantite_saisie="",
+        unite_choisie=None,
+        type_de_stock_choisi=None,
+    ):
+        """
+        Contexte des deux écrans du OFF : l'écran Stock sur OFF, et l'écran de
+        confirmation qui allume le suivi (quantité comptée).
+        / Context of the OFF screen and of the ON confirmation screen.
+
+        LOCALISATION : laboutik/views.py
+        Gabarits : laboutik/templates/laboutik/partial/article_panel_stock_non_suivi.html
+                   laboutik/templates/laboutik/partial/article_panel_stock_activer.html
+
+        Reprendre : le type du stock existant est imposé.
+        Commencer : le gérant choisit le type (unité, poids ou volume), comme dans
+        l'admin. Le choix g/kg ou cl/L ne se fait que sur le champ quantité.
+        / Resume: the existing type is fixed. Start: unit, weight or volume.
+
+        :param stock_du_produit: le Stock désactivé, ou None si l'article n'en a pas
+        :param quantite_saisie: la saisie à remettre dans le champ
+        :param unite_choisie: l'unité de saisie à cocher (g, kg, cl, L).
+            None = l'unité de base.
+        :param type_de_stock_choisi: "UN", "GR" ou "CL" (commencer seulement).
+            Une valeur inconnue ou absente donne « Unité ».
+        """
+        types_de_stock = []
+        if stock_du_produit is not None:
+            unite_du_stock = stock_du_produit.unite
+            derniere_quantite_lisible = _formater_stock_lisible(
+                stock_du_produit.quantite, stock_du_produit.unite
+            )
+            url_du_formulaire = (
+                f"/laboutik/article-panel/{product.uuid}/stock/suivi/reprendre/"
+            )
+        else:
+            # La valeur vient d'un paramètre d'URL : seule une valeur de la liste
+            # est retenue, sinon « Unité ». Le POST est validé par
+            # PanneauQuantiteCompteeSerializer.
+            # / URL parameter: only a listed value is kept, otherwise "Unit".
+            unite_du_stock = UniteStock.UN
+            if type_de_stock_choisi in TYPES_DE_STOCK_DU_PANNEAU:
+                unite_du_stock = type_de_stock_choisi
+            # Libellés du modèle (Unité, Poids, Volume), les mêmes que dans l'admin.
+            # / Model labels, the same as in the admin.
+            for code_du_type in TYPES_DE_STOCK_DU_PANNEAU:
+                types_de_stock.append(
+                    {"code": code_du_type, "libelle": UniteStock(code_du_type).label}
+                )
+            derniere_quantite_lisible = ""
+            url_du_formulaire = (
+                f"/laboutik/article-panel/{product.uuid}/stock/suivi/commencer/"
+            )
+
+        # Unités de saisie de la quantité : g/kg, cl/L, ou aucune pour des pièces.
+        # / Quantity input units: g/kg, cl/L, or none for pieces.
+        choix_des_unites = list(
+            UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK.get(unite_du_stock, {})
+        )
+        if choix_des_unites and unite_choisie not in choix_des_unites:
+            unite_choisie = choix_des_unites[0]
+
+        return {
+            "product": product,
+            "stock": stock_du_produit,
+            "derniere_quantite_lisible": derniere_quantite_lisible,
+            "types_de_stock": types_de_stock,
+            "unite_du_stock": unite_du_stock,
+            "choix_des_unites": choix_des_unites,
+            "unite_choisie": unite_choisie,
+            "quantite_saisie": quantite_saisie,
+            "url_du_formulaire": url_du_formulaire,
+            "url_retour": f"/laboutik/article-panel/{product.uuid}/stock/",
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def stock_suivi_arreter_confirmation(self, request, product_uuid):
+        """
+        GET — Écran de confirmation avant d'arrêter le suivi du stock.
+        Il liste les conséquences, avec la quantité qui sera figée.
+        / GET — Confirmation screen before stopping stock tracking.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        stock = get_object_or_404(Stock, product=product, actif=True)
+        context = {
+            "product": product,
+            "quantite_lisible": _formater_stock_lisible(stock.quantite, stock.unite),
+            "url_retour": f"/laboutik/article-panel/{product.uuid}/stock/",
+        }
+        return render(
+            request, "laboutik/partial/article_panel_stock_arreter.html", context
+        )
+
+    def stock_suivi_arreter(self, request, product_uuid):
+        """
+        POST — Arrête le suivi du stock (interrupteur sur OFF).
+        Aucun mouvement : la quantité reste figée, le journal est gardé.
+        / POST — Stops stock tracking. No movement, quantity frozen.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        stock = get_object_or_404(Stock, product=product, actif=True)
+
+        StockService.desactiver_suivi(stock)
+
+        context = self._contexte_stock_non_suivi(
+            product, stock, message_feedback=_("Suivi du stock arrêté.")
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_stock_non_suivi.html", context
+        )
+
+    def stock_suivi_activer_formulaire(self, request, product_uuid):
+        """
+        GET — Écran de confirmation avant d'allumer le suivi : la quantité comptée.
+        Ouvert par l'interrupteur sur OFF. Un stock déjà suivi n'a rien à allumer : 404.
+        / GET — Confirmation screen before switching tracking on.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        stock_du_produit = Stock.objects.filter(product=product).first()
+        if stock_du_produit is not None and stock_du_produit.actif:
+            raise Http404
+
+        # Changer le type (unité, poids, volume) recharge cet écran avec les
+        # valeurs du formulaire en paramètres : la saisie est gardée.
+        # / Changing the type reloads this screen with the form values: input kept.
+        context = self._contexte_stock_non_suivi(
+            product,
+            stock_du_produit,
+            quantite_saisie=request.GET.get("quantite", ""),
+            unite_choisie=request.GET.get("unite_choisie"),
+            type_de_stock_choisi=request.GET.get("unite_du_stock"),
+        )
+        return render(
+            request, "laboutik/partial/article_panel_stock_activer.html", context
+        )
+
+    def stock_suivi_reprendre(self, request, product_uuid):
+        """
+        POST — Reprend le suivi d'un stock désactivé, avec la quantité comptée.
+        / POST — Resumes tracking of a deactivated stock, with the counted quantity.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        stock = get_object_or_404(Stock, product=product, actif=False)
+
+        serializer = PanneauQuantiteCompteeSerializer(
+            data=request.POST, context={"unite_du_stock": stock.unite}
+        )
+        if not serializer.is_valid():
+            context = self._contexte_stock_non_suivi(
+                product,
+                stock,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                quantite_saisie=request.POST.get("quantite", ""),
+                unite_choisie=request.POST.get("unite_choisie"),
+            )
+            return render(
+                request, "laboutik/partial/article_panel_stock_activer.html", context
+            )
+
+        StockService.reprendre_suivi(
+            stock,
+            quantite_comptee=serializer.validated_data["quantite_comptee"],
+            utilisateur=_operateur_de_la_caisse(request),
+        )
+        stock.refresh_from_db()
+
+        context = _build_stock_context(
+            product,
+            stock,
+            message_feedback=_("Suivi du stock repris."),
+            unite_choisie=request.POST.get("unite_choisie"),
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_stock.html", context
+        )
+
+    def stock_suivi_commencer(self, request, product_uuid):
+        """
+        POST — Commence le suivi d'un article qui n'a pas de stock.
+        Le type coché (unité, poids, volume) donne l'unité du stock ; la quantité est
+        la quantité de départ, saisie en g/kg ou cl/L selon le type.
+        / POST — Starts tracking an article without stock.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        # Un article a au plus un stock (OneToOne). S'il en a déjà un, c'est
+        # l'écran « Reprendre » ou l'écran ON qui s'applique, pas celui-ci.
+        # / An article has at most one stock: this route is for articles without.
+        if Stock.objects.filter(product=product).exists():
+            raise Http404
+
+        serializer = PanneauQuantiteCompteeSerializer(data=request.POST, context={})
+        if not serializer.is_valid():
+            context = self._contexte_stock_non_suivi(
+                product,
+                None,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                quantite_saisie=request.POST.get("quantite", ""),
+                unite_choisie=request.POST.get("unite_choisie"),
+                type_de_stock_choisi=request.POST.get("unite_du_stock"),
+            )
+            return render(
+                request, "laboutik/partial/article_panel_stock_activer.html", context
+            )
+
+        stock = StockService.creer_stock_initial(
+            product=product,
+            unite=serializer.validated_data["unite_du_stock"],
+            quantite_initiale=serializer.validated_data["quantite_comptee"],
+            utilisateur=_operateur_de_la_caisse(request),
+        )
+
+        context = _build_stock_context(
+            product,
+            stock,
+            message_feedback=_("Suivi du stock commencé."),
+            unite_choisie=request.POST.get("unite_choisie"),
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_stock.html", context
+        )
+
+    # ------------------------------------------------------------------- #
+    #  Écrans du mode gérant : catégorie, points de vente, tarifs,         #
+    #  apparence. Chaque écran est un partial du panneau (#article-panel). #
+    #  Manager mode screens: category, points of sale, prices, appearance. #
+    # ------------------------------------------------------------------- #
+    #
+    # FLUX D'UNE MODIFICATION / FLOW OF A CHANGE :
+    # 1. Le gérant appuie sur un bouton de l'écran (hx-post).
+    # 2. La méthode vérifie le mode gérant, valide avec un serializer,
+    #    enregistre, puis renvoie le même écran avec un message.
+    # 3. L'en-tête HX-Trigger « articleModifieDepuisLePanneau » demande à
+    #    articles.js de recharger la grille d'articles et les catégories
+    #    de CETTE caisse.
+    # 4. Les AUTRES caisses du lieu reçoivent un message WebSocket
+    #    (prevenir_les_caisses_que_les_articles_ont_change, wsocket/broadcast.py) :
+    #    chacune se recharge dès qu'elle est libre (panier vide, rien d'ouvert).
+    # / This POS reloads through HX-Trigger; the others through a WebSocket message.
+
+    def _verifier_mode_gerant(self, request):
+        """
+        Refuse la requête si le responsable de la caisse n'est pas en mode gérant.
+        Sans mode gérant, la caisse ne propose pas le mode édition : seule une
+        requête forgée arrive ici. Le mode gérant est LU EN BASE, jamais envoyé par le
+        navigateur.
+        / Refuses the request outside manager mode (read from the database).
+        """
+        if not _responsable_en_mode_gerant(request):
+            raise PermissionDenied(_("Réservé au mode gérant."))
+
+    def _repondre_avec_rechargement_de_la_grille(self, request, template_name, context):
+        """
+        Rend l'écran, demande à la caisse de recharger ses tuiles, et note la
+        modification dans l'historique admin de l'article (bouton « Historique »
+        de sa fiche, laboutik/historique_admin.py).
+        / Renders the screen, asks the POS to reload, logs into the admin history.
+
+        Appelée seulement APRÈS un enregistrement réussi. Le message de
+        l'historique est context["message_pour_l_historique"] s'il existe (plus
+        précis : « avant → après »), sinon le message affiché au gérant.
+        / Called only after a successful save.
+        """
+        message_pour_l_historique = context.get(
+            "message_pour_l_historique"
+        ) or context.get("message_feedback")
+        noter_dans_l_historique_de_l_admin(
+            request, context["product"], str(message_pour_l_historique)
+        )
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
+        response = render(request, template_name, context)
+        response["HX-Trigger"] = "articleModifieDepuisLePanneau"
+        return response
+
+    # --- Catégorie / Category -------------------------------------------- #
+
+    def _contexte_categorie(self, product, message_feedback=None, erreur_feedback=None):
+        """
+        Contexte de l'écran « Catégorie » : les catégories proposées par le panneau,
+        dans l'ordre d'affichage de la caisse (voir `categories_proposees_dans_le_panneau`).
+        / Context of the "Category" screen: the categories offered by the panel.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_categorie.html
+        """
+        return {
+            "product": product,
+            "categories": categories_proposees_dans_le_panneau(),
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def categorie_detail(self, request, product_uuid):
+        """
+        GET — Liste des catégories, la catégorie actuelle est cochée.
+        / GET — Category list, the current one is checked.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        context = self._contexte_categorie(product)
+        return render(request, "laboutik/partial/article_panel_categorie.html", context)
+
+    def categorie_choisir(self, request, product_uuid):
+        """
+        POST — Change la catégorie de l'article. Vide = sans catégorie.
+        / POST — Changes the article category. Empty = no category.
+
+        TVA : si la nouvelle catégorie a une TVA différente de celle de l'article,
+        rien n'est enregistré au premier POST. L'écran de confirmation
+        (article_panel_categorie_tva.html) demande au gérant de prendre la TVA de
+        la catégorie, ou de garder celle de l'article ; sa réponse revient dans
+        un second POST (tva_de_la_categorie). Une catégorie sans TVA ne pose pas
+        la question : l'article garde la sienne. La vente prend toujours la TVA
+        de l'ARTICLE (taux_de_tva_du_produit), jamais celle de la catégorie.
+        / VAT: if the new category's VAT differs, a confirmation screen asks to
+        take it or keep the article's; the answer comes in a second POST.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(
+            Product.objects.select_related("tva"), uuid=product_uuid
+        )
+
+        serializer = PanneauArticleCategorieSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_categorie(
+                product, erreur_feedback=_messages_d_erreur_du_serializer(serializer)
+            )
+            return render(
+                request, "laboutik/partial/article_panel_categorie.html", context
+            )
+
+        nouvelle_categorie = serializer.validated_data["categorie"]
+        choix_de_la_tva = serializer.validated_data.get("tva_de_la_categorie")
+        la_tva_de_la_categorie_differe = (
+            nouvelle_categorie is not None
+            and nouvelle_categorie.tva_id is not None
+            and nouvelle_categorie.tva_id != product.tva_id
+        )
+
+        # TVA différente et pas encore de réponse : on pose la question.
+        # / Different VAT and no answer yet: ask.
+        if la_tva_de_la_categorie_differe and choix_de_la_tva is None:
+            context = {
+                "product": product,
+                "nouvelle_categorie": nouvelle_categorie,
+                "url_retour": f"/laboutik/article-panel/{product.uuid}/categorie/",
+            }
+            return render(
+                request, "laboutik/partial/article_panel_categorie_tva.html", context
+            )
+
+        # Pour l'historique : la catégorie et la TVA AVANT le changement.
+        # / For the history: category and VAT BEFORE the change.
+        nom_de_l_ancienne_categorie = (
+            product.categorie_pos.name if product.categorie_pos else _("aucune")
+        )
+        ancienne_tva_lisible = (
+            floatformat(product.tva.tva_rate, "-2") if product.tva else _("aucune")
+        )
+
+        product.categorie_pos = nouvelle_categorie
+        champs_modifies = ["categorie_pos"]
+        l_article_prend_la_tva_de_la_categorie = (
+            la_tva_de_la_categorie_differe
+            and choix_de_la_tva == PanneauArticleCategorieSerializer.TVA_PRENDRE
+        )
+        if l_article_prend_la_tva_de_la_categorie:
+            product.tva = nouvelle_categorie.tva
+            champs_modifies.append("tva")
+        product.save(update_fields=champs_modifies)
+
+        if nouvelle_categorie is None:
+            message = _("Catégorie : aucune")
+        else:
+            message = _("Catégorie : %(nom)s") % {"nom": nouvelle_categorie.name}
+        if l_article_prend_la_tva_de_la_categorie:
+            message = message + " · " + _("TVA %(taux)s %%") % {
+                "taux": floatformat(product.tva.tva_rate, "-2")
+            }
+
+        context = self._contexte_categorie(product, message_feedback=message)
+        nom_de_la_nouvelle_categorie = (
+            nouvelle_categorie.name if nouvelle_categorie else _("aucune")
+        )
+        message_pour_l_historique = _("catégorie : %(avant)s → %(apres)s") % {
+            "avant": nom_de_l_ancienne_categorie,
+            "apres": nom_de_la_nouvelle_categorie,
+        }
+        if l_article_prend_la_tva_de_la_categorie:
+            message_pour_l_historique += " ; " + _(
+                "TVA : %(avant)s → %(apres)s %%"
+            ) % {
+                "avant": ancienne_tva_lisible,
+                "apres": floatformat(product.tva.tva_rate, "-2"),
+            }
+        context["message_pour_l_historique"] = message_pour_l_historique
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_categorie.html", context
+        )
+
+    def _contexte_categorie_nouvelle(self, product, valeurs_saisies, erreur_feedback=None):
+        """
+        Contexte du formulaire « Nouvelle catégorie » : valeurs saisies, palette
+        pastel et icônes de l'admin.
+        / Context of the "New category" form.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_categorie_nouvelle.html
+        """
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Local import: circular import.
+        from Administration.admin.products import ICON_POS, PALETTE_PASTEL_CAISSE
+
+        return {
+            "product": product,
+            "valeurs_saisies": valeurs_saisies,
+            "groupes_de_couleurs": PALETTE_PASTEL_CAISSE,
+            "icones": ICON_POS,
+            "url_retour": f"/laboutik/article-panel/{product.uuid}/categorie/",
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def categorie_nouvelle_formulaire(self, request, product_uuid):
+        """
+        GET — Formulaire vide « Nouvelle catégorie ».
+        / GET — Empty "New category" form.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        valeurs_par_defaut = {"name": "", "couleur_fond": "", "icon": ""}
+        context = self._contexte_categorie_nouvelle(product, valeurs_par_defaut)
+        return render(
+            request, "laboutik/partial/article_panel_categorie_nouvelle.html", context
+        )
+
+    def categorie_nouvelle(self, request, product_uuid):
+        """
+        POST — Crée une catégorie et la donne à l'article.
+        La catégorie se place en dernier dans la colonne des catégories (le plus
+        grand poid_liste + 1). Le texte des boutons est foncé sur pastel, comme
+        dans l'admin (couleur_de_texte_pour_un_fond_pastel).
+        / POST — Creates a category, gives it to the article, placed last.
+        """
+        from Administration.admin.products import couleur_de_texte_pour_un_fond_pastel
+
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleNouvelleCategorieSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_categorie_nouvelle(
+                product,
+                valeurs_saisies=serializer.data,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(
+                request, "laboutik/partial/article_panel_categorie_nouvelle.html", context
+            )
+
+        couleur_de_fond = serializer.validated_data["couleur_fond"]
+        with db_transaction.atomic():
+            plus_grand_ordre = CategorieProduct.objects.aggregate(
+                plus_grand=Max("poid_liste")
+            )["plus_grand"]
+            ordre_de_la_nouvelle_categorie = (plus_grand_ordre or 0) + 1
+
+            nouvelle_categorie = CategorieProduct.objects.create(
+                name=serializer.validated_data["name"],
+                couleur_fond=couleur_de_fond or None,
+                couleur_texte=couleur_de_texte_pour_un_fond_pastel(couleur_de_fond, None),
+                icon=serializer.validated_data["icon"] or None,
+                poid_liste=ordre_de_la_nouvelle_categorie,
+            )
+            product.categorie_pos = nouvelle_categorie
+            product.save(update_fields=["categorie_pos"])
+
+        message = _("Catégorie « %(nom)s » créée") % {"nom": nouvelle_categorie.name}
+        noter_dans_l_historique_de_l_admin(
+            request,
+            nouvelle_categorie,
+            _("créée pour l'article « %(article)s »") % {"article": product.name},
+            action=AJOUT,
+        )
+        context = self._contexte_categorie(product, message_feedback=message)
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_categorie.html", context
+        )
+
+    # --- Points de vente / Points of sale -------------------------------- #
+
+    def _points_de_vente_du_responsable(self, request):
+        """
+        Les points de vente visibles que le responsable de la caisse peut ouvrir.
+        Les points de vente masqués sont aussi cachés de l'écran de choix de la caisse.
+        INDISPENSABLE dans point_de_vente_basculer() : ce queryset VALIDE l'UUID
+        posté. Un gérant ne modifie jamais un point de vente qu'il ne peut pas ouvrir.
+        / Visible points of sale the manager may open. Also validates the posted UUID.
+        """
+        responsable = responsable_de_la_session(request)
+        return responsable.points_de_vente.filter(hidden=False).order_by(
+            "poid_liste", "name"
+        )
+
+    def _contexte_points_de_vente(self, request, product, message_feedback=None):
+        """
+        Contexte de l'écran « Points de vente » : une ligne par point de vente que
+        le responsable peut ouvrir, avec « l'article y est-il vendu ? ».
+        / Context of the "Points of sale" screen: one row per point of sale of the manager.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_points_de_vente.html
+        """
+        points_de_vente_visibles = self._points_de_vente_du_responsable(request)
+        uuids_des_points_de_vente_de_l_article = set(
+            product.points_de_vente.values_list("uuid", flat=True)
+        )
+
+        lignes_points_de_vente = []
+        for point_de_vente in points_de_vente_visibles:
+            lignes_points_de_vente.append(
+                {
+                    "point_de_vente": point_de_vente,
+                    "contient_l_article": point_de_vente.uuid
+                    in uuids_des_points_de_vente_de_l_article,
+                }
+            )
+
+        return {
+            "product": product,
+            "lignes_points_de_vente": lignes_points_de_vente,
+            "message_feedback": message_feedback,
+        }
+
+    def points_de_vente_detail(self, request, product_uuid):
+        """
+        GET — Les points de vente, avec un interrupteur oui/non pour chacun.
+        / GET — Points of sale, each with an on/off switch.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        context = self._contexte_points_de_vente(request, product)
+        return render(
+            request, "laboutik/partial/article_panel_points_de_vente.html", context
+        )
+
+    def point_de_vente_basculer(self, request, product_uuid, pdv_uuid):
+        """
+        POST — Ajoute l'article au point de vente, ou l'en retire s'il y est.
+        / POST — Adds the article to the point of sale, or removes it.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        point_de_vente = get_object_or_404(
+            self._points_de_vente_du_responsable(request), uuid=pdv_uuid
+        )
+
+        l_article_y_est_deja = point_de_vente.products.filter(uuid=product.uuid).exists()
+        if l_article_y_est_deja:
+            point_de_vente.products.remove(product)
+            message = _("Retiré de « %(nom)s »") % {"nom": point_de_vente.name}
+        else:
+            point_de_vente.products.add(product)
+            message = _("Ajouté à « %(nom)s »") % {"nom": point_de_vente.name}
+
+        context = self._contexte_points_de_vente(
+            request, product, message_feedback=message
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_points_de_vente.html", context
+        )
+
+    def _contexte_point_de_vente_nouveau(
+        self, product, valeurs_saisies, erreur_feedback=None
+    ):
+        """
+        Contexte du formulaire « Nouveau point de vente » : valeurs saisies,
+        types proposés et icônes de l'admin.
+        / Context of the "New point of sale" form.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_point_de_vente_nouveau.html
+        """
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Local import: circular import.
+        from Administration.admin.products import ICON_POS
+
+        return {
+            "product": product,
+            "valeurs_saisies": valeurs_saisies,
+            "type_direct": PointDeVente.DIRECT,
+            "type_billetterie": PointDeVente.BILLETTERIE,
+            "icones": ICON_POS,
+            "url_retour": f"/laboutik/article-panel/{product.uuid}/points-de-vente/",
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def point_de_vente_nouveau_formulaire(self, request, product_uuid):
+        """
+        GET — Formulaire « Nouveau point de vente », avec les valeurs par défaut
+        du modèle : Direct, espèces et carte bancaire oui, chèque non.
+        / GET — "New point of sale" form with the model defaults.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        valeurs_par_defaut = {
+            "name": "",
+            "comportement": PointDeVente.DIRECT,
+            "accepte_especes": True,
+            "accepte_carte_bancaire": True,
+            "accepte_cheque": False,
+            "icon": "",
+        }
+        context = self._contexte_point_de_vente_nouveau(product, valeurs_par_defaut)
+        return render(
+            request, "laboutik/partial/article_panel_point_de_vente_nouveau.html", context
+        )
+
+    def point_de_vente_nouveau(self, request, product_uuid):
+        """
+        POST — Crée un point de vente visible, y ajoute l'article, et le donne au
+        responsable de la caisse. INDISPENSABLE : sans ce dernier ajout, aucun
+        responsable ne pourrait ouvrir le point de vente. Les autres responsables
+        y accèdent quand on le leur donne dans l'administration.
+        Le point de vente se place en dernier (le plus grand poid_liste + 1).
+        / POST — Creates a visible point of sale, adds the article, gives it to the
+        current manager (otherwise nobody could open it). Placed last.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleNouveauPointDeVenteSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_point_de_vente_nouveau(
+                product,
+                valeurs_saisies=serializer.data,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(
+                request,
+                "laboutik/partial/article_panel_point_de_vente_nouveau.html",
+                context,
+            )
+
+        donnees = serializer.validated_data
+        responsable = responsable_de_la_session(request)
+        with db_transaction.atomic():
+            plus_grand_ordre = PointDeVente.objects.aggregate(
+                plus_grand=Max("poid_liste")
+            )["plus_grand"]
+            ordre_du_nouveau_point_de_vente = (plus_grand_ordre or 0) + 1
+
+            nouveau_point_de_vente = PointDeVente.objects.create(
+                name=donnees["name"],
+                icon=donnees["icon"] or None,
+                comportement=donnees["comportement"],
+                accepte_especes=donnees["accepte_especes"],
+                accepte_carte_bancaire=donnees["accepte_carte_bancaire"],
+                accepte_cheque=donnees["accepte_cheque"],
+                hidden=False,
+                poid_liste=ordre_du_nouveau_point_de_vente,
+            )
+            nouveau_point_de_vente.products.add(product)
+            responsable.points_de_vente.add(nouveau_point_de_vente)
+
+        message = _("Point de vente « %(nom)s » créé") % {
+            "nom": nouveau_point_de_vente.name
+        }
+        noter_dans_l_historique_de_l_admin(
+            request,
+            nouveau_point_de_vente,
+            _("créé avec l'article « %(article)s »") % {"article": product.name},
+            action=AJOUT,
+        )
+        noter_dans_l_historique_de_l_admin(request, product, message)
+        context = self._contexte_points_de_vente(
+            request, product, message_feedback=message
+        )
+        return render(
+            request, "laboutik/partial/article_panel_points_de_vente.html", context
+        )
+
+    # --- Tarifs / Prices -------------------------------------------------- #
+
+    def _l_article_se_vend_au_poids_ou_au_volume(self, product):
+        """
+        Vrai si un nouveau tarif de cet article doit être au poids ou au volume
+        (Price.poids_mesure : prix au kg ou au litre, quantité saisie à la vente).
+        / True if a new price of this article must be per kg or per litre.
+
+        - un fût (Product.FUT) se vend toujours au volume : l'admin force
+          poids_mesure sur tous ses tarifs (FutProductAdmin.save_related) ;
+        - sinon, l'article a déjà un tarif au poids ou au volume (non archivé).
+        / A keg always; otherwise when the article already has such a price.
+        """
+        if product.categorie_article == Product.FUT:
+            return True
+        return product.prices.filter(poids_mesure=True, archived=False).exists()
+
+    def _suffixe_poids_mesure(self, product):
+        """
+        « /L » si le stock de l'article est en centilitres, sinon « /kg ».
+        Même règle que la tuile (_construire_donnees_articles) : sans stock, kg.
+        / "/L" for a centilitre stock, else "/kg" (same rule as the tile).
+        """
+        stock_de_l_article = Stock.objects.filter(product=product).first()
+        if stock_de_l_article is not None and stock_de_l_article.unite == "CL":
+            return "/L"
+        return "/kg"
+
+    def _contexte_tarifs(
+        self,
+        product,
+        message_feedback=None,
+        erreur_feedback=None,
+        tarif_en_erreur=None,
+        nouveau_tarif_en_erreur=False,
+    ):
+        """
+        Contexte de l'écran « Tarifs » : les tarifs que la tuile de caisse propose,
+        chacun avec son unité (€, points, temps) et son suffixe /kg ou /L.
+        / Context of the "Prices" screen: the prices the POS tile offers.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_tarifs.html
+
+        Même filtre que la tuile (_tarifs_vendables_a_la_caisse) : un tarif fait
+        pour la vente en ligne (récurrent, validation manuelle, non publié) ne se
+        modifie pas depuis la caisse.
+        / Same filter as the tile: online-only prices are not editable from the POS.
+        """
+        tarifs_actifs = _tarifs_vendables_a_la_caisse().filter(
+            product=product, archived=False
+        )
+
+        # Un tarif au poids ou au volume est un prix au kg ou au litre.
+        # L'unité vient du stock de l'article (GR → kg, CL → L).
+        # / A weight/volume price is per kg or per litre, from the stock unit.
+        suffixe_poids_mesure = self._suffixe_poids_mesure(product)
+
+        lignes_tarifs = []
+        for tarif in tarifs_actifs:
+            suffixe = ""
+            if tarif.poids_mesure:
+                suffixe = suffixe_poids_mesure
+            lignes_tarifs.append(
+                {
+                    "tarif": tarif,
+                    "unite": _unite_du_tarif(tarif),
+                    "suffixe": suffixe,
+                }
+            )
+
+        return {
+            "product": product,
+            "lignes_tarifs": lignes_tarifs,
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+            "tarif_en_erreur": tarif_en_erreur,
+            "nouveau_tarif_en_erreur": nouveau_tarif_en_erreur,
+            # Le formulaire « Nouveau tarif » : €/L ou €/kg et pas de prix libre
+            # pour un article vendu au poids ou au volume.
+            # / New price form: €/L or €/kg and no open price for such articles.
+            "nouveau_tarif_au_poids_ou_au_volume": (
+                self._l_article_se_vend_au_poids_ou_au_volume(product)
+            ),
+            "suffixe_poids_mesure": suffixe_poids_mesure,
+        }
+
+    def tarifs_detail(self, request, product_uuid):
+        """
+        GET — Les tarifs actifs de l'article, chacun avec son champ montant.
+        / GET — The article's active prices, each with its amount field.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        context = self._contexte_tarifs(product)
+        return render(request, "laboutik/partial/article_panel_tarifs.html", context)
+
+    def tarif_modifier(self, request, product_uuid, price_uuid):
+        """
+        POST — Change le montant d'un tarif.
+        Les ventes passées gardent leur prix : chaque ligne de vente porte son
+        propre montant. Créer ou archiver un tarif reste dans l'admin.
+        / POST — Changes a price amount. Past sales keep their own amount.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        # Même filtre que l'écran : seul un tarif vendu en caisse se modifie ici.
+        # / Same filter as the screen: only a POS-sold price is editable here.
+        tarifs_modifiables = _tarifs_vendables_a_la_caisse().filter(
+            product=product, archived=False
+        )
+        tarif = get_object_or_404(tarifs_modifiables, uuid=price_uuid)
+
+        serializer = PanneauArticleTarifSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_tarifs(
+                product,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                tarif_en_erreur=tarif,
+            )
+            return render(request, "laboutik/partial/article_panel_tarifs.html", context)
+
+        ancien_prix_lisible = f"{tarif.prix:.2f}".replace(".", ",")
+        tarif.prix = serializer.validated_data["prix"]
+        tarif.save(update_fields=["prix"])
+
+        message = _("Tarif « %(nom)s » : %(prix)s %(unite)s") % {
+            "nom": tarif.name,
+            "prix": f"{tarif.prix:.2f}".replace(".", ","),
+            "unite": _unite_du_tarif(tarif),
+        }
+        context = self._contexte_tarifs(product, message_feedback=message)
+        context["message_pour_l_historique"] = _(
+            "tarif « %(nom)s » : %(avant)s → %(apres)s %(unite)s"
+        ) % {
+            "nom": tarif.name,
+            "avant": ancien_prix_lisible,
+            "apres": f"{tarif.prix:.2f}".replace(".", ","),
+            "unite": _unite_du_tarif(tarif),
+        }
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_tarifs.html", context
+        )
+
+    def tarif_creer(self, request, product_uuid):
+        """
+        POST — Crée un tarif en euros : un montant, et « prix libre » oui/non.
+        / POST — Creates a euro price: an amount and "open price" yes/no.
+
+        Le nom est fabriqué : « 3,50 € », ou « Prix libre » (le montant est alors
+        le minimum). Le tarif est publié, en euros, sans contenance : exactement
+        ce que _tarifs_vendables_a_la_caisse() vend, il apparaît donc sur la
+        tuile. Il se place après les tarifs existants (plus grand « order » + 1).
+        Le reste (nom, points, contenance...) : dans l'administration.
+        / The name is built; the price is published, in euros, placed last.
+
+        ARTICLE AU POIDS OU AU VOLUME (_l_article_se_vend_au_poids_ou_au_volume) :
+        le tarif créé est un prix au kg ou au litre (poids_mesure=True), nommé
+        « 3,50 €/L ». Le serveur le décide, pas le formulaire. Il refuse le prix
+        libre, comme l'admin (PriceInlineChangeForm.clean) : la caisse ne sait
+        pas demander à la fois un poids et un montant.
+        / Weight/volume article: per-kg or per-litre price; open price refused.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleNouveauTarifSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_tarifs(
+                product,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+                nouveau_tarif_en_erreur=True,
+            )
+            return render(request, "laboutik/partial/article_panel_tarifs.html", context)
+
+        prix_saisi = serializer.validated_data["prix"]
+        est_un_prix_libre = serializer.validated_data["free_price"]
+        est_au_poids_ou_au_volume = self._l_article_se_vend_au_poids_ou_au_volume(
+            product
+        )
+        if est_au_poids_ou_au_volume and est_un_prix_libre:
+            context = self._contexte_tarifs(
+                product,
+                erreur_feedback=_(
+                    "Un tarif au poids ou au volume ne peut pas être en prix libre."
+                ),
+                nouveau_tarif_en_erreur=True,
+            )
+            return render(request, "laboutik/partial/article_panel_tarifs.html", context)
+
+        prix_lisible = f"{prix_saisi:.2f}".replace(".", ",")
+        if est_au_poids_ou_au_volume:
+            nom_du_tarif = f"{prix_lisible} €{self._suffixe_poids_mesure(product)}"
+        elif est_un_prix_libre:
+            nom_du_tarif = _("Prix libre")
+        else:
+            nom_du_tarif = f"{prix_lisible} €"
+
+        with db_transaction.atomic():
+            plus_grand_ordre = product.prices.aggregate(plus_grand=Max("order"))[
+                "plus_grand"
+            ]
+            ordre_du_nouveau_tarif = (plus_grand_ordre or 0) + 1
+            nouveau_tarif = Price.objects.create(
+                product=product,
+                name=nom_du_tarif,
+                prix=prix_saisi,
+                free_price=est_un_prix_libre,
+                poids_mesure=est_au_poids_ou_au_volume,
+                order=ordre_du_nouveau_tarif,
+            )
+
+        if est_un_prix_libre:
+            message = _("Tarif « %(nom)s » créé : %(prix)s € minimum") % {
+                "nom": nouveau_tarif.name,
+                "prix": prix_lisible,
+            }
+        else:
+            message = _("Tarif « %(nom)s » créé") % {"nom": nouveau_tarif.name}
+        context = self._contexte_tarifs(product, message_feedback=message)
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_tarifs.html", context
+        )
+
+    # --- Apparence / Appearance ------------------------------------------ #
+
+    def _contexte_apparence(self, product, message_feedback=None, erreur_feedback=None):
+        """
+        Contexte de l'écran « Apparence » : aperçu de la tuile, valeurs actuelles,
+        palette pastel et icônes de l'admin.
+        / Context of the "Appearance" screen: tile preview, current values, palette.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/article_panel_apparence.html
+        """
+        # Mêmes choix que la fiche article de l'admin : palette pastel et icônes.
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Same choices as the admin item form. Local import: circular import.
+        from Administration.admin.products import ICON_POS, PALETTE_PASTEL_CAISSE
+
+        categorie = product.categorie_pos
+
+        # Aperçu de la tuile : couleur de l'article, sinon celle de la catégorie,
+        # sinon la couleur par défaut de _construire_donnees_articles().
+        # INDISPENSABLE : le défaut s'applique aussi à une catégorie SANS couleur
+        # (champ vide). Sinon le gabarit écrit « None » dans le style et dans le
+        # sélecteur libre, qui retombe sur du noir.
+        # / Article color, else category color, else default (also for a category
+        # / without color: otherwise "None" ends up in the style and color picker).
+        couleur_fond_de_la_categorie = categorie.couleur_fond if categorie else None
+        couleur_texte_de_la_categorie = categorie.couleur_texte if categorie else None
+        couleur_fond_affichee = (
+            product.couleur_fond_pos or couleur_fond_de_la_categorie or "#17a2b8"
+        )
+        couleur_texte_affichee = (
+            product.couleur_texte_pos or couleur_texte_de_la_categorie or "#333333"
+        )
+        icone_affichee = product.icon_pos or (categorie.icon if categorie else "") or ""
+
+        return {
+            "product": product,
+            "couleur_fond_actuelle": (product.couleur_fond_pos or "").lower(),
+            "icone_actuelle": product.icon_pos or "",
+            "couleur_fond_affichee": couleur_fond_affichee,
+            "couleur_texte_affichee": couleur_texte_affichee,
+            "icone_affichee": icone_affichee,
+            "groupes_de_couleurs": PALETTE_PASTEL_CAISSE,
+            "icones": ICON_POS,
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def apparence_detail(self, request, product_uuid):
+        """
+        GET — Aperçu de la tuile, pastilles de couleur, couleur libre, icônes.
+        / GET — Tile preview, color swatches, free color, icons.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+        context = self._contexte_apparence(product)
+        return render(request, "laboutik/partial/article_panel_apparence.html", context)
+
+    def apparence_couleur(self, request, product_uuid):
+        """
+        POST — Change les couleurs de la tuile.
+        - Pastille : seul le fond est envoyé. Le texte est calculé comme dans
+          l'admin (foncé sur pastel, aucun si pas de fond).
+        - Couleur libre : le fond ET le texte sont envoyés.
+        / POST — Swatch: background only, text computed like the admin.
+        Free color: background and text are both posted.
+        """
+        from Administration.admin.products import couleur_de_texte_pour_un_fond_pastel
+
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleCouleurSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_apparence(
+                product,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(
+                request, "laboutik/partial/article_panel_apparence.html", context
+            )
+
+        nouvelle_couleur_de_fond = serializer.validated_data["couleur_fond_pos"]
+        couleur_de_texte_envoyee = serializer.validated_data.get("couleur_texte_pos")
+
+        if couleur_de_texte_envoyee:
+            nouvelle_couleur_de_texte = couleur_de_texte_envoyee
+        else:
+            nouvelle_couleur_de_texte = couleur_de_texte_pour_un_fond_pastel(
+                nouvelle_couleur_de_fond, product.couleur_texte_pos
+            )
+
+        product.couleur_fond_pos = nouvelle_couleur_de_fond or None
+        product.couleur_texte_pos = nouvelle_couleur_de_texte or None
+        product.save(update_fields=["couleur_fond_pos", "couleur_texte_pos"])
+
+        context = self._contexte_apparence(
+            product, message_feedback=_("Couleur enregistrée")
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_apparence.html", context
+        )
+
+    def apparence_icone(self, request, product_uuid):
+        """
+        POST — Change l'icône de la tuile. Vide = icône de la catégorie.
+        / POST — Changes the tile icon. Empty = category icon.
+        """
+        self._verifier_mode_gerant(request)
+        product = get_object_or_404(Product, uuid=product_uuid)
+
+        serializer = PanneauArticleIconeSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_apparence(
+                product, erreur_feedback=_messages_d_erreur_du_serializer(serializer)
+            )
+            return render(
+                request, "laboutik/partial/article_panel_apparence.html", context
+            )
+
+        product.icon_pos = serializer.validated_data["icon_pos"] or None
+        product.save(update_fields=["icon_pos"])
+
+        context = self._contexte_apparence(
+            product, message_feedback=_("Icône enregistrée")
+        )
+        return self._repondre_avec_rechargement_de_la_grille(
+            request, "laboutik/partial/article_panel_apparence.html", context
+        )
 
 
 class BridgeThrottle(AnonRateThrottle):
@@ -18068,3 +20276,603 @@ class LaBoutikAuthBridgeView(APIView):
             return HttpResponseRedirect("/kiosk/?type_app=" + type_app)
         return HttpResponseRedirect("/laboutik/caisse?type_app=" + type_app)
 
+
+def apparence_de_l_article(product):
+    """
+    La couleur de fond, la couleur du texte et l'icône que la tuile de l'article
+    affiche vraiment : celles de l'article, sinon celles de sa catégorie.
+    / The background, text color and icon the article's tile really shows.
+
+    LOCALISATION : laboutik/views.py
+
+    Même règle que _construire_donnees_articles() (tuiles de la caisse) et
+    ArticlePanelViewSet.apparence_detail(). Sert aux mini-tuiles du mode édition :
+    liste « Ajouter un article » et fiche du panneau article.
+    / Same rule as the POS tiles. Used by edit-mode mini tiles.
+
+    :param product: Product, avec categorie_pos chargée (select_related)
+    :return: dict {couleur_fond, couleur_texte, icone}
+    """
+    categorie = product.categorie_pos
+    couleur_fond_de_la_categorie = categorie.couleur_fond if categorie else None
+    couleur_texte_de_la_categorie = categorie.couleur_texte if categorie else None
+    icone_de_la_categorie = categorie.icon if categorie else None
+    return {
+        "couleur_fond": product.couleur_fond_pos or couleur_fond_de_la_categorie or "#17a2b8",
+        "couleur_texte": product.couleur_texte_pos or couleur_texte_de_la_categorie or "#333333",
+        "icone": product.icon_pos or icone_de_la_categorie or "",
+    }
+
+
+
+# Les relations lues par tva_et_compte_de_l_article() : à passer à select_related()
+# pour ne pas faire une requête par article.
+# / Relations read by tva_et_compte_de_l_article(), for select_related().
+RELATIONS_POUR_LA_TVA_ET_LE_COMPTE = [
+    "tva",
+    "categorie_pos__compte_comptable",
+    "consigne_remboursee__tva",
+    "consigne_remboursee__categorie_pos__compte_comptable",
+]
+
+
+def tva_et_compte_de_l_article(product, comptes_du_plan_par_defaut, taux_du_lieu):
+    """
+    La TVA et le compte comptable qu'une vente de cet article prendra vraiment.
+    / The VAT and the accounting code a sale of this article will really use.
+
+    LOCALISATION : laboutik/views.py
+
+    Aucune règle n'est réécrite ici : ce sont celles de la vente et de l'export
+    comptable (laboutik/plan_comptable.py).
+    - TVA : taux_de_tva_du_produit() : celle de l'article, sinon le taux par
+      défaut du lieu (jamais celle de la catégorie) ; 0 pour une recharge ; celle
+      du gobelet pour un retour de consigne.
+    - Compte : compte_pour_produit() : en général celui de la catégorie de caisse.
+    Sert au mode édition : pastille des tuiles (_ajouter_la_tva_et_le_compte_aux_tuiles)
+    et fiche du panneau article.
+    / Uses the sale and export rules as they are. For edit mode tiles and card.
+
+    :param product: Product, chargé avec RELATIONS_POUR_LA_TVA_ET_LE_COMPTE
+    :param comptes_du_plan_par_defaut: comptes_du_plan_par_defaut_du_lieu(), lu une fois
+    :param taux_du_lieu: Configuration.vat_taxe, lu une fois
+    :return: dict
+        - taux_de_tva : Decimal, ou None si inconnu (retour de consigne sans gobelet)
+        - tva_du_lieu : True si l'article n'a pas de TVA propre : le taux par défaut
+          du lieu s'applique (à vérifier)
+        - numero_de_compte, libelle_du_compte : "" si aucune règle ne donne de compte
+          (l'export comptable le signalera)
+    """
+    try:
+        taux_de_tva = taux_de_tva_du_produit(product, taux_du_lieu=taux_du_lieu)
+    except ConsigneRembourseeManquante:
+        taux_de_tva = None
+
+    # Le produit qui porte la TVA : le gobelet pour un retour de consigne.
+    # / The product carrying the VAT: the cup for a deposit return.
+    produit_qui_porte_la_tva = product
+    if product.methode_caisse == Product.RETOUR_CONSIGNE:
+        produit_qui_porte_la_tva = product.consigne_remboursee
+    est_une_recharge = product.methode_caisse in METHODES_CAISSE_DES_RECHARGES
+    tva_du_lieu = (
+        not est_une_recharge
+        and produit_qui_porte_la_tva is not None
+        and produit_qui_porte_la_tva.tva_id is None
+    )
+
+    try:
+        compte = compte_pour_produit(
+            product, comptes_du_plan_par_defaut=comptes_du_plan_par_defaut
+        )
+        numero_de_compte = compte.numero_de_compte
+        libelle_du_compte = compte.libelle_du_compte
+    except CompteComptableManquant:
+        numero_de_compte = ""
+        libelle_du_compte = ""
+
+    return {
+        "taux_de_tva": taux_de_tva,
+        "tva_du_lieu": tva_du_lieu,
+        "numero_de_compte": numero_de_compte,
+        "libelle_du_compte": libelle_du_compte,
+    }
+
+
+def _ajouter_la_tva_et_le_compte_aux_tuiles(articles):
+    """
+    Mode gérant : ajoute à chaque tuile d'article la clé « compta »
+    (tva_et_compte_de_l_article). La tuile l'affiche en mode édition
+    (cotton/articles.html, .article-compta).
+    / Manager mode: adds the "compta" key to each article tile.
+
+    LOCALISATION : laboutik/views.py
+
+    Trois requêtes en tout, quel que soit le nombre de tuiles : les produits avec
+    leurs relations, les comptes du plan par défaut, la configuration du lieu.
+    Les tuiles billet (PV Billetterie, clé « event ») sont écartées : leur id est
+    « <uuid de l'évènement>__<uuid du tarif> », pas l'uuid d'un produit, et le
+    filtre uuid__in le refuserait (ValidationError). Elles n'ont pas de clé « compta ».
+    / Ticket tiles (key "event") are skipped: their id is not a product uuid.
+
+    :param articles: la liste rendue par _construire_donnees_articles() (modifiée)
+    """
+    identifiants_des_tuiles = []
+    for article in articles:
+        la_tuile_est_un_billet = "event" in article
+        if not la_tuile_est_un_billet:
+            identifiants_des_tuiles.append(article["id"])
+    produits_par_identifiant = {}
+    for produit in Product.objects.filter(uuid__in=identifiants_des_tuiles).select_related(
+        *RELATIONS_POUR_LA_TVA_ET_LE_COMPTE
+    ):
+        produits_par_identifiant[str(produit.uuid)] = produit
+
+    comptes_du_plan_par_defaut = comptes_du_plan_par_defaut_du_lieu()
+    taux_du_lieu = Configuration.get_solo().vat_taxe
+    for article in articles:
+        produit = produits_par_identifiant.get(article["id"])
+        if produit is None:
+            continue
+        article["compta"] = tva_et_compte_de_l_article(
+            produit, comptes_du_plan_par_defaut, taux_du_lieu
+        )
+
+
+class ModeEditionViewSet(viewsets.ViewSet):
+    """
+    Mode édition de la caisse : enregistre l'ordre des tuiles et des catégories.
+    / POS edit mode: saves the order of tiles and categories.
+
+    LOCALISATION : laboutik/views.py
+
+    FLUX :
+    1. Le gérant touche « Modifier » (cotton/header.html) : mode_edition.js passe
+       la caisse en mode édition et active SortableJS.
+    2. Il lâche une tuile ou une catégorie : mode_edition.js envoie la liste des
+       uuid, dans le nouvel ordre, à l'une des deux actions ci-dessous.
+    3. La vue valide la liste (serializer), puis redistribue les places
+       (laboutik/ordre_affichage.py). Réponse vide (204).
+    4. mode_edition.js recharge la grille et le menu, dans tous les cas.
+
+    Une erreur est rendue en 400 avec laboutik/partial/hx_messages.html : le
+    navigateur la place dans #messages (jamais dans le <body> entier).
+    / Validates the uuid list, redistributes places, answers 204.
+    / Errors: 400 with the message partial, swapped into #messages.
+    """
+
+    # Mêmes permissions que le panneau article (ArticlePanelViewSet).
+    # / Same permissions as the article panel.
+    permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture.
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
+
+    def _verifier_mode_gerant(self, request):
+        """
+        Refuse la requête si le responsable n'est pas en mode gérant.
+        Le mode gérant est LU EN BASE, jamais envoyé par le navigateur.
+        / Refuses the request outside manager mode (read from the database).
+        """
+        if not _responsable_en_mode_gerant(request):
+            raise PermissionDenied(_("Réservé au mode gérant."))
+
+    def ordre_des_articles(self, request):
+        """
+        POST — Range les tuiles dans l'ordre reçu.
+        / POST — Orders tiles in the received order.
+        """
+        self._verifier_mode_gerant(request)
+
+        serializer = OrdreDesProduitsSerializer(data=request.POST)
+        if not serializer.is_valid():
+            reponse_d_erreur = _render_erreur_toast(
+                request, _messages_d_erreur_du_serializer(serializer)
+            )
+            reponse_d_erreur.status_code = 400
+            return reponse_d_erreur
+
+        redistribuer_les_places_des_produits(serializer.validated_data["produits"])
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
+        return HttpResponse(status=204)
+
+    def ordre_des_categories(self, request):
+        """
+        POST — Range les catégories du menu dans l'ordre reçu.
+        / POST — Orders the menu categories in the received order.
+        """
+        self._verifier_mode_gerant(request)
+
+        serializer = OrdreDesCategoriesSerializer(data=request.POST)
+        if not serializer.is_valid():
+            reponse_d_erreur = _render_erreur_toast(
+                request, _messages_d_erreur_du_serializer(serializer)
+            )
+            reponse_d_erreur.status_code = 400
+            return reponse_d_erreur
+
+        redistribuer_les_places_des_categories(
+            serializer.validated_data["categories"]
+        )
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
+        return HttpResponse(status=204)
+
+    # --- Ajouter un article au point de vente (vue « Tous ») --------------- #
+    # --- Add an article to the point of sale ("All" view) ---------------- #
+
+    NOMBRE_MAXIMUM_D_ARTICLES_PROPOSES = 30
+
+    def _point_de_vente_du_responsable_ou_404(self, request, uuid_pv_recu):
+        """
+        Le point de vente de la caisse, s'il est visible, ouvrable par le
+        responsable, et pas de type Billetterie (ses tuiles sont les billets des
+        évènements). INDISPENSABLE : ce queryset VALIDE l'uuid reçu. Un gérant
+        n'ajoute jamais un article à un point de vente qu'il ne peut pas ouvrir.
+        / The register's POS: visible, openable by the manager, not ticketing.
+        """
+        try:
+            uuid_du_point_de_vente = uuid_module.UUID(str(uuid_pv_recu))
+        except ValueError:
+            raise Http404()
+        responsable = responsable_de_la_session(request)
+        points_de_vente_autorises = responsable.points_de_vente.filter(
+            hidden=False
+        ).exclude(comportement=PointDeVente.BILLETTERIE)
+        return get_object_or_404(points_de_vente_autorises, uuid=uuid_du_point_de_vente)
+
+    def _contexte_ajout_article(
+        self, point_de_vente, recherche="", message_feedback=None, erreur_feedback=None
+    ):
+        """
+        Contexte de l'écran « Ajouter un article » : au plus 30 articles absents
+        de ce point de vente, triés par nom, filtrés par la recherche. Pour chacun :
+        sa mini-tuile (apparence_de_l_article), sa catégorie, sa TVA, et s'il a un
+        tarif vendable en caisse (même règle que les tuiles).
+        / Context of the "Add an article" screen.
+
+        Gabarits : point_de_vente_ajout_article.html et ..._liste.html
+        """
+        articles_proposes = articles_ajoutables_au_point_de_vente(point_de_vente).annotate(
+            a_un_tarif_vendable=Exists(
+                _tarifs_vendables_a_la_caisse().filter(product=OuterRef("pk"))
+            )
+        )
+        recherche_nettoyee = recherche.strip()
+        if recherche_nettoyee:
+            articles_proposes = articles_proposes.filter(
+                name__icontains=recherche_nettoyee
+            )
+        articles_proposes = articles_proposes.order_by("name")[
+            : self.NOMBRE_MAXIMUM_D_ARTICLES_PROPOSES
+        ]
+
+        lignes = []
+        for produit in articles_proposes:
+            lignes.append(
+                {
+                    "produit": produit,
+                    "apparence": apparence_de_l_article(produit),
+                    "a_un_tarif_vendable": produit.a_un_tarif_vendable,
+                }
+            )
+
+        return {
+            "point_de_vente": point_de_vente,
+            "recherche": recherche_nettoyee,
+            "lignes": lignes,
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def ajout_article_formulaire(self, request):
+        """
+        GET — Écran « Ajouter un article à <point de vente> ».
+        Avec liste_seulement=1 (recherche HTMX), seule la liste est rendue.
+        / GET — "Add an article" screen; only the list for a search request.
+        """
+        self._verifier_mode_gerant(request)
+        point_de_vente = self._point_de_vente_du_responsable_ou_404(
+            request, request.GET.get("uuid_pv", "")
+        )
+        context = self._contexte_ajout_article(
+            point_de_vente, recherche=request.GET.get("q", "")
+        )
+        if request.GET.get("liste_seulement"):
+            return render(
+                request, "laboutik/partial/point_de_vente_ajout_article_liste.html", context
+            )
+        return render(
+            request, "laboutik/partial/point_de_vente_ajout_article.html", context
+        )
+
+    def ajout_article(self, request):
+        """
+        POST — Ajoute l'article à ce point de vente. Sa catégorie, sa TVA et son
+        poids ne changent pas : il garde sa famille et sa place dans l'ordre global
+        (le gérant le déplace ensuite au glisser-déposer).
+        / POST — Adds the article to this POS. Category, VAT and weight unchanged.
+
+        La ligne touchée se retire seule côté navigateur (hx-swap="delete"). La
+        réponse ne porte que des morceaux hors bande : le message, et la liste si
+        elle est désormais vide (point_de_vente_ajout_article_reponse.html).
+        Un refus (article déjà dans ce point de vente, ou non ajoutable) répond
+        aussi en 200 : la ligne disparaît, ce qui est juste, et l'erreur s'affiche.
+        htmx n'appliquerait pas une réponse 4xx.
+        / The row removes itself; the response only holds out-of-band parts.
+        """
+        self._verifier_mode_gerant(request)
+        point_de_vente = self._point_de_vente_du_responsable_ou_404(
+            request, request.POST.get("uuid_pv", "")
+        )
+        # La recherche en cours (envoyée par hx-include) : pour savoir si la liste
+        # affichée est vide après l'ajout.
+        # / The current search: to know whether the shown list is now empty.
+        recherche_en_cours = request.POST.get("q", "")
+
+        serializer = AjoutArticleAuPointDeVenteSerializer(
+            data=request.POST, context={"point_de_vente": point_de_vente}
+        )
+        if not serializer.is_valid():
+            context = self._contexte_ajout_article(
+                point_de_vente,
+                recherche=recherche_en_cours,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(
+                request,
+                "laboutik/partial/point_de_vente_ajout_article_reponse.html",
+                context,
+            )
+
+        produit = serializer.validated_data["produit"]
+        point_de_vente.products.add(produit)
+        noter_dans_l_historique_de_l_admin(
+            request,
+            produit,
+            _("ajouté au point de vente « %(nom)s »") % {"nom": point_de_vente.name},
+        )
+
+        message = _("« %(article)s » ajouté à %(point_de_vente)s.") % {
+            "article": produit.name,
+            "point_de_vente": point_de_vente.name,
+        }
+        l_article_a_un_tarif_vendable = (
+            _tarifs_vendables_a_la_caisse().filter(product=produit).exists()
+        )
+        if not l_article_a_un_tarif_vendable:
+            message = message + " " + _(
+                "Il n'a pas de tarif vendable en caisse : il n'aura pas de tuile."
+            )
+
+        context = self._contexte_ajout_article(
+            point_de_vente, recherche=recherche_en_cours, message_feedback=message
+        )
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
+        response = render(
+            request, "laboutik/partial/point_de_vente_ajout_article_reponse.html", context
+        )
+        response["HX-Trigger"] = "articleModifieDepuisLePanneau"
+        return response
+
+
+    # --- Couleur, icône et TVA d'une catégorie (crayon du menu de gauche) ------ #
+    # --- Category color, icon and VAT (left menu pencil) ----------------------- #
+
+    def _contexte_categorie(
+        self, categorie, valeurs_saisies, message_feedback=None, erreur_feedback=None
+    ):
+        """
+        Contexte de l'écran « Catégorie <nom> » : valeurs saisies, palette pastel,
+        icônes de l'admin, taux de TVA du lieu, nombre d'articles de la catégorie.
+        / Context of the category screen.
+
+        Gabarit : laboutik/templates/laboutik/partial/categorie_panel.html
+
+        couleur_hors_palette : la couleur actuelle de la catégorie quand elle n'est
+        pas dans la palette (choisie dans l'admin, ou par les fixtures). Le gabarit
+        la propose cochée : sans elle, enregistrer effacerait la couleur.
+        / Current out-of-palette color, offered checked so saving keeps it.
+        """
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Local import: circular import.
+        from Administration.admin.products import (
+            ICON_POS,
+            PALETTE_PASTEL_CAISSE,
+            codes_de_la_palette_pastel_caisse,
+        )
+
+        couleur_hors_palette = ""
+        couleur_actuelle = categorie.couleur_fond or ""
+        if couleur_actuelle:
+            la_couleur_est_dans_la_palette = (
+                couleur_actuelle.lower() in codes_de_la_palette_pastel_caisse()
+            )
+            if not la_couleur_est_dans_la_palette:
+                couleur_hors_palette = couleur_actuelle
+
+        return {
+            "categorie": categorie,
+            "valeurs_saisies": valeurs_saisies,
+            "couleur_hors_palette": couleur_hors_palette,
+            "groupes_de_couleurs": PALETTE_PASTEL_CAISSE,
+            "icones": ICON_POS,
+            "taux_de_tva": Tva.objects.order_by("tva_rate"),
+            # Les articles de vente de la catégorie : ceux que « Appliquer ce taux »
+            # touchera. / The category's sale articles, those "apply" will change.
+            "nombre_d_articles_de_la_categorie": Product.objects.filter(
+                categorie_pos=categorie
+            )
+            .filter(filtre_des_articles_modifiables_depuis_la_caisse())
+            .count(),
+            "message_feedback": message_feedback,
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def _valeurs_actuelles_de_la_categorie(self, categorie):
+        """Les valeurs enregistrées, pour pré-remplir l'écran.
+        / Saved values, to pre-fill the screen."""
+        return {
+            "couleur_fond": categorie.couleur_fond or "",
+            "icon": categorie.icon or "",
+            "tva_uuid": str(categorie.tva_id) if categorie.tva_id else "",
+        }
+
+    def categorie_formulaire(self, request, categorie_uuid):
+        """
+        GET — Écran « Catégorie <nom> » : couleur, icône, TVA.
+        Ouvert par le crayon de la catégorie active (cotton/categories.html).
+        INDISPENSABLE : le queryset de categories_proposees_dans_le_panneau()
+        VALIDE l'uuid (la catégorie du financement participatif → 404).
+        / GET — Category screen, opened by the menu pencil.
+        """
+        self._verifier_mode_gerant(request)
+        categorie = get_object_or_404(
+            categories_proposees_dans_le_panneau(), uuid=categorie_uuid
+        )
+        context = self._contexte_categorie(
+            categorie, self._valeurs_actuelles_de_la_categorie(categorie)
+        )
+        return render(request, "laboutik/partial/categorie_panel.html", context)
+
+    def categorie_modifier(self, request, categorie_uuid):
+        """
+        POST — Enregistre la couleur, l'icône et la TVA de la catégorie.
+        Case « appliquer » cochée : tous les articles de la catégorie prennent ce
+        taux, comme le bouton « Synchroniser la TVA » de l'admin. Les ventes
+        passées gardent leur TVA (chaque ligne de vente la stocke).
+        Réponse : l'écran avec un message, et HX-Trigger
+        « articleModifieDepuisLePanneau » (articles.js recharge la grille et le
+        menu : le liseré et les tuiles sans couleur propre suivent).
+        / POST — Saves color, icon and VAT; optionally applies the VAT to articles.
+        """
+        from Administration.admin.products import couleur_de_texte_pour_un_fond_pastel
+
+        self._verifier_mode_gerant(request)
+        categorie = get_object_or_404(
+            categories_proposees_dans_le_panneau(), uuid=categorie_uuid
+        )
+
+        serializer = CategorieModifierSerializer(
+            data=request.POST, context={"categorie": categorie}
+        )
+        if not serializer.is_valid():
+            context = self._contexte_categorie(
+                categorie,
+                valeurs_saisies=serializer.data,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(request, "laboutik/partial/categorie_panel.html", context)
+
+        couleur_de_fond = serializer.validated_data["couleur_fond"]
+        # Pour l'historique : les valeurs AVANT l'enregistrement.
+        # / For the history: values BEFORE saving.
+        ancienne_couleur = categorie.couleur_fond or _("aucune")
+        ancienne_icone = categorie.icon or _("aucune")
+        ancienne_tva_lisible = (
+            floatformat(categorie.tva.tva_rate, "-2") if categorie.tva else _("aucune")
+        )
+        with db_transaction.atomic():
+            categorie.couleur_fond = couleur_de_fond or None
+            categorie.couleur_texte = couleur_de_texte_pour_un_fond_pastel(
+                couleur_de_fond, categorie.couleur_texte
+            )
+            categorie.icon = serializer.validated_data["icon"] or None
+            categorie.tva = serializer.validated_data["tva"]
+            categorie.save(
+                update_fields=["couleur_fond", "couleur_texte", "icon", "tva"]
+            )
+
+            # Une ligne d'historique pour la catégorie, avec ce qui a changé.
+            # / One history line for the category, with what changed.
+            nouvelle_couleur = categorie.couleur_fond or _("aucune")
+            nouvelle_icone = categorie.icon or _("aucune")
+            nouvelle_tva_lisible = (
+                floatformat(categorie.tva.tva_rate, "-2") if categorie.tva else _("aucune")
+            )
+            changements = []
+            if nouvelle_couleur != ancienne_couleur:
+                changements.append(
+                    _("couleur : %(avant)s → %(apres)s")
+                    % {"avant": ancienne_couleur, "apres": nouvelle_couleur}
+                )
+            if nouvelle_icone != ancienne_icone:
+                changements.append(
+                    _("icône : %(avant)s → %(apres)s")
+                    % {"avant": ancienne_icone, "apres": nouvelle_icone}
+                )
+            if nouvelle_tva_lisible != ancienne_tva_lisible:
+                changements.append(
+                    _("TVA : %(avant)s → %(apres)s %%")
+                    % {"avant": ancienne_tva_lisible, "apres": nouvelle_tva_lisible}
+                )
+            if changements:
+                noter_dans_l_historique_de_l_admin(
+                    request, categorie, " ; ".join(changements)
+                )
+
+            message = _("Catégorie « %(nom)s » enregistrée.") % {"nom": categorie.name}
+            if serializer.validated_data["appliquer_la_tva_aux_articles"]:
+                # Les articles de vente seulement : la TVA d'une adhésion ou d'un
+                # billet se règle dans l'administration.
+                # / Sale articles only.
+                articles_a_mettre_a_jour = (
+                    Product.objects.filter(categorie_pos=categorie)
+                    .filter(filtre_des_articles_modifiables_depuis_la_caisse())
+                    .select_related("tva")
+                )
+                # Historique de chaque article dont la TVA change vraiment.
+                # / History of each article whose VAT really changes.
+                for article in articles_a_mettre_a_jour:
+                    if article.tva_id == categorie.tva_id:
+                        continue
+                    ancienne_tva_lisible = (
+                        floatformat(article.tva.tva_rate, "-2")
+                        if article.tva
+                        else _("aucune")
+                    )
+                    noter_dans_l_historique_de_l_admin(
+                        request,
+                        article,
+                        _(
+                            "TVA : %(avant)s → %(apres)s %% (appliquée depuis la "
+                            "catégorie « %(categorie)s »)"
+                        )
+                        % {
+                            "avant": ancienne_tva_lisible,
+                            "apres": floatformat(categorie.tva.tva_rate, "-2"),
+                            "categorie": categorie.name,
+                        },
+                    )
+                nombre_d_articles_mis_a_jour = articles_a_mettre_a_jour.update(
+                    tva=categorie.tva
+                )
+                message = message + " " + _(
+                    "TVA de %(taux)s %% appliquée à %(nombre)s articles."
+                ) % {
+                    "taux": floatformat(categorie.tva.tva_rate, "-2"),
+                    "nombre": nombre_d_articles_mis_a_jour,
+                }
+
+        context = self._contexte_categorie(
+            categorie,
+            self._valeurs_actuelles_de_la_categorie(categorie),
+            message_feedback=message,
+        )
+        response = render(request, "laboutik/partial/categorie_panel.html", context)
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
+        response["HX-Trigger"] = "articleModifieDepuisLePanneau"
+        return response

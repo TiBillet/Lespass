@@ -1,0 +1,95 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — ÉCRAN « APPARENCE » (mode gérant)
+/ Article panel — "Appearance" screen (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_apparence.html
+
+Rendu par ArticlePanelViewSet.apparence_detail(), apparence_couleur() et
+apparence_icone() (laboutik/views.py).
+
+Mêmes choix que la fiche article de l'admin (Administration/admin/products.py) :
+palette pastel PALETTE_PASTEL_CAISSE et icônes ICON_POS.
+
+QUATRE BLOCS :
+1. Aperçu de la tuile (couleur de l'article, sinon celle de la catégorie).
+2. Pastilles pastel : un appui envoie le formulaire (hx-trigger="change").
+   Seul le fond part : le serveur met le texte en foncé, comme l'admin.
+   « Aucune » = couleur de la catégorie.
+3. Couleur libre : deux sélecteurs (fond et texte) + « Appliquer ».
+4. Icônes : un appui envoie le formulaire. « Aucune » = icône de la catégorie.
+Après chaque envoi, le serveur renvoie cet écran et l'en-tête HX-Trigger
+« articleModifieDepuisLePanneau » : articles.js recharge la grille.
+/ Preview, pastel swatches, free color, icons. Each change saves at once.
+
+Pastilles et icônes : gabarits inclus article_panel_choix_couleur.html et
+article_panel_choix_icone.html (partagés avec les formulaires de création).
+/ Swatches and icons come from shared included templates.
+
+Variables : product, couleur_fond_actuelle, icone_actuelle,
+couleur_fond_affichee, couleur_texte_affichee, icone_affichee,
+groupes_de_couleurs, icones, message_feedback, erreur_feedback
+{% endcomment %}
+{% translate "Apparence" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre %}
+
+<div class="panel-body" data-loading-states>
+
+    {# 1. Aperçu de la tuile / Tile preview #}
+    <div class="panel-apercu-tuile"
+         style="background: {{ couleur_fond_affichee }}; color: {{ couleur_texte_affichee }};"
+         data-testid="panel-apparence-apercu">
+        {% if icone_affichee %}
+        <span class="material-symbols-outlined" aria-hidden="true">{{ icone_affichee }}</span>
+        {% endif %}
+        <span>{{ product.name }}</span>
+    </div>
+
+    {# 2. Pastilles pastel / Pastel swatches #}
+    <div class="stock-form-label">{% translate "Couleur" %}</div>
+    <form
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/apparence/couleur/"
+          hx-trigger="change"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-apparence-pastilles">
+        {% translate "Couleur de la catégorie" as libelle_couleur_aucune %}
+        {% include "laboutik/partial/article_panel_choix_couleur.html" with nom_du_champ="couleur_fond_pos" couleur_actuelle=couleur_fond_actuelle libelle_aucune=libelle_couleur_aucune %}
+    </form>
+
+    {# 3. Couleur libre / Free color #}
+    <form class="panel-couleur-libre"
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/apparence/couleur/"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-apparence-couleur-libre">
+        <label class="panel-couleur-libre-champ">
+            <input type="color" name="couleur_fond_pos" value="{{ couleur_fond_affichee }}"
+                   data-testid="panel-couleur-libre-fond">
+            {% translate "Fond" %}
+        </label>
+        <label class="panel-couleur-libre-champ">
+            <input type="color" name="couleur_texte_pos" value="{{ couleur_texte_affichee }}"
+                   data-testid="panel-couleur-libre-texte">
+            {% translate "Texte" %}
+        </label>
+        <button type="submit" class="panel-tarif-enregistrer" data-loading-disable
+                data-testid="panel-couleur-libre-appliquer">
+            {% translate "Appliquer" %}
+        </button>
+    </form>
+
+    <div class="stock-separator"></div>
+
+    {# 4. Icônes / Icons #}
+    <div class="stock-form-label">{% translate "Icône" %}</div>
+    <form
+          hx-post="/laboutik/article-panel/{{ product.uuid }}/apparence/icone/"
+          hx-trigger="change"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="panel-apparence-icones">
+        {% translate "Icône de la catégorie" as libelle_icone_aucune %}
+        {% include "laboutik/partial/article_panel_choix_icone.html" with nom_du_champ="icon_pos" icone_actuelle=icone_actuelle libelle_aucune=libelle_icone_aucune %}
+    </form>
+</div>

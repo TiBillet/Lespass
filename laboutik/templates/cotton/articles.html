@@ -26,7 +26,16 @@
 		{% if article.unite_saisie_label %}data-unite-saisie="{{ article.unite_saisie_label }}"{% endif %}
 		{% if article.prix_reference_label %}data-prix-reference="{{ article.prix_reference_label }}"{% endif %}
 		{% if article.stock_bloquant %}data-stock-bloquant="true"{% endif %}
-		class="article-container cat-{{ article.categorie.id}}{% if article.est_adhesion %} article-adhesion{% endif %}{% if article.stock_bloquant %} article-bloquant{% endif %}"
+		{% comment %}
+		article-deplacable : article de vente (article.modifiable_en_caisse) ; en
+		mode édition, la tuile se glisse (mode_edition.js, option draggable de
+		SortableJS) et ouvre le panneau article.
+		article-admin-seulement : adhésion, recharge, retour de consigne, produit
+		technique ; en mode édition, la tuile reste fixe, estompée, et son panneau
+		renvoie à l'administration. Les tuiles billet n'ont aucune des deux.
+		/ Sale article: draggable and editable. Others: fixed, admin only.
+		{% endcomment %}
+		class="article-container {% if article.modifiable_en_caisse %}article-deplacable{% else %}article-admin-seulement{% endif %} cat-{{ article.categorie.id}}{% if article.est_adhesion %} article-adhesion{% endif %}{% if article.stock_bloquant %} article-bloquant{% endif %}"
 		{% comment %}
 		Couleurs de la tuile exposées en variables CSS : articles.css en dérive le
 		dégradé et la tranche 3D. article.couleur_backgr applique déjà l'override
@@ -48,11 +57,40 @@
 		{% endif %}
 
 		{% comment %}
+		PASTILLE COMPTA — TVA et compte comptable que la vente prendra.
+		Rendue seulement en mode gérant (clé « compta », views.py:
+		_ajouter_la_tva_et_le_compte_aux_tuiles), affichée seulement en mode édition,
+		à la place de l'icône de catégorie (mode_edition.css, .article-compta).
+		En orange (.article-compta-a-verifier) : article sans TVA propre (le taux par
+		défaut du lieu s'applique), TVA inconnue, ou aucun compte.
+		/ Accounting chip: VAT and account; manager mode only, shown in edit mode.
+		{% endcomment %}
+		{% if article.compta %}
+		<span class="article-compta" data-testid="article-compta-{{ article.id }}">
+			{% if article.compta.taux_de_tva is None %}
+			<span class="article-compta-a-verifier">{% translate "TVA ?" %}</span>
+			{% else %}
+			<span{% if article.compta.tva_du_lieu %} class="article-compta-a-verifier" title="{% translate 'Article sans TVA : taux par défaut du lieu' %}"{% endif %}>{% blocktrans with taux=article.compta.taux_de_tva|floatformat:"-2" %}TVA {{ taux }} %{% endblocktrans %}</span>
+			{% endif %}
+			<span aria-hidden="true">·</span>
+			{% if article.compta.numero_de_compte %}
+			<span title="{{ article.compta.libelle_du_compte }}">{{ article.compta.numero_de_compte }}</span>
+			{% else %}
+			<span class="article-compta-a-verifier">{% translate "sans compte" %}</span>
+			{% endif %}
+		</span>
+		{% endif %}
+
+		{% comment %}
 		PASTILLE STOCK — badge en haut à droite de la tuile
 		3 états : alerte (orange), rupture (rouge), pas de badge si stock normal ou pas géré
+		Stock masqué (Stock.afficher_en_caisse faux) : aucune pastille, sauf « Épuisé »
+		si l'article est bloquant (rupture + vente hors stock interdite). Les data-* du
+		<div> restent rendus : la garde JS doit bloquer comme le serveur.
 		Mise à jour en temps réel via WebSocket OOB swap (hx_stock_badge.html)
 		/ STOCK BADGE — top-right badge on the tile
 		3 states: alert (orange), out of stock (red), no badge if normal or unmanaged
+		Hidden stock: no badge, except "Épuisé" when blocking. data-* always rendered.
 		Real-time update via WebSocket OOB swap (hx_stock_badge.html)
 		{% endcomment %}
 		<div id="stock-badge-{{ article.id }}"
@@ -70,14 +108,34 @@
 		     {% endcomment %}
 		     {% if article.stock_quantite is not None %}data-stock-quantite="{{ article.stock_quantite|unlocalize }}" data-autoriser-hors-stock="{{ article.stock_autoriser_hors_stock|yesno:'true,false' }}"{% endif %}
 		     {% if article.stock_bloquant %}data-stock-bloquant="true"{% endif %}>
-			{% if article.stock_en_alerte %}
-			<span class="article-stock-badge article-stock-badge-alerte"
-			      data-testid="stock-badge-alerte">{{ article.stock_quantite_lisible }}</span>
-			{% elif article.stock_en_rupture %}
+			{% if article.stock_afficher_en_caisse %}
+				{% if article.stock_en_alerte %}
+				<span class="article-stock-badge article-stock-badge-alerte"
+				      data-testid="stock-badge-alerte">{{ article.stock_quantite_lisible }}</span>
+				{% elif article.stock_en_rupture %}
+				<span class="article-stock-badge article-stock-badge-rupture"
+				      data-testid="stock-badge-rupture">{% translate "Épuisé" %}</span>
+				{% endif %}
+			{% elif article.stock_bloquant %}
 			<span class="article-stock-badge article-stock-badge-rupture"
 			      data-testid="stock-badge-rupture">{% translate "Épuisé" %}</span>
 			{% endif %}
 		</div>
+
+		{% comment %}
+		PASTILLE STOCK DU MODE ÉDITION — ce qui reste, pour tout stock suivi, même
+		au-dessus du seuil. Même place et même aspect que la pastille d'alerte
+		ci-dessus : neutre, orange sous le seuil, rouge en rupture. Rendue seulement
+		en mode gérant, affichée seulement en mode édition, où elle remplace la
+		pastille ci-dessus (mode_edition.css, .article-stock-edition).
+		Pas de mise à jour par WebSocket : la vente est coupée en mode édition, et
+		la grille se recharge après chaque modification.
+		/ Edit-mode stock badge: what is left, for any tracked stock.
+		{% endcomment %}
+		{% if card.mode_gerant and article.stock_quantite is not None %}
+		<span class="article-stock-badge article-stock-edition{% if article.stock_en_rupture %} article-stock-badge-rupture{% elif article.stock_en_alerte %} article-stock-badge-alerte{% else %} article-stock-edition-normal{% endif %}"
+		      data-testid="article-stock-edition-{{ article.id }}">{{ article.stock_quantite_lisible }}</span>
+		{% endif %}
 
 		<!-- Zone visuelle produit : icône OU image, centrée dans la tuile
 		     Priorité : url_image > icone produit (MS ou FA) > fond uni
@@ -190,6 +248,28 @@
 	{% endif %}{# fin if methode_caisse BI / else standard #}
 	{% endif %}{# fin if uuidArticlePaiementFractionne #}
 	{% endfor %}
+	{% comment %}
+	TUILE « + » — ajouter un article à CE POINT DE VENTE (mode édition)
+	/ "+" tile — add an article to THIS point of sale (edit mode)
+
+	Rendue seulement en mode gérant, et pas en PV Billetterie (ses tuiles sont les
+	billets des évènements). Cachée par CSS hors du mode édition. mode_edition.js
+	ne l'affiche que dans la vue « Tous » : l'article ajouté garde sa catégorie.
+	Ce n'est PAS une .article-container : le filtre par catégorie, manageKey et
+	SortableJS l'ignorent.
+	Clic -> mode_edition.js:ouvrirLAjoutDArticle().
+	/ Manager mode only, not on ticketing POS; "All" view only.
+	{% endcomment %}
+	{% if card.mode_gerant and pv.comportement != "T" %}
+	<button type="button"
+	        id="tuile-ajouter-article"
+	        class="tuile-ajouter-article"
+	        onclick="ouvrirLAjoutDArticle()"
+	        data-testid="categorie-tuile-ajouter">
+		<span class="material-symbols-outlined" aria-hidden="true">add</span>
+		<span>{% translate "Ajouter un article" %}</span>
+	</button>
+	{% endif %}
 </div>
 {% comment %}
 MODELES DU PAVE NUMERIQUE DE LA POPUP DE TARIF (poids / mesure, prix libre)

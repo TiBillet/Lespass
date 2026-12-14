@@ -23,6 +23,11 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_popups_paiement_v2.py -v
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
+import re
+
 import pytest
 from django.db import transaction as db_transaction
 from django.template.loader import render_to_string
@@ -33,6 +38,7 @@ from AuthBillet.models import TibilletUser, Wallet
 from Customers.models import Client
 from fedow_core.models import Asset, Token, Transaction
 from fedow_core.services import WalletService
+from laboutik.models import ResponsableCaisse
 
 PREFIXE = "[popup_v2_test]"
 URL_CONFIRMER = "/laboutik/paiement/confirmer/"
@@ -62,7 +68,28 @@ def _client_connecte_admin(tenant_lespass):
         utilisateur.espece = TibilletUser.TYPE_HUM
         utilisateur.save(update_fields=["is_active", "espece"])
     client_http.force_login(utilisateur)
+    # La caisse exige un responsable en session, même pour un admin du lieu.
+    # ResponsableCaisse est une table du lieu : on l'écrit dans son schéma.
+    # / The register needs a manager in session, even for a venue admin.
+    with tenant_context(tenant_lespass):
+        ouvrir_la_caisse_pour_ce_compte(client_http, utilisateur)
     return client_http
+
+
+@pytest.fixture(autouse=True)
+def _supprimer_le_responsable_de_caisse_du_compte_de_test(tenant_lespass):
+    """
+    Ce fichier n'a pas de rollback : le responsable de caisse créé pour le compte de
+    test est supprimé à la fin de chaque test, pour ne pas apparaître dans la vraie
+    liste des responsables du lieu.
+    / No rollback in this file: the manager created for the test account is deleted at
+    the end of each test.
+    """
+    yield
+    with tenant_context(tenant_lespass):
+        ResponsableCaisse.objects.filter(
+            user__email="popup_v2_test-admin@tibillet.localhost"
+        ).delete()
 
 
 # ---------------------------------------------------------------------------
@@ -137,8 +164,10 @@ def test_fonds_insuffisants_affiche_manque_soldes_et_tuiles(tenant_lespass):
     contexte = {
         "currency_data": {"symbol": "€"},
         "payment": {"missing": 3.5},
-        "card": {"name": "A49E8E2A"},
-        "carte_ref": "8E2A",
+        "card": {"name": "B194AEB9"},
+        # carte_ref : le numero imprime de la carte, jamais son tag NFC.
+        # / carte_ref: the card's printed number, never its NFC tag.
+        "carte_ref": "B194AEB9",
         "soldes": [
             {
                 "asset_name": "Monnaie locale",
@@ -158,9 +187,8 @@ def test_fonds_insuffisants_affiche_manque_soldes_et_tuiles(tenant_lespass):
 
     assert 'data-testid="paiement-nfc-insuffisant"' in contenu
     assert "3,50" in contenu
-    assert "·· 8E2A" in contenu
-    # Le tag complet n'est plus affiche comme un nom / Full tag no longer shown as a name
-    assert "A49E8E2A" not in contenu
+    # La carte est designee par son numero imprime / The card shows its printed number
+    assert "B194AEB9" in contenu
     assert 'data-testid="paiement-insuffisant-solde-1"' in contenu
     assert "Monnaie locale" in contenu
     assert 'data-testid="paiement-insuffisant-btn-especes"' in contenu
@@ -283,12 +311,13 @@ def test_soldes_locaux_pour_affichage_lit_les_tokens_du_wallet(tenant_lespass):
 
 def _contexte_complement(**changements):
     """
-    Contexte d'exemple de _payer_par_nfc() : panier 15 €, carte ·· 4F2A a paye 6 €.
+    Contexte d'exemple de _payer_par_nfc() : panier 15 €, carte B194AEB9 a paye 6 €.
     / Example context from _payer_par_nfc(): 15 € cart, card paid 6 €.
     """
     contexte = {
         "action": "initUrlAddition();",
         "tag_id_carte1": "A49E4F2A",
+        "numero_imprime_carte1": "B194AEB9",
         "detail_cascade": [
             {"name": "Monnaie locale", "montant_euros": "4.00"},
             {"name": "TiBillet", "montant_euros": "2.00"},
@@ -332,7 +361,13 @@ def test_complement_affiche_le_ticket_et_l_encart_reste(tenant_lespass):
     assert 'data-testid="complement-titre"' in contenu
     assert 'data-testid="complement-total-panier"' in contenu
     assert "15,00" in contenu
-    assert "·· 4F2A" in contenu
+    # L'addition designe la carte par son numero imprime, jamais par son tag NFC.
+    # / The bill shows the card's printed number, never its NFC tag.
+    ligne_payee_par_la_carte = re.search(
+        r'data-testid="complement-carte1-info">\s*<span>([^<]*)</span>', contenu
+    ).group(1)
+    assert "B194AEB9" in ligne_payee_par_la_carte
+    assert "4F2A" not in ligne_payee_par_la_carte
     assert "6,00" in contenu
     assert 'data-testid="complement-detail-cascade"' in contenu
     assert 'class="card-encart-reste"' in contenu
@@ -399,6 +434,24 @@ def test_complement_suit_les_moyens_du_point_de_vente(tenant_lespass):
     assert 'data-testid="btn-complement-especes"' not in contenu
     assert 'data-testid="btn-complement-cb"' not in contenu
     assert 'data-testid="btn-complement-2eme-carte"' in contenu
+
+
+def test_bouton_deuxieme_carte_poste_sans_le_tag_dans_l_url(tenant_lespass):
+    """Le bouton « 2ᵉ CARTE » fait un POST : le tag de la 1re carte vient des champs
+    cachés de #complement-form, jamais de l'URL.
+    / The "2nd CARD" button POSTs: the 1st card tag comes from hidden fields."""
+    with tenant_context(tenant_lespass):
+        contenu = render_to_string(
+            "laboutik/partial/hx_complement_paiement.html",
+            _contexte_complement(),
+        )
+
+    debut_du_bouton = contenu.index('data-testid="btn-complement-2eme-carte"')
+    bouton = contenu[contenu.rindex("<button", 0, debut_du_bouton):debut_du_bouton]
+    assert 'hx-post="/laboutik/paiement/lire_nfc_complement/"' in bouton
+    assert "hx-get" not in bouton
+    assert "A49E4F2A" not in bouton
+    assert "#complement-form [name='tag_id_carte1']" in bouton
 
 
 def test_attente_deuxieme_carte_utilise_la_popup_v2(tenant_lespass):

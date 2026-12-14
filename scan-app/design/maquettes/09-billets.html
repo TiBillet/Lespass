@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Billets · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+</head>
+<!--
+MAQUETTE 09 — LISTE DES BILLETS, RECHERCHE ET ETATS
+/ Mockup 09 — Ticket list, search and states
+
+Etats (champ « state » de l'API) :
+- not_scanned : badge « Non scanné » + bouton « Valider » (48px) ;
+- scanned     : badge « Scanné à 21:42 », pas de bouton ;
+- canceled    : badge « Annulé », pas de bouton ;
+- not_valid   : badge « Non payé », pas de bouton.
+La ligne de Sandrine montre la confirmation dans la ligne (U4).
+Le bandeau de succes annonce la derniere validation (role="status").
+-->
+<body class="ecran" data-testid="ecran-billets">
+  <header class="entete" data-testid="entete">
+    <a class="bouton-icone" href="03-scan-attente.html" aria-label="Retour au scan" data-testid="entete-retour">
+      <span class="icone icone--retour" aria-hidden="true"></span>
+    </a>
+    <p class="entete__lieu" data-testid="entete-lieu">
+      <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+      Le Fanal
+    </p>
+    <p class="reseau reseau--en-ligne" role="status" data-testid="entete-reseau">
+      <span class="icone icone--petite icone--en-ligne" aria-hidden="true"></span>
+      En ligne
+    </p>
+    <p class="entete__evenement" data-testid="entete-evenement">Bal maloya · Ti Kabar · sam. 12 déc. · <span class="heure">21:00</span></p>
+  </header>
+
+  <main class="ecran__contenu">
+    <div class="compteur" aria-live="polite" data-testid="compteur">
+      <p class="compteur__chiffres">
+        <span class="compteur__nombre" data-testid="compteur-scannes">48</span><span class="compteur__total"><span aria-hidden="true"> / </span><span class="visuellement-cache"> sur </span><span data-testid="compteur-valides">120</span></span>
+      </p>
+      <p class="compteur__libelle">billets scannés</p>
+      <progress class="compteur__jauge" max="120" value="48" aria-hidden="true">48 sur 120</progress>
+    </div>
+
+    <form class="champ" role="search" data-testid="billets-recherche">
+      <label class="champ__libelle" for="billets-recherche-saisie">Rechercher un billet</label>
+      <div class="recherche">
+        <span class="icone icone--recherche" aria-hidden="true"></span>
+        <input class="recherche__saisie" id="billets-recherche-saisie" type="search" name="recherche"
+               placeholder="Nom, prénom ou e-mail" autocomplete="off" enterkeyhint="search"
+               data-testid="billets-recherche-saisie">
+      </div>
+    </form>
+
+    <div class="bandeau bandeau--succes" role="status" data-testid="bandeau">
+      <span class="bandeau__icone icone icone--valide" aria-hidden="true"></span>
+      <div class="bandeau__corps">
+        <p class="bandeau__titre" data-testid="bandeau-titre">Billet de Jean-Luc Hoarau validé</p>
+        <p class="bandeau__texte" data-testid="bandeau-texte">Il peut entrer.</p>
+      </div>
+      <button class="bandeau__fermer bouton-icone" type="button" aria-label="Fermer le message" data-testid="bandeau-fermer">
+        <span class="icone icone--fermer" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <ul class="liste-billets" aria-label="Billets de l'événement" aria-live="polite" data-testid="billets-liste">
+      <li class="billet" data-testid="billet-a1b2c3" data-etat="not_scanned">
+        <div class="billet__textes">
+          <p class="billet__nom">Aurélie Fontaine</p>
+          <p class="billet__detail">Plein tarif · aurelie.f@exemple.re</p>
+        </div>
+        <div class="billet__etat">
+          <span class="badge badge--non-scanne">
+            <span class="icone icone--petite icone--non-scanne" aria-hidden="true"></span>
+            Non scanné
+          </span>
+          <button class="bouton bouton--secondaire bouton--compact" type="button" data-testid="billet-a1b2c3-valider">
+            Valider
+          </button>
+        </div>
+      </li>
+
+      <li class="billet billet--confirmation" data-testid="billet-d4e5f6" data-etat="not_scanned">
+        <div class="billet__textes">
+          <p class="billet__nom">Sandrine Grondin</p>
+          <p class="billet__detail">Tarif réduit · Réservation de 2 billets</p>
+        </div>
+        <div class="billet__confirmation" role="group" aria-labelledby="billet-d4e5f6-question">
+          <p class="billet__question" id="billet-d4e5f6-question">Faire entrer Sandrine Grondin ?</p>
+          <div class="groupe-boutons">
+            <button class="bouton bouton--principal bouton--compact" type="button" data-testid="billet-d4e5f6-confirmer">
+              Oui, valider
+            </button>
+            <button class="bouton bouton--secondaire bouton--compact" type="button" data-testid="billet-d4e5f6-annuler">
+              Non
+            </button>
+          </div>
+        </div>
+      </li>
+
+      <li class="billet" data-testid="billet-112233" data-etat="scanned">
+        <div class="billet__textes">
+          <p class="billet__nom">Jean-Luc Hoarau</p>
+          <p class="billet__detail">Plein tarif · jl.hoarau@exemple.re</p>
+        </div>
+        <div class="billet__etat">
+          <span class="badge badge--scanne">
+            <span class="icone icone--petite icone--valide" aria-hidden="true"></span>
+            Scanné à <span class="heure">22:07</span>
+          </span>
+        </div>
+      </li>
+
+      <li class="billet" data-testid="billet-445566" data-etat="scanned">
+        <div class="billet__textes">
+          <p class="billet__nom">Marie Payet</p>
+          <p class="billet__detail">Plein tarif · Réservation de 3 billets</p>
+        </div>
+        <div class="billet__etat">
+          <span class="badge badge--scanne">
+            <span class="icone icone--petite icone--valide" aria-hidden="true"></span>
+            Scanné à <span class="heure">21:42</span>
+          </span>
+        </div>
+      </li>
+
+      <li class="billet" data-testid="billet-778899" data-etat="canceled">
+        <div class="billet__textes">
+          <p class="billet__nom">Mathieu Rivière</p>
+          <p class="billet__detail">Plein tarif · m.riviere@exemple.re</p>
+        </div>
+        <div class="billet__etat">
+          <span class="badge badge--annule">
+            <span class="icone icone--petite icone--refuse" aria-hidden="true"></span>
+            Annulé
+          </span>
+        </div>
+      </li>
+
+      <li class="billet" data-testid="billet-aabbcc" data-etat="not_valid">
+        <div class="billet__textes">
+          <p class="billet__nom">Laura Boyer</p>
+          <p class="billet__detail">Tarif réduit · laura.boyer@exemple.re</p>
+        </div>
+        <div class="billet__etat">
+          <span class="badge badge--non-paye">
+            <span class="icone icone--petite icone--attente" aria-hidden="true"></span>
+            Non payé
+          </span>
+        </div>
+      </li>
+    </ul>
+
+    <button class="bouton bouton--secondaire bouton--bloc" type="button" data-testid="billets-afficher-plus">
+      Afficher 20 billets de plus
+    </button>
+  </main>
+</body>
+</html>

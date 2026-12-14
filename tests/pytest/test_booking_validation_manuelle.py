@@ -17,7 +17,8 @@ Code testé :
 - booking/booking_engine.py : validate_new_booking, get_existing_bookings_for_resource
 - Administration/admin/products.py : ResourcePriceInline, ResourcePriceInlineForm
 - booking/views.py : _book_get, _book_post, cancel_confirm, pay, admin_accept, admin_refuse
-- Administration/admin/resources.py : BookingAdmin.changeform_view (panneau d'actions)
+- Administration/admin/resources.py : BookingAdmin.changeform_view (panneau d'actions,
+  montant proposé, avertissements « créneau occupé »)
 - booking/booking_engine.py : get_checkout_stripe, expirer_la_session_stripe_ouverte
 - BaseBillet/triggers.py : trigger_C
 - booking/models.py : Booking.annulation_possible, Booking.cancel_and_refund_booking
@@ -1015,6 +1016,100 @@ def test_la_fiche_admin_d_une_reservation_payee_n_a_pas_de_panneau(
 
     assert reponse.status_code == 200
     assert 'data-testid="booking-actions-panel"' not in reponse.content.decode()
+
+
+def test_la_fiche_admin_d_une_demande_a_prix_libre_affiche_le_montant_propose(
+    lieu_et_stripe, admin_client
+):
+    from django.urls import reverse
+
+    location = creer_ressource_a_validation_manuelle(prix="5.00", prix_libre=True)
+    _est_cree, demande, _checkout_url = demander_le_creneau(
+        location, creer_utilisateur(), custom_amount=Decimal("20.00")
+    )
+
+    reponse = admin_client.get(
+        reverse("staff_admin:booking_booking_change", args=[demande.pk])
+    )
+
+    contenu = reponse.content.decode()
+    assert 'data-testid="booking-action-amount"' in contenu
+    assert "prix libre" in contenu
+    # Le séparateur décimal dépend de la langue active : 20,00 ou 20.00.
+    # / The decimal separator depends on the active language.
+    assert re.search(r"montant proposé : <strong>20[,.]00 €</strong>", contenu)
+
+
+def test_la_fiche_admin_signale_les_autres_reservations_de_la_ressource_sur_le_creneau(
+    lieu_et_stripe, admin_client
+):
+    from django.urls import reverse
+    from django.utils.html import escape
+    from booking.models import Booking
+
+    location = creer_ressource_a_validation_manuelle()
+    _est_cree, demande, _checkout_url = demander_le_creneau(
+        location, creer_utilisateur()
+    )
+    # Une autre réservation payée sur le même créneau, posée sans le moteur :
+    # la ressource n'a qu'une place, le moteur la refuserait.
+    # / Another paid booking on the same slot, created without the engine (one seat).
+    autre_personne = creer_utilisateur()
+    autre_reservation = Booking.objects.create(
+        resource=location.ressource,
+        user=autre_personne,
+        start_datetime=location.debut_du_creneau,
+        slot_duration_minutes=60,
+        slot_count=1,
+        status=Booking.PAID_BY_USER,
+    )
+
+    reponse = admin_client.get(
+        reverse("staff_admin:booking_booking_change", args=[demande.pk])
+    )
+
+    contenu = reponse.content.decode()
+    assert 'data-testid="booking-warning-creneau-reservation"' in contenu
+    assert autre_personne.email in contenu
+    assert escape(autre_reservation.get_status_display()) in contenu
+
+
+def test_la_fiche_admin_signale_les_evenements_sur_le_creneau(
+    lieu_et_stripe, admin_client
+):
+    from datetime import timedelta
+    from django.urls import reverse
+    from BaseBillet.models import Event
+
+    location = creer_ressource_a_validation_manuelle()
+    _est_cree, demande, _checkout_url = demander_le_creneau(
+        location, creer_utilisateur()
+    )
+    # Deux événements créés APRÈS la demande : l'un bloque la ressource, l'autre non.
+    # / Two events created AFTER the request: one blocks the resource, the other does not.
+    Event.objects.create(
+        name="TEST concert qui bloque",
+        datetime=location.debut_du_creneau - timedelta(minutes=30),
+        end_datetime=location.debut_du_creneau + timedelta(minutes=30),
+        jauge_max=50,
+        ressource_bloquee=location.ressource,
+    )
+    Event.objects.create(
+        name="TEST marché à côté",
+        datetime=location.debut_du_creneau + timedelta(minutes=15),
+        end_datetime=location.debut_du_creneau + timedelta(hours=3),
+        jauge_max=50,
+    )
+
+    reponse = admin_client.get(
+        reverse("staff_admin:booking_booking_change", args=[demande.pk])
+    )
+
+    contenu = reponse.content.decode()
+    assert 'data-testid="booking-warning-creneau-evenement"' in contenu
+    assert "TEST concert qui bloque" in contenu
+    assert "TEST marché à côté" in contenu
+    assert "bloque cette ressource" in contenu
 
 
 # ---------------------------------------------------------------------------

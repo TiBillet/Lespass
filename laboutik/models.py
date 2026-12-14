@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from solo.models import SingletonModel
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import CategorieProduct, Price, Product
+from BaseBillet.models import Price, Product
 from QrcodeCashless.models import CarteCashless
 from root_billet.utils import fernet_encrypt, fernet_decrypt
 
@@ -189,6 +189,20 @@ class LaboutikConfiguration(SingletonModel):
             "aucun effet et n'est plus modifiable depuis l'administration. "
             "/ DISABLED — LNE compliance work in progress. This setting has no "
             "effect and is no longer editable from the administration."
+        ),
+    )
+
+    # Ouverture de la caisse sans carte NFC : un bouton sur l'écran d'ouverture
+    # permet de choisir son nom dans la liste des responsables de caisse.
+    # Décoché : seule la carte NFC d'un responsable ouvre la caisse. Le serveur
+    # refuse aussi l'ouverture par la liste (laboutik/views.py, ouvrir_par_responsable).
+    # / Open the register without an NFC card: pick a name in the managers list.
+    ouverture_sans_carte = models.BooleanField(
+        default=True,
+        verbose_name=_("Ouvrir la caisse sans carte"),
+        help_text=_(
+            "Affiche un bouton pour choisir le responsable dans une liste, à l'ouverture "
+            "de la caisse. Décoché : seule la carte NFC d'un responsable ouvre la caisse."
         ),
     )
 
@@ -808,11 +822,10 @@ class TPEBancaire(models.Model):
 class PointDeVente(models.Model):
     """
     Un point de vente physique ou virtuel (bar, restaurant, billetterie, etc.).
-    Le type du PV (comportement) determine le chargement automatique des articles.
-    Les articles du M2M products sont toujours charges en plus.
-    / A physical or virtual point of sale (bar, restaurant, ticketing, etc.).
-    The POS type (comportement) determines automatic article loading.
-    M2M products are always loaded in addition.
+    La caisse affiche les articles du M2M products. Seul le type BILLETTERIE
+    ajoute d'autres articles : les tarifs des evenements a venir.
+    / A physical or virtual point of sale. The POS shows the M2M products.
+    Only the BILLETTERIE type adds other articles: upcoming event prices.
 
     LOCALISATION : laboutik/models.py
     """
@@ -830,20 +843,21 @@ class PointDeVente(models.Model):
         help_text=_("Icon name (e.g. Bootstrap Icons class)."),
     )
 
-    # Type du point de vente — determine le chargement automatique des articles.
-    # DIRECT : articles du M2M products uniquement (bar, restaurant, etc.)
-    # ADHESION : charge automatiquement tous les Product(categorie_article=ADHESION)
-    # CASHLESS : charge automatiquement toutes les recharges
-    # BILLETTERIE : construit les articles depuis les evenements futurs
-    # AVANCE : mode commande restaurant (reserve, pas code)
-    # Les articles du M2M products sont toujours charges EN PLUS du chargement automatique.
-    # / POS type — determines automatic article loading.
-    # DIRECT: M2M products only (bar, restaurant, etc.)
-    # ADHESION: auto-loads all Product(categorie_article=ADHESION)
-    # CASHLESS: auto-loads all top-up products
-    # BILLETTERIE: builds articles from future events
-    # AVANCE: restaurant order mode (reserved, not coded)
-    # M2M products are always loaded IN ADDITION to automatic loading.
+    # Type du point de vente. Tous les types affichent les articles du M2M products.
+    # DIRECT : rien de plus (bar, restaurant, boutique, accueil...).
+    # ADHESION : se comporte comme DIRECT. N'est plus propose dans l'admin.
+    # CASHLESS : N'est plus propose dans l'admin. Les recharges et le vidage de
+    #            carte se font depuis le bouton « check carte », sur tous les points
+    #            de vente. Les points de vente Cashless existants sont caches
+    #            (hidden=True, migration 0009). La constante reste : des lignes « C »
+    #            existent en base.
+    # BILLETTERIE : ajoute les tarifs des evenements a venir.
+    # AVANCE : mode commande restaurant, pas code. N'est plus propose dans l'admin.
+    # TIREUSE : cree tout seul avec une tireuse (controlvanne/signals.py).
+    # / POS type. Every type shows the M2M products.
+    # DIRECT: nothing more. ADHESION: same as DIRECT, no longer offered.
+    # CASHLESS: no longer offered, replaced by the "check card" button; hidden.
+    # BILLETTERIE: adds upcoming event prices. AVANCE: not coded. TIREUSE: auto-created.
     DIRECT = 'D'
     ADHESION = 'A'
     CASHLESS = 'C'
@@ -944,19 +958,16 @@ class PointDeVente(models.Model):
     # imprimante. C'est le Terminal qui porte l'imprimante, pas le point de vente.
     # / A point of sale carries NO printer: many terminals share one point of sale.
 
-    # Produits et categories disponibles a ce point de vente
-    # / Products and categories available at this point of sale
+    # Produits vendus a ce point de vente.
+    # Les boutons de categorie de la caisse se deduisent de leur categorie_pos
+    # (laboutik/views.py, _construire_donnees_categories) : pas de M2M categories.
+    # / Products sold at this point of sale. Category buttons are derived from
+    #   their categorie_pos: no categories M2M.
     products = models.ManyToManyField(
         Product, blank=True,
         related_name='points_de_vente',
         verbose_name=_("Products"),
         help_text=_("Products available at this point of sale."),
-    )
-    categories = models.ManyToManyField(
-        CategorieProduct, blank=True,
-        related_name='points_de_vente',
-        verbose_name=_("Categories"),
-        help_text=_("Product categories available at this point of sale."),
     )
 
     def __str__(self):
@@ -1042,11 +1053,22 @@ class ImprimanteDeCategorie(models.Model):
 
 class CartePrimaire(models.Model):
     """
-    Carte NFC d'un operateur de caisse.
-    Le scan de cette carte identifie le caissier et charge ses points de vente.
-    / POS operator NFC card. Scanning identifies the cashier and loads their points of sale.
+    ANCIEN MODELE, PLUS ECRIT PAR LE CODE. A supprimer.
+    / OLD MODEL, no longer written by the code. To delete.
+
+    Seul lecteur : _trouver_le_responsable_de_la_carte (laboutik/views.py). Il
+    affiche à la caisse qu'une ancienne carte primaire n'a pas de responsable.
 
     LOCALISATION : laboutik/models.py
+
+    Remplace par ResponsableCaisse : la carte primaire est maintenant la carte du
+    compte d'un responsable. La migration 0006 a repris ces lignes.
+    TODO : supprimer cette classe et sa table (DeleteModel) au déploiement SUIVANT
+    celui de la migration 0006. Pas dans le même : entre `migrate` et le
+    redémarrage, l'ancien code tourne encore et lit cette table. Les cartes
+    primaires sans compte (non reprises) restent aussi lisibles jusque-là.
+    / TODO: delete this class and table one deployment AFTER migration 0006.
+    Spec : TECH_DOC/SESSIONS/RESPONSABLE_CAISSE/CHANTIER-01-ouverture-sans-carte.md (§4.3)
     """
     uuid = models.UUIDField(
         primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
@@ -1074,10 +1096,29 @@ class CartePrimaire(models.Model):
         verbose_name=_("Edit mode"),
         help_text=_("Allow this operator to modify products and prices from the POS interface."),
     )
+    # Mode recharge : autorise ce caissier à recharger une carte cashless.
+    # Sans lui, la zone « Recharger » du check carte et les tuiles de recharge de la
+    # grille sont cachées, et le serveur refuse toute recharge.
+    # Il est indépendant du mode gérant : un bénévole peut recharger sans modifier les prix.
+    # / Top-up mode: allows this cashier to top up a cashless card. Independent of edit mode.
+    mode_recharge = models.BooleanField(
+        default=False,
+        verbose_name=_("Mode recharge"),
+        help_text=_(
+            "Autorise ce caissier à recharger les cartes cashless, depuis le check "
+            "carte et depuis les tuiles de recharge."
+        ),
+    )
     datetime = models.DateTimeField(
         auto_now_add=True,
         verbose_name=_("Creation date"),
     )
+
+    @property
+    def associated_user(self):
+        if self.carte.user:
+            return self.carte.user
+        return None
 
     def __str__(self):
         return f"{self.carte} (primary)"
@@ -1085,6 +1126,177 @@ class CartePrimaire(models.Model):
     class Meta:
         verbose_name = _('Primary card')
         verbose_name_plural = _('Primary cards')
+
+
+# --- Responsable de caisse ---
+# La personne qui a le droit d'ouvrir la caisse, et ses droits.
+# Sa carte primaire n'est pas un objet en base : c'est la carte NFC de son compte.
+# / Cash register manager: who may open the register, and with which rights.
+#   Their primary card is not stored: it is the NFC card of their account.
+
+class ResponsableCaisse(models.Model):
+    """
+    Responsable de caisse : un compte qui peut ouvrir la caisse LaBoutik V2.
+    / Cash register manager: an account that may open the LaBoutik V2 register.
+
+    LOCALISATION : laboutik/models.py
+
+    On ouvre la caisse de deux façons :
+    - en posant sa carte primaire : la carte NFC liée à son compte ;
+    - en choisissant son nom dans une liste, si la configuration le permet
+      (LaboutikConfiguration.ouverture_sans_carte).
+    Les droits (points de vente, mode gérant, mode recharge) sont portés ICI,
+    pas par la carte. Une carte détachée du compte n'ouvre plus rien, sans
+    rien à supprimer.
+    / Two ways to open: tap the account's NFC card, or pick the name in a list.
+      Rights live here, not on the card.
+
+    Spec : TECH_DOC/SESSIONS/RESPONSABLE_CAISSE/CHANTIER-01-ouverture-sans-carte.md
+    """
+    uuid = models.UUIDField(
+        primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
+    )
+    # Le compte du responsable. Obligatoire : c'est lui qui donne la carte primaire
+    # et qui est enregistré comme opérateur des ventes.
+    # / The manager's account. Required: it gives the primary card and is recorded
+    #   as the operator of the sales.
+    user = models.OneToOneField(
+        TibilletUser, on_delete=models.CASCADE,
+        related_name='responsable_caisse',
+        verbose_name=_("Compte"),
+    )
+    # Points de vente que ce responsable peut ouvrir
+    # / Points of sale this manager may open
+    points_de_vente = models.ManyToManyField(
+        PointDeVente, blank=True,
+        related_name='responsables',
+        verbose_name=_("Points de vente"),
+        help_text=_("Points de vente que ce responsable peut ouvrir."),
+    )
+    # Mode gérant : offrir, clôturer, modifier depuis la caisse
+    # / Manager mode: gift, close, edit from the register
+    edit_mode = models.BooleanField(
+        default=False,
+        verbose_name=_("Mode gérant"),
+        help_text=_("Autorise ce responsable à offrir un panier et à clôturer les caisses."),
+    )
+    # Mode recharge : indépendant du mode gérant. Un bénévole peut recharger
+    # sans pouvoir offrir.
+    # / Top-up mode: independent of manager mode.
+    mode_recharge = models.BooleanField(
+        default=False,
+        verbose_name=_("Mode recharge"),
+        help_text=_(
+            "Autorise ce responsable à recharger les cartes cashless, depuis le check "
+            "carte et depuis les tuiles de recharge. Un responsable en mode recharge "
+            "ouvre la caisse seulement avec sa carte NFC primaire."
+        ),
+    )
+    # Coché : ce responsable n'apparaît pas dans la liste de l'écran d'ouverture.
+    # Il ouvre la caisse seulement en posant sa carte NFC primaire.
+    # / Checked: hidden from the opening list, opens only with the NFC card.
+    carte_nfc_obligatoire = models.BooleanField(
+        default=False,
+        verbose_name=_("Ouverture par carte NFC uniquement"),
+        help_text=_(
+            "Ce responsable n'apparaît pas dans la liste de l'écran d'ouverture. "
+            "Il ouvre la caisse seulement en posant sa carte NFC primaire."
+        ),
+    )
+    # Sert aussi à trouver le plus ancien responsable (carte qui signe par défaut)
+    # / Also used to find the oldest manager (default signing card)
+    datetime = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name=_("Date de création"),
+    )
+
+    def carte_primaire(self):
+        """
+        La carte primaire du responsable : la carte NFC de son compte, ou None.
+        / The manager's primary card: their account's NFC card, or None.
+
+        Une seule carte par compte est la règle (vérifiée à la liaison de la carte).
+        Si d'anciennes données en ont deux, on prend la première : toutes ouvrent
+        quand même la caisse (on remonte de la carte au compte).
+        / One card per account is the rule; with old data, take the first one.
+        """
+        return CarteCashless.objects.filter(user=self.user).order_by("pk").first()
+
+    def nom_affiche(self):
+        """
+        Nom affiché sur le bouton de la liste d'ouverture : prénom et nom, sinon l'email.
+        / Name shown on the opening list button: first and last name, else the email.
+        """
+        prenom_et_nom = f"{self.user.first_name or ''} {self.user.last_name or ''}".strip()
+        if prenom_et_nom:
+            return prenom_et_nom
+        return self.user.email
+
+    def __str__(self):
+        return self.nom_affiche()
+
+    class Meta:
+        ordering = ('user__first_name', 'user__last_name', 'user__email')
+        verbose_name = _('Responsable de caisse')
+        verbose_name_plural = _('Responsables de caisse')
+
+
+def responsable_de_la_carte(carte):
+    """
+    Le responsable de caisse du compte lié à cette carte, ou None.
+    / The cash register manager of the account linked to this card, or None.
+
+    Une carte sans compte n'est jamais primaire.
+    / A card without an account is never primary.
+    """
+    if carte is None or carte.user_id is None:
+        return None
+    return ResponsableCaisse.objects.filter(user_id=carte.user_id).first()
+
+
+def responsables_choisissables_dans_la_liste():
+    """
+    Les responsables qu'on peut choisir sur l'écran d'ouverture, sans poser de carte.
+    / The managers that can be picked on the opening screen, without a card.
+
+    LOCALISATION : laboutik/models.py
+
+    Sont exclus :
+    - « Ouverture par carte NFC uniquement » (carte_nfc_obligatoire) ;
+    - « Mode recharge » : la recharge crée de l'argent sur une carte, elle exige la
+      carte primaire posée à l'ouverture.
+    Lue par la liste ET par l'ouverture par la liste (laboutik/views.py) : les deux
+    doivent dire la même chose, sinon un POST forcé ouvrirait ce que la liste cache.
+    / Excludes "NFC card only" and "top-up mode". Read by the list AND the opening:
+      they must agree, or a forced POST would open what the list hides.
+
+    :return: QuerySet de ResponsableCaisse
+    """
+    return ResponsableCaisse.objects.select_related("user").filter(
+        carte_nfc_obligatoire=False,
+        mode_recharge=False,
+    )
+
+
+def carte_primaire_la_plus_ancienne_du_lieu():
+    """
+    La carte du plus ancien responsable qui a une carte, ou None.
+    / The card of the oldest manager who has a card, or None.
+
+    Sert de carte « qui signe » sur l'ancien Fedow quand personne d'autre ne peut :
+    la tireuse (pas de caissier), ou une caisse ouverte sans carte par un
+    responsable qui n'en a pas. Toujours la même, tant que la liste ne change pas.
+    / Signing card on the old Fedow when nobody else can: the tap, or a register
+    opened without a card by a manager who has none.
+    """
+    responsables_du_plus_ancien_au_plus_recent = ResponsableCaisse.objects.select_related(
+        "user"
+    ).order_by("datetime")
+    for responsable in responsables_du_plus_ancien_au_plus_recent:
+        carte_du_responsable = responsable.carte_primaire()
+        if carte_du_responsable is not None:
+            return carte_du_responsable
+    return None
 
 
 # --- Tables de restaurant ---

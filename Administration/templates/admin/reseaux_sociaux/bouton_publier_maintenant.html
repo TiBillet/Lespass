@@ -1,0 +1,85 @@
+{% load i18n %}
+{% comment %}
+COLONNE « PUBLIER » DE LA LISTE DES PUBLICATIONS
+/ "Publier" column of the publications list
+
+LOCALISATION : Administration/templates/admin/reseaux_sociaux/bouton_publier_maintenant.html
+
+Rendu par PublicationAdmin.rendre_le_bouton (Administration/admin/reseaux_sociaux.py),
+dans la liste et en réponse htmx. Le <span> extérieur est remplacé en entier
+(hx-swap="outerHTML") à chaque réponse.
+
+AFFICHAGES (variable `affichage`) :
+- « bouton » : le bouton « Publier maintenant ». Un échec montre son message au-dessus.
+- « suivi » : la publication part. Le <span> se redemande toutes les 2 s
+  (hx-trigger="every 2s") à etat_du_bouton, jusqu'à « publiée » ou « échec ».
+- « publiee » : le lien « Voir » du post.
+- « rien » : un tiret, ou le message (refus, annonce retirée).
+
+FLUX DU CLIC :
+1. hx-post vers publier_maintenant. hx-disabled-elt="this" désactive le bouton dès le
+   clic : un double clic n'envoie qu'une requête. Le spinner (.htmx-indicator)
+   s'affiche pendant la requête.
+2. Le jeton CSRF est celui du formulaire de la liste d'Unfold (#changelist-form).
+   hx-params n'envoie que lui : le bouton est DANS ce formulaire, et htmx y joindrait
+   sinon les cases à cocher de la liste.
+3. La réponse est l'affichage « suivi », qui interroge jusqu'au résultat.
+/ hx-post, button disabled at once, spinner during the request; CSRF from Unfold's
+changelist form, sent alone; the answer polls until the result.
+
+Commentaire Django, pas HTML : ce fragment est renvoyé toutes les 2 s, le commentaire
+ne doit pas partir avec lui.
+/ Django comment, not HTML: this fragment is sent every 2 s.
+{% endcomment %}
+<span id="publier-maintenant-{{ uuid_de_la_publication }}"
+      data-testid="reseaux-sociaux-publier-maintenant"
+      aria-live="polite"
+      style="display: inline-flex; flex-direction: column; gap: 4px; max-width: 280px;"
+      {% if affichage == "suivi" %}
+      hx-get="{% url 'staff_admin:reseaux_sociaux_publication_etat_du_bouton' uuid_de_la_publication %}"
+      hx-trigger="every 2s"
+      hx-swap="outerHTML"
+      {% endif %}>
+
+    {% if message %}
+    <span data-testid="reseaux-sociaux-publier-maintenant-message"
+          style="color: #b91c1c; font-size: 0.8rem; white-space: normal;">{{ message }}</span>
+    {% endif %}
+
+    {% if affichage == "bouton" %}
+    <button type="button"
+            class="reseaux-sociaux-bouton-publier"
+            data-testid="reseaux-sociaux-bouton-publier-maintenant"
+            hx-post="{% url 'staff_admin:reseaux_sociaux_publication_publier_maintenant' uuid_de_la_publication %}"
+            hx-target="#publier-maintenant-{{ uuid_de_la_publication }}"
+            hx-swap="outerHTML"
+            hx-include="#changelist-form [name='csrfmiddlewaretoken']"
+            hx-params="csrfmiddlewaretoken"
+            hx-disabled-elt="this"
+            style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; background-color: var(--color-primary-600); color: white; font-weight: 600; white-space: nowrap; cursor: pointer;">
+        <span class="htmx-indicator reseaux-sociaux-spinner" aria-hidden="true"></span>
+        {% translate "Publier maintenant" %}
+    </button>
+
+    {% elif affichage == "suivi" %}
+    <button type="button" disabled aria-disabled="true"
+            data-testid="reseaux-sociaux-publication-en-cours"
+            style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; background-color: var(--color-primary-600); color: white; font-weight: 600; white-space: nowrap; opacity: 0.7; cursor: wait;">
+        <span class="reseaux-sociaux-spinner" aria-hidden="true"></span>
+        {% translate "Publication en cours…" %}
+    </button>
+
+    {% elif affichage == "publiee" %}
+    <span data-testid="reseaux-sociaux-publication-publiee"
+          style="color: #15803d; font-weight: 600; white-space: nowrap;">
+        {% translate "Publiée" %}
+        {% if publication.url %}
+        · <a href="{{ publication.url }}" target="_blank" rel="noopener noreferrer"
+             style="text-decoration: underline;">{% translate "Voir" %}</a>
+        {% endif %}
+    </span>
+
+    {% elif not message %}
+    <span>—</span>
+    {% endif %}
+</span>

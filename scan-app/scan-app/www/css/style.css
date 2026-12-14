@@ -1,0 +1,37 @@
+/* ==========================================================================
+   COMPLÉMENTS DE L'APPLICATION AU THÈME
+   / App additions to the theme
+
+   LOCALISATION : scan-app/scan-app/www/css/style.css
+   Chargé APRÈS css/theme-tibillet.css.
+
+   Le thème (TECH_DOC/SESSIONS/SCAN_APP/DESIGN-V1.2.md) fait presque tout. Ce fichier
+   ne garde que ce que le thème ne prévoit pas. Aucune couleur en dur : seulement
+   les jetons du thème.
+   / Only what the theme does not cover; theme tokens only, no hard-coded colour.
+   ========================================================================== */
+
+/* Retour de scan : la zone #scan-details regroupe la raison, la pastille hors
+   ligne, la consigne, la note et les détails. Elle garde l'espacement de l'écran.
+   / Scan feedback: #scan-details groups reason, offline pill, instruction, details. */
+.retour-scan__corps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-4);
+}
+
+.retour-scan__corps .retour-scan__mention {
+  align-self: flex-start;
+}
+
+/* Zones de bandeau vides : rien à afficher, pas d'espace en trop.
+   / Empty banner zones take no space. */
+[data-zone-bandeau]:empty {
+  display: none;
+}
+
+/* Repli sans « gap » en flexbox (voir la section 19 du thème).
+   / Fallback without flexbox gap. */
+.sans-gap-flex .retour-scan__corps > * + * {
+  margin-top: var(--espace-4);
+}

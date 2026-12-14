@@ -402,6 +402,38 @@
 }
 
 
+/* Case « Je veux recevoir des nouvelles de ... » : toute la ligne est cliquable,
+   case agrandie pour le doigt.
+   / Newsletter opt-in: the whole row is tappable, box enlarged for fingers. */
+.adhesion-newsletter {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 48px;
+	padding: 8px 14px;
+	border: 2px solid var(--wash-4);
+	border-radius: 12px;
+	background-color: var(--wash-2);
+	color: var(--text);
+	font-family: var(--font-ui);
+	font-size: 1rem;
+	text-align: left;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.adhesion-newsletter:has(.adhesion-newsletter-case:checked) {
+	border-color: var(--vert01);
+}
+
+.adhesion-newsletter-case {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	margin: 0;
+	accent-color: var(--vert01);
+}
+
 .adhesion-error {
 	color: var(--warning);
 	font-size: 1rem;
@@ -792,6 +824,19 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 }
 .card-modal[hidden] { display: none; }
 
+/* Variante « en haut » : pour les popups avec saisie au clavier.
+   Le clavier tactile monte du bas (Sunmi V3 Mix : la moitie de l'ecran).
+   Centree, la popup passait dessous ; calee en haut, les champs restent visibles.
+   / "Top" variant for popups with keyboard input: the on-screen keyboard rises
+   from the bottom (half the screen on the Sunmi V3 Mix). Pinned to the top,
+   the fields stay visible. */
+.card-modal.card-modal-haut {
+	align-items: start;
+}
+.card-modal-haut .card-modal-box {
+	margin-top: 16px;
+}
+
 .card-modal-backdrop {
 	position: absolute;
 	inset: 0;
@@ -819,6 +864,13 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 	box-shadow: 0 0 0 1px var(--line), 0 30px 70px var(--shade-3);
 	color: var(--text);
 	animation: pop .16s var(--ease);
+}
+
+/* Popup reaffichee a l'identique (appui de la zone « Ajouter une recharge »,
+   hx_display_type_payment.html) : pas d'animation d'entree, sinon elle clignote.
+   / Popup re-rendered in place: no entrance animation, otherwise it blinks. */
+.card-modal-box--sans-animation {
+	animation: none;
 }
 
 /* Grand ecran (D3 Mini, ordinateur) : tout grossit de 40 %
@@ -906,6 +958,40 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 .card-wait span:not(.card-wait-signal) {
 	font-size: max(var(--fs-min), calc(13px * var(--k)));
 	color: var(--text-faint);
+}
+
+/* --- Ouverture sans carte (views/ask_primary_card.html, hx_liste_responsables.html) ---
+   Un bouton par responsable, en colonne. La liste défile si elle est longue.
+   / One button per manager, stacked. The list scrolls when long. */
+.zone-responsables {
+	display: flex;
+	flex-direction: column;
+	gap: calc(10px * var(--k));
+	margin-top: calc(10px * var(--k));
+}
+/* Les boutons de la zone (« Choisir un responsable », les noms, « Retour ») :
+   .card-confirm-cancel et .card-valider n'ont pas de padding, le texte
+   toucherait le bord.
+   / Zone buttons get padding: the shared classes have none. */
+.zone-responsables .card-confirm-cancel,
+.zone-responsables .card-valider {
+	padding: calc(8px * var(--k)) calc(16px * var(--k));
+}
+.zone-responsables-ou {
+	margin: 0;
+	text-align: center;
+	font-size: max(var(--fs-min), calc(12px * var(--k)));
+	font-weight: 700;
+	color: var(--text-faint);
+}
+.liste-responsables {
+	display: flex;
+	flex-direction: column;
+	gap: calc(8px * var(--k));
+	/* 40vh : la liste défile, et « Retour » reste visible sous elle.
+	   / The list scrolls; "Back" stays visible below it. */
+	max-height: 40vh;
+	overflow-y: auto;
 }
 
 /* --- Ecran carte primaire (views/ask_primary_card.html) ---

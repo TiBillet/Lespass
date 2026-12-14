@@ -1,8 +1,8 @@
 import logging
 import re
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any, Dict, Optional, List
+# from typing import Any, Dict, Optional, List  # code mort : EventQuickCreateSerializer
 
 import stripe
 from django.db import connection
@@ -13,15 +13,20 @@ from django.utils.translation import gettext_lazy as _, activate, ngettext
 from django_tenants.utils import tenant_context, schema_context
 from rest_framework import serializers
 
-from Administration.utils import clean_html as admin_clean_html
+# from Administration.utils import clean_html as admin_clean_html  # code mort : EventQuickCreateSerializer
 from ApiBillet.serializers import get_or_create_price_sold, dec_to_int
 from AuthBillet.models import TibilletUser, Wallet
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Event, PostalAddress, Tag, Configuration
 from BaseBillet.models import Price, Product, OptionGenerale, Membership, Paiement_stripe, LigneArticle, Reservation, \
-    PriceSold, Ticket, ProductSold, ProductFormField, PromotionalCode, PaymentMethod, SaleOrigin
+    PriceSold, Ticket, ProductFormField, PromotionalCode, PaymentMethod, SaleOrigin
 from BaseBillet.models_vente import Vente
-from BaseBillet.services_vente import ajouter_article, encaisser_vente, ouvrir_vente
+from BaseBillet.services_vente import (
+    ajouter_article,
+    encaisser_vente,
+    obtenir_ou_creer_produit_vendu,
+    ouvrir_vente,
+)
 from BaseBillet.tasks import send_membership_pending_admin, send_membership_pending_user
 from Customers.etat_des_migrations import schema_est_entierement_migre
 from Customers.models import Client, Domain
@@ -31,6 +36,8 @@ from fedow_connect.fedow_api import FedowAPI
 from fedow_connect.utils import dround
 from laboutik.views import _taux_tva_de_la_ligne_de_caisse
 from root_billet.models import RootConfiguration
+
+from TiBillet.identifiants_pour_les_logs import uuid_court
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +135,28 @@ def build_custom_form_from_request(req_data, products, prefix: str = 'form__'):
             custom_form[label_key] = bool_val
             continue
 
+        # DATE ou DATE ET HEURE : le navigateur envoie une chaîne ISO.
+        # Date : « 2026-12-12 ». Date et heure : « 2026-12-12T14:30 » (sans fuseau).
+        # On vérifie que la chaîne est bien une date, puis on la range telle quelle.
+        # La garder au format ISO permet de la remettre dans le champ pour la modifier.
+        # / DATE or DATETIME: the browser sends an ISO string. Checked, then stored as is.
+        if ff.field_type in (ProductFormField.FieldType.DATE, ProductFormField.FieldType.DATETIME):
+            value = (req_data.get(key) or '').strip()
+            if ff.required and not value:
+                raise serializers.ValidationError({key: [_('This field is required.')]})
+            if value:
+                try:
+                    if ff.field_type == ProductFormField.FieldType.DATE:
+                        date.fromisoformat(value)
+                    else:
+                        datetime.fromisoformat(value)
+                except ValueError:
+                    raise serializers.ValidationError({key: [_("Date invalide.")]})
+                if label_key in custom_form:
+                    raise serializers.ValidationError({key: [_('Duplicate field label. Please change the label.')]})
+                custom_form[label_key] = value
+            continue
+
         # Default (text areas, etc.) → scalar
         value = req_data.get(key)
         if ff.required and value in [None, '']:
@@ -141,51 +170,14 @@ def build_custom_form_from_request(req_data, products, prefix: str = 'form__'):
 
 
 class ContactValidator(serializers.Serializer):
-    email = serializers.EmailField()
+    # Pas de champ email : l'adresse est celle du compte connecté (voir HomeViewset.contact).
+    # / No email field: the address is the logged-in account's (see HomeViewset.contact).
     subject = serializers.CharField()
     message = serializers.CharField()
-    # Captcha arithmétique très simple: x + y == answer
-    x = serializers.IntegerField(required=True, min_value=0)
-    y = serializers.IntegerField(required=True, min_value=0)
-    answer = serializers.IntegerField(required=True)
-
-    def validate(self, attrs):
-        # Vérifie que la réponse correspond à la somme x + y
-        try:
-            x = int(attrs.get('x', 0))
-            y = int(attrs.get('y', 0))
-            answer = int(attrs.get('answer', -1))
-        except (TypeError, ValueError):
-            raise serializers.ValidationError({'answer': [_('Please answer the anti-spam question.')]})
-
-        if x + y != answer:
-            raise serializers.ValidationError({'answer': [_('Wrong answer to the anti-spam question.')]})
-
-        return attrs
 
 
 class TagValidator(serializers.Serializer):
     tags = serializers.PrimaryKeyRelatedField(source="slug", queryset=Tag.objects.all(), many=True)
-
-
-class LinkQrCodeValidator(serializers.Serializer):
-    email = serializers.EmailField(required=True, allow_null=False)
-    emailConfirmation = serializers.EmailField(required=True, allow_null=False)
-    firstname = serializers.CharField(max_length=500, required=False, allow_blank=True)
-    lastname = serializers.CharField(max_length=500, required=False, allow_blank=True)
-    # data=request.POST.dict() in the controler for boolean
-    cgu = serializers.BooleanField(required=True, allow_null=False)
-    newsletter = serializers.BooleanField(required=False, allow_null=True)
-    qrcode_uuid = serializers.UUIDField()
-
-    def validate(self, attrs):
-        email = attrs['email']
-        emailConfirmation = attrs['emailConfirmation']
-        if emailConfirmation != email:
-            logger.error(_(f"Email confirmation failed: the email and its confirmation are different. A typo, maybe?"))
-            raise serializers.ValidationError(
-                _(f"Email confirmation failed: the email and its confirmation are different. A typo, maybe?"))
-        return attrs
 
 
 class LoginEmailValidator(serializers.Serializer):
@@ -199,7 +191,8 @@ class TicketCreator():
                  create_checkout: bool = True,
                  paid_externally: bool = False, external_payment_method: str = None,
                  vente=None,
-                 encaisser_la_vente_gratuite: bool = True):
+                 encaisser_la_vente_gratuite: bool = True,
+                 identifiants_des_passes: dict = None):
 
         self.products_dict = products_dict
         self.reservation = reservation
@@ -248,6 +241,11 @@ class TicketCreator():
         # caller still writes lines into this sale after TicketCreator: it settles itself.
         self.encaisser_la_vente_gratuite = encaisser_la_vente_gratuite
 
+        # Pass : {uuid du tarif pass: [un UUID par pass acheté]}, donné par l'appelant
+        # (services_pass.deplier_le_pass) et identique pour chaque événement du pass.
+        # / Pass: {pass price uuid: [one UUID per pass]}, the same for every pass event.
+        self.identifiants_des_passes = identifiants_des_passes or {}
+
         # La liste des objets a vendre pour la création du paiement stripe
         self.list_line_article_sold = []
 
@@ -276,10 +274,10 @@ class TicketCreator():
             if produit.categorie_article != Product.FREERES:
                 reservation_ne_contient_que_des_reservations_gratuites = False
         if self.create_checkout and reservation_ne_contient_que_des_reservations_gratuites:
-            if reservation.user_commande.is_active:
-                reservation.status = Reservation.FREERES_USERACTIV
-            else:
-                reservation.status = Reservation.FREERES
+            # Toujours `FA` : la réservation vient d'une personne connectée (compte forcément
+            # activé) ou de l'API v2, à qui l'on fait confiance.
+            # / Always FA: the reservation comes from a logged-in person or the trusted API v2.
+            reservation.status = Reservation.FREERES_USERACTIV
             reservation.save()
 
         # Methode Action : evenement benevolat SANS produit reservable.
@@ -327,8 +325,8 @@ class TicketCreator():
         Réservation dont toutes les lignes valent 0 € : pas de paiement Stripe.
         Les lignes passent « payées » en « offert », comme une vente payée : la machine à
         états lance trigger_B (envoi de la vente à LaBoutik), qui les passe « validées ».
-        Puis la réservation passe au statut gratuit : la machine à états active les billets
-        et les envoie par mail (utilisateur actif).
+        Puis la réservation passe au statut gratuit validé (FA) : la machine à états active
+        les billets et les envoie par mail.
         Enfin la vente est encaissée à 0 (REGLEE, numérotée, aucun règlement), sauf si
         l'appelant écrit encore des lignes dans cette vente (`encaisser_la_vente_gratuite`).
         / Reservation where every line is 0 €: no Stripe. Lines go "paid" as "free", so
@@ -342,16 +340,52 @@ class TicketCreator():
             ligne_vendue.payment_method = PaymentMethod.FREE
             ligne_vendue.save(update_fields=["status", "payment_method"])
 
-        if self.user.is_active:
-            reservation.status = Reservation.FREERES_USERACTIV
-        else:
-            reservation.status = Reservation.FREERES
+        # Toujours `FA` : la réservation vient d'une personne connectée (compte forcément
+        # activé) ou de l'API v2, à qui l'on fait confiance.
+        # / Always FA: the reservation comes from a logged-in person or the trusted API v2.
+        reservation.status = Reservation.FREERES_USERACTIV
         reservation.save()
 
         # Une vente gratuite est une opération enregistrée : encaissée à 0, numérotée.
         # / A free sale is a recorded operation: settled at 0, numbered.
         if self.encaisser_la_vente_gratuite and self.vente is not None:
             encaisser_vente(self.vente)
+
+    def _identifiants_des_passes_pour_ce_tarif(self, price, qty):
+        """
+        L'identifiant de pass de chaque billet : None pour un tarif normal, ceux de
+        l'appelant pour un pass. Un pass sans ses identifiants est refusé : il ne
+        fabriquerait qu'un billet sur plusieurs.
+        / Each ticket's pass id: None for a normal price, the caller's ids for a pass.
+
+        LOCALISATION : BaseBillet/validators.py
+        """
+        if not price.product.est_un_pass:
+            identifiants_vides = []
+            for _numero_du_billet in range(int(qty)):
+                identifiants_vides.append(None)
+            return identifiants_vides
+
+        identifiants_des_passes = self.identifiants_des_passes.get(price.uuid)
+        if identifiants_des_passes is None or len(identifiants_des_passes) != int(qty):
+            raise serializers.ValidationError(
+                _("Un pass se vend pour tous ses événements à la fois.")
+            )
+        return identifiants_des_passes
+
+    def _prix_de_cet_evenement_dans_le_pass(self, price, event):
+        """
+        Le prix de la ligne du pass pour cet événement. Refuse un événement hors du pass.
+        / The pass line price for this event; refuses an event outside the pass.
+
+        LOCALISATION : BaseBillet/validators.py
+        """
+        ligne_du_pass = price.product.evenements_du_pass.filter(evenement=event).first()
+        if ligne_du_pass is None:
+            raise serializers.ValidationError(
+                _("Cet événement ne fait pas partie du pass.")
+            )
+        return ligne_du_pass.prix
 
     # Methode ACTION
     def method_A(self, prices_dict=None):
@@ -363,7 +397,10 @@ class TicketCreator():
             first_name=self.user.first_name,
             last_name=self.user.last_name,
         )
-        reservation.status = Reservation.FREERES_USERACTIV if reservation.user_commande.is_active else Reservation.FREERES
+        # Toujours `FA` : la réservation vient d'une personne connectée (compte forcément
+        # activé) ou de l'API v2, à qui l'on fait confiance.
+        # / Always FA: the reservation comes from a logged-in person or the trusted API v2.
+        reservation.status = Reservation.FREERES_USERACTIV
         reservation.save()
         return [ticket, ]
 
@@ -378,9 +415,9 @@ class TicketCreator():
 
             # Recherche ou création du produit vendu
             # On est sur une reservation gratuite, on va pas chercher de paiement
-            productsold, created = ProductSold.objects.get_or_create(
-                event=reservation.event,
-                product=price.product
+            productsold = obtenir_ou_creer_produit_vendu(
+                produit=price.product,
+                evenement=reservation.event,
             )
             pricesold, created = PriceSold.objects.get_or_create(
                 productsold=productsold,
@@ -388,16 +425,21 @@ class TicketCreator():
                 price=price,
             )
 
+            identifiants_des_passes = self._identifiants_des_passes_pour_ce_tarif(price, qty)
+
             # Fabrication d'un ticket par qty
-            # Dans la méthode reservation gratuite, le ticket est créé non pas en non payé mais en non actif
-            # Il sera actif une fois le mail de l'user vérifié
-            # La fonctione presave du fichier BaseBillet.signals
-            # mettra à jour le statut de la réservation et enverra le billet dés validation de l'email
+            # Le billet d'une réservation gratuite est créé « non actif » (Ticket.NOT_ACTIV).
+            # Il devient valide quand la réservation est validée (gratuite ou payée) :
+            # la machine à états (BaseBillet/signals.py, reservation_paid) passe alors le
+            # billet en NOT_SCANNED et l'envoie par mail.
+            # / A free-booking ticket starts NOT_ACTIV; reservation_paid activates and mails
+            # it once the reservation is validated (free or paid).
             for i in range(int(qty)):
                 ticket = Ticket.objects.create(
                     status=Ticket.NOT_ACTIV,
                     reservation=reservation,
                     pricesold=pricesold,
+                    pass_vendu=identifiants_des_passes[i],
                     # first_name=customer.get('first_name'),
                     # last_name=customer.get('last_name'),
                 )
@@ -433,13 +475,25 @@ class TicketCreator():
             if self.promo_code and self.promo_code.product_id == price_generique.product_id:
                 code_promo_de_ce_tarif = self.promo_code
 
+            montant_du_billet = self.custom_amounts.get(price_generique.uuid)
+
+            # Pass : le billet coûte le prix de sa ligne, sans code promo. Pass à prix
+            # libre : l'appelant donne la part de cet événement dans custom_amounts
+            # (services_pass.repartir_le_montant_du_pass).
+            # / Pass: line price, no promo code; free-price pass: the caller gives the share.
+            if price_generique.product.est_un_pass:
+                if montant_du_billet is None:
+                    montant_du_billet = self._prix_de_cet_evenement_dans_le_pass(price_generique, event)
+                code_promo_de_ce_tarif = None
+            identifiants_des_passes = self._identifiants_des_passes_pour_ce_tarif(price_generique, qty)
+
             # Création de l'objet article à vendre, avec la liaison event.
             # On passe de prix générique (ex : Billet a 10€ a l'objet Billet pour evenement a 10€)
             pricesold: PriceSold = get_or_create_price_sold(
                 price_generique,
                 event=event,
                 promo_code=code_promo_de_ce_tarif,
-                custom_amount=self.custom_amounts.get(price_generique.uuid))
+                custom_amount=montant_du_billet)
 
             # Cas du billet déjà payé ailleurs (ex : en caisse LaBoutik).
             # Le client a payé au comptoir : espèce ou carte bancaire.
@@ -481,11 +535,12 @@ class TicketCreator():
 
                 # Le billet est payé : il est directement valide, prêt à être scanné.
                 # / Ticket is paid: directly valid, ready to be scanned.
-                for _i in range(int(qty)):
+                for numero_du_billet in range(int(qty)):
                     ticket = Ticket.objects.create(
                         status=Ticket.NOT_SCANNED,
                         reservation=reservation,
                         pricesold=pricesold,
+                        pass_vendu=identifiants_des_passes[numero_du_billet],
                     )
                     tickets.append(ticket)
                 continue
@@ -542,6 +597,7 @@ class TicketCreator():
                     status=Ticket.CREATED,  # not yet paid
                     reservation=reservation,
                     pricesold=pricesold,
+                    pass_vendu=identifiants_des_passes[i],
                     # first_name=customer.get('first_name'),
                     # last_name=customer.get('last_name'),
                 )
@@ -753,7 +809,7 @@ class ReservationValidator(serializers.Serializer):
         return value
 
     def validate_email(self, value):
-        logger.info(f"validate email : {value}")
+        logger.info("validate email")
         if not hasattr(self, 'admin_created'):  # Si ça n'est pas un ticket créé dans l'admin :
             # On vérifie que l'utilisateur connecté et l'email correspondent bien.
             request = self.context.get('request')
@@ -815,7 +871,10 @@ class ReservationValidator(serializers.Serializer):
             Que chaque maximum par user est respecté
             TODO: Que chaque billet possède un nom/prenom si le billet doit être nominatif
         """
-        logger.info(f"validate : {attrs}")
+        # Jamais l'e-mail dans les logs : on retire le champ « email » avant d'ecrire.
+        # / Never the email in logs: the "email" field is removed before writing.
+        attrs_sans_email = {cle: valeur for cle, valeur in attrs.items() if cle != "email"}
+        logger.info(f"validate : {attrs_sans_email}")
         event = self.event
 
         if not hasattr(self, 'admin_created'):
@@ -835,6 +894,35 @@ class ReservationValidator(serializers.Serializer):
         if not event.easy_reservation:
             if not products_dict or len(products_dict) < 1:
                 raise serializers.ValidationError(_("Choisissez au moins un billet."))
+
+        # Un pass fait une réservation par événement, dans une commande. Ce validateur
+        # (réservation directe, API v2) n'en crée qu'une : le pass passe par le panier.
+        # / A pass needs one reservation per event: it is bought via the cart.
+        for product in products_dict:
+            if product.est_un_pass:
+                raise serializers.ValidationError(
+                    _("Le pass « %(produit)s » s'achète par le panier : ajoutez-le au panier.")
+                    % {'produit': product.name}
+                )
+
+        # Un tarif « Ne peut pas être vendu seul » exige au moins un billet d'un tarif non
+        # coché dans le même envoi. Seulement pour la réservation directe du site : ni l'admin
+        # (`admin_created`), ni l'API v2 ou la caisse (autre origine de vente).
+        # / Accompanied-only prices need a non-accompanied ticket; site direct booking only.
+        reservation_directe_du_site = (
+            not hasattr(self, 'admin_created')
+            and self.context.get('sale_origin', SaleOrigin.LESPASS) == SaleOrigin.LESPASS
+        )
+        if reservation_directe_du_site:
+            from BaseBillet.services_panier import message_de_tarif_vendu_seul, tarif_vendu_seul_dans_l_achat
+
+            lignes_d_achat = []
+            for tarifs_demandes in products_dict.values():
+                for tarif_demande in tarifs_demandes:
+                    lignes_d_achat.append((event, tarif_demande))
+            tarif_vendu_seul = tarif_vendu_seul_dans_l_achat(lignes_d_achat)
+            if tarif_vendu_seul is not None:
+                raise serializers.ValidationError(message_de_tarif_vendu_seul(*tarif_vendu_seul))
 
         # Validate promotional code is linked to a selected product
         if hasattr(self, 'promo_code'):
@@ -1231,7 +1319,7 @@ class MembershipValidator(serializers.Serializer):
         # produit juste au-dessus : un seul endroit décide quelles adhésions comptent.
         # / The counting rule lives in Price.max_per_user_reached, like the product one.
         if self.price.max_per_user_reached(user=self.user):
-            logger.info(f"Max per user reached for {self.user.email} on price {self.price.uuid}")
+            logger.info(f"Max per user reached for {uuid_court(self.user.pk)} on price {self.price.uuid}")
             raise serializers.ValidationError(_('This product is limited in quantity per person.'))
 
         # Stock du tarif d'adhésion (adhésions valides, engagées ou en cours de paiement,
@@ -1619,182 +1707,187 @@ class QrCodeScanPayNfcValidator(serializers.Serializer):
 
 
 
-class EventQuickCreateSerializer(serializers.Serializer):
-    """Serializer DRF pour la création rapide d'un évènement simple via l'offcanvas HTMX.
-
-    Champs en entrée (POST):
-      - name: str (obligatoire)
-      - datetime_start: str (input type="datetime-local") (obligatoire)
-      - datetime_end: str (optionnel)
-      - short_description: str (optionnel, 250 char max côté modèle)
-      - long_description: str (optionnel, HTML autorisé mais nettoyé comme dans l'admin)
-      - postal_address: pk (optionnel)
-      - tags: str (liste séparée par virgules/point-virgule)
-      - img: InMemoryUploadedFile (optionnel) — doit être passé via request.FILES
-
-    Comportements:
-      - Parse les datetimes comme des dates locales (naïves) et les localise dans le fuseau de Configuration.
-      - Valide que datetime_end >= datetime_start si renseigné.
-      - Nettoie long_description via l'utilitaire d'admin pour éviter les injections JS/HTML.
-      - Crée l'Event publié et rattache les tags (création automatique si nécessaires).
-      - Utilise request.user (contexte) pour remplir created_by.
-    """
-
-    name = serializers.CharField(allow_blank=False, trim_whitespace=True, max_length=200)
-    datetime_start = serializers.CharField(allow_blank=False)
-    datetime_end = serializers.CharField(required=False, allow_blank=True)
-    short_description = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=250)
-    long_description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    postal_address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    tags = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    jauge_max = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    # L'image arrive dans files; on la récupère dans create via self.context
-
-    def _get_tz(self):
-        config = Configuration.get_solo()
-        return config.get_tzinfo()
-
-    def _parse_dt_local(self, raw: Optional[str]):
-        if not raw:
-            return None
-        from datetime import datetime
-        dt = datetime.fromisoformat(raw)
-        # Si naïf, on localise dans le fuseau horaire de la configuration
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=self._get_tz())
-        return dt
-
-    def validate(self, attrs: Dict[str, Any]) -> Dict[str, Any]:
-        errors: Dict[str, List[str]] = {}
-
-        # Datetimes
-        try:
-            dt_start = self._parse_dt_local(attrs.get('datetime_start'))
-        except Exception:
-            errors.setdefault('datetime_start', []).append("Format de date invalide. Veuillez utiliser le sélecteur de date.")
-            dt_start = None
-
-        try:
-            dt_end = self._parse_dt_local(attrs.get('datetime_end')) if attrs.get('datetime_end') else None
-        except Exception:
-            errors.setdefault('datetime_end', []).append("Format de date invalide. Veuillez utiliser le sélecteur de date.")
-            dt_end = None
-
-        if dt_start and dt_end and dt_end < dt_start:
-            errors.setdefault('datetime_end', []).append("La fin doit être postérieure au début.")
-
-        # Adresse
-        postal_address = None
-        addr_pk = attrs.get('postal_address')
-        if addr_pk:
-            try:
-                postal_address = PostalAddress.objects.get(pk=addr_pk)
-            except PostalAddress.DoesNotExist:
-                errors.setdefault('postal_address', []).append("Adresse sélectionnée introuvable.")
-
-        # Long description sanitation
-        ld = attrs.get('long_description')
-        attrs['long_description'] = admin_clean_html(ld)
-
-        # Jauge maximale (capacité)
-        raw_jauge = attrs.get('jauge_max')
-        jauge_value: Optional[int] = None
-        if raw_jauge not in (None, ""):
-            try:
-                jauge_value = int(str(raw_jauge).strip())
-                if jauge_value < 1:
-                    raise ValueError()
-            except Exception:
-                errors.setdefault('jauge_max', []).append("Veuillez indiquer un nombre entier positif pour la jauge ou laisser vide.")
-
-        # Si une jauge est renseignée, on exige l'existence d'un produit "réservation gratuite"
-        free_res_product = None
-        if jauge_value is not None:
-            try:
-                free_res_product = Product.objects.filter(
-                    categorie_article=Product.FREERES,
-                    publish=True,
-                    archive=False,
-                ).first()
-            except Exception:
-                free_res_product = None
-
-            if not free_res_product:
-                errors.setdefault('jauge_max', []).append(
-                    "Aucun produit de réservation gratuite n'a été trouvé. Merci de créer d'abord un produit de réservation gratuite dans l'administration."
-                )
-
-        # Validation de l'unicité (Nom + Date)
-        # On vérifie si un évènement identique existe déjà pour éviter une erreur serveur (500)
-        # et informer l'utilisateur de manière compréhensible.
-        if dt_start and attrs.get('name'):
-            nom_evenement = attrs.get('name').strip()
-            # On cherche en base s'il y a déjà un évènement avec ce nom et cette date précise
-            doublon_existant = Event.objects.filter(
-                name=nom_evenement,
-                datetime=dt_start
-            ).exists()
-
-            if doublon_existant:
-                message_erreur = _("Un évènement avec ce nom et cette date existe déjà.")
-                # On ajoute le message d'erreur à la liste des erreurs pour le champ 'name'
-                errors.setdefault('name', []).append(message_erreur)
-
-        if errors:
-            raise serializers.ValidationError(errors)
-
-        attrs['datetime'] = dt_start
-        attrs['end_datetime'] = dt_end
-        attrs['postal_address_obj'] = postal_address
-        attrs['jauge_value'] = jauge_value
-        attrs['free_res_product'] = free_res_product
-        return attrs
-
-    def create(self, validated_data: Dict[str, Any]) -> Event:
-        request = self.context.get('request')
-        name = validated_data.get('name').strip()
-        short_desc = (validated_data.get('short_description') or '').strip() or None
-        long_desc = validated_data.get('long_description') or None
-        postal_address = validated_data.get('postal_address_obj')  # peut être None -> remplacé au save
-        jauge_value = validated_data.get('jauge_value')
-        free_res_product: Optional[Product] = validated_data.get('free_res_product')
-
-        event = Event(
-            name=name,
-            datetime=validated_data['datetime'],
-            end_datetime=validated_data.get('end_datetime') or None,
-            short_description=short_desc,
-            long_description=long_desc,
-            postal_address=postal_address,
-            created_by=(request.user if request and getattr(request, 'user', None) and request.user.is_authenticated else None),
-            published=True,
-        )
-
-        # Image (si transmise)
-        if request and hasattr(request, 'FILES') and request.FILES.get('img'):
-            event.img = request.FILES['img']
-
-        # Capacité / jauge: si fournie, on l'applique et on affiche la jauge
-        if jauge_value is not None:
-            event.jauge_max = jauge_value
-            event.show_gauge = True
-
-        event.save()
-
-        # Tags
-        tags_input = self.initial_data.get('tags') if hasattr(self, 'initial_data') else None
-        if tags_input:
-            names = [t.strip() for t in re.split(r",|;", str(tags_input)) if t and t.strip()]
-            for tname in names:
-                # Ne pas utiliser "_" pour éviter d'écraser _() de traduction
-                tag_obj, created = Tag.objects.get_or_create(name=tname)
-                event.tag.add(tag_obj)
-
-        # Si jauge -> rattacher le produit de réservation gratuite à l'évènement
-        if jauge_value is not None and free_res_product:
-            event.products.add(free_res_product)
-
-        return event
+# CODE MORT, MIS EN COMMENTAIRE : aucune vue n'utilise ce serializer.
+# La creation d'evenement passe par l'assistant /event/wizard/ (WizardEventSerializer,
+# plus bas dans ce fichier). A supprimer quand le mainteneur le decide.
+# / DEAD CODE, COMMENTED OUT: no view uses this serializer. Events are created through
+# the wizard (WizardEventSerializer). Delete when decided.
+# class EventQuickCreateSerializer(serializers.Serializer):
+#     """Serializer DRF pour la création rapide d'un évènement simple via l'offcanvas HTMX.
+#
+#     Champs en entrée (POST):
+#       - name: str (obligatoire)
+#       - datetime_start: str (input type="datetime-local") (obligatoire)
+#       - datetime_end: str (optionnel)
+#       - short_description: str (optionnel, 250 char max côté modèle)
+#       - long_description: str (optionnel, HTML autorisé mais nettoyé comme dans l'admin)
+#       - postal_address: pk (optionnel)
+#       - tags: str (liste séparée par virgules/point-virgule)
+#       - img: InMemoryUploadedFile (optionnel) — doit être passé via request.FILES
+#
+#     Comportements:
+#       - Parse les datetimes comme des dates locales (naïves) et les localise dans le fuseau de Configuration.
+#       - Valide que datetime_end >= datetime_start si renseigné.
+#       - Nettoie long_description via l'utilitaire d'admin pour éviter les injections JS/HTML.
+#       - Crée l'Event publié et rattache les tags (création automatique si nécessaires).
+#       - Utilise request.user (contexte) pour remplir created_by.
+#     """
+#
+#     name = serializers.CharField(allow_blank=False, trim_whitespace=True, max_length=200)
+#     datetime_start = serializers.CharField(allow_blank=False)
+#     datetime_end = serializers.CharField(required=False, allow_blank=True)
+#     short_description = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=250)
+#     long_description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+#     postal_address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+#     tags = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+#     jauge_max = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+#     # L'image arrive dans files; on la récupère dans create via self.context
+#
+#     def _get_tz(self):
+#         config = Configuration.get_solo()
+#         return config.get_tzinfo()
+#
+#     def _parse_dt_local(self, raw: Optional[str]):
+#         if not raw:
+#             return None
+#         from datetime import datetime
+#         dt = datetime.fromisoformat(raw)
+#         # Si naïf, on localise dans le fuseau horaire de la configuration
+#         if dt.tzinfo is None:
+#             dt = dt.replace(tzinfo=self._get_tz())
+#         return dt
+#
+#     def validate(self, attrs: Dict[str, Any]) -> Dict[str, Any]:
+#         errors: Dict[str, List[str]] = {}
+#
+#         # Datetimes
+#         try:
+#             dt_start = self._parse_dt_local(attrs.get('datetime_start'))
+#         except Exception:
+#             errors.setdefault('datetime_start', []).append("Format de date invalide. Veuillez utiliser le sélecteur de date.")
+#             dt_start = None
+#
+#         try:
+#             dt_end = self._parse_dt_local(attrs.get('datetime_end')) if attrs.get('datetime_end') else None
+#         except Exception:
+#             errors.setdefault('datetime_end', []).append("Format de date invalide. Veuillez utiliser le sélecteur de date.")
+#             dt_end = None
+#
+#         if dt_start and dt_end and dt_end < dt_start:
+#             errors.setdefault('datetime_end', []).append("La fin doit être postérieure au début.")
+#
+#         # Adresse
+#         postal_address = None
+#         addr_pk = attrs.get('postal_address')
+#         if addr_pk:
+#             try:
+#                 postal_address = PostalAddress.objects.get(pk=addr_pk)
+#             except PostalAddress.DoesNotExist:
+#                 errors.setdefault('postal_address', []).append("Adresse sélectionnée introuvable.")
+#
+#         # Long description sanitation
+#         ld = attrs.get('long_description')
+#         attrs['long_description'] = admin_clean_html(ld)
+#
+#         # Jauge maximale (capacité)
+#         raw_jauge = attrs.get('jauge_max')
+#         jauge_value: Optional[int] = None
+#         if raw_jauge not in (None, ""):
+#             try:
+#                 jauge_value = int(str(raw_jauge).strip())
+#                 if jauge_value < 1:
+#                     raise ValueError()
+#             except Exception:
+#                 errors.setdefault('jauge_max', []).append("Veuillez indiquer un nombre entier positif pour la jauge ou laisser vide.")
+#
+#         # Si une jauge est renseignée, on exige l'existence d'un produit "réservation gratuite"
+#         free_res_product = None
+#         if jauge_value is not None:
+#             try:
+#                 free_res_product = Product.objects.filter(
+#                     categorie_article=Product.FREERES,
+#                     publish=True,
+#                     archive=False,
+#                 ).first()
+#             except Exception:
+#                 free_res_product = None
+#
+#             if not free_res_product:
+#                 errors.setdefault('jauge_max', []).append(
+#                     "Aucun produit de réservation gratuite n'a été trouvé. Merci de créer d'abord un produit de réservation gratuite dans l'administration."
+#                 )
+#
+#         # Validation de l'unicité (Nom + Date)
+#         # On vérifie si un évènement identique existe déjà pour éviter une erreur serveur (500)
+#         # et informer l'utilisateur de manière compréhensible.
+#         if dt_start and attrs.get('name'):
+#             nom_evenement = attrs.get('name').strip()
+#             # On cherche en base s'il y a déjà un évènement avec ce nom et cette date précise
+#             doublon_existant = Event.objects.filter(
+#                 name=nom_evenement,
+#                 datetime=dt_start
+#             ).exists()
+#
+#             if doublon_existant:
+#                 message_erreur = _("Un évènement avec ce nom et cette date existe déjà.")
+#                 # On ajoute le message d'erreur à la liste des erreurs pour le champ 'name'
+#                 errors.setdefault('name', []).append(message_erreur)
+#
+#         if errors:
+#             raise serializers.ValidationError(errors)
+#
+#         attrs['datetime'] = dt_start
+#         attrs['end_datetime'] = dt_end
+#         attrs['postal_address_obj'] = postal_address
+#         attrs['jauge_value'] = jauge_value
+#         attrs['free_res_product'] = free_res_product
+#         return attrs
+#
+#     def create(self, validated_data: Dict[str, Any]) -> Event:
+#         request = self.context.get('request')
+#         name = validated_data.get('name').strip()
+#         short_desc = (validated_data.get('short_description') or '').strip() or None
+#         long_desc = validated_data.get('long_description') or None
+#         postal_address = validated_data.get('postal_address_obj')  # peut être None -> remplacé au save
+#         jauge_value = validated_data.get('jauge_value')
+#         free_res_product: Optional[Product] = validated_data.get('free_res_product')
+#
+#         event = Event(
+#             name=name,
+#             datetime=validated_data['datetime'],
+#             end_datetime=validated_data.get('end_datetime') or None,
+#             short_description=short_desc,
+#             long_description=long_desc,
+#             postal_address=postal_address,
+#             created_by=(request.user if request and getattr(request, 'user', None) and request.user.is_authenticated else None),
+#             published=True,
+#         )
+#
+#         # Image (si transmise)
+#         if request and hasattr(request, 'FILES') and request.FILES.get('img'):
+#             event.img = request.FILES['img']
+#
+#         # Capacité / jauge: si fournie, on l'applique et on affiche la jauge
+#         if jauge_value is not None:
+#             event.jauge_max = jauge_value
+#             event.show_gauge = True
+#
+#         event.save()
+#
+#         # Tags
+#         tags_input = self.initial_data.get('tags') if hasattr(self, 'initial_data') else None
+#         if tags_input:
+#             names = [t.strip() for t in re.split(r",|;", str(tags_input)) if t and t.strip()]
+#             for tname in names:
+#                 # Ne pas utiliser "_" pour éviter d'écraser _() de traduction
+#                 tag_obj, created = Tag.objects.get_or_create(name=tname)
+#                 event.tag.add(tag_obj)
+#
+#         # Si jauge -> rattacher le produit de réservation gratuite à l'évènement
+#         if jauge_value is not None and free_res_product:
+#             event.products.add(free_res_product)
+#
+#         return event
 
 
 class PaiementHorsLigneSerializer(serializers.Serializer):
@@ -1982,8 +2075,24 @@ class WizardEventSerializer(serializers.Serializer):
     )
     image = serializers.ImageField(required=False, allow_null=True)
     tags = serializers.CharField(required=False, allow_blank=True)
+    # max_value : voir Event.JAUGE_MAXIMALE_POSSIBLE (limite de la base).
+    # / max_value: see Event.JAUGE_MAXIMALE_POSSIBLE (DB limit).
     jauge_max = serializers.IntegerField(
         required=False, allow_null=True, min_value=1,
+        max_value=Event.JAUGE_MAXIMALE_POSSIBLE,
+        error_messages={
+            "max_value": _("La jauge ne peut pas dépasser {max_value} places."),
+        },
+    )
+    # Comptes à mentionner sur les réseaux sociaux (facultatifs). Le formulaire ne
+    # les affiche que si le module « Réseaux sociaux » est allumé. Même longueur que
+    # PreparationCommunication.mentions_* (reseaux_sociaux/models.py).
+    # / Accounts to mention (optional), shown only with the social networks module on.
+    mentions_instagram = serializers.CharField(
+        required=False, allow_blank=True, max_length=500,
+    )
+    mentions_mastodon = serializers.CharField(
+        required=False, allow_blank=True, max_length=500,
     )
 
     def validate_tags(self, value):

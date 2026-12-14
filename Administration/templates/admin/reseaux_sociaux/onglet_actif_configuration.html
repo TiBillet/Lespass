@@ -1,0 +1,76 @@
+<!--
+ROUVRIR L'ONGLET DE LA CONFIGURATION APRÈS UN RECHARGEMENT
+/ Reopen the configuration tab after a reload
+
+LOCALISATION : Administration/templates/admin/reseaux_sociaux/onglet_actif_configuration.html
+
+Inclus par ConfigurationReseauxSociauxAdmin (change_form_after_template).
+
+POURQUOI : Unfold ouvre toujours le premier onglet (« Mastodon ») au chargement de la
+page. Sans ce script, « Enregistrer », le retour de la connexion Mobilizon ou Instagram
+et « Créer le groupe » ramènent la personne sur « Mastodon », loin de son onglet.
+/ Unfold always opens the first tab on load; without this script a save or an OAuth
+return sends the person back to the first tab.
+
+FLUX :
+1. À chaque changement d'onglet, son nom est gardé dans sessionStorage (propre à cet
+   onglet du navigateur, effacé à sa fermeture).
+2. Au chargement suivant de la page, l'onglet gardé est rouvert.
+3. Exception : si un onglet affiche une erreur (pastille rouge d'Unfold), on laisse
+   Unfold ouvrir cet onglet-là.
+
+Le sessionStorage peut être indisponible (navigation privée stricte) : chaque accès est
+dans un try. Sans lui, la page marche comme avant.
+/ sessionStorage may be unavailable: every access is wrapped in try, the page still
+works without it.
+
+COMMUNICATION :
+Lit et écrit : `activeFieldsetTab`, la donnée Alpine du gabarit d'Unfold
+unfold/helpers/fieldsets_tabs.html.
+-->
+<script>
+    (function () {
+        // La clé dépend de l'adresse de la page : un autre admin à onglets n'est pas touché.
+        // / The key depends on the page address.
+        var cleDeLOngletGarde = "onglet-actif:" + window.location.pathname;
+
+        function rouvrirEtSuivreLOnglet() {
+            var zoneDesOnglets = document.querySelector("[x-data*='activeFieldsetTab']");
+            if (!zoneDesOnglets || !window.Alpine) {
+                return;
+            }
+            var donneesDesOnglets = window.Alpine.$data(zoneDesOnglets);
+
+            // Un onglet en erreur garde la priorité : Unfold l'a déjà ouvert.
+            // / A tab with errors keeps priority: Unfold already opened it.
+            var unOngletEstEnErreur = zoneDesOnglets.querySelector("[data-testid='error-count']") !== null;
+            if (!unOngletEstEnErreur) {
+                var ongletGarde = null;
+                try {
+                    ongletGarde = window.sessionStorage.getItem(cleDeLOngletGarde);
+                } catch (erreur) {
+                    ongletGarde = null;
+                }
+                if (ongletGarde) {
+                    donneesDesOnglets.activeFieldsetTab = ongletGarde;
+                }
+            }
+
+            // Garde l'onglet ouvert à chaque changement.
+            // / Remember the open tab on every change.
+            window.Alpine.effect(function () {
+                var ongletOuvert = donneesDesOnglets.activeFieldsetTab;
+                try {
+                    window.sessionStorage.setItem(cleDeLOngletGarde, ongletOuvert);
+                } catch (erreur) {
+                    // Pas de sessionStorage : rien à garder.
+                    // / No sessionStorage: nothing to remember.
+                }
+            });
+        }
+
+        // Alpine démarre après la lecture de la page : on attend son signal.
+        // / Alpine starts after the page is parsed: wait for its signal.
+        document.addEventListener("alpine:initialized", rouvrirEtSuivreLOnglet);
+    })();
+</script>

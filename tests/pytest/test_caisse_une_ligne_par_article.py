@@ -114,7 +114,12 @@ from laboutik.utils.test_helpers import reset_carte
 from laboutik.views import _creer_lignes_articles_cascade, _extraire_articles_du_panier
 from fabriques_panier import (
     configuration_modifiee,
+    creer_adhesion,
     taches_celery_enregistrees,
+)
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
 )
 from fabriques_vente import verifier_egalites
 from inventaire.models import Stock, UniteStock
@@ -140,6 +145,7 @@ from test_caisse_ecrit_la_vente import (
     retrouver_la_vente_de_la_cle,
     seul_article_de_la_vente,
     solde_de_la_carte,
+    un_responsable_de_caisse_du_caissier,
 )
 from test_caisse_vider_carte_deux_fedow import (
     creer_une_carte_client_sans_solde,
@@ -206,6 +212,9 @@ def vendre_trois_jus_en_especes(lieu):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([jus.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -238,6 +247,9 @@ def vendre_trois_jus_carte_500_puis_cb(lieu):
     point_de_vente = creer_un_point_de_vente([jus.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=500)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_le_reste_en_especes_ou_en_cb(
@@ -270,6 +282,9 @@ def vendre_une_biere_300_jetons_200_monnaie_locale(lieu):
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=200)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau_du_lieu(lieu), 300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_par_la_carte_du_client(
@@ -302,6 +317,9 @@ def vendre_trois_jus_avec_deux_cartes(lieu):
     carte_1 = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=500)
     carte_2 = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=600)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_le_reste_avec_une_deuxieme_carte(
@@ -342,6 +360,9 @@ def payer_une_table_en_nfc_avec_deux_monnaies(lieu):
     table_et_addition = creer_une_table_avec_son_addition(
         client_du_caissier, point_de_vente, [(biere, 2), (jus, 1)]
     )
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     reponse, _cle_du_paiement = payer_l_addition_de_la_table(
         client_du_caissier,
@@ -381,8 +402,17 @@ def recharger_une_carte_en_especes(lieu):
         asset=monnaie_locale_du_lieu(lieu),
     )
     point_de_vente = creer_un_point_de_vente([recharge.produit])
+    # Le caissier a le droit de recharger (« mode recharge » de son responsable de caisse).
+    # / The cashier may top up (register manager in top-up mode).
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
+        point_de_vente, mode_recharge=True
+    )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -566,6 +596,9 @@ def vendre_une_pesee(
     """
     point_de_vente = creer_un_point_de_vente([article.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = champs_d_une_pesee(article, quantite_saisie, montant_en_centimes)
 
@@ -853,6 +886,9 @@ def test_pesee_en_quantite_2_refusee_rien_n_est_ecrit(lieu, facon_de_payer):
     comte = creer_un_comte_au_kilo()
     point_de_vente = creer_un_point_de_vente([comte.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=2000)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = champs_d_une_pesee(
@@ -913,6 +949,9 @@ def test_poids_forge_sur_un_tarif_a_la_piece_refuse(lieu, facon_de_payer):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([jus.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=2000)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {
@@ -1013,6 +1052,9 @@ def test_affichage_et_ticket_du_poids(lieu, avec_stock_en_grammes):
     )
     vente = parcours.vente
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
     # L'écran du détail de la vente.
     # / The sale detail screen.
@@ -1049,8 +1091,8 @@ def test_rapport_quantites_en_kg_et_articles_au_cout_inconnu(lieu):
     """
     350 g de comté à 12,90 €/kg (stock en grammes), SANS prix d'achat (0 = inconnu),
     payés en espèces. Le rapport de cette seule vente :
-    - détail des ventes par produit : la quantité du comté est 0,350 avec l'unité
-      « kg » (pas « 1 », le nombre de pesées) ;
+    - détail des ventes (un tableau par catégorie) : la quantité vendue du comté est
+      0,350 avec l'unité « kg » (pas « 1 », le nombre de pesées) ;
     - marge brute : la pesée sans prix d'achat compte pour 1 article au coût inconnu
       (une pesée = un article, pas 0,350 article arrondi à 0).
     / Report of this single sale: comté quantity 0.350 "kg"; the weighing without
@@ -1067,26 +1109,25 @@ def test_rapport_quantites_en_kg_et_articles_au_cout_inconnu(lieu):
     vente = parcours.vente
     rapport = rapport_de_l_instant_de_la_vente(vente)
 
-    # Le détail affiché : la ligne du comté dans « Ventes par produit ».
-    # / The displayed detail: the comté row of "Sales by product".
+    # Le détail affiché : la ligne du comté dans le tableau de sa catégorie
+    # (colonnes : article, quantité vendue, …).
+    # / The displayed detail: the comté row in its category table.
     sections_affichees = sections_pour_affichage(
         {
             "chiffre_affaires": rapport.section_chiffre_affaires(),
             "detail": rapport.section_detail(),
         }
     )
-    tableau_par_produit = None
+    lignes_du_comte = []
     for section in sections_affichees:
         for tableau in section["tableaux"]:
-            if tableau["testid"] == "detail-ventes-par-produit":
-                tableau_par_produit = tableau
-    assert tableau_par_produit is not None, "Le tableau « Ventes par produit » manque."
-    lignes_du_comte = []
-    for ligne_du_tableau in tableau_par_produit["lignes"]:
-        if ligne_du_tableau[1]["texte"] == comte.produit.name:
-            lignes_du_comte.append(ligne_du_tableau)
-    assert len(lignes_du_comte) == 1
-    cellule_de_la_quantite = lignes_du_comte[0][2]
+            if not tableau["testid"].startswith("detail-categorie-"):
+                continue
+            for ligne_du_tableau in tableau["lignes"]:
+                if ligne_du_tableau[0]["texte"] == comte.produit.name:
+                    lignes_du_comte.append(ligne_du_tableau)
+    assert len(lignes_du_comte) == 1, "La ligne du comté manque dans le détail."
+    cellule_de_la_quantite = lignes_du_comte[0][1]
     quantite_lue, unite_lue = quantite_et_unite(
         texte_normalise(cellule_de_la_quantite["texte"])
     )
@@ -1121,6 +1162,9 @@ def test_retour_consigne_quantite_negative_prix_positif(lieu, moyen_de_paiement)
     poser_les_prix_d_achat(consigne, prix_achat_du_gobelet=30, prix_achat_du_retour=99)
     point_de_vente = creer_un_point_de_vente([consigne.retour.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     autres_champs = {"cle_idempotence_paiement": cle_d_idempotence}
     if moyen_de_paiement == "nfc":
@@ -1288,6 +1332,9 @@ def test_deux_pesees_deux_articles_au_ticket(lieu):
     comte = creer_un_comte_au_kilo(avec_stock_en_grammes=True)
     point_de_vente = creer_un_point_de_vente([comte.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = {}
     for numero_de_la_pesee in [1, 2]:
@@ -1460,6 +1507,9 @@ def test_rapport_produit_au_poids_et_a_la_piece_deux_lignes(lieu):
     )
     point_de_vente = creer_un_point_de_vente([comte.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     champs_du_panier = champs_d_une_pesee(
         comte, quantite_saisie=350, montant_en_centimes=452
@@ -1583,6 +1633,9 @@ def test_retour_consigne_nfc_sans_moyen_ni_carte(lieu):
     point_de_vente = creer_un_point_de_vente([consigne.retour.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=0)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_a_la_caisse(
@@ -1660,6 +1713,9 @@ def test_addition_de_table_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
         )
     point_de_vente = creer_un_point_de_vente([article.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     table = Table.objects.create(name=f"TEST table poids {uuid_module.uuid4()}")
 
     reponse = client_du_caissier.post(
@@ -1676,6 +1732,161 @@ def test_addition_de_table_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
     assert reponse.status_code == 400, reponse.content.decode()[:400]
     assert not LigneArticle.objects.filter(pricesold__price=article.tarif).exists()
     assert not Vente.objects.filter(table=table).exists()
+@pytest.mark.parametrize("sorte_de_tarif", ["au_poids", "prix_libre"])
+def test_ajout_a_une_commande_ouverte_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
+    """
+    Une table a une commande ouverte avec un jus (article ordinaire). Y ajouter un
+    tarif au poids (ou un prix libre, sans montant) est refusé (400) : la commande ne
+    connaît ni le poids ni le montant. Rien n'est ajouté, le jus reste seul.
+    / Adding a weight (or free) price to an open order: refused (400), nothing added.
+    """
+    jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
+    table_et_commande = creer_une_table_occupee_avec_sa_commande(jus, quantite=1)
+    if sorte_de_tarif == "au_poids":
+        article = creer_un_comte_au_kilo()
+    else:
+        article = creer_un_article_de_caisse(
+            "don libre", prix_en_euros="1.00", taux_tva="0.00", prix_libre=True
+        )
+    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+
+    reponse = client_du_caissier.post(
+        f"/laboutik/commande/ajouter/{table_et_commande.commande.uuid}/",
+        data=[
+            {
+                "product_uuid": str(article.produit.uuid),
+                "price_uuid": str(article.tarif.uuid),
+                "qty": 1,
+            }
+        ],
+        content_type="application/json",
+    )
+
+    assert reponse.status_code == 400, reponse.content.decode()[:400]
+    assert not ArticleCommandeSauvegarde.objects.filter(price=article.tarif).exists()
+    assert table_et_commande.commande.articles.count() == 1
+
+
+# --------------------------------------------------------------------------
+# 21 bis — Recharge : seule une caisse ouverte avec le droit de recharger recharge
+# / 21 bis — Top-up: only a register opened with the top-up right can top up
+# --------------------------------------------------------------------------
+
+
+def creer_une_recharge_en_euros(lieu):
+    """Un produit de recharge en euros (monnaie locale du lieu), à 10,00 €.
+    / A 10.00 € euro top-up product (the venue's local currency)."""
+    return creer_un_article_de_caisse(
+        "recharge euros",
+        prix_en_euros="10.00",
+        taux_tva="0.00",
+        methode_caisse=Product.RECHARGE_EUROS,
+        asset=monnaie_locale_du_lieu(lieu),
+    )
+
+
+def test_recharge_et_adhesion_meme_panier_acceptees(lieu):
+    """
+    Une recharge et une adhésion dans le même panier, avec le droit de recharger
+    (`recharge_permise=True`) : le panier garde les deux articles.
+    / A top-up and a membership in the same cart, top-up allowed: both kept.
+    """
+    recharge = creer_une_recharge_en_euros(lieu)
+    adhesion = creer_adhesion(prix="5.00")
+    point_de_vente = creer_un_point_de_vente([recharge.produit, adhesion.produit])
+    donnees_du_panier = QueryDict(mutable=True)
+    donnees_du_panier[f"repid-{cle_de_panier(recharge)}"] = "1"
+    donnees_du_panier[f"repid-{cle_de_panier(adhesion)}"] = "1"
+
+    articles_du_panier = _extraire_articles_du_panier(
+        donnees_du_panier, point_de_vente, recharge_permise=True
+    )
+
+    assert len(articles_du_panier) == 2
+
+
+def test_recharge_sans_mode_recharge_refusee_par_le_panier(lieu):
+    """
+    Une recharge dans le panier, sans le droit de recharger (`recharge_permise=False`) :
+    le panier est refusé (ValueError, rendue en message par les vues de paiement).
+    / A top-up without the top-up right: the cart is refused.
+    """
+    recharge = creer_une_recharge_en_euros(lieu)
+    point_de_vente = creer_un_point_de_vente([recharge.produit])
+    donnees_du_panier = QueryDict(mutable=True)
+    donnees_du_panier[f"repid-{cle_de_panier(recharge)}"] = "1"
+
+    with pytest.raises(ValueError, match="droit de recharger"):
+        _extraire_articles_du_panier(
+            donnees_du_panier, point_de_vente, recharge_permise=False
+        )
+
+
+def test_commande_de_table_refuse_une_recharge(lieu):
+    """
+    Ouvrir une commande de table avec une recharge : refus (400). Une recharge se
+    fait au comptoir : la carte du client n'est pas là quand on prend la commande.
+    Rien n'est écrit.
+    / Opening a table order with a top-up: refused (400), nothing written.
+    """
+    recharge = creer_une_recharge_en_euros(lieu)
+    point_de_vente = creer_un_point_de_vente([recharge.produit])
+    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+
+    reponse = client_du_caissier.post(
+        "/laboutik/commande/ouvrir/",
+        data={
+            "uuid_pv": str(point_de_vente.uuid),
+            "articles": [
+                {
+                    "product_uuid": str(recharge.produit.uuid),
+                    "price_uuid": str(recharge.tarif.uuid),
+                    "qty": 1,
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+
+    assert reponse.status_code == 400, reponse.content.decode()[:400]
+    assert not ArticleCommandeSauvegarde.objects.filter(price=recharge.tarif).exists()
+
+
+def test_ajout_a_une_commande_ouverte_refuse_une_recharge(lieu):
+    """
+    Une table a une commande ouverte avec un jus. Y ajouter une recharge : refus
+    (400). Rien n'est ajouté, le jus reste seul.
+    / Adding a top-up to an open order: refused (400), nothing added.
+    """
+    jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
+    table_et_commande = creer_une_table_occupee_avec_sa_commande(jus, quantite=1)
+    recharge = creer_une_recharge_en_euros(lieu)
+    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+
+    reponse = client_du_caissier.post(
+        f"/laboutik/commande/ajouter/{table_et_commande.commande.uuid}/",
+        data=[
+            {
+                "product_uuid": str(recharge.produit.uuid),
+                "price_uuid": str(recharge.tarif.uuid),
+                "qty": 1,
+            }
+        ],
+        content_type="application/json",
+    )
+
+    assert reponse.status_code == 400, reponse.content.decode()[:400]
+    assert not ArticleCommandeSauvegarde.objects.filter(price=recharge.tarif).exists()
+    assert table_et_commande.commande.articles.count() == 1
 
 
 # --------------------------------------------------------------------------
@@ -1727,6 +1938,9 @@ def test_reset_carte_ne_plante_plus(lieu):
     point_de_vente = creer_un_point_de_vente([biere.produit])
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=1000)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
     reponse = payer_par_la_carte_du_client(
         client_du_caissier,

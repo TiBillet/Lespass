@@ -17,15 +17,18 @@ Conformité djc : ViewSet (pas ModelViewSet), serializers DRF, pas de @csrf_exem
 """
 
 import logging
+import time
 from decimal import Decimal
 
 from django.db import connection
+from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle
 
+from AuthBillet.utils import get_client_ip
 from controlvanne.acces import peut_voir_les_kiosks
 from controlvanne.groupes_ws import pousser_aux_kiosks, uuid_du_lieu_courant
 from controlvanne.models import (
@@ -76,8 +79,33 @@ def _push_ws_kiosk(tireuse, payload):
 
     :param tireuse: TireuseBec — la tireuse concernée
     :param payload: dict — données à envoyer au kiosk (format ws_payloads)
+    :return: float — durée de l'envoi vers Redis, en millisecondes (pour le journal)
     """
+    debut_de_l_envoi = time.monotonic()
     pousser_aux_kiosks(tireuse.uuid, payload, uuid_du_lieu_courant())
+    return (time.monotonic() - debut_de_l_envoi) * 1000
+
+
+def _journaliser_la_duree_de_l_event(event_type, tireuse, debut_du_traitement, duree_envoi_ws_ms):
+    """
+    Écrit dans le journal la durée du traitement d'un événement du Pi.
+    / Logs how long a Pi event took to process.
+
+    LOCALISATION : controlvanne/viewsets.py
+
+    Une ligne par événement : la durée totale de la vue, et la part de l'envoi
+    vers Redis (WebSocket). À comparer avec :
+    - le journal du Pi (« Event pour_update : HTTP 200 en N ms ») ;
+    - le journal d'accès de Traefik (attente dans la file comprise).
+    Si Traefik est lent mais cette ligne rapide, la requête a attendu un worker.
+    / One line per event: total view time and Redis send time, to compare with
+    the Pi log and Traefik's access log.
+    """
+    duree_totale_ms = (time.monotonic() - debut_du_traitement) * 1000
+    logger.info(
+        f"Event {event_type} tireuse={tireuse.nom_tireuse} traite en {duree_totale_ms:.0f} ms "
+        f"(dont envoi WebSocket {duree_envoi_ws_ms:.0f} ms)"
+    )
 
 def _push_refus(tireuse, message, solde_centimes=None):
     """
@@ -175,6 +203,7 @@ def _construire_payload_session(
     prix_litre=None,
     solde_centimes=None,
     montant_servi_centimes=None,
+    solde_depart_centimes=None,
     **extras,
 ):
     """
@@ -186,7 +215,9 @@ def _construire_payload_session(
     Les montants d'argent sont calculés ICI, avec les mêmes fonctions que la
     facture (controlvanne/billing.py) : l'écran ne calcule plus rien.
     - prix_servi_centimes / prix_servi_affiche : prix du volume servi ;
-    - balance / solde_affiche / nombre_verres : si solde_centimes est donné.
+    - balance / solde_affiche / nombre_verres : si solde_centimes est donné ;
+    - solde_depart_affiche : solde lu à la pose de la carte, si donné
+      (case « Départ » de l'écran de service).
     / Money amounts are computed HERE with the bill's functions.
 
     :param tireuse: TireuseBec
@@ -196,6 +227,7 @@ def _construire_payload_session(
     :param solde_centimes: int ou None — solde de la carte à afficher
     :param montant_servi_centimes: int ou None — montant réellement facturé
                        (fin de service) ; sinon calculé depuis le volume
+    :param solde_depart_centimes: int ou None — solde lu à l'authorize
     :param extras: champs supplémentaires à fusionner (vanne_ouverte, session_done, etc.)
     :return: dict payload
     """
@@ -205,7 +237,7 @@ def _construire_payload_session(
         prix_litre = tireuse.prix_litre
 
     # Prénom du client si la carte est liée à un compte. Carte anonyme → chaîne vide.
-    # Affiché sur l'écran de la tireuse : « Bonjour Camille », « Merci Camille ! ».
+    # Affiché sur l'écran de la tireuse : puce de la carte et « Merci Camille, à bientôt. ».
     # / Customer first name if the card is linked to an account. Anonymous card → empty string.
     prenom_du_client = ""
     carte_de_la_session = session.carte if session else None
@@ -245,6 +277,10 @@ def _construire_payload_session(
     # Solde de la carte, s'il est connu / Card balance, if known
     if solde_centimes is not None:
         payload.update(_champs_du_solde(solde_centimes, prix_litre))
+
+    # Solde au moment de la pose de la carte / Balance when the card was placed
+    if solde_depart_centimes is not None:
+        payload["solde_depart_affiche"] = formater_euros(solde_depart_centimes)
 
     # Fusionner les champs supplémentaires (vanne_ouverte, balance, message, etc.)
     # / Merge extra fields (vanne_ouverte, balance, message, etc.)
@@ -313,6 +349,19 @@ def _cloturer_session_et_facturer(tireuse, session, volume_ml, ip="0.0.0.0"):
             return None, None
         session = session_verrouillee
 
+        # On facture au moins le dernier volume reçu par pour_update.
+        # Le Pi envoie toujours card_removed avec 0 ml : si son pour_end s'est
+        # perdu en chemin, c'est card_removed qui clôt la session. Sans ce
+        # plancher, la bière déjà servie ne serait jamais facturée.
+        # Le volume d'une session ne fait que monter : le plus grand des deux
+        # est toujours le bon.
+        # / Bill at least the last volume received by pour_update. The Pi always
+        # sends card_removed with 0 ml: if its pour_end got lost, card_removed
+        # closes the session. A session volume only grows: the larger is right.
+        dernier_volume_recu_ml = session.dernier_volume_ml or Decimal("0")
+        if dernier_volume_recu_ml > volume_ml:
+            volume_ml = dernier_volume_recu_ml
+
         session.close_with_volume(float(volume_ml))
 
         # Décrémenter le réservoir, directement en SQL :
@@ -321,15 +370,18 @@ def _cloturer_session_et_facturer(tireuse, session, volume_ml, ip="0.0.0.0"):
         # lisait tireuse.reservoir_ml (sans verrou) puis on réécrivait le
         # résultat : deux fermetures simultanées (session orpheline + pour_end)
         # perdaient une décrémentation (audit 2026-09-26, point 2.2).
-        # update() ne déclenche pas post_save : on envoie donc l'état de la
-        # tireuse aux kiosks nous-mêmes (à la fin de la transaction).
+        # update() ne déclenche pas post_save, et on n'envoie PAS l'état de la
+        # tireuse aux kiosks ici. Cet état dit « carte absente » sans « fin de
+        # service » : l'écran passerait en veille juste avant l'écran « Santé ».
+        # Le réservoir à jour part avec le message suivant de l'appelant
+        # (fin de service dans event, carte acceptée dans authorize), qui lit
+        # la tireuse rafraîchie ci-dessous.
         # / Decrement the reservoir in SQL, on the CURRENT value (no stale read).
-        # update() skips post_save: push the tap state ourselves (on commit).
+        # No tap-state push here: it would flash the idle screen before "Santé".
+        # The caller's next message carries the refreshed reservoir.
         if volume_ml > 0 and not session.is_maintenance:
             from django.db.models import DecimalField, F, Value
             from django.db.models.functions import Greatest
-
-            from controlvanne.signals import pousser_etat_de_la_tireuse
 
             volume_a_retirer_ml = Decimal(str(float(volume_ml)))
             zero_ml = Value(
@@ -340,7 +392,6 @@ def _cloturer_session_et_facturer(tireuse, session, volume_ml, ip="0.0.0.0"):
                 reservoir_ml=Greatest(F("reservoir_ml") - volume_a_retirer_ml, zero_ml)
             )
             tireuse.refresh_from_db(fields=["reservoir_ml"])
-            pousser_etat_de_la_tireuse(tireuse)
 
         # --- Facturation (sauf maintenance) ---
         # / Billing (except maintenance)
@@ -566,6 +617,21 @@ class TireuseViewSet(viewsets.ViewSet):
         if not _la_cle_appartient_a_la_tireuse(request, tireuse):
             return _refus_cle_d_une_autre_tireuse(tireuse)
 
+        # Adresses du Pi, pour l'admin de la tireuse.
+        # - publique : lue par get_client_ip (AuthBillet/utils.py), la lecture de
+        #   l'adresse client du projet (X-Real-IP posé par nginx, sinon la fin de
+        #   X-Forwarded-For). C'est l'adresse client du journal Traefik.
+        # - locale : envoyée par le Pi ; absente si le Pi n'est pas à jour.
+        # update() et pas save() : save() déclencherait post_save, qui pousse
+        # l'état de la tireuse aux écrans (signals.py). Un ping n'a rien à afficher.
+        # / Pi addresses for the admin. update(), not save(): save() would fire
+        # post_save, which pushes the tap state to the screens.
+        TireuseBec.objects.filter(pk=tireuse.pk).update(
+            ip_publique=get_client_ip(request),
+            ip_locale=serializer.validated_data.get("ip_locale"),
+            dernier_ping=timezone.now(),
+        )
+
         return Response(
             {
                 "status": "pong",
@@ -577,11 +643,7 @@ class TireuseViewSet(viewsets.ViewSet):
                     "prix_litre": str(tireuse.prix_litre),
                     "reservoir_ml": float(tireuse.reservoir_ml),
                     "reservoir_max_ml": tireuse.reservoir_max_ml,
-                    "calibration_factor": (
-                        tireuse.debimetre.flow_calibration_factor
-                        if tireuse.debimetre
-                        else None
-                    ),
+                    "calibration_factor": tireuse.flow_calibration_factor,
                 },
             }
         )
@@ -761,6 +823,9 @@ class TireuseViewSet(viewsets.ViewSet):
                     "is_maintenance": True,
                     "allowed_ml": float(session.allowed_ml_session),
                     "liquid_label": tireuse.liquid_label,
+                    # Le Pi applique ce facteur avant de mesurer la session
+                    # / The Pi applies this factor before measuring the session
+                    "calibration_factor": tireuse.flow_calibration_factor,
                     "message": "Maintenance mode",
                 }
             )
@@ -894,6 +959,7 @@ class TireuseViewSet(viewsets.ViewSet):
                 session,
                 prix_litre=prix_litre,
                 solde_centimes=solde_centimes,
+                solde_depart_centimes=solde_centimes,
                 vanne_ouverte=True,
                 message=gettext("Carte %(uid)s — service autorisé") % {"uid": uid},
             ),
@@ -907,6 +973,11 @@ class TireuseViewSet(viewsets.ViewSet):
                 "allowed_ml": float(allowed_ml),
                 "liquid_label": tireuse.liquid_label,
                 "solde_centimes": solde_centimes,
+                # Le Pi applique ce facteur avant de mesurer la session : une
+                # calibration faite dans l'admin compte dès le badge suivant.
+                # / The Pi applies this factor before measuring the session: an
+                # admin calibration counts from the next badge.
+                "calibration_factor": tireuse.flow_calibration_factor,
                 "message": "OK",
             }
         )
@@ -925,6 +996,11 @@ class TireuseViewSet(viewsets.ViewSet):
         / Updates session + reservoir + WebSocket push.
         At pour_end: billing via fedow_core (Transaction + LigneArticle + Stock).
         """
+        # Durées pour le journal (_journaliser_la_duree_de_l_event)
+        # / Durations for the log
+        debut_du_traitement = time.monotonic()
+        duree_envoi_ws_ms = 0.0
+
         serializer = EventSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -980,7 +1056,10 @@ class TireuseViewSet(viewsets.ViewSet):
                     f"WS_PUSH card_removed sans session (reset kiosk): uid={uid} "
                     f"maintenance={not tireuse.enabled}"
                 )
-                _push_ws_kiosk(tireuse, reset_payload)
+                duree_envoi_ws_ms = _push_ws_kiosk(tireuse, reset_payload)
+                _journaliser_la_duree_de_l_event(
+                    event_type, tireuse, debut_du_traitement, duree_envoi_ws_ms
+                )
                 return Response({"status": "ok", "message": "No session — kiosk reset."})
             return Response(
                 {"status": "error", "message": "No open session for this card."},
@@ -993,16 +1072,34 @@ class TireuseViewSet(viewsets.ViewSet):
 
         # Traiter selon le type d'événement / Process by event type
         if event_type == "pour_update":
+            # Mise à jour SEULEMENT si la session est encore ouverte, dans la même
+            # requête SQL. Le Pi abandonne un pour_update au bout de 1 s : le serveur
+            # peut le traiter en retard, après le pour_end qui a clos et facturé la
+            # session. Un save() réécrirait alors le volume d'une session close avec
+            # un volume plus petit, et pousserait un écran « Tirage en cours » après
+            # l'écran de fin.
+            # / Update ONLY if the session is still open, in one SQL query: a late
+            # pour_update must not rewrite a closed session nor push a stale screen.
+            nombre_de_sessions_mises_a_jour = RfidSession.objects.filter(
+                pk=session.pk, ended_at__isnull=True
+            ).update(
+                volume_end_ml=volume_ml,
+                volume_delta_ml=volume_ml,
+                dernier_volume_ml=volume_ml,
+            )
+            if nombre_de_sessions_mises_a_jour == 0:
+                logger.info(
+                    f"Event pour_update ignoré : session {session.pk} déjà fermée "
+                    f"(pour_update arrivé en retard, uid={uid})"
+                )
+                return Response(
+                    {"status": "ok", "message": "Session already closed."}
+                )
+            # La session en mémoire sert au message de l'écran ci-dessous
+            # / The in-memory session feeds the screen message below
             session.volume_end_ml = volume_ml
             session.volume_delta_ml = volume_ml
             session.dernier_volume_ml = volume_ml
-            session.save(
-                update_fields=[
-                    "volume_end_ml",
-                    "volume_delta_ml",
-                    "dernier_volume_ml",
-                ]
-            )
 
         elif event_type == "pour_start":
             session.volume_start_ml = volume_ml
@@ -1044,13 +1141,25 @@ class TireuseViewSet(viewsets.ViewSet):
         # requête à chaque lecture) / Price per liter read ONCE (the property queries)
         prix_litre = tireuse.prix_litre
 
+        # Solde lu à la pose de la carte (case « Départ » de l'écran), gardé en
+        # cache par authorize. Lu ICI, avant l'effacement du cache au pour_end.
+        # Rinçage de maintenance : pas d'argent, donc pas de solde.
+        # / Balance read when the card was placed (cached by authorize). Read
+        # HERE, before the cache is cleared at pour_end. No balance for a rinse.
+        from django.core.cache import cache
+
+        solde_de_depart_centimes = None
+        if not session.is_maintenance:
+            solde_de_depart_centimes = cache.get(_cle_de_cache_du_solde(session))
+
         if event_type == "pour_start":
-            _push_ws_kiosk(
+            duree_envoi_ws_ms = _push_ws_kiosk(
                 tireuse,
                 _construire_payload_session(
                     tireuse,
                     session,
                     prix_litre=prix_litre,
+                    solde_depart_centimes=solde_de_depart_centimes,
                     vanne_ouverte=True,
                     message=gettext("Tirage en cours"),
                 ),
@@ -1063,23 +1172,21 @@ class TireuseViewSet(viewsets.ViewSet):
             # / Estimated balance = authorize balance − price of volume served.
             solde_estime_centimes = None
             if not session.is_maintenance and prix_litre > 0:
-                from django.core.cache import cache
-
                 from controlvanne.billing import calculer_montant_centimes
 
-                solde_a_l_authorize = cache.get(_cle_de_cache_du_solde(session))
-                if solde_a_l_authorize is None:
-                    solde_a_l_authorize = _lire_le_solde_de_la_carte(session.carte)
-                if solde_a_l_authorize is not None:
+                if solde_de_depart_centimes is None:
+                    solde_de_depart_centimes = _lire_le_solde_de_la_carte(session.carte)
+                if solde_de_depart_centimes is not None:
                     prix_deja_servi = calculer_montant_centimes(volume_ml, prix_litre)
-                    solde_estime_centimes = max(0, solde_a_l_authorize - prix_deja_servi)
-            _push_ws_kiosk(
+                    solde_estime_centimes = max(0, solde_de_depart_centimes - prix_deja_servi)
+            duree_envoi_ws_ms = _push_ws_kiosk(
                 tireuse,
                 _construire_payload_session(
                     tireuse,
                     session,
                     prix_litre=prix_litre,
                     solde_centimes=solde_estime_centimes,
+                    solde_depart_centimes=solde_de_depart_centimes,
                     vanne_ouverte=True,
                     message=gettext("Tirage en cours"),
                 ),
@@ -1103,8 +1210,6 @@ class TireuseViewSet(viewsets.ViewSet):
 
             # Le solde gardé pour les pour_update ne sert plus
             # / The balance kept for pour_update is no longer needed
-            from django.core.cache import cache
-
             cache.delete(_cle_de_cache_du_solde(session))
 
             payload_fin = _construire_payload_session(
@@ -1113,6 +1218,7 @@ class TireuseViewSet(viewsets.ViewSet):
                 prix_litre=prix_litre,
                 solde_centimes=solde_apres,
                 montant_servi_centimes=montant_facture_centimes,
+                solde_depart_centimes=solde_de_depart_centimes,
                 session_done=True,
                 message=gettext("Fin de service — %(volume)s ml")
                 % {"volume": f"{float(volume_ml):.0f}"},
@@ -1125,7 +1231,7 @@ class TireuseViewSet(viewsets.ViewSet):
                 f"volume_ml={payload_fin.get('volume_ml')} "
                 f"uid={uid}"
             )
-            _push_ws_kiosk(tireuse, payload_fin)
+            duree_envoi_ws_ms = _push_ws_kiosk(tireuse, payload_fin)
 
         response_data = {
             "status": "ok",
@@ -1144,6 +1250,9 @@ class TireuseViewSet(viewsets.ViewSet):
             if premiere_transaction_locale is not None:
                 response_data["transaction_id"] = premiere_transaction_locale.id
 
+        _journaliser_la_duree_de_l_event(
+            event_type, tireuse, debut_du_traitement, duree_envoi_ws_ms
+        )
         return Response(response_data)
 
 

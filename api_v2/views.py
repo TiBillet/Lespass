@@ -24,7 +24,7 @@ from ApiBillet.views import get_permission_Api_ALL_Admin
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration, Event, PostalAddress, LigneArticle, Price, Product, Reservation, Membership, SaleOrigin, logger
 from BaseBillet.models_vente import Vente
-from BaseBillet.services_vente import ajouter_article, ouvrir_vente
+from BaseBillet.services_vente import ajouter_article, obtenir_ou_creer_produit_vendu, ouvrir_vente
 from crowds.models import Initiative, BudgetItem, Participation, Vote
 from laboutik.views import _taux_tva_de_la_ligne_de_caisse
 from laboutik.plan_comptable import comptes_du_plan_par_defaut_du_lieu
@@ -35,6 +35,7 @@ from .serializers import (
     EcritureComptableSerializer,
     EventSchemaSerializer,
     EventCreateSerializer,
+    EventPatchSerializer,
     PostalAddressAsSchemaSerializer,
     PostalAddressCreateSerializer, SemanticProductFromSaleLineSerializer,
     ProductCreateSerializer,
@@ -276,7 +277,9 @@ class CrowdInitiativeViewSet(viewsets.ViewSet):
         input_serializer.is_valid(raise_exception=True)
         state = input_serializer.validated_data.get("actionStatus") or BudgetItem.State.REQUESTED
         if state in [BudgetItem.State.APPROVED, BudgetItem.State.REJECTED]:
-            if not (request.user.is_staff or request.user.is_superuser):
+            # Valider ou rejeter : admin du lieu OU superuser. Jamais `is_staff`,
+            # partagé par tous les lieux. / Venue admin OR superuser, never is_staff.
+            if not (request.user.is_superuser or request.user.is_current_tenant_admin()):
                 state = BudgetItem.State.REQUESTED
         item = BudgetItem.objects.create(
             initiative=initiative,
@@ -321,7 +324,7 @@ class CrowdInitiativeViewSet(viewsets.ViewSet):
 
 class EventViewSet(viewsets.ViewSet):
     """
-    Semantic Event API (list + retrieve + create + delete) implemented with classic ViewSet.
+    Semantic Event API (list + retrieve + create + partial update + delete) implemented with classic ViewSet.
 
     Header: Authorization: Api-Key <key>
     Response: JSON-LD compliant with https://schema.org/Event
@@ -456,6 +459,30 @@ class EventViewSet(viewsets.ViewSet):
                 event.save(update_fields=updated_fields)
         output_serializer = EventSchemaSerializer(event)
         return Response(output_serializer.data, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, uuid=None):
+        """
+        Modifie une partie d'un évènement : seuls les champs envoyés changent.
+        / Partially updates an event: only the sent fields change.
+
+        PATCH /api/v2/events/{uuid ou slug}/ — JSON pour les champs, multipart pour
+        les fichiers img et sticker_img. Les champs acceptés et les règles sont
+        dans EventPatchSerializer (api_v2/serializers.py).
+
+        ATTENTION : changer le nom ou la date change le slug, donc l'URL publique
+        de l'évènement (Event.save le recalcule).
+        / Changing the name or date changes the slug, hence the public URL.
+        """
+        event = get_event_par_identifiant_ou_404(uuid)
+        input_serializer = EventPatchSerializer(
+            instance=event,
+            data=request.data,
+            context={"request": request},
+        )
+        input_serializer.is_valid(raise_exception=True)
+        event = input_serializer.save()
+        output_serializer = EventSchemaSerializer(event)
+        return Response(output_serializer.data)
 
     def destroy(self, request, uuid=None):
         event = get_objet_par_uuid_ou_404(Event, uuid)
@@ -1155,7 +1182,7 @@ class WalletRefillViewSet(viewsets.ViewSet):
         from decimal import Decimal
 
         from BaseBillet.models import (
-            Product, Price, ProductSold, PriceSold, LigneArticle,
+            Product, Price, PriceSold, LigneArticle,
             PaymentMethod, SaleOrigin,
         )
         from AuthBillet.models import Wallet
@@ -1172,9 +1199,7 @@ class WalletRefillViewSet(viewsets.ViewSet):
             name="Recharge API",
             defaults={"prix": Decimal("0")},
         )
-        productsold, _created = ProductSold.objects.get_or_create(
-            product=produit, event=None,
-        )
+        productsold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
         pricesold, _created = PriceSold.objects.get_or_create(
             productsold=productsold, price=prix, prix=Decimal("0"),
         )

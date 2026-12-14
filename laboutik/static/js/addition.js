@@ -647,7 +647,7 @@ function additionAppliquerNouvelleQuantite(lineId, quantity) {
  * hx_formulaire_identification_client.html (saisie email / nom).
  * / Client fields stored in #addition-form during a payment.
  */
-const CHAMPS_DU_CLIENT = ['email_adhesion', 'prenom_adhesion', 'nom_adhesion']
+const CHAMPS_DU_CLIENT = ['email_adhesion', 'prenom_adhesion', 'nom_adhesion', 'newsletter_adhesion']
 
 /**
  * Contexte du panier range dans #addition-form pour identifier_client()
@@ -673,8 +673,10 @@ const CHAMPS_DU_CONTEXTE_DU_PANIER = ['panier_a_recharges', 'panier_a_adhesions'
  * / WHY: with a stale email, an anonymous card's tickets went to the previous
  *   client. Cleared on cart reset and at the start of every identification.
  *
- * Retire : email_adhesion, prenom_adhesion, nom_adhesion.
- * Vide : tag_id (#nfc-tag-id, champ permanent du formulaire).
+ * Retire : email_adhesion, prenom_adhesion, nom_adhesion, newsletter_adhesion.
+ * Vide : tag_id (#nfc-tag-id, champ permanent du formulaire), et les recharges
+ * ajoutees au client (#addition-recharges-du-client) : elles appartiennent a
+ * l'ecran « client identifie » de ce client seulement.
  */
 function additionOublierLeClient() {
 	const form = document.querySelector('#addition-form')
@@ -687,6 +689,12 @@ function additionOublierLeClient() {
 	const champCarteLue = form.querySelector('#nfc-tag-id')
 	if (champCarteLue) {
 		champCarteLue.value = ''
+	}
+	// Recharges ajoutees a l'ecran « client identifie » (hx_display_type_payment.html)
+	// / Top-ups added on the identified-client screen
+	const conteneurDesRechargesDuClient = form.querySelector('#addition-recharges-du-client')
+	if (conteneurDesRechargesDuClient) {
+		conteneurDesRechargesDuClient.innerHTML = ''
 	}
 }
 

@@ -91,23 +91,43 @@ class RFIDReader:
         return None
 
     def _read_rc522(self):
-        """Lecture spécifique RC522 via PICC_REQIDL (détecte les cartes en état IDLE).
-        Le problème de détection continue (vanne qui se ferme après ~3s carte posée)
-        n'est PAS un problème de protocole logiciel : les tests montrent que le RC522
-        rate la carte la grande majorité du temps sur certains Pi (gaps de plusieurs
-        minutes même avec sleep(1)), alors qu'il lit normalement sur d'autres Pi avec
-        le même lecteur et le même code. Cause : problème physique/électronique côté Pi
-        (alimentation 3.3V instable, connexion SPI/RST mal plantée, masse défaillante).
-        REQALL (0x52) et SELECT+HALT ont été testés sans amélioration — le problème
-        est en dessous de la couche protocolaire.
-        / RC522 read via PICC_REQIDL (detects cards in IDLE state).
-        The continuous-detection issue (valve closing after ~3s with card present)
-        is NOT a software protocol problem: tests show the RC522 misses the card
-        most of the time on some Pis (gaps of several minutes even with sleep(1)),
-        while it reads normally on other Pis with the same reader and same code.
-        Cause: physical/electrical issue on the Pi side (unstable 3.3V supply,
-        loose SPI/RST connection, bad ground). REQALL (0x52) and SELECT+HALT
-        were tested with no improvement — the issue is below the protocol layer.
+        """
+        Lecture RC522, en deux essais au plus.
+        / RC522 read, in two tries at most.
+
+        POURQUOI DEUX ESSAIS — mesuré sur une vraie tireuse le 2026-12-08
+        (tests/mesure_lecteur_nfc.py, carte posée sur son support) :
+        - une seule demande par tour : la carte est lue UNE FOIS SUR DEUX, en
+          alternance parfaite (112 sur 224) ;
+        - si la demande échoue, une deuxième tout de suite : la carte est lue à
+          CHAQUE tour (181 sur 181), et c'est toujours le 2e essai qui la trouve.
+        Explication (norme des cartes sans contact, ISO 14443-3) : après une
+        lecture (Request puis Anticoll), la carte reste « prête » et ne répond plus
+        à PICC_REQIDL. Cette demande sans réponse la remet « au repos » : la
+        demande suivante la trouve. Ce n'est donc pas un défaut électrique.
+        / After a read the card stays READY and ignores the next request; that
+        failed request puts it back to IDLE, so an immediate retry finds it.
+
+        COÛT : une demande sans réponse attend ~55 ms (boucle d'attente de la
+        bibliothèque mfrc522). Une lecture réussie au 2e essai prend ~60 ms ; sans
+        carte, les deux essais prennent ~116 ms.
+        / Cost: ~60 ms per read with a card, ~116 ms without.
+
+        Le contrôleur décide du retrait de la carte en comptant les tours sans
+        lecture (controllers/tibeer_controller.py) : une carte lue à chaque tour
+        permet une coupure rapide de la vanne.
+        / The controller counts reads without the card to detect removal.
+        """
+        uid = self._une_demande_rc522()
+        if uid:
+            return uid
+        return self._une_demande_rc522()
+
+    def _une_demande_rc522(self):
+        """
+        Une demande PICC_REQIDL, puis l'anticollision qui donne l'UID.
+        Renvoie l'UID en hexadécimal, ou None si aucune carte n'a répondu.
+        / One PICC_REQIDL request then anticollision. Returns the hex UID or None.
         """
         try:
             (status, TagType) = self.reader.MFRC522_Request(self.reader.PICC_REQIDL)
@@ -117,7 +137,7 @@ class RFIDReader:
 
                 if status == self.reader.MI_OK:
                     return self._uid_to_hex(uid)
-        except Exception as e:
+        except Exception:
             pass
         return None
 

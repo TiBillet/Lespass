@@ -20,12 +20,9 @@ FLUX :
 - veille      : personne, fiche de la bière          → etapes/veille.html
 - service     : carte posée, rien versé              → etapes/service.html
 - tirage      : la bière coule                       → etapes/service.html
-- fin         : carte retirée, bilan                 → etapes/fin.html
+- fin         : session close, « Santé » et bilan    → etapes/service.html
 - refus       : carte refusée (inconnue, solde…)     → etapes/refus.html
 - maintenance : tireuse hors service ou rinçage      → etapes/maintenance.html
-
-Variables CSS posées par le JS sur cette racine :
-- --remplissage-verre : de 0 à 1, hauteur de la bière dans le verre
 
 Variable attendue : {{ bec }} — instance de TireuseBec
 / Expected variable: {{ bec }} — TireuseBec instance
@@ -38,7 +35,6 @@ Variable attendue : {{ bec }} — instance de TireuseBec
   <div class="tireuse__stages">
     {% include "controlvanne/partial/etapes/veille.html" %}
     {% include "controlvanne/partial/etapes/service.html" %}
-    {% include "controlvanne/partial/etapes/fin.html" %}
     {% include "controlvanne/partial/etapes/refus.html" %}
     {% include "controlvanne/partial/etapes/maintenance.html" %}
   </div>

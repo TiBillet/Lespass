@@ -15,7 +15,7 @@ locale de deux façons :
 - au premier scan NFC (caisse, borne, tireuse), par le rapatriement
   (`QrcodeCashless/services.py`, `trouver_ou_rapatrier_la_carte`) ;
 - quand la personne lie sa carte par QR code (`BaseBillet/views.py`,
-  `ScanQrCode.link`).
+  `ScanQrCode.lier`).
 Dans les deux cas, la carte locale doit porter sa propriétaire si l'ancien Fedow la
 dit liée. Sinon, la caisse la prend pour une carte anonyme.
 
@@ -70,12 +70,14 @@ from BaseBillet.models import PaymentMethod
 from fabriques_panier import (
     configuration_modifiee,
     creer_utilisateur,
-    identifiant_unique,
     taches_celery_enregistrees,
+)
+from fabriques_responsable_caisse import (
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
 )
 from fedow_connect.fedow_api import CarteInconnueDeFedow, NFCcardFedow
 from fedow_connect.models import FedowConfig
-from laboutik.models import CartePrimaire
 from QrcodeCashless.models import CarteCashless
 from QrcodeCashless.services import trouver_ou_rapatrier_la_carte
 from test_caisse_ecrit_la_vente import (
@@ -93,7 +95,6 @@ pytestmark = pytest.mark.django_db
 # Adresses des vues (laboutik/urls.py, BaseBillet/urls.py).
 # / View addresses.
 URL_DU_RETOUR_CARTE = "/laboutik/paiement/retour_carte/"
-URL_DE_LA_LIAISON_PAR_QRCODE = "/qr/link/"
 
 # Le domaine du lieu `lespass` de la base de dev. / The dev `lespass` venue domain.
 DOMAINE_DU_LIEU = "lespass.tibillet.localhost"
@@ -389,25 +390,21 @@ def transaction_de_l_ancien_fedow(uuid_de_la_monnaie, montant_en_centimes):
 
 def preparer_la_caisse_et_le_cafe(lieu):
     """
-    Un café à 2 € sur un point de vente, la carte primaire du caissier (autorisée sur
-    ce point de vente) et le caissier connecté, qui demande les écrans en français.
-    / A 2 € coffee at a point of sale, the cashier's primary card, the cashier.
+    Un café à 2 € sur un point de vente, le responsable de caisse du caissier (autorisé
+    sur ce point de vente, caisse ouverte dans la session) et le caissier connecté, qui
+    demande les écrans en français.
+    / A 2 € coffee at a point of sale, the cashier's register manager, the cashier.
     """
     cafe = creer_un_article_de_caisse(
         "cafe", prix_en_euros=PRIX_DU_CAFE_EN_EUROS, taux_tva="10.00"
     )
     point_de_vente = creer_un_point_de_vente([cafe.produit])
-    tag_de_la_carte_primaire = identifiant_unique().upper()[:8]
-    carte_du_caissier = CarteCashless.objects.create(
-        tag_id=tag_de_la_carte_primaire,
-        number=tag_de_la_carte_primaire,
-        uuid=uuid.uuid4(),
+    responsable_du_caissier = creer_un_responsable_de_caisse(
+        points_de_vente=[point_de_vente], edit_mode=False
     )
-    carte_primaire = CartePrimaire.objects.create(
-        carte=carte_du_caissier, edit_mode=False
-    )
-    carte_primaire.points_de_vente.add(point_de_vente)
+    carte_du_caissier = responsable_du_caissier.carte_primaire()
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_en_session(client_du_caissier, responsable_du_caissier)
     client_du_caissier.defaults["HTTP_ACCEPT_LANGUAGE"] = "fr"
     return SimpleNamespace(
         cafe=cafe,
@@ -425,10 +422,7 @@ def payer_le_cafe_avec_la_carte(caisse, tag_id, cle_d_idempotence):
         {f"repid-{cle_de_panier(caisse.cafe)}": "1"},
         moyen_de_paiement="nfc",
         cle_d_idempotence=cle_d_idempotence,
-        autres_champs={
-            "tag_id": tag_id,
-            "tag_id_cm": caisse.carte_du_caissier.tag_id,
-        },
+        autres_champs={"tag_id": tag_id},
     )
 
 
@@ -436,7 +430,7 @@ def check_carte(caisse, tag_id):
     """Le client pose sa carte sur « check carte ». / The customer taps on card check."""
     return caisse.client_du_caissier.post(
         URL_DU_RETOUR_CARTE,
-        {"tag_id": tag_id, "tag_id_cm": caisse.carte_du_caissier.tag_id},
+        {"tag_id": tag_id},
     )
 
 
@@ -506,7 +500,7 @@ def test_liaison_par_qrcode_d_une_carte_absente_en_local_la_cree_avec_sa_proprie
     lieu,
 ):
     """
-    La personne scanne le QR de sa carte et donne son email AVANT tout scan en caisse :
+    La personne connectée lie sa carte par le QR code AVANT tout scan en caisse :
     la carte n'existe que chez l'ancien Fedow. L'ancien Fedow lie la carte et rend sa
     fiche complète. La carte locale doit alors exister, avec cette personne.
     / The person links the card by QR code BEFORE any register scan: the local card
@@ -526,24 +520,17 @@ def test_liaison_par_qrcode_d_une_carte_absente_en_local_la_cree_avec_sa_proprie
     # MagicMock nu rendrait une liste vide : l'alignement detacherait ses cartes locales.
     # / After the link, Fedow lists this card as the person's only one.
     client_de_la_liaison.NFCcard.retrieve_card_by_signature.return_value = [carte_fedow.fiche]
+    # La vue relit la carte chez Fedow avant de la lier : elle doit etre vierge.
+    # / The view reads the card again from Fedow: it must be blank.
+    client_de_la_liaison.NFCcard.qr_retrieve.return_value = {"is_wallet_ephemere": True}
 
     navigateur = ClientHttpDjango(HTTP_HOST=DOMAINE_DU_LIEU)
+    navigateur.force_login(proprietaire)
     with patch.object(FedowConfig, "can_fedow", return_value=True):
         with patch("BaseBillet.views.FedowAPI", return_value=client_de_la_liaison):
-            with patch(
-                "BaseBillet.views.get_or_create_user", return_value=proprietaire
-            ):
-                reponse = navigateur.post(
-                    URL_DE_LA_LIAISON_PAR_QRCODE,
-                    {
-                        "email": proprietaire.email,
-                        "emailConfirmation": proprietaire.email,
-                        "cgu": True,
-                        "qrcode_uuid": str(uuid_du_qrcode),
-                    },
-                )
+            reponse = navigateur.post(f"/qr/{uuid_du_qrcode}/lier/")
 
-    assert reponse.status_code in (200, 204, 302), reponse.status_code
+    assert reponse.status_code == 302, reponse.status_code
     assert client_de_la_liaison.NFCcard.linkwallet_cardqrcode.called
     carte_locale = CarteCashless.objects.filter(uuid=uuid_du_qrcode).first()
     assert carte_locale is not None, (

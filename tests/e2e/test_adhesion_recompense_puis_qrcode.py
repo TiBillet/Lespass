@@ -275,6 +275,27 @@ def _lire_la_ligne_de_l_adhesion(django_shell, email):
     return _lire_json_marque(sortie, "VENTE_JSON=")
 
 
+def _attendre_la_trace_du_versement_sur_la_ligne(django_shell, email, secondes=20):
+    """Lit la ligne de l'adhesion jusqu'a ce qu'elle porte la trace du versement.
+    Rend la derniere lecture, trace ou non : la verification dit ensuite ce qui manque.
+
+    La tache Celery `refill_from_lespass_to_user_wallet_from_price_solded`
+    (BaseBillet/tasks.py) credite d'abord le Fedow, relie la transaction, et
+    n'ecrit `metadata["fedow_reward"]` sur la ligne qu'APRES. Voir le solde
+    credite ne garantit donc pas que la trace soit deja ecrite : on interroge
+    en boucle, comme `_attendre_le_versement`.
+    / The Celery task credits Fedow first and writes the line trace AFTER:
+    a credited balance does not mean the trace is written yet. Poll.
+    """
+    vente = _lire_la_ligne_de_l_adhesion(django_shell, email)
+    for _tentative in range(secondes // 2):
+        if vente["recompense_transaction"]:
+            return vente
+        time.sleep(2)
+        vente = _lire_la_ligne_de_l_adhesion(django_shell, email)
+    return vente
+
+
 def _verifier_la_ligne_de_l_adhesion(vente, tarif, moyen_attendu):
     """La ligne de l'adhesion est validee, au bon moyen, et porte la trace du versement.
 
@@ -321,7 +342,7 @@ def _verifier_que_la_recompense_est_versee(django_shell, email, tarif):
         "Si le solde n'a pas bouge du tout : Celery arrete, Fedow injoignable, "
         "refus du Fedow, ou portefeuille jamais cree (`TibilletUser.wallet is None`) "
         "— que le trigger et la tache avalent tous deux en silence. "
-        "Les logs de `lespass_celery` portent la raison."
+        "Les logs de Celery (logs/celery.logs) portent la raison."
     )
     return solde_apres_cotisation
 
@@ -739,7 +760,17 @@ def test_adhesion_en_ligne_payee_par_stripe_credite_mon_espace_puis_se_depense_p
     # / Lower bound for the accounting reports, set before any action.
     debut_de_la_mesure = instant_serveur()
 
-    # --- 1. La personne ouvre l'adhesion sur la page publique ---
+    # --- 1. La personne se connecte, puis ouvre l'adhesion sur la page publique ---
+    # Adherer exige d'etre connecte. login_as exige un compte existant : on le cree,
+    # active, sans portefeuille (la tache de recompense le cree, comme pour un nouveau compte).
+    # / Joining requires login. login_as needs an existing account: create it, activated.
+    django_shell(
+        "from AuthBillet.utils import get_or_create_user\n"
+        f"adherent = get_or_create_user('{email}', send_mail=False)\n"
+        "adherent.is_active = True\n"
+        "adherent.save()\n"
+    )
+    login_as(page, email)
     page.goto("/memberships/")
     bouton_adherer = page.get_by_test_id(f"membership-open-{tarif['uuid_du_produit']}")
     expect(bouton_adherer).to_be_visible()
@@ -748,8 +779,8 @@ def test_adhesion_en_ligne_payee_par_stripe_credite_mon_espace_puis_se_depense_p
     page.wait_for_selector("#membership-form", state="visible", timeout=10_000)
 
     # --- 2. Elle remplit le formulaire : identite, puis le montant libre ---
-    page.locator("#membership-email").fill(email)
-    page.locator("#confirm-email").fill(email)
+    # L'email est celui du compte, en lecture seule. / The email is the account's.
+    expect(page.locator('#subscribePanel [data-testid="membership-email"]')).to_have_value(email)
     page.locator('#subscribePanel input[name="firstname"]').fill("E2E")
     page.locator('#subscribePanel input[name="lastname"]').fill("Caisse en ligne")
     champ_du_montant_libre = page.get_by_test_id(
@@ -780,7 +811,7 @@ def test_adhesion_en_ligne_payee_par_stripe_credite_mon_espace_puis_se_depense_p
     # « Stripe CB » (SN). Les echeances suivantes portent « Recurrent » (SR), voir
     # test_renouvellement_adhesion_recurrente.py.
     # / The FIRST instalment is paid on the Checkout (SN); renewals are SR.
-    vente = _lire_la_ligne_de_l_adhesion(django_shell, email)
+    vente = _attendre_la_trace_du_versement_sur_la_ligne(django_shell, email)
     _verifier_la_ligne_de_l_adhesion(vente, tarif, moyen_attendu="SN")
 
     # --- 6. « Mon espace » montre la recompense, qui se depense par QR code ---
@@ -864,7 +895,7 @@ def test_adhesion_au_comptoir_saisie_dans_l_admin_credite_mon_espace_puis_se_dep
     )
 
     # --- 5. La ligne de l'adhesion : validee, payee en especes, versement trace ---
-    vente = _lire_la_ligne_de_l_adhesion(django_shell, email)
+    vente = _attendre_la_trace_du_versement_sur_la_ligne(django_shell, email)
     _verifier_la_ligne_de_l_adhesion(vente, tarif, moyen_attendu="CA")
 
     # --- 6. « Mon espace » montre la recompense, qui se depense par QR code ---

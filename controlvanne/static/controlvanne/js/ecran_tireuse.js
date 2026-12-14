@@ -12,8 +12,8 @@
  * 1. Il pose l'attribut data-etat sur la racine de la tireuse.
  *    C'est tireuse.css qui montre la bonne étape.
  * 2. Il écrit du texte dans les éléments [data-champ="..."].
- * 3. Il pose 2 variables CSS : --remplissage-verre et --niveau-fut.
- * / Only 3 jobs: set data-etat, write [data-champ] texts, set 2 CSS vars.
+ * 3. Il pose la variable CSS --niveau-fut (jauge du fût, page liste).
+ * / Only 3 jobs: set data-etat, write [data-champ] texts, set --niveau-fut.
  *
  * COMMUNICATION :
  * Reçoit : messages JSON de PanelConsumer (controlvanne/consumers.py).
@@ -25,10 +25,6 @@
  */
 (function () {
   "use strict";
-
-  // Volume d'un verre plein pour le dessin du verre (50 cl = une pinte)
-  // / Full glass volume for the glass drawing (50 cl = a pint)
-  var VOLUME_VERRE_PLEIN_ML = 500;
 
   // Temps d'affichage avant le retour en veille (millisecondes)
   // / Display time before going back to idle (milliseconds)
@@ -89,13 +85,9 @@
     if (payload.present && payload.authorized === false) return "refus";
     if (payload.present && Number(payload.volume_ml) > 0) return "tirage";
     if (payload.present) return "service";
-    // Bilan dès que la session se termine avec de la bière servie.
-    // On ne regarde PAS le message d'avant : au pour_end, le serveur pousse
-    // d'abord un « snapshot » de la tireuse (signal post_save, present=false),
-    // puis le message session_done. Le snapshot ne doit pas empêcher le bilan.
-    // / Summary as soon as the session ends with beer served. We do NOT look
-    // at the previous message: at pour_end the server first pushes a tap
-    // snapshot (post_save signal, present=false), then session_done.
+    // « Santé » et bilan dès que la session se termine avec de la bière
+    // servie : carte retirée, ou plafond atteint carte encore posée.
+    // / "Cheers" and summary as soon as the session ends with beer served.
     if (payload.session_done && Number(payload.volume_ml) > 0) return "fin";
     return tireuse.en_maintenance ? "maintenance" : "veille";
   }
@@ -127,11 +119,10 @@
   function revenirAuRepos(tireuse) {
     tireuse.minuteur_retour = null;
     tireuse.racine.dataset.etat = tireuse.en_maintenance ? "maintenance" : "veille";
-    tireuse.racine.style.setProperty("--remplissage-verre", "0");
     ecrireChamp(tireuse.racine, "prenom", "");
     ecrireChamp(tireuse.racine, "carte", "");
+    ecrireChamp(tireuse.racine, "solde-depart", "—");
     ecrireChamp(tireuse.racine, "solde", "—");
-    ecrireChamp(tireuse.racine, "verres", "—");
     // En maintenance : vide et pas "0", pour cacher la ligne « Volume rincé »
     // / In maintenance: empty, not "0", to hide the "rinsed volume" line
     ecrireChamp(tireuse.racine, "volume-cl", tireuse.en_maintenance ? "" : "0");
@@ -189,24 +180,24 @@
       ecrireChamp(racine, "carte", String(payload.uid).slice(-4).toUpperCase());
     }
 
-    // --- Solde et « soit N verres » ---
-    // Calculés et formatés par le serveur (_champs_du_solde, viewsets.py), avec
-    // les mêmes formules que la facture : le JS ne fait qu'écrire.
-    // / Computed and formatted server-side, with the bill's formulas.
+    // --- Solde de départ (pose de la carte) et solde restant ---
+    // Calculés et formatés par le serveur (_construire_payload_session,
+    // viewsets.py), avec les mêmes formules que la facture : le JS ne fait
+    // qu'écrire. Un champ absent du message garde sa valeur.
+    // / Computed and formatted server-side: the JS only writes them.
+    if (payload.solde_depart_affiche) {
+      ecrireChamp(racine, "solde-depart", payload.solde_depart_affiche);
+    }
     if (payload.solde_affiche) {
       ecrireChamp(racine, "solde", payload.solde_affiche);
-      var nombre_de_verres_connu = payload.nombre_verres !== undefined && payload.nombre_verres !== null;
-      ecrireChamp(racine, "verres", nombre_de_verres_connu ? String(payload.nombre_verres) : "—");
     }
 
-    // --- Volume servi, verre qui se remplit, prix servi ---
+    // --- Volume servi ---
     // En maintenance, le volume n'a de sens que pendant un rinçage (carte posée)
     // / In maintenance, volume only matters during a rinse (card present)
     if (payload.volume_ml !== undefined && etat !== "veille" && !repos_en_maintenance) {
       var volume_ml = Number(payload.volume_ml) || 0;
       ecrireChamp(racine, "volume-cl", formaterCentilitres(volume_ml));
-      var remplissage = Math.min(volume_ml / VOLUME_VERRE_PLEIN_ML, 1);
-      racine.style.setProperty("--remplissage-verre", String(remplissage));
     }
 
     // --- Prix du volume servi : calculé par le serveur (même formule que la

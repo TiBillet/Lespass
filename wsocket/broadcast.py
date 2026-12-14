@@ -4,9 +4,12 @@ Helper pour envoyer du HTML aux caisses connectees via WebSocket
 
 LOCALISATION : wsocket/broadcast.py
 
-Deux fonctions :
+Fonctions principales :
 1. broadcast_html() — generique, envoie un template rendu a un group
 2. broadcast_jauge_event() — specifique, recalcule et broadcast la jauge d'un event
+3. broadcast_stock_update() / broadcast_etat_stock() — badges de stock
+4. prevenir_les_caisses_que_les_articles_ont_change() — « rechargez-vous des que
+   vous etes libres » (mode edition de la caisse)
 
 Le message_type correspond a la methode du consumer qui recevra le message.
 Par exemple "jauge_update" appelle LaboutikConsumer.jauge_update().
@@ -216,10 +219,16 @@ def donnees_badge_stock(stock):
     - data-stock-quantite : quantité disponible ;
     - data-autoriser-hors-stock : "false" si la vente hors stock est interdite ;
     - data-stock-bloquant : rupture ET vente hors stock interdite.
+    afficher_en_caisse ne pilote que la pastille visible : les data-* restent
+    rendus, pour que la garde JS bloque comme le serveur.
+    / afficher_en_caisse only drives the visible badge; data-* are always rendered.
+    suivi (Stock.actif) faux : badge vide, SANS data-* : la tuile se comporte
+    comme un produit sans stock (pas de garde, pas de blocage).
+    / suivi false: empty badge without data-*, like a product without stock.
 
     :param stock: instance inventaire.models.Stock
     :return: dict {product_uuid, quantite, unite, en_alerte, en_rupture, bloquant,
-             autoriser_vente_hors_stock, quantite_lisible}
+             autoriser_vente_hors_stock, afficher_en_caisse, suivi, quantite_lisible}
     """
     # Import local : laboutik.views importe ce module (évite l'import circulaire)
     # / Local import: laboutik.views imports this module (avoids circular import)
@@ -239,6 +248,8 @@ def donnees_badge_stock(stock):
         "en_rupture": etat_a_la_caisse["en_rupture"],
         "bloquant": etat_a_la_caisse["bloquant"],
         "autoriser_vente_hors_stock": stock.autoriser_vente_hors_stock,
+        "afficher_en_caisse": stock.afficher_en_caisse,
+        "suivi": stock.actif,
         "quantite_lisible": _formater_stock_lisible(
             etat_a_la_caisse["quantite"], stock.unite
         ),
@@ -277,3 +288,55 @@ def broadcast_etat_stock(stock):
         broadcast_stock_update([donnees_du_badge])
     except Exception as erreur:
         logger.exception(f"[WS] Broadcast etat stock impossible : {erreur}")
+
+
+def prevenir_les_caisses_que_les_articles_ont_change():
+    """
+    Prévient toutes les caisses du lieu que les articles ont changé (ordre,
+    catégories, tarifs, apparence...) : chacune se rechargera dès qu'elle sera
+    libre (panier vide, rien d'ouvert).
+    / Tells every POS terminal of the venue that the articles changed: each one
+    reloads once it is free (empty cart, nothing open).
+
+    LOCALISATION : wsocket/broadcast.py
+    SPEC : TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/CHANTIER-05-rechargement-par-websocket.md
+
+    Appelée par le mode édition de la caisse (laboutik/views.py), après chaque
+    modification réussie : ArticlePanelViewSet._repondre_avec_rechargement_de_la_grille()
+    et ModeEditionViewSet (ordre des articles et des catégories, ajout au point
+    de vente, crayon de la catégorie).
+
+    FLUX :
+    1. Le groupe est celui des jauges du lieu (laboutik-jauges-<schéma>), déjà
+       rejoint par toutes les caisses (LaboutikConsumer.connect). Le schéma vient
+       de la requête : le message ne sort jamais du lieu.
+    2. L'envoi attend la fin de la transaction (on_commit) : rien ne part si
+       elle est annulée. Hors transaction, il part tout de suite.
+    3. Le message est le marqueur hx_articles_modifies.html, remplacé hors bande
+       chez chaque caisse. Il ne porte aucune donnée.
+    4. articles.js lit le marqueur (data-en-attente="true") et recharge la
+       grille au moment libre.
+
+    Une erreur à l'envoi (Redis absent, par exemple) est journalisée mais ne
+    remonte pas : la modification est déjà enregistrée, le gérant ne doit pas
+    voir une erreur 500. Même règle que broadcast_etat_stock().
+    / Errors are logged, not raised: the change is already committed.
+    """
+    from django.db import connection, transaction
+
+    nom_du_groupe_du_lieu = f"laboutik-jauges-{connection.schema_name}"
+
+    def envoyer_le_message():
+        try:
+            broadcast_html(
+                nom_du_groupe_du_lieu,
+                "laboutik/partial/hx_articles_modifies.html",
+                {},
+                message_type="articles_modifies",
+            )
+        except Exception as erreur:
+            logger.exception(
+                f"[WS] Message « articles modifiés » impossible : {erreur}"
+            )
+
+    transaction.on_commit(envoyer_le_message)

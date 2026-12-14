@@ -164,7 +164,9 @@ fi
 # / The new-code check only holds for the prod workers if their venv matches HEAD's
 # poetry.lock.
 echo "== Venv de prod"
-sortie_du_dry_run=$(docker exec -w /DjangoFiles "$CONTENEUR" poetry install --dry-run 2>&1) || true
+# Sans le groupe dev, comme start.sh et le dockerfile : la prod ne l'installe pas.
+# / Without the dev group, like start.sh and the dockerfile.
+sortie_du_dry_run=$(docker exec -w /DjangoFiles "$CONTENEUR" poetry install --without dev --dry-run 2>&1) || true
 if ! echo "$sortie_du_dry_run" | grep -qE "Package operations: 0 installs, 0 updates, 0 removals|No dependencies to install or update"; then
     echo "$sortie_du_dry_run" | grep -v "Skipped for the following reason" | head -20
     arreter "le venv du conteneur de prod ne correspond pas a poetry.lock : grosse mise a jour."

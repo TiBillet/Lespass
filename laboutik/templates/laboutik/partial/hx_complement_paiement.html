@@ -55,14 +55,14 @@ data-testid="complement-reste-a-payer" (regex _extraire_reste).
             <b>{{ total_panier_euros|floatformat:2 }} €</b>
           </div>
           <div class="card-ticket-ligne" data-testid="complement-carte1-info">
-            <span>{% translate "Payé par la carte" %} ·· {{ tag_id_carte1|slice:"-4:" }}</span>
+            <span>{% translate "Payé par la carte" %} {{ numero_imprime_carte1 }}</span>
             <b data-testid="complement-carte1-disponible">− {{ total_nfc_carte1_euros|floatformat:2 }} €</b>
           </div>
           {# 2e passage : la 2e carte a paye une partie, mais pas tout #}
           {# / 2nd pass: the 2nd card paid part of it, not all          #}
           {% if tag_id_carte2 %}
             <div class="card-ticket-ligne" data-testid="complement-carte2-info">
-              <span>{% translate "Payé par la carte" %} ·· {{ tag_id_carte2|slice:"-4:" }}</span>
+              <span>{% translate "Payé par la carte" %} {{ numero_imprime_carte2 }}</span>
               <b data-testid="complement-carte2-disponible">− {{ total_nfc_carte2_euros|floatformat:2 }} €</b>
             </div>
           {% endif %}
@@ -143,7 +143,10 @@ data-testid="complement-reste-a-payer" (regex _extraire_reste).
               <c-V2.bt.paiement name='{% translate "CB" %}' icon="card" hx-get="{% url 'laboutik-paiement-confirmer' %}?method=carte_bancaire&total={{ reste_euros }}&complement=1" hx-target="#confirm" hx-trigger="click" hx-swap="outerHTML" hx-on:htmx:before-request="askAdditionManageForm('updateInput','#addition-moyen-complement','carte_bancaire')" data-loading-disable data-testid="btn-complement-cb" />
             {% endif %}
             {% if autoriser_2eme_carte %}
-              <c-V2.bt.paiement name='{% translate "2ᵉ CARTE" %}' icon="nfc" hx-get="{% url 'laboutik-paiement-lire_nfc_complement' %}?tag_id_carte1={{ tag_id_carte1 }}&cascade_carte1={{ cascade_carte1_json|urlencode }}&total_nfc_carte1={{ total_nfc_carte1 }}" hx-target="#confirm" hx-swap="outerHTML" data-loading-disable data-testid="btn-complement-2eme-carte" />
+              {# POST, jamais GET : le tag de la 1re carte ne doit pas passer dans une URL. #}
+              {# Les 3 champs viennent du formulaire cache #complement-form, plus haut.     #}
+              {# / POST, never GET: the 1st card tag must not be in a URL.                  #}
+              <c-V2.bt.paiement name='{% translate "2ᵉ CARTE" %}' icon="nfc" hx-post="{% url 'laboutik-paiement-lire_nfc_complement' %}" hx-include="#complement-form [name='tag_id_carte1'], #complement-form [name='cascade_carte1'], #complement-form [name='total_nfc_carte1']" hx-target="#confirm" hx-swap="outerHTML" data-loading-disable data-testid="btn-complement-2eme-carte" />
             {% endif %}
           </div>
         {% endif %}

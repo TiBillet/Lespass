@@ -9,6 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from BaseBillet.models import PaymentMethod
+from laboutik.models import PointDeVente
 
 
 class CartePrimaireSerializer(serializers.Serializer):
@@ -41,6 +42,29 @@ class CartePrimaireSerializer(serializers.Serializer):
         if not tag_id_nettoye:
             raise serializers.ValidationError(_("Le tag NFC ne peut pas être vide"))
         return tag_id_nettoye
+
+
+class OuvertureParResponsableSerializer(serializers.Serializer):
+    """
+    Valide le choix d'un responsable dans la liste de l'écran d'ouverture.
+    / Validates the manager picked in the opening screen list.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilisé par CaisseViewSet.ouvrir_par_responsable() (POST).
+    """
+
+    responsable_uuid = serializers.UUIDField(
+        error_messages={
+            "required": _("Choisissez un responsable de caisse"),
+            "invalid": _("Responsable de caisse introuvable"),
+        },
+    )
+    # "cordova" / "pi" / "desktop" : sert au chargement des plugins Cordova
+    # / Used to load the Cordova plugins
+    type_app = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, default="unknown"
+    )
 
 
 class ArticlePanierSerializer(serializers.Serializer):
@@ -453,6 +477,72 @@ class RechargeMontantLibreSerializer(serializers.Serializer):
         return montant_en_centimes
 
 
+class AppuiZoneRechargeClientSerializer(serializers.Serializer):
+    """
+    Valide un appui dans la zone « Ajouter une recharge » de l'ecran « client identifie ».
+    / Validates a tap in the "Add a top-up" zone of the identified-client screen.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par PaiementViewSet.identifier_client() (POST).
+    Deux appuis possibles :
+    - « +5 » : recharge_du_client vaut « <uuid produit>--<uuid tarif> ».
+      Le produit doit etre une recharge PAYANTE du lieu, et le tarif un tarif
+      FIXE de ce produit. La liste permise est passee dans le contexte
+      (cle « produits_de_recharge_payante », voir
+      views.py:_produits_de_recharge_payante_du_lieu). Une valeur forgee
+      (autre produit, recharge offerte, tarif libre, texte quelconque) est refusee.
+    - « Retirer la recharge » : retirer_les_recharges_du_client vaut « 1 ».
+    / "+5": "<product uuid>--<price uuid>", must be a paid top-up of the venue with
+      a fixed price (allowed list in the context). "Remove": the flag is "1".
+
+    validated_data :
+    - recharge_du_client : tuple (Product, Price), ou None si pas d'appui « +N » ;
+    - retirer_les_recharges_du_client : bool.
+    """
+
+    recharge_du_client = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=80,
+    )
+    retirer_les_recharges_du_client = serializers.BooleanField(
+        required=False,
+        default=False,
+    )
+
+    def validate_recharge_du_client(self, value):
+        """
+        Transforme « <produit>--<tarif> » en (Product, Price) permis, ou None si vide.
+        / Turns "<product>--<price>" into an allowed (Product, Price), or None if empty.
+        """
+        import uuid
+
+        texte_nettoye = value.strip()
+        if not texte_nettoye:
+            return None
+
+        uuid_du_produit_texte, separateur, uuid_du_tarif_texte = texte_nettoye.partition("--")
+        if not separateur:
+            raise serializers.ValidationError(_("Recharge inconnue"))
+        try:
+            uuid_du_produit = uuid.UUID(uuid_du_produit_texte)
+            uuid_du_tarif = uuid.UUID(uuid_du_tarif_texte)
+        except ValueError:
+            raise serializers.ValidationError(_("Recharge inconnue"))
+
+        produits_de_recharge_payante = self.context["produits_de_recharge_payante"]
+        for produit, tarifs_fixes in produits_de_recharge_payante:
+            if produit.uuid != uuid_du_produit:
+                continue
+            for tarif in tarifs_fixes:
+                if tarif.uuid == uuid_du_tarif:
+                    return (produit, tarif)
+
+        raise serializers.ValidationError(_("Recharge inconnue"))
+
+
 class StockInsuffisantSerializer(serializers.Serializer):
     """
     Valide la demande du message "stock insuffisant" (garde stock au clic).
@@ -473,3 +563,811 @@ class StockInsuffisantSerializer(serializers.Serializer):
     # Ce que le clic refuse voulait ajouter (1 piece, 50 cl, 200 g...)
     # / What the refused click wanted to add
     quantite_a_ajouter = serializers.IntegerField(min_value=1)
+
+
+# --------------------------------------------------------------------------- #
+#  Panneau article (mode édition) : écran Stock                                #
+#  Article panel (edit mode): Stock screen                                     #
+# --------------------------------------------------------------------------- #
+
+# Unités proposées dans le panneau stock, selon l'unité du stock.
+# Le nombre est le multiplicateur vers l'unité de base, celle de la base de données.
+# La première unité de chaque liste est l'unité de base : c'est le choix par défaut.
+# Un stock en pièces (UN) n'a pas de choix : il n'est pas dans ce dictionnaire.
+# Lu aussi par laboutik/views.py (_build_stock_context) pour afficher les boutons.
+# / Units offered in the stock panel, per stock unit. The number converts to the
+# / base unit stored in the database. The first unit is the base unit (default).
+UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK = {
+    "GR": {"g": 1, "kg": 1000},
+    "CL": {"cl": 1, "L": 100},
+}
+
+
+class SaisieQuantiteStockSerializer(serializers.Serializer):
+    """
+    Convertit la quantité tapée au POS dans l'unité de base du stock.
+    Exemple : 1,5 kg devient 1500 (grammes). 0,33 L devient 33 (centilitres).
+    / Converts the quantity typed at the POS into the stock's base unit.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.stock_action() (POST), AVANT
+    MouvementRapideSerializer ou AjustementSerializer.
+    Contexte obligatoire : {"unite_du_stock": Stock.unite} ("UN", "CL" ou "GR").
+
+    Résultat : validated_data["quantite_en_unite_de_base"].
+    - Unité de base (g, cl), unité absente ou stock en pièces : le texte est gardé
+      tel quel. Le serializer suivant le valide comme un entier.
+    - Grande unité (kg, L) : décimales acceptées, avec un point ou une virgule.
+      Le résultat doit tomber sur un nombre entier de g ou de cl.
+    - Unité inconnue pour ce stock (ex : "kg" sur un stock en cl) : refusée.
+    / Result: validated_data["quantite_en_unite_de_base"]. Base unit: text kept for
+    / the next serializer. kg or L: decimals accepted, whole g or cl required.
+    """
+
+    quantite = serializers.CharField(
+        max_length=20,
+        error_messages={
+            "required": _("Saisissez une quantité."),
+            "blank": _("Saisissez une quantité."),
+        },
+    )
+    unite_choisie = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        from decimal import Decimal, InvalidOperation
+
+        unite_du_stock = self.context["unite_du_stock"]
+        unites_possibles = UNITES_DE_SAISIE_PAR_UNITE_DE_STOCK.get(unite_du_stock, {})
+        unite_choisie = attrs.get("unite_choisie", "")
+
+        # Pas d'unité envoyée, ou stock en pièces : unité de base.
+        # / No unit posted, or stock in pieces: base unit.
+        if not unite_choisie or not unites_possibles:
+            attrs["quantite_en_unite_de_base"] = attrs["quantite"]
+            return attrs
+
+        if unite_choisie not in unites_possibles:
+            raise serializers.ValidationError({"unite_choisie": _("Unité inconnue.")})
+
+        multiplicateur = unites_possibles[unite_choisie]
+
+        # Unité de base : rien à convertir, le serializer suivant valide.
+        # / Base unit: nothing to convert, the next serializer validates.
+        if multiplicateur == 1:
+            attrs["quantite_en_unite_de_base"] = attrs["quantite"]
+            return attrs
+
+        # Le clavier français peut envoyer une virgule : on la remplace par un point.
+        # / A French keyboard may send a comma: replace it with a dot.
+        quantite_avec_point = attrs["quantite"].strip().replace(",", ".")
+        try:
+            quantite_en_grande_unite = Decimal(quantite_avec_point)
+        except InvalidOperation:
+            raise serializers.ValidationError({"quantite": _("Quantité invalide.")})
+
+        if not quantite_en_grande_unite.is_finite():
+            raise serializers.ValidationError({"quantite": _("Quantité invalide.")})
+
+        quantite_en_unite_de_base = quantite_en_grande_unite * multiplicateur
+
+        # Le stock se compte en g ou en cl entiers : 0,3335 L est refusé.
+        # / Stock is counted in whole g or cl: 0.3335 L is refused.
+        quantite_est_entiere = (
+            quantite_en_unite_de_base == quantite_en_unite_de_base.to_integral_value()
+        )
+        if not quantite_est_entiere:
+            unite_de_base = list(unites_possibles.keys())[0]
+            raise serializers.ValidationError(
+                {
+                    "quantite": _(
+                        "Quantité trop précise : le stock se compte en %(unite)s entiers."
+                    )
+                    % {"unite": unite_de_base}
+                }
+            )
+
+        attrs["quantite_en_unite_de_base"] = int(quantite_en_unite_de_base)
+        return attrs
+
+
+# Types de stock proposés pour COMMENCER le suivi d'un article qui n'a pas de stock.
+# Le type donne l'unité de base du stock : pièces, grammes ou centilitres.
+# Le choix g/kg ou cl/L ne se fait qu'à la saisie d'une quantité.
+# / Stock types offered to START tracking. g/kg or cl/L is only picked when typing a quantity.
+TYPES_DE_STOCK_DU_PANNEAU = ["UN", "GR", "CL"]
+
+
+class PanneauQuantiteCompteeSerializer(serializers.Serializer):
+    """
+    Valide la quantité comptée qui allume le suivi du stock (écran Stock du panneau).
+    / Validates the counted quantity that switches stock tracking on.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.stock_suivi_reprendre() et
+    ArticlePanelViewSet.stock_suivi_commencer().
+
+    L'unité du stock vient :
+    - pour REPRENDRE, du stock existant : contexte {"unite_du_stock": Stock.unite} ;
+    - pour COMMENCER, du type coché (champ unite_du_stock : UN, GR ou CL, soit
+      unité, poids ou volume). Contexte vide.
+
+    unite_choisie est l'unité de SAISIE de la quantité : g ou kg pour un stock au
+    poids, cl ou L pour un stock au volume, rien pour des pièces. La conversion
+    (1,5 kg devient 1500 g) passe par SaisieQuantiteStockSerializer, qui refuse une
+    unité qui ne va pas avec le stock (kg sur un stock au volume).
+    La quantité doit être un entier positif ou nul (0 est accepté).
+    Résultat : validated_data["unite_du_stock"] et validated_data["quantite_comptee"].
+    / Result: validated_data["unite_du_stock"] and validated_data["quantite_comptee"].
+    """
+
+    quantite = serializers.CharField(
+        max_length=20,
+        error_messages={
+            "required": _("Saisissez la quantité comptée."),
+            "blank": _("Saisissez la quantité comptée."),
+        },
+    )
+    unite_choisie = serializers.CharField(required=False, allow_blank=True)
+    unite_du_stock = serializers.ChoiceField(
+        choices=TYPES_DE_STOCK_DU_PANNEAU,
+        required=False,
+        error_messages={
+            "invalid_choice": _("Choisissez le type de stock : unité, poids ou volume."),
+        },
+    )
+
+    def validate(self, attrs):
+        # Le stock existant fait foi. Sinon, le type coché dans le formulaire.
+        # / The existing stock wins. Otherwise, the checked type.
+        unite_du_stock = self.context.get("unite_du_stock") or attrs.get(
+            "unite_du_stock"
+        )
+        if not unite_du_stock:
+            raise serializers.ValidationError(
+                {
+                    "unite_du_stock": _(
+                        "Choisissez le type de stock : unité, poids ou volume."
+                    )
+                }
+            )
+
+        serializer_de_conversion = SaisieQuantiteStockSerializer(
+            data={
+                "quantite": attrs["quantite"],
+                "unite_choisie": attrs.get("unite_choisie", ""),
+            },
+            context={"unite_du_stock": unite_du_stock},
+        )
+        if not serializer_de_conversion.is_valid():
+            raise serializers.ValidationError(serializer_de_conversion.errors)
+        quantite_en_unite_de_base = serializer_de_conversion.validated_data[
+            "quantite_en_unite_de_base"
+        ]
+
+        # Entier positif ou nul : mêmes messages que la reprise du suivi dans l'admin.
+        # / Whole number >= 0: same messages as the admin resume.
+        from inventaire.serializers import ReprendreSuiviSerializer
+
+        serializer_de_la_quantite = ReprendreSuiviSerializer(
+            data={"quantite_comptee": quantite_en_unite_de_base}
+        )
+        if not serializer_de_la_quantite.is_valid():
+            raise serializers.ValidationError(
+                {"quantite": serializer_de_la_quantite.errors["quantite_comptee"]}
+            )
+
+        attrs["unite_du_stock"] = unite_du_stock
+        attrs["quantite_comptee"] = serializer_de_la_quantite.validated_data[
+            "quantite_comptee"
+        ]
+        return attrs
+
+
+# --------------------------------------------------------------------------- #
+#  Panneau article (mode édition) : écrans du mode gérant                      #
+#  Article panel (edit mode): manager mode screens                             #
+# --------------------------------------------------------------------------- #
+
+
+def categories_proposees_dans_le_panneau():
+    """
+    Les catégories que le panneau article propose, dans l'ordre de la caisse.
+    / The categories offered by the article panel, in POS order.
+
+    LOCALISATION : laboutik/serializers.py
+
+    La catégorie « Financement participatif » n'est jamais proposée : elle range le
+    produit technique des contributions en ligne (`crowds`), jamais vendu en caisse.
+    Sert à la fois à l'affichage (ArticlePanelViewSet._contexte_categorie) et à la
+    validation (PanneauArticleCategorieSerializer) : une catégorie masquée ne peut pas
+    non plus être choisie par un POST forgé.
+    / The crowdfunding category is never offered: it only holds the online
+    contributions product. Used for both display and validation.
+    """
+    from BaseBillet.models import CategorieProduct
+    from laboutik.plan_comptable_par_defaut import (
+        NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF,
+    )
+
+    # select_related("tva") : l'écran affiche la TVA de chaque catégorie.
+    # / The screen shows each category's VAT.
+    return (
+        CategorieProduct.objects.exclude(name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF)
+        .select_related("tva")
+        .order_by("poid_liste", "name")
+    )
+
+
+class PanneauArticleCategorieSerializer(serializers.Serializer):
+    """
+    Valide la catégorie choisie dans le panneau article (écran « Catégorie »).
+    / Validates the category picked in the article panel.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.categorie_choisir() (POST).
+    categorie_uuid vide = « Sans catégorie » : DRF le transforme en None
+    (allow_null, donnée de formulaire). Sinon, l'UUID d'une des catégories de
+    `categories_proposees_dans_le_panneau()`.
+    Résultat : validated_data["categorie"], la catégorie trouvée ou None.
+    / Empty = no category (None). Result: validated_data["categorie"].
+
+    tva_de_la_categorie : la réponse du gérant quand la TVA de la catégorie
+    diffère de celle de l'article (écran article_panel_categorie_tva.html) :
+    « prendre » (l'article prend la TVA de la catégorie) ou « garder ». Absente :
+    la question n'a pas encore été posée.
+    / The manager's answer when the category VAT differs: take or keep.
+    """
+
+    TVA_PRENDRE = "prendre"
+    TVA_GARDER = "garder"
+
+    categorie_uuid = serializers.UUIDField(allow_null=True)
+    tva_de_la_categorie = serializers.ChoiceField(
+        choices=[TVA_PRENDRE, TVA_GARDER], required=False
+    )
+
+    def validate(self, attrs):
+        uuid_de_la_categorie = attrs["categorie_uuid"]
+        if uuid_de_la_categorie is None:
+            attrs["categorie"] = None
+            return attrs
+
+        categorie_trouvee = categories_proposees_dans_le_panneau().filter(
+            uuid=uuid_de_la_categorie
+        ).first()
+        if categorie_trouvee is None:
+            raise serializers.ValidationError(
+                {"categorie_uuid": _("Catégorie introuvable.")}
+            )
+        attrs["categorie"] = categorie_trouvee
+        return attrs
+
+
+class PanneauArticleTarifSerializer(serializers.Serializer):
+    """
+    Valide le nouveau montant d'un tarif (écran « Tarifs » du panneau article).
+    / Validates a price's new amount (article panel "Prices" screen).
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.tarif_modifier() (POST).
+    Le gérant tape un montant (ex : "3,50" ou "3.5"). On accepte la virgule.
+    On renvoie un Decimal à deux décimales, comme Price.prix.
+    Limite : Price.prix est un DecimalField(max_digits=6) → 9999,99 au plus.
+    / Comma accepted. Returns a 2-decimal Decimal, like Price.prix (max 9999.99).
+    """
+
+    prix = serializers.CharField(
+        max_length=12,
+        error_messages={
+            "required": _("Saisissez un montant"),
+            "blank": _("Saisissez un montant"),
+        },
+    )
+
+    def validate_prix(self, value):
+        from decimal import Decimal, InvalidOperation
+
+        texte_nettoye = value.strip().replace(",", ".")
+        try:
+            prix_saisi = Decimal(texte_nettoye)
+        except InvalidOperation:
+            raise serializers.ValidationError(_("Montant invalide"))
+
+        if not prix_saisi.is_finite():
+            raise serializers.ValidationError(_("Montant invalide"))
+
+        # Pas plus de deux chiffres après la virgule
+        # / No more than two decimals
+        if prix_saisi != prix_saisi.quantize(Decimal("0.01")):
+            raise serializers.ValidationError(_("Montant invalide"))
+
+        if prix_saisi < 0:
+            raise serializers.ValidationError(_("Le montant ne peut pas être négatif"))
+
+        prix_maximum = Decimal("9999.99")
+        if prix_saisi > prix_maximum:
+            raise serializers.ValidationError(_("Montant trop élevé"))
+
+        return prix_saisi.quantize(Decimal("0.01"))
+
+
+class PanneauArticleNouveauTarifSerializer(PanneauArticleTarifSerializer):
+    """
+    Valide un nouveau tarif créé depuis l'écran « Tarifs » du panneau article.
+    / Validates a new price created from the article panel "Prices" screen.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.tarif_creer() (POST).
+    Volontairement minimal : un montant en euros (mêmes règles que
+    PanneauArticleTarifSerializer, dont il hérite le champ « prix ») et « prix
+    libre » oui/non. Tout le reste (nom, points, poids, contenance, réservé aux
+    adhérents...) se règle dans l'administration.
+    - free_price : case cochée = prix libre, « prix » est alors le minimum.
+      (Une case décochée n'est pas envoyée par le navigateur : DRF la lit comme
+      False.)
+    / Minimal: an amount in euros and "open price" yes/no; the rest in the admin.
+    """
+
+    free_price = serializers.BooleanField(required=False, default=False)
+
+
+class PanneauArticleCouleurSerializer(serializers.Serializer):
+    """
+    Valide les couleurs d'une tuile (écran « Apparence » du panneau article).
+    / Validates a tile's colors (article panel "Appearance" screen).
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.apparence_couleur() (POST).
+    - couleur_fond_pos : vide (= couleur de la catégorie) ou #rrggbb.
+    - couleur_texte_pos : absent pour une pastille (la vue calcule le texte),
+      ou #rrggbb pour le sélecteur libre.
+    Les couleurs sont écrites dans le CSS de la caisse : on n'accepte que #rrggbb.
+    / Colors are written into the POS CSS: only #rrggbb is accepted.
+    """
+
+    couleur_fond_pos = serializers.RegexField(
+        regex=r"^(#[0-9a-fA-F]{6})?$",
+        allow_blank=True,
+        error_messages={"invalid": _("Couleur invalide : utilisez le format #rrggbb.")},
+    )
+    couleur_texte_pos = serializers.RegexField(
+        regex=r"^#[0-9a-fA-F]{6}$",
+        required=False,
+        error_messages={"invalid": _("Couleur invalide : utilisez le format #rrggbb.")},
+    )
+
+    def validate_couleur_fond_pos(self, value):
+        return value.lower()
+
+    def validate_couleur_texte_pos(self, value):
+        return value.lower()
+
+
+class PanneauArticleIconeSerializer(serializers.Serializer):
+    """
+    Valide l'icône choisie (écran « Apparence » du panneau article).
+    / Validates the picked icon (article panel "Appearance" screen).
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.apparence_icone() (POST).
+    Vide = icône de la catégorie. Sinon, un nom de la liste ICON_POS de l'admin
+    (Administration/admin/products.py) : la même liste que la fiche article.
+    / Empty = category icon. Otherwise a name from the admin's ICON_POS list.
+    """
+
+    icon_pos = serializers.CharField(allow_blank=True, max_length=50)
+
+    def validate_icon_pos(self, value):
+        return _valider_un_nom_d_icone(value)
+
+
+def _valider_un_nom_d_icone(nom_saisi):
+    """
+    Vérifie qu'un nom d'icône est vide ou dans la liste ICON_POS de l'admin
+    (Administration/admin/products.py). La caisse l'affiche tel quel avec la
+    police Material Symbols : un nom hors liste afficherait du texte brut.
+    / Checks an icon name is empty or in the admin's ICON_POS list.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par PanneauArticleIconeSerializer, PanneauArticleNouvelleCategorieSerializer
+    et PanneauArticleNouveauPointDeVenteSerializer.
+    Import local : Administration importe laboutik.views (import circulaire).
+
+    :param nom_saisi: texte posté (str)
+    :return: le nom d'icône nettoyé, ou "" (str)
+    :raises serializers.ValidationError: nom hors liste
+    """
+    from Administration.admin.products import ICON_POS
+
+    nom_icone = nom_saisi.strip()
+    if not nom_icone:
+        return ""
+
+    noms_des_icones_autorisees = []
+    for nom_icone_de_la_liste, _libelle in ICON_POS:
+        noms_des_icones_autorisees.append(nom_icone_de_la_liste)
+    if nom_icone not in noms_des_icones_autorisees:
+        raise serializers.ValidationError(_("Icône inconnue."))
+    return nom_icone
+
+
+class PanneauArticleNouvelleCategorieSerializer(serializers.Serializer):
+    """
+    Valide une nouvelle catégorie créée depuis le panneau article (mode gérant).
+    / Validates a new category created from the article panel.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.categorie_nouvelle() (POST).
+    - name : obligatoire, unique (sans tenir compte des majuscules).
+    - couleur_fond : vide ou une couleur de la palette pastel de l'admin
+      (PALETTE_PASTEL_CAISSE), comme le formulaire de catégorie de l'admin.
+    - icon : vide ou un nom de ICON_POS.
+    / name required and unique; pastel palette color or empty; ICON_POS icon or empty.
+    """
+
+    name = serializers.CharField(
+        max_length=200,
+        error_messages={
+            "required": _("Donnez un nom à la catégorie."),
+            "blank": _("Donnez un nom à la catégorie."),
+        },
+    )
+    couleur_fond = serializers.CharField(allow_blank=True, required=False, default="")
+    icon = serializers.CharField(
+        allow_blank=True, required=False, default="", max_length=50
+    )
+
+    def validate_name(self, value):
+        from BaseBillet.models import CategorieProduct
+
+        nom_nettoye = value.strip()
+        if CategorieProduct.objects.filter(name__iexact=nom_nettoye).exists():
+            raise serializers.ValidationError(
+                _("Une catégorie porte déjà ce nom.")
+            )
+        return nom_nettoye
+
+    def validate_couleur_fond(self, value):
+        from Administration.admin.products import codes_de_la_palette_pastel_caisse
+
+        couleur = value.strip().lower()
+        if couleur and couleur not in codes_de_la_palette_pastel_caisse():
+            raise serializers.ValidationError(_("Couleur inconnue."))
+        return couleur
+
+    def validate_icon(self, value):
+        return _valider_un_nom_d_icone(value)
+
+
+class PanneauArticleNouveauPointDeVenteSerializer(serializers.Serializer):
+    """
+    Valide un nouveau point de vente créé depuis le panneau article (mode gérant).
+    / Validates a new point of sale created from the article panel.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ArticlePanelViewSet.point_de_vente_nouveau() (POST).
+    - name : obligatoire, unique (sans tenir compte des majuscules).
+    - comportement : Direct ou Billetterie, comme dans l'admin. Les autres types ne
+      se créent plus à la main (Cashless, Adhésions, Avancé), ou se créent tout
+      seuls (Tireuse).
+    - accepte_especes, accepte_carte_bancaire, accepte_cheque : cases à cocher.
+      Une case décochée n'est pas envoyée par le navigateur : DRF la lit comme False.
+    / Direct or Ticketing only; unchecked boxes are not posted and read as False.
+    """
+
+    name = serializers.CharField(
+        max_length=200,
+        error_messages={
+            "required": _("Donnez un nom au point de vente."),
+            "blank": _("Donnez un nom au point de vente."),
+        },
+    )
+    icon = serializers.CharField(
+        allow_blank=True, required=False, default="", max_length=50
+    )
+    comportement = serializers.ChoiceField(
+        choices=[PointDeVente.DIRECT, PointDeVente.BILLETTERIE],
+        error_messages={"invalid_choice": _("Type de caisse inconnu.")},
+    )
+    accepte_especes = serializers.BooleanField()
+    accepte_carte_bancaire = serializers.BooleanField()
+    accepte_cheque = serializers.BooleanField()
+
+    def validate_name(self, value):
+        nom_nettoye = value.strip()
+        if PointDeVente.objects.filter(name__iexact=nom_nettoye).exists():
+            raise serializers.ValidationError(
+                _("Un point de vente porte déjà ce nom.")
+            )
+        return nom_nettoye
+
+    def validate_icon(self, value):
+        return _valider_un_nom_d_icone(value)
+
+
+def filtre_des_articles_modifiables_depuis_la_caisse():
+    """
+    LA règle des articles que le mode édition de la caisse peut modifier : les
+    articles de VENTE seulement (methode_caisse VT), jamais une adhésion ni un
+    billet. Tout le reste se modifie dans l'administration.
+    / THE rule of articles the POS edit mode may change: sale articles only.
+
+    LOCALISATION : laboutik/serializers.py
+
+    POURQUOI : une adhésion et un billet sont aussi vendus en ligne. Leurs tarifs
+    demandent des réglages que la caisse ne connaît pas (durée, jauge...), et
+    leur ordre (Product.poids) range aussi les pages du site. Une recharge, un
+    retour de consigne ou un produit technique sont gérés par TiBillet.
+    / Memberships and tickets are also sold online; others are technical.
+
+    Utilisée partout où le mode édition touche un article : panneau article
+    (garde centrale), glisser-déposer (OrdreDesProduitsSerializer), « Ajouter au
+    point de vente », « Appliquer la TVA aux articles », classes des tuiles.
+
+    :return: un Q, à passer à Product.objects.filter()
+    """
+    from django.db.models import Q
+
+    from BaseBillet.models import Product
+
+    return Q(methode_caisse=Product.VENTE) & ~Q(
+        categorie_article__in=[Product.ADHESION, Product.BILLET, Product.FREERES]
+    )
+
+
+def l_article_se_modifie_depuis_la_caisse(produit):
+    """
+    La même règle que filtre_des_articles_modifiables_depuis_la_caisse(), pour
+    un article déjà chargé. / Same rule, for a loaded article.
+    """
+    from BaseBillet.models import Product
+
+    if produit.methode_caisse != Product.VENTE:
+        return False
+    categories_gerees_dans_l_admin = [Product.ADHESION, Product.BILLET, Product.FREERES]
+    return produit.categorie_article not in categories_gerees_dans_l_admin
+
+
+def _verifier_une_liste_d_uuid_sans_doublon_et_existante(modele, liste_d_uuid):
+    """
+    Vérifie une liste d'uuid envoyée par le mode édition de la caisse.
+    / Checks a uuid list sent by the POS edit mode.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Refuse les doublons et les uuid qui ne sont pas des lignes du modèle
+    dans le lieu courant (le schéma du lieu isole déjà les données).
+    / Rejects duplicates and uuids that are not rows of the model.
+    """
+    uuids_deja_vus = set()
+    for uuid_recu in liste_d_uuid:
+        if uuid_recu in uuids_deja_vus:
+            raise serializers.ValidationError(_("Un élément est envoyé deux fois."))
+        uuids_deja_vus.add(uuid_recu)
+
+    nombre_trouves_en_base = modele.objects.filter(uuid__in=liste_d_uuid).count()
+    if nombre_trouves_en_base != len(liste_d_uuid):
+        raise serializers.ValidationError(_("Un élément est introuvable."))
+    return liste_d_uuid
+
+
+class OrdreDesProduitsSerializer(serializers.Serializer):
+    """
+    Valide le nouvel ordre des tuiles envoyé par le mode édition.
+    / Validates the new tile order sent by edit mode.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ModeEditionViewSet.ordre_des_articles() (POST).
+    produits : les uuid des produits, dans le nouvel ordre. Une tuile billet
+    (identifiant "<event>__<tarif>") n'est pas un uuid : elle est refusée.
+    Pas de point de vente : l'ordre est global au lieu.
+    / produits: product uuids in the new order. Order is venue-wide.
+    """
+
+    produits = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        error_messages={"empty": _("Aucun article à ranger.")},
+    )
+
+    def validate_produits(self, value):
+        from BaseBillet.models import Product
+
+        _verifier_une_liste_d_uuid_sans_doublon_et_existante(Product, value)
+
+        # Seuls les articles de vente se rangent depuis la caisse : l'ordre d'une
+        # adhésion ou d'un billet range aussi les pages du site.
+        # / Only sale articles are ordered from the POS.
+        nombre_d_articles_modifiables = (
+            Product.objects.filter(uuid__in=value)
+            .filter(filtre_des_articles_modifiables_depuis_la_caisse())
+            .count()
+        )
+        if nombre_d_articles_modifiables != len(value):
+            raise serializers.ValidationError(
+                _("Seuls les articles de vente se rangent depuis la caisse.")
+            )
+        return value
+
+
+class OrdreDesCategoriesSerializer(serializers.Serializer):
+    """
+    Valide le nouvel ordre des catégories du menu envoyé par le mode édition.
+    / Validates the new menu category order sent by edit mode.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ModeEditionViewSet.ordre_des_categories() (POST).
+    categories : les uuid des catégories, dans le nouvel ordre.
+    / categories: category uuids in the new order.
+    """
+
+    categories = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        error_messages={"empty": _("Aucune catégorie à ranger.")},
+    )
+
+    def validate_categories(self, value):
+        from BaseBillet.models import CategorieProduct
+
+        return _verifier_une_liste_d_uuid_sans_doublon_et_existante(
+            CategorieProduct, value
+        )
+
+
+# --------------------------------------------------------------------------- #
+#  Mode édition : couleur, icône et TVA d'une catégorie (crayon du menu)       #
+#  Edit mode: category color, icon and VAT (menu pencil)                       #
+# --------------------------------------------------------------------------- #
+
+
+class CategorieModifierSerializer(serializers.Serializer):
+    """
+    Valide la modification d'une catégorie depuis le crayon du menu de gauche.
+    / Validates a category edit from the left menu pencil.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilisé par CategoriePanelViewSet.modifier() (POST).
+    La catégorie modifiée est passée dans le contexte : context={"categorie": ...}.
+    Le nom ne se modifie pas ici (administration).
+    - couleur_fond : vide, une couleur de la palette pastel, ou la couleur
+      actuelle de la catégorie, même hors palette. Sans cette exception, une
+      couleur choisie dans l'admin hors palette serait refusée, ou effacée.
+    - icon : vide ou un nom de ICON_POS.
+    - tva_uuid : vide (aucune TVA par défaut) ou un taux Tva du lieu. Résultat
+      dans validated_data["tva"] (la Tva ou None).
+    - appliquer_la_tva_aux_articles : case cochée = tous les articles de la
+      catégorie prennent ce taux. Exige un taux. (Une case décochée n'est pas
+      envoyée par le navigateur : DRF la lit comme False.)
+    / color: empty, palette, or the current one; icon: ICON_POS or empty;
+      VAT: empty or a venue rate; "apply to articles" requires a rate.
+    """
+
+    couleur_fond = serializers.CharField(allow_blank=True, required=False, default="")
+    icon = serializers.CharField(
+        allow_blank=True, required=False, default="", max_length=50
+    )
+    # Vide = aucune TVA : DRF le transforme en None (allow_null, donnée de formulaire).
+    # / Empty = no VAT: DRF turns it into None.
+    tva_uuid = serializers.UUIDField(allow_null=True, required=False, default=None)
+    appliquer_la_tva_aux_articles = serializers.BooleanField(
+        required=False, default=False
+    )
+
+    def validate(self, attrs):
+        from BaseBillet.models import Tva
+
+        uuid_de_la_tva = attrs.get("tva_uuid")
+        if uuid_de_la_tva is None:
+            attrs["tva"] = None
+        else:
+            taux_choisi = Tva.objects.filter(uuid=uuid_de_la_tva).first()
+            if taux_choisi is None:
+                raise serializers.ValidationError(_("Taux de TVA inconnu."))
+            attrs["tva"] = taux_choisi
+
+        if attrs.get("appliquer_la_tva_aux_articles") and attrs["tva"] is None:
+            raise serializers.ValidationError(
+                _("Choisissez un taux de TVA à appliquer aux articles.")
+            )
+        return attrs
+
+    def validate_couleur_fond(self, value):
+        from Administration.admin.products import codes_de_la_palette_pastel_caisse
+
+        categorie_modifiee = self.context["categorie"]
+        couleur = value.strip().lower()
+        if not couleur:
+            return ""
+        if couleur in codes_de_la_palette_pastel_caisse():
+            return couleur
+
+        # La couleur actuelle, même hors palette, est gardée telle quelle.
+        # / The current color, even outside the palette, is kept as is.
+        couleur_actuelle = categorie_modifiee.couleur_fond or ""
+        if couleur == couleur_actuelle.lower():
+            return couleur_actuelle
+        raise serializers.ValidationError(_("Couleur inconnue."))
+
+    def validate_icon(self, value):
+        return _valider_un_nom_d_icone(value)
+
+
+# --------------------------------------------------------------------------- #
+#  Mode édition : ajouter un article au point de vente (vue « Tous »)          #
+#  Edit mode: add an article to the point of sale ("All" view)                 #
+# --------------------------------------------------------------------------- #
+
+
+def articles_ajoutables_au_point_de_vente(point_de_vente):
+    """
+    Les articles du lieu qu'on peut ajouter à ce point de vente : pas archivés,
+    articles de vente (filtre_des_articles_modifiables_depuis_la_caisse : jamais
+    une adhésion, un billet, une recharge ni un produit technique), et pas déjà
+    dans ce point de vente. L'ajout ne change JAMAIS la catégorie de l'article.
+    / Venue articles that can be added to this POS. Adding never changes the category.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Sert à l'affichage (ModeEditionViewSet.ajout_article_formulaire) ET à la
+    validation (AjoutArticleAuPointDeVenteSerializer) : un POST forgé ne peut pas
+    ajouter une recharge ni un produit technique.
+    / Used for display AND validation.
+    """
+    from BaseBillet.models import Product
+
+    return (
+        Product.objects.filter(archive=False)
+        .filter(filtre_des_articles_modifiables_depuis_la_caisse())
+        .exclude(uuid__in=point_de_vente.products.values("uuid"))
+        .select_related("categorie_pos", "tva")
+    )
+
+
+class AjoutArticleAuPointDeVenteSerializer(serializers.Serializer):
+    """
+    Valide l'article à ajouter au point de vente (écran « Ajouter un article »).
+    / Validates the article to add to the point of sale.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ModeEditionViewSet.ajout_article() (POST).
+    Le point de vente est passé dans le contexte : context={"point_de_vente": ...}.
+    Il est validé par la vue (points de vente du responsable).
+    Résultat : validated_data["produit"], le Product trouvé.
+    / Result: validated_data["produit"], the Product found.
+    """
+
+    produit_uuid = serializers.UUIDField(
+        error_messages={
+            "required": _("Choisissez un article."),
+            "invalid": _("Cet article ne peut pas être ajouté ici."),
+        },
+    )
+
+    def validate(self, attrs):
+        point_de_vente = self.context["point_de_vente"]
+        produit = (
+            articles_ajoutables_au_point_de_vente(point_de_vente)
+            .filter(uuid=attrs["produit_uuid"])
+            .first()
+        )
+        if produit is None:
+            raise serializers.ValidationError(
+                _("Cet article ne peut pas être ajouté ici.")
+            )
+        attrs["produit"] = produit
+        return attrs

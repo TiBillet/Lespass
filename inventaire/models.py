@@ -11,11 +11,25 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 
-# Unités de mesure pour le stock / Stock measurement units
+# Type de stock : à l'unité, au poids ou au volume. Le code donne l'unité de base
+# du stock : pièces (UN), grammes (GR) ou centilitres (CL). Le libellé nomme le TYPE,
+# pas l'unité : pour écrire une quantité, utiliser Stock.quantite_avec_unite().
+# Le choix g/kg ou cl/L ne se fait qu'à la saisie d'une quantité
+# (laboutik/serializers.py, SaisieQuantiteStockSerializer).
+# / Stock type: per unit, by weight or by volume. The label names the TYPE, not the unit.
 class UniteStock(models.TextChoices):
-    UN = "UN", _("Pièces")
-    CL = "CL", _("Centilitres")
-    GR = "GR", _("Grammes")
+    UN = "UN", _("Unité")
+    CL = "CL", _("Volume")
+    GR = "GR", _("Poids")
+
+
+# Symbole de l'unité de base, pour écrire une quantité : « 1250 g », « 33 cl », « 12 ».
+# / Base unit symbol, to write a quantity.
+SYMBOLE_DE_L_UNITE_DE_BASE = {
+    UniteStock.UN: "",
+    UniteStock.CL: "cl",
+    UniteStock.GR: "g",
+}
 
 
 # Types de mouvement de stock / Stock movement types
@@ -76,13 +90,14 @@ class Stock(models.Model):
         help_text=_("Quantité actuelle en stock (peut être négative)"),
     )
 
-    # Unité de mesure / Measurement unit
+    # Type de stock (unité, poids, volume) : donne l'unité de base (pièces, g, cl)
+    # / Stock type (unit, weight, volume): gives the base unit (pieces, g, cl)
     unite = models.CharField(
         max_length=2,
         choices=UniteStock.choices,
         default=UniteStock.UN,
-        verbose_name=_("Unité"),
-        help_text=_("Unité de mesure du stock"),
+        verbose_name=_("Type de stock"),
+        help_text=_("Unité : compté en pièces. Poids : en grammes. Volume : en centilitres."),
     )
 
     # Seuil d'alerte. Si null, pas d'alerte.
@@ -102,6 +117,35 @@ class Stock(models.Model):
         default=True,
         verbose_name=_("Autoriser vente hors stock"),
         help_text=_("Si coché, la vente reste possible même en rupture de stock"),
+    )
+
+    # Afficher le stock sur la tuile de la caisse. Décoché : le stock est toujours
+    # compté, mais la tuile n'affiche plus de pastille. Un article bloqué
+    # (rupture + vente hors stock interdite) affiche quand même « Épuisé ».
+    # / Show stock on the POS tile. Unchecked: still counted, no badge shown,
+    # except "Épuisé" when the item is blocked.
+    afficher_en_caisse = models.BooleanField(
+        default=True,
+        verbose_name=_("Afficher le stock sur la tuile"),
+        help_text=_(
+            "Décoché : la tuile n'affiche plus le stock restant. Le stock est toujours "
+            "compté. Un article bloqué affiche quand même « Épuisé ». "
+            "Le panel d'appui long et l'admin montrent toujours le stock."
+        ),
+    )
+
+    # Suivi du stock actif. Faux = le produit se comporte comme un produit sans stock :
+    # pas de décompte, pas de badge, pas de blocage. La ligne est gardée pour son
+    # journal (MouvementStock en CASCADE) et pour son unité (ventes au poids/volume).
+    # Basculer : StockService.desactiver_suivi / reprendre_suivi (inventaire/services.py).
+    # / Stock tracking on. False = behaves like a product without stock; the row is
+    # kept for its movement log and its unit.
+    actif = models.BooleanField(
+        default=True,
+        verbose_name=_("Suivi actif"),
+        help_text=_(
+            "Décoché : le stock n'est plus compté, mais son journal est conservé"
+        ),
     )
 
     class Meta:
@@ -124,8 +168,41 @@ class Stock(models.Model):
         """
         return self.quantite <= 0
 
+    def quantite_avec_unite(self):
+        """
+        La quantité dans l'unité de base, avec son symbole : « 1250 g », « 33 cl »,
+        « 12 » (pièces). Sert aux textes (journal, admin) : get_unite_display() donne
+        le TYPE (Poids, Volume, Unité), pas l'unité.
+        / Quantity in base unit with its symbol. get_unite_display() gives the type.
+        """
+        symbole = SYMBOLE_DE_L_UNITE_DE_BASE[self.unite]
+        return f"{self.quantite} {symbole}".strip()
+
     def __str__(self):
-        return f"{self.product.name} — {self.quantite} {self.get_unite_display()}"
+        return f"{self.product.name} — {self.quantite_avec_unite()}"
+
+
+def stock_suivi_du_produit_ou_none(produit):
+    """
+    Renvoie le Stock du produit s'il est suivi (actif), sinon None.
+    / Returns the product's Stock if tracked (active), else None.
+
+    LOCALISATION : inventaire/models.py
+
+    À utiliser partout où l'on DÉCOMPTE, BLOQUE ou AFFICHE le stock.
+    Ne pas l'utiliser pour lire l'UNITÉ d'une vente au poids : un stock
+    inactif garde son unité (kg ou L). Les lecteurs d'unité lisent
+    produit.stock_inventaire directement.
+    / Use wherever stock is DECREMENTED, BLOCKS or is SHOWN. Not for reading the
+    unit of a weight sale: an inactive stock keeps its unit.
+    """
+    try:
+        stock_du_produit = produit.stock_inventaire
+    except Stock.DoesNotExist:
+        return None
+    if not stock_du_produit.actif:
+        return None
+    return stock_du_produit
 
 
 class MouvementStock(models.Model):

@@ -1,0 +1,167 @@
+{% extends "admin/base_site.html" %}
+{% load i18n unfold %}
+{% comment %}
+BILAN DES HEURES DE BÉNÉVOLAT — onglet « Analyser » du module Bénévolat
+/ Volunteering hours report — "Analyse" tab of the Volunteering module
+
+LOCALISATION : Administration/templates/admin/booking/bilan_benevolat.html
+
+Rendu par PlanningBenevoleAdmin.bilan (Administration/admin/benevolat.py).
+Les chiffres viennent de booking/bilan_benevolat.py, bilan_du_benevolat() : la même
+fonction que le téléchargement CSV. La page et le fichier disent donc la même chose.
+
+AUCUNE DONNÉE PERSONNELLE : que des totaux et des nombres de personnes.
+/ No personal data: totals and head counts only.
+
+CONTEXTE :
+- bilan : le dict de bilan_du_benevolat() (totaux de l'année, puis « mois »)
+- annee_precedente, annee_suivante (None pour l'année en cours) : les flèches
+- adresse_de_la_page, adresse_du_csv
+- duree_d_une_journee_en_heures : pour l'aide (7)
+
+Lecture seule : l'année passe par l'adresse (?annee=2026), rien n'écrit en base.
+{% endcomment %}
+
+{% block title %}{% translate "Bilan des heures de bénévolat" %} | {{ site_title|default:_('Administration TiBillet') }}{% endblock %}
+
+{% block content %}
+<div class="flex flex-col gap-6" data-testid="bilan-benevolat">
+
+    {# EN-TÊTE : titre, choix de l'année, téléchargement / Header #}
+    <div class="flex flex-row flex-wrap items-center justify-between gap-4">
+        <div>
+            <h1 class="font-semibold text-xl text-font-important-light dark:text-font-important-dark">
+                {% blocktranslate with annee=bilan.annee %}Bilan du bénévolat {{ annee }}{% endblocktranslate %}
+            </h1>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+                {% translate "Les heures données par les bénévoles, par mois et par tâche. Seuls les créneaux terminés comptent." %}
+            </p>
+        </div>
+
+        <div class="flex flex-row flex-wrap items-center gap-2" role="group" aria-label="{% translate 'Choisir l’année et télécharger' %}">
+            <nav class="flex flex-row items-center gap-1" aria-label="{% translate 'Année du bilan' %}">
+                <a href="{{ adresse_de_la_page }}?annee={{ annee_precedente }}"
+                   class="border border-base-200 dark:border-base-700 rounded-default px-3 py-2 text-sm font-medium"
+                   data-testid="bilan-benevolat-annee-precedente">
+                    <span class="material-symbols-outlined align-middle" aria-hidden="true">chevron_left</span>
+                    {{ annee_precedente }}
+                </a>
+                <span class="px-3 py-2 text-sm font-semibold" aria-current="page" data-testid="bilan-benevolat-annee">
+                    {{ bilan.annee }}
+                </span>
+                {% if annee_suivante %}
+                    <a href="{{ adresse_de_la_page }}?annee={{ annee_suivante }}"
+                       class="border border-base-200 dark:border-base-700 rounded-default px-3 py-2 text-sm font-medium"
+                       data-testid="bilan-benevolat-annee-suivante">
+                        {{ annee_suivante }}
+                        <span class="material-symbols-outlined align-middle" aria-hidden="true">chevron_right</span>
+                    </a>
+                {% endif %}
+            </nav>
+
+            {% if bilan.mois %}
+                <a href="{{ adresse_du_csv }}"
+                   class="bg-primary-600 rounded-default px-3 py-2 text-sm font-medium"
+                   style="color: #ffffff;"
+                   data-testid="bilan-benevolat-telecharger-csv">
+                    <span class="material-symbols-outlined align-middle" aria-hidden="true">download</span>
+                    {% translate "Télécharger (CSV)" %}
+                </a>
+            {% endif %}
+        </div>
+    </div>
+
+    {# AIDE REPLIABLE : comment on compte. Fermée par défaut. / Collapsible help #}
+    <details class="bg-white border border-base-200 rounded-default shadow-xs dark:bg-base-900 dark:border-base-800"
+             data-testid="bilan-benevolat-aide">
+        <summary class="cursor-pointer px-6 py-4 font-semibold text-important">
+            <span class="material-symbols-outlined" style="font-size: 18px; vertical-align: middle;" aria-hidden="true">help</span>
+            {% translate "Comment ces chiffres sont-ils calculés ?" %}
+        </summary>
+        <div class="px-6 pb-6 flex flex-col gap-3 text-sm leading-relaxed">
+            <p>{% translate "Seuls les créneaux terminés comptent. Une personne inscrite sur un créneau terminé est comptée comme venue." %}</p>
+            <p>{% translate "Les heures : la durée du créneau, pour chaque personne inscrite. Un créneau de 3 h avec 2 personnes donne 6 h." %}</p>
+            <p>{% blocktranslate with heures=duree_d_une_journee_en_heures %}Un créneau « toute la journée » compte pour {{ heures }} h.{% endblocktranslate %}</p>
+            <p>{% translate "Les personnes : chaque personne n'est comptée qu'une fois. Quelqu'un qui vient trois fois dans le mois compte pour une personne dans le mois." %}</p>
+            <p>{% translate "Aucun nom n'apparaît, ni ici ni dans le fichier : seulement des totaux." %}</p>
+        </div>
+    </details>
+
+    {% if bilan.mois %}
+
+        {# TOTAUX DE L'ANNÉE / Year totals #}
+        <div class="grid gap-4" style="grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));"
+             aria-label="{% translate 'Totaux de l’année' %}" data-testid="bilan-benevolat-totaux">
+            {% component "unfold/components/card.html" %}
+                <div data-testid="bilan-benevolat-total-heures">
+                    <p class="text-sm text-gray-500 dark:text-gray-400">{% translate "Heures données" %}</p>
+                    <p class="font-semibold text-2xl">{{ bilan.heures_affichees }}</p>
+                </div>
+            {% endcomponent %}
+            {% component "unfold/components/card.html" %}
+                <div data-testid="bilan-benevolat-total-personnes">
+                    <p class="text-sm text-gray-500 dark:text-gray-400">{% translate "Personnes différentes" %}</p>
+                    <p class="font-semibold text-2xl">{{ bilan.nombre_de_personnes }}</p>
+                </div>
+            {% endcomponent %}
+            {% component "unfold/components/card.html" %}
+                <div data-testid="bilan-benevolat-total-creneaux">
+                    <p class="text-sm text-gray-500 dark:text-gray-400">{% translate "Créneaux tenus" %}</p>
+                    <p class="font-semibold text-2xl">{{ bilan.nombre_de_creneaux }}</p>
+                </div>
+            {% endcomponent %}
+        </div>
+
+        {# UN TABLEAU PAR MOIS, du plus récent au plus ancien / One table per month #}
+        {% for mois in bilan.mois %}
+            <section class="overflow-x-auto bg-white border border-base-200 rounded-default shadow-xs dark:bg-base-900 dark:border-base-800"
+                     aria-labelledby="bilan-benevolat-mois-{{ mois.numero }}"
+                     data-testid="bilan-benevolat-mois-{{ mois.numero }}">
+                <h2 id="bilan-benevolat-mois-{{ mois.numero }}"
+                    class="px-4 py-3 font-semibold text-font-important-light dark:text-font-important-dark"
+                    style="border-bottom: 1px solid var(--color-base-200, #e5e7eb);">
+                    <span style="text-transform: capitalize;">{{ mois.nom }}</span>
+                    <span class="text-sm font-normal text-gray-500 dark:text-gray-400">
+                        —
+                        {{ mois.heures_affichees }} ·
+                        {% blocktranslate count nombre=mois.nombre_de_personnes %}{{ nombre }} personne{% plural %}{{ nombre }} personnes{% endblocktranslate %}
+                    </span>
+                </h2>
+                <table class="w-full text-sm" style="border-collapse: collapse;"
+                       aria-label="{% blocktranslate with mois=mois.nom %}Heures de bénévolat de {{ mois }}, par tâche{% endblocktranslate %}">
+                    <thead class="bg-base-50 dark:bg-white/[.02]">
+                        <tr>
+                            <th scope="col" style="padding: 8px 16px; text-align: left;">{% translate "Tâche" %}</th>
+                            <th scope="col" style="padding: 8px 16px; text-align: right;">{% translate "Personnes" %}</th>
+                            <th scope="col" style="padding: 8px 16px; text-align: right;">{% translate "Heures" %}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for tache in mois.taches %}
+                            <tr style="border-top: 1px solid var(--color-base-200, #e5e7eb);">
+                                <th scope="row" style="padding: 6px 16px; text-align: left; font-weight: normal;">{{ tache.nom }}</th>
+                                <td style="padding: 6px 16px; text-align: right;">{{ tache.nombre_de_personnes }}</td>
+                                <td style="padding: 6px 16px; text-align: right; white-space: nowrap;">{{ tache.heures_affichees }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr style="border-top: 2px solid var(--color-base-300, #d1d5db); font-weight: 600;"
+                            data-testid="bilan-benevolat-mois-{{ mois.numero }}-total">
+                            <th scope="row" style="padding: 8px 16px; text-align: left;">{% translate "Toutes les tâches" %}</th>
+                            <td style="padding: 8px 16px; text-align: right;">{{ mois.nombre_de_personnes }}</td>
+                            <td style="padding: 8px 16px; text-align: right; white-space: nowrap;">{{ mois.heures_affichees }}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </section>
+        {% endfor %}
+
+    {% else %}
+        <p class="text-sm" data-testid="bilan-benevolat-vide">
+            {% blocktranslate with annee=bilan.annee %}Aucun créneau terminé avec des bénévoles en {{ annee }}.{% endblocktranslate %}
+        </p>
+    {% endif %}
+
+</div>
+{% endblock %}

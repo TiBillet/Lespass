@@ -14,12 +14,9 @@ from Administration.admin.resources import (  # noqa: F401
 from Administration.admin.benevolat import (  # noqa: F401
     TacheBenevoleAdmin, PlanningBenevoleAdmin, InscriptionBenevoleAdmin
 )
-from Administration.admin import (
-    products,
-    prices
-)
 from Administration.admin.help_messages_dictionnary import HELP_MESSAGES_DICT
-from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, HelpDisplayMixin
+from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, HelpDisplayMixin
+from Administration.utils import clean_html, normaliser_html_editeur, texte_brut_vers_html
 
 from Administration.admin.site import staff_admin_site, sanitize_textfields
 
@@ -40,7 +37,27 @@ from Administration.admin import (  # noqa: F401
     prices,
     laboutik,
     inventaire,
+    reseaux_sociaux,
+    openbadge,
+    alertes,
 )
+# L'onglet « Badges » des fiches utilisateur et événement (get_inlines).
+# / The "Badges" tab of the user and event pages (get_inlines).
+from Administration.admin.openbadge import (
+    AttributionDeBadgeInline,
+    BadgesDeLEvenementInline,
+    inlines_avec_l_onglet_badges,
+)
+# L'onglet « Réseaux sociaux » de la fiche événement (EventAdmin.get_inlines).
+# / The event page's "Réseaux sociaux" tab (EventAdmin.get_inlines).
+from Administration.admin.reseaux_sociaux import PreparationCommunicationInline
+from reseaux_sociaux.models import (
+    ConfigurationReseauxSociaux,
+    PreparationCommunication,
+    Publication,
+)
+from reseaux_sociaux.programmation import synchroniser_les_publications
+from reseaux_sociaux.textes import textes_depuis_les_modeles
 
 # Meme mecanisme pour l'app pages : le projet n'utilise pas l'autodiscover admin,
 # il faut importer le module pour declencher les @admin.register.
@@ -48,7 +65,8 @@ from Administration.admin import (  # noqa: F401
 # autodiscover, importing the module triggers the @admin.register calls.
 import pages.admin  # noqa: F401
 import datetime
-
+import io
+import zipfile
 import hmac
 import json
 from functools import partial
@@ -59,16 +77,17 @@ from decimal import Decimal
 from typing import Any, Optional, Dict
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
-from unfold.utils import parse_datetime_str
-from django.core.validators import EMPTY_VALUES
 from django.urls import path, reverse, NoReverseMatch
 
 from django.contrib import admin
 from django.contrib.admin.options import ModelAdmin
-from django.db.models import Model
+from django.contrib.admin.utils import unquote
+from django.db.models import Model, F
 from django.forms import ValidationError
 from django.http import HttpRequest
 
+
+import zoneinfo
 
 import requests
 import segno
@@ -99,13 +118,13 @@ from import_export.admin import ImportExportModelAdmin, ExportActionModelAdmin
 from import_export import resources, fields
 from import_export.widgets import ForeignKeyWidget
 from rest_framework_api_key.models import APIKey
-from solo.admin import SingletonModelAdmin
 from django.core.cache import cache
 from root_billet.models import RootConfiguration
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
-from Administration.admin.base import ModelAdmin
+from Administration.admin.base import ModelAdmin, SingletonAdmin
+from Administration.admin.filtres import RangeDateTimeFilterWithTimeZone
 from unfold.admin import TabularInline
 from unfold.components import register_component, BaseComponent
 from unfold.contrib.filters.admin import (
@@ -115,7 +134,7 @@ from unfold.contrib.filters.admin import (
     # ChoicesDropdownFilter,
     # MultipleRelatedDropdownFilter,
     # RangeDateFilter,
-    RangeDateTimeFilter,
+    # RangeDateTimeFilter,
     # RangeNumericFilter,
     # SingleNumericFilter,
     # TextFilter,
@@ -137,6 +156,7 @@ from Administration.importers.ticket_exporter import TicketExportResource
 from Administration.importers.lignearticle_exporter import LigneArticleExportResource
 from ApiBillet.permissions import TenantAdminPermissionWithRequest, RootPermissionWithRequest
 from ApiBillet.serializers import get_or_create_price_sold, dec_to_int
+from BaseBillet.models import montant_paye_par_les_reservations, reservations_concernees_par_l_annulation
 from AuthBillet.models import HumanUser, TibilletUser, Wallet
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Configuration, Product, Price, Paiement_stripe, Membership, Webhook, Tag, \
@@ -167,6 +187,7 @@ from BaseBillet.services_vente import (
     monnaie_et_carte_des_jetons_de_la_vente,
     moyen_d_argent_unique_de_la_vente,
     moyen_d_origine_de_la_ligne,
+    obtenir_ou_creer_produit_vendu,
     ouvrir_vente,
     vente_contient_une_recharge,
     vente_porte_un_ecart_d_encaissement,
@@ -203,6 +224,8 @@ from comptabilite.presentation import (
 from comptabilite.rapport import nom_du_moyen_de_paiement, unite_d_une_vente_au_poids
 
 # from simple_history.admin import SimpleHistoryAdmin
+
+from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
 
 logger = logging.getLogger(__name__)
 
@@ -385,9 +408,14 @@ class ScanAppAdmin(ModelAdmin):
             token = urlsafe_base64_encode(signer.sign(f"{obj.uuid}").encode('utf8'))
             qrcode_data = f"{base_url}/scan/{token}/pair"
 
-            logger.info(qrcode_data)
+            # L'URL d'appairage n'est jamais écrite dans les logs : elle donne une clé API
+            # à qui l'ouvre en premier.
+            # / The pairing URL is never logged: it gives an API key to whoever opens it first.
 
             ### VERIFICATION SIGNATURE AVANT D'ENVOYER
+            # 300 secondes : même durée que la vue d'appairage
+            # (BaseBillet/views_scan.py, DUREE_DE_VALIDITE_DU_QR_D_APPAIRAGE_EN_SECONDES).
+            # / Same 300 s as the pairing view.
             scanapp_uuid = signer.unsign(urlsafe_base64_decode(token).decode('utf8'), max_age=(300))  # 5 min
             sc = ScanApp.objects.get(uuid=scanapp_uuid)
             if not obj == sc:
@@ -399,8 +427,14 @@ class ScanAppAdmin(ModelAdmin):
             # Get SVG as string with white background
             svg_string = qr.svg_inline(scale=4, light="white")
 
-            # Use mark_safe for the SVG content to prevent escaping
-            return format_html(f'{mark_safe(svg_string)}')
+            # Le QR code, puis sa durée de validité. format_html échappe le texte traduit ;
+            # le SVG, produit par segno, est marqué sûr.
+            # / The QR code, then its validity. The translated text is escaped.
+            return format_html(
+                '{}<p style="margin-top: 8px;" data-testid="scanapp-pairing-validity">{}</p>',
+                mark_safe(svg_string),
+                _("QR valable 5 minutes : rechargez la page s'il a expiré"),
+            )
         elif obj.pk and obj.name and obj.claimed:
             return "Claimed"
         return "Sauvegarder pour afficher le qr code de pairing. ( bouton Enregistrer et afficher )"
@@ -493,7 +527,7 @@ class WebhookAdmin(ModelAdmin):
 
 
 @admin.register(Configuration, site=staff_admin_site)
-class ConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
+class ConfigurationAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 
@@ -599,6 +633,40 @@ class ConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
             "widget": WysiwygWidget,
         }
     }
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        """
+        Construit le menu deroulant des fuseaux horaires.
+        / Builds the timezone dropdown.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        INDISPENSABLE : le champ `Configuration.fuseau_horaire` n'a pas de
+        `choices` (voir BaseBillet/models.py). Sans cette methode, l'admin
+        afficherait un champ texte libre, et un nom de fuseau faux serait
+        enregistre. `Configuration.get_tzinfo()` planterait ensuite.
+
+        La liste est calculee a chaque affichage, depuis les fuseaux connus de
+        la machine. `available_timezones()` renvoie un SET : le tri garde le
+        meme ordre a chaque affichage.
+        / The model field has no choices: this method provides the dropdown and
+        the validation. The list is computed at display time, sorted.
+        """
+        if db_field.name == "fuseau_horaire":
+            fuseaux_connus_de_la_machine = sorted(zoneinfo.available_timezones())
+            choix_des_fuseaux = []
+            for nom_du_fuseau in fuseaux_connus_de_la_machine:
+                choix_des_fuseaux.append((nom_du_fuseau, nom_du_fuseau))
+
+            return forms.ChoiceField(
+                choices=choix_des_fuseaux,
+                initial=db_field.default,
+                label=db_field.verbose_name,
+                help_text=db_field.help_text,
+                widget=UnfoldAdminSelectWidget(),
+            )
+
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     def get_urls(self):
         urls = super().get_urls()
@@ -1291,6 +1359,42 @@ class HumanUserAdmin(ModelAdmin):
         queryset = super().get_queryset(request)
         return queryset.prefetch_related('memberships', 'client_admin')
 
+    def get_inlines(self, request, obj):
+        """
+        L'onglet « Badges » (app openbadge), seulement si le module est actif.
+        / The "Badges" tab (openbadge app), only when the module is on.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), AttributionDeBadgeInline
+        )
+
+    def save_formset(self, request, form, formset, change):
+        """
+        Un badge ajouté à la main sur la fiche : origine « Donné par un admin », et
+        l'admin qui l'a donné. L'envoi vers Brevo et Ghost part du post_save
+        (openbadge/signals.py).
+        / A badge added by hand: origin ADMIN and the admin who gave it.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        from openbadge.models import AttributionDeBadge
+
+        if formset.model is not AttributionDeBadge:
+            super().save_formset(request, form, formset, change)
+            return
+
+        attributions_a_enregistrer = formset.save(commit=False)
+        for attribution in attributions_a_enregistrer:
+            if attribution._state.adding:
+                attribution.origine = AttributionDeBadge.ADMIN
+                attribution.attribue_par = request.user
+            attribution.save()
+        for attribution_retiree in formset.deleted_objects:
+            attribution_retiree.delete()
+        formset.save_m2m()
+
     change_form_after_template = "admin/human_user/right_and_wallet_info.html"
 
     list_display = [
@@ -1469,6 +1573,12 @@ class HumanUserAdmin(ModelAdmin):
                     })
                 extra_context['adhesions_en_cours'] = adhesions_en_cours
                 extra_context['adhesions_passees'] = adhesions_passees
+            except ValidationError:
+                # object_id n'est pas un UUID (ex : /humanuser/export/, cet admin n'a
+                # pas de page d'export). Django affiche « n'existe pas » et redirige :
+                # il n'y a aucun encart à préparer, et ce n'est pas une erreur.
+                # / object_id is not a UUID: Django redirects, nothing to prepare.
+                pass
             except Exception as erreur_encarts:
                 logger.error(
                     f"HumanUserAdmin : encarts évènements/adhésions indisponibles "
@@ -1573,7 +1683,7 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
         try:
             carte_chez_fedow = fedow_api.NFCcard.card_number_retrieve(numero_carte)
         except Exception as erreur_lecture:
-            logger.warning(f"Adhesion admin : lecture de la carte {numero_carte} impossible : {erreur_lecture}")
+            logger.warning(f"Adhesion admin : lecture de la carte {carte_courte(numero_carte)} impossible : {erreur_lecture}")
 
         wallet_de_l_adherent = utilisateur.wallet
         carte_deja_sur_le_wallet_de_l_adherent = (
@@ -1583,14 +1693,14 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
         )
         if carte_deja_sur_le_wallet_de_l_adherent:
             logger.warning(
-                f"Adhesion admin : carte {numero_carte} deja liee a {utilisateur.email} "
+                f"Adhesion admin : carte {carte_courte(numero_carte)} deja liee a {uuid_court(utilisateur.pk)} "
                 f"(double envoi du formulaire) : {erreur_liaison}"
             )
             return
 
         logger.error(
-            f"Adhesion admin enregistree, mais carte {numero_carte} NON liee chez Fedow "
-            f"pour {utilisateur.email} : {erreur_liaison}"
+            f"Adhesion admin enregistree, mais carte {carte_courte(numero_carte)} NON liee chez Fedow "
+            f"pour {uuid_court(utilisateur.pk)} : {erreur_liaison}"
         )
         return
 
@@ -1603,9 +1713,27 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
         # proprietaire, et la caisse lit la version LOCALE. A traiter a la main.
         # / Fedow linked the card, the local base refuses: they diverge. Manual fix.
         logger.error(
-            f"Adhesion admin : carte {numero_carte} liee chez Fedow pour "
-            f"{utilisateur.email}, copie locale non mise d'accord : {erreur_liaison_locale}"
+            f"Adhesion admin : carte {carte_courte(numero_carte)} liee chez Fedow pour "
+            f"{uuid_court(utilisateur.pk)}, copie locale non mise d'accord : {erreur_liaison_locale}"
         )
+
+
+class CardNumberQrScanWidget(UnfoldAdminTextInputWidget):
+    """
+    Champ texte Unfold « Numéro de carte », avec un bouton qui lit le QR code
+    de la carte à la caméra.
+    / Unfold text input for the card number, plus a camera QR code reader button.
+
+    LOCALISATION : Administration/admin_tenant.py
+
+    Le gabarit affiche le champ Unfold d'origine, puis le bouton, la vidéo et le
+    script. Tout se passe dans le navigateur : aucune requête serveur au scan.
+    Le serveur vérifie la carte à l'enregistrement (MembershipAddForm.clean_card_number).
+
+    Utilisé par : MembershipAddForm.card_number
+    Gabarit : Administration/templates/admin/widgets/card_number_qr_scan.html
+    """
+    template_name = "admin/widgets/card_number_qr_scan.html"
 
 
 class MembershipAddForm(ModelForm):
@@ -1655,7 +1783,7 @@ class MembershipAddForm(ModelForm):
         max_length=8,
         label=_("Card number"),
         # validators=[validate_hex8],
-        widget=UnfoldAdminTextInputWidget(),
+        widget=CardNumberQrScanWidget(),
     )
 
     class Meta:
@@ -2274,48 +2402,6 @@ class MembershipAdmin(ExportCsvLisibleParExcelMixin, HelpDisplayMixin, ModelAdmi
 
 
 ### VENTES ###
-
-class RangeDateTimeFilterWithTimeZone(RangeDateTimeFilter):
-    """
-    This just override the 'RangeDateTimeFilter' 'queryset' method to take the timezone into account
-    """
-    def queryset(self, request, queryset):
-        filters = {}
-
-        # Get the timezone from the tenant config
-        config = Configuration.get_solo()
-        new_timezone = config.get_tzinfo()
-
-        date_value_from = self.used_parameters.get(f"{self.parameter_name}_from_0")
-        time_value_from = self.used_parameters.get(f"{self.parameter_name}_from_1")
-
-        date_value_to = self.used_parameters.get(f"{self.parameter_name}_to_0")
-        time_value_to = self.used_parameters.get(f"{self.parameter_name}_to_1")
-
-        if date_value_from not in EMPTY_VALUES and time_value_from not in EMPTY_VALUES:
-            # Add the timezone to the datetime for the filter to work correctly
-            value_from = parse_datetime_str(f"{date_value_from} {time_value_from}").replace(tzinfo=new_timezone)
-
-            filters.update(
-                {
-                    f"{self.parameter_name}__gte": value_from,
-                }
-            )
-
-        if date_value_to not in EMPTY_VALUES and time_value_to not in EMPTY_VALUES:
-            # Add the timezone to the datetime for the filter to work correctly
-            value_to = parse_datetime_str(f"{date_value_to} {time_value_to}").replace(tzinfo=new_timezone)
-
-            filters.update(
-                {
-                    f"{self.parameter_name}__lte": value_to
-                }
-            )
-        try:
-            return queryset.filter(**filters)
-        except (ValueError, ValidationError):
-            return None
-
 
 class EmettreAvoirAvecMoyenForm(forms.Form):
     """
@@ -3083,6 +3169,9 @@ def _articles_des_ventes_pour_l_export(ventes):
     return (
         LigneArticle.objects.filter(vente__in=cles_des_ventes)
         .select_related(
+            # L'avoir pointe vers la ligne d'origine : la colonne « Réf. avoir » la lit.
+            # / A credit note points to its original line: read by the export column.
+            "credit_note_for",
             "pricesold__productsold",
             "pricesold__productsold__product",
             "pricesold__productsold__event",
@@ -3103,7 +3192,7 @@ def _articles_des_ventes_pour_l_export(ventes):
 
 
 @admin.register(Vente, site=staff_admin_site)
-class VenteAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdmin):
+class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, ModelAdmin, ExportActionModelAdmin):
     """
     La liste et la fiche des ventes du lieu, en lecture seule.
     / The venue's sales list and detail page, read-only.
@@ -4252,7 +4341,7 @@ class EventArchiveFilter(admin.SimpleListFilter):
         value = self.value()
         # Filtrage par défaut
         if value is None:
-            return queryset.exclude(archived=True)
+            return exclure_les_evenements_archives(queryset)
         if value == "archived":
             return queryset.filter(archived=True)
         return queryset
@@ -4308,6 +4397,45 @@ class EventResource(resources.ModelResource):
         # Show a diff of changes before import
         report_skipped = True
 
+    def before_save_instance(self, instance, row, **kwargs):
+        """
+        Nettoie la description longue avant l'enregistrement.
+        / Sanitizes the long description before saving.
+
+        L'import ne passe pas par EventAdmin.save_model, donc pas par
+        sanitize_textfields. La description est rendue en HTML (|safe) sur la
+        page de l'évènement : même conversion (texte brut d'un tableur), même
+        nettoyage contre le XSS et même rangement que dans l'admin.
+        """
+        if instance.long_description:
+            instance.long_description = normaliser_html_editeur(
+                clean_html(texte_brut_vers_html(instance.long_description))
+            )
+
+
+def evenements_affiches_par_defaut(queryset):
+    """
+    Les événements que la liste admin affiche par défaut : non archivés, à venir ou en
+    cours. Sert aussi au choix d'un événement du pass (EventAdmin.get_search_results).
+    / Default admin event list: not archived, upcoming or ongoing. Also used for pass events.
+
+    LOCALISATION : Administration/admin_tenant.py
+    """
+    return exclure_les_evenements_archives(filtrer_les_evenements_a_venir_ou_en_cours(queryset))
+
+
+def filtrer_les_evenements_a_venir_ou_en_cours(queryset):
+    """Événements qui commencent ou finissent après maintenant.
+    / Events starting or ending after now."""
+    now = timezone.now()
+    return queryset.filter(Q(datetime__gte=now) | Q(end_datetime__gte=now))
+
+
+def exclure_les_evenements_archives(queryset):
+    """Retire les événements archivés. / Removes archived events."""
+    return queryset.exclude(archived=True)
+
+
 class EventDateFilter(admin.SimpleListFilter):
     """
     Filter sidebar unfold pour filter les évènement comparé à la date actuelle
@@ -4332,7 +4460,7 @@ class EventDateFilter(admin.SimpleListFilter):
         now = datetime.datetime.now()
         value = self.value()
         if value is None: # Le filtre futur est par défaut, donc égale à None
-            return queryset.filter(Q(datetime__gte=now) | Q(end_datetime__gte=now) )
+            return filtrer_les_evenements_a_venir_ou_en_cours(queryset)
         if self.value() == "passe":
             return queryset.filter(Q(datetime__lte=now) & (Q(end_datetime__isnull=True) | Q(end_datetime__lte=now)))
         if self.value() == "tous":
@@ -4422,6 +4550,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 'reservation_button_name',
                 'custom_confirmation_message',
                 'refund_deadline',
+                'annulation_par_le_client_desactivee',
             ),
         }),
         (_('Publish'), {
@@ -4430,6 +4559,9 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 'private',
                 'archived',
                 'panier_desactive',
+                # Retiré par get_fieldsets() quand le module bénévolat est éteint.
+                # / Removed by get_fieldsets() when the volunteering module is off.
+                'afficher_invitation_benevolat',
                 # Auteur de l'event (ex : proposeur via le wizard public), en lecture seule.
                 # / Event author (e.g. public-wizard proposer), read-only.
                 'display_created_by',
@@ -4442,7 +4574,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         (_('Interne (non publié)'), {
             'fields': (
                 'commentaire_interne',
-                'communication_envoyee',
+                'statut_communication',
                 'ressource_bloquee',
             ),
         }),
@@ -4454,12 +4586,12 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         'display_valid_tickets_count',
         'display_datetime_with_weekday',
         'published',
-        'communication_envoyee',
+        'statut_communication',
         'display_ressource_utilisee',
         'event_detail_page_button',
     ]
 
-    list_editable = ['published', 'communication_envoyee', ]
+    list_editable = ['published', 'statut_communication', ]
     readonly_fields = (
         'display_valid_tickets_count',
         'event_detail_page_button',
@@ -4473,6 +4605,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         EventDateFilter,
         IsProposalFilter,
         EventArchiveFilter,
+        ('postal_address', RelatedDropdownFilter),
         ('datetime', RangeDateTimeFilterWithTimeZone),
         'published',
     ]
@@ -4495,6 +4628,39 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             "widget": WysiwygWidget,
         }
     }
+
+    def get_search_results(self, request, queryset, search_term):
+        """
+        Recherche d'événements, aussi utilisée par l'autocomplétion. Pour un événement de
+        pass (Django envoie le modèle et le champ dans l'URL) : les événements de la liste
+        par défaut, moins ceux déjà choisis dans le pass.
+        / Event search; for a pass event: default list events, minus those already chosen.
+
+        LOCALISATION : Administration/admin_tenant.py
+        Appelée par l'autocomplétion de EvenementDuPassInline (Administration/admin/products.py),
+        avec `deja_choisis` envoyé par admin/product/evenements_du_pass_before.html.
+        """
+        queryset, use_distinct = super().get_search_results(request, queryset, search_term)
+        demande_par_un_evenement_du_pass = (
+            "admin/autocomplete" in request.path
+            and request.GET.get("model_name") == "evenementdupass"
+            and request.GET.get("field_name") == "evenement"
+        )
+        if demande_par_un_evenement_du_pass:
+            queryset = evenements_affiches_par_defaut(queryset)
+
+            # `deja_choisis` : uuids séparés par des virgules, envoyés par
+            # admin/product/evenements_du_pass_before.html. Un uuid illisible est ignoré.
+            # / Comma-separated uuids sent by the template; unreadable ones are ignored.
+            evenements_deja_choisis = []
+            for identifiant_recu in request.GET.get("deja_choisis", "").split(","):
+                try:
+                    evenements_deja_choisis.append(UUID(identifiant_recu.strip()))
+                except ValueError:
+                    continue
+            if evenements_deja_choisis:
+                queryset = queryset.exclude(pk__in=evenements_deja_choisis)
+        return queryset, use_distinct
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
@@ -4529,7 +4695,47 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             )
         )
 
+    def get_inlines(self, request, obj):
+        """
+        Les onglets en plus de la fiche. L'onglet « Réseaux sociaux » n'apparaît que
+        sur un événement déjà enregistré, et si le module « Réseaux sociaux » est allumé.
+        / The "Réseaux sociaux" tab only shows on a saved event, with the module on.
+
+        L'onglet « Badges » (app openbadge) n'apparaît que si le module est actif.
+        / The "Badges" tab (openbadge app) only shows when the module is on.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        inlines_de_la_fiche = list(super().get_inlines(request, obj))
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if obj is not None and module_reseaux_sociaux_actif:
+            inlines_de_la_fiche.append(PreparationCommunicationInline)
+        return inlines_avec_l_onglet_badges(inlines_de_la_fiche, BadgesDeLEvenementInline)
+
     def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
+        # À l'ouverture d'un événement existant, module « Réseaux sociaux » allumé :
+        # la préparation de communication est créée si elle n'existe pas, textes
+        # remplis depuis les modèles du lieu. AVANT super() : l'onglet lit cette
+        # préparation. La programmation ne la crée jamais (programmation.py).
+        # / Opening an existing event with the module on creates the preparation,
+        # texts filled from the templates. BEFORE super(): the tab reads it.
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if object_id and module_reseaux_sociaux_actif:
+            evenement_ouvert = self.get_object(request, unquote(object_id))
+            if evenement_ouvert is not None:
+                configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+                valeurs_de_depart = textes_depuis_les_modeles(
+                    evenement_ouvert, configuration_reseaux
+                )
+                # La mise en forme des images part du choix par défaut du lieu.
+                # / The image layout starts from the venue's default.
+                valeurs_de_depart["mode_image_post"] = configuration_reseaux.mode_des_images
+                valeurs_de_depart["mode_image_story"] = configuration_reseaux.mode_des_images
+                PreparationCommunication.objects.get_or_create(
+                    event=evenement_ouvert,
+                    defaults=valeurs_de_depart,
+                )
+
         # On enveloppe la vue d'ajout/édition pour transformer une IntegrityError
         # (contrainte unique name+datetime) en message propre plutôt qu'une 500.
         # Cas typique : double-clic sur "Enregistrer" / double soumission. La
@@ -4620,12 +4826,16 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 ).exclude(pk=evenement.pk).order_by('datetime')
             )
             if evenements_qui_bloquent_deja_la_ressource:
-                titres = []
+                liens_des_evenements = []
                 for autre_evenement in evenements_qui_bloquent_deja_la_ressource:
-                    titres.append(f"« {autre_evenement.name} »")
-                messages.warning(request, _(
-                    "La ressource « %(ressource)s » est déjà bloquée sur ce créneau par : %(evenements)s."
-                ) % {'ressource': ressource.name, 'evenements': ", ".join(titres)})
+                    liens_des_evenements.append(self._lien_et_horaire_de_l_evenement(autre_evenement))
+                # Chaque lien est déjà échappé par format_html : la jointure reste sûre.
+                # / Each link is already escaped by format_html: joining them stays safe.
+                messages.warning(request, format_html(
+                    _("La ressource « {ressource} » est déjà bloquée sur ce créneau par : {evenements}."),
+                    ressource=ressource.name,
+                    evenements=mark_safe(", ".join(liens_des_evenements)),
+                ))
 
         # 3. D'autres événements ont-ils lieu sur le même créneau ?
         # / 3. Do other events take place in the same time slot?
@@ -4648,15 +4858,58 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 .exclude(parent_id=evenement.parent_id)
             )
 
-        titres = []
+        liens_des_evenements = []
         for autre_evenement in autres_evenements_sur_le_creneau:
             deja_signale_pour_la_ressource = autre_evenement in evenements_qui_bloquent_deja_la_ressource
             if not deja_signale_pour_la_ressource:
-                titres.append(f"« {autre_evenement.name} »")
-        if titres:
-            messages.warning(request, _(
-                "D'autres événements ont lieu sur ce créneau : %(evenements)s."
-            ) % {'evenements': ", ".join(titres)})
+                liens_des_evenements.append(self._lien_et_horaire_de_l_evenement(autre_evenement))
+        if liens_des_evenements:
+            # Chaque lien est déjà échappé par format_html : la jointure reste sûre.
+            # / Each link is already escaped by format_html: joining them stays safe.
+            messages.warning(request, format_html(
+                _("D'autres événements ont lieu sur ce créneau : {evenements}."),
+                evenements=mark_safe(", ".join(liens_des_evenements)),
+            ))
+
+    def _lien_et_horaire_de_l_evenement(self, evenement: Event):
+        """
+        Rend le nom de l'événement, cliquable vers sa fiche dans l'admin,
+        suivi de son horaire. Exemple : « Concert » (Sam 5 mars 2035 10:00 → 12:00).
+        / Returns the event name, linked to its admin page, followed by its time slot.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Utilisé par _avertir_si_le_creneau_est_deja_occupe() pour les avertissements
+        « déjà bloquée » et « d'autres événements ».
+        / Used by _avertir_si_le_creneau_est_deja_occupe() for both warnings.
+        """
+        url_de_la_fiche = reverse(
+            f"{self.admin_site.name}:BaseBillet_event_change", args=[evenement.pk],
+        )
+
+        # Les dates en base sont en UTC : localtime les passe au fuseau du lieu.
+        # / Dates are stored in UTC: localtime converts them to the venue's time zone.
+        debut_local = timezone.localtime(evenement.datetime)
+        jour_de_la_semaine_abrege = date_format(debut_local, "D").capitalize()
+        horaire = f"{jour_de_la_semaine_abrege} {date_format(debut_local, 'DATETIME_FORMAT')}"
+
+        if evenement.end_datetime:
+            fin_locale = timezone.localtime(evenement.end_datetime)
+            # Même jour : l'heure de fin suffit. Sinon : la date de fin en entier.
+            # / Same day: the end time is enough. Otherwise: the full end date.
+            fin_le_meme_jour = fin_locale.date() == debut_local.date()
+            if fin_le_meme_jour:
+                horaire = f"{horaire} → {date_format(fin_locale, 'TIME_FORMAT')}"
+            else:
+                horaire = f"{horaire} → {date_format(fin_locale, 'DATETIME_FORMAT')}"
+
+        return format_html(
+            '<a href="{}" style="text-decoration: underline;" '
+            'data-testid="event-warning-creneau-link">« {} »</a> ({})',
+            url_de_la_fiche,
+            evenement.name,
+            horaire,
+        )
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
@@ -4679,6 +4932,87 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             for price in product.prices.filter(archived=False):
                 get_or_create_price_sold(price=price, event=obj)
 
+        # Module « Réseaux sociaux » : les annonces suivent le statut de communication
+        # (programmer, reprogrammer, annuler). APRÈS super() : l'onglet « Réseaux
+        # sociaux » y a enregistré les textes et les comptes à mentionner.
+        # save_related() est aussi appelé par la colonne éditable de la liste
+        # (list_editable) : c'est l'unique point d'entrée des deux chemins.
+        # / Social networks module: announcements follow the communication status.
+        # AFTER super(): the tab's texts are saved. Also called by list_editable.
+        module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+        if module_reseaux_sociaux_actif:
+            la_date_a_change = "datetime" in form.changed_data
+            statut_avant_la_synchronisation = obj.statut_communication
+            erreurs_de_programmation = synchroniser_les_publications(obj, la_date_a_change)
+
+            # Programmation réussie : l'événement vient de passer à « Programmée », ou il
+            # l'était et sa date a changé (reprogrammé). Le message mène à la liste des
+            # publications, filtrée sur le nom de l'événement (recherche de la liste :
+            # un filtre sur l'événement n'est pas dans list_filter, Django le refuserait).
+            # / Successful scheduling: just became "scheduled", or rescheduled after a
+            # date change. The message links to the publications list, searched by name.
+            l_evenement_vient_d_etre_programme = (
+                not erreurs_de_programmation
+                and obj.statut_communication == Event.COMMUNICATION_PROGRAMMEE
+                and (
+                    statut_avant_la_synchronisation != Event.COMMUNICATION_PROGRAMMEE
+                    or la_date_a_change
+                )
+            )
+            if l_evenement_vient_d_etre_programme:
+                nombre_d_annonces_prevues = Publication.objects.filter(
+                    event=obj,
+                    etat=Publication.ETAT_PREVUE,
+                    reseau__in=[
+                        Publication.RESEAU_INSTAGRAM,
+                        Publication.RESEAU_MASTODON,
+                    ],
+                ).count()
+                adresse_de_la_liste_des_publications = (
+                    reverse("staff_admin:reseaux_sociaux_publication_changelist")
+                    + "?"
+                    + urlencode({"q": obj.name})
+                )
+                messages.success(
+                    request,
+                    format_html(
+                        '{} <a href="{}" style="text-decoration: underline;">{}</a>',
+                        _(
+                            "Programmation de « %(nom)s » prévue : %(nombre)s annonce(s). "
+                            "Vous pouvez la vérifier dans"
+                        )
+                        % {"nom": obj.name, "nombre": nombre_d_annonces_prevues},
+                        adresse_de_la_liste_des_publications,
+                        _("la liste des publications"),
+                    ),
+                )
+            # Un seul message par événement, avec son nom en lien vers son onglet
+            # « Réseaux sociaux ». Depuis la colonne éditable de la liste, plusieurs
+            # événements peuvent échouer d'un coup : le nom dit lequel.
+            # / One message per event, its name linking to its tab: from the list's
+            # editable column, several events can fail at once.
+            if erreurs_de_programmation:
+                # format_html_join attend une liste de tuples : un tuple par ligne.
+                # / format_html_join expects one tuple per line.
+                lignes_de_la_liste = []
+                for message_d_erreur in erreurs_de_programmation:
+                    lignes_de_la_liste.append((message_d_erreur,))
+                adresse_de_l_onglet_reseaux_sociaux = (
+                    reverse("staff_admin:BaseBillet_event_change", args=[obj.pk])
+                    + "#preparation_communication"
+                )
+                messages.error(
+                    request,
+                    format_html(
+                        '{} <a href="{}" style="text-decoration: underline;">{}</a> :'
+                        '<ul style="margin: 4px 0 0 18px; list-style: disc;">{}</ul>',
+                        _("Annonces non programmées pour"),
+                        adresse_de_l_onglet_reseaux_sociaux,
+                        obj.name,
+                        format_html_join("", "<li>{}</li>", lignes_de_la_liste),
+                    ),
+                )
+
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 
@@ -4694,7 +5028,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
     def has_custom_actions_row_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 
-    @display(description=_("Valid tickets"))
+    @display(description=_("Billets"))
     def display_valid_tickets_count(self, instance: Event):
         # Use annotated value to avoid N+1; fallback to method if not present (e.g., detail page)
         count = getattr(instance, 'valid_tickets_count_annotated', None)
@@ -4728,32 +5062,76 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 colonnes_sans_ressource.append(nom_de_la_colonne)
         return colonnes_sans_ressource
 
+    def formfield_for_choice_field(self, db_field, request, **kwargs):
+        """
+        Restreint les choix du « Statut de la com' » quand le module
+        « Réseaux sociaux » est éteint : « Pas besoin », « À faire » et « Faite ».
+        « Programmée » n'a pas de sens sans le module : rien ne publie.
+        Avec le module, les quatre statuts sont proposés.
+        / Without the social networks module, "No need", "To do" and "Done" are
+        offered: "Scheduled" means nothing without the module.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Cette méthode sert à la fiche ET à la colonne éditable de la liste
+        (list_editable) : Django construit les deux formulaires avec elle.
+        / Used by both the change form and the list_editable column.
+        """
+        champ_est_le_statut_de_communication = db_field.name == "statut_communication"
+        if champ_est_le_statut_de_communication:
+            module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
+
+            # Si un événement du lieu est déjà « Programmée », « Programmée » reste
+            # proposé. Sinon son menu n'aurait pas sa valeur : le navigateur enverrait
+            # le premier choix et l'enregistrement effacerait le statut sans prévenir.
+            # / If an event is already scheduled, keep "Scheduled": otherwise saving
+            # would silently reset its status.
+            un_evenement_est_programme = Event.objects.filter(
+                statut_communication=Event.COMMUNICATION_PROGRAMMEE
+            ).exists()
+
+            if not module_reseaux_sociaux_actif and not un_evenement_est_programme:
+                choix_sans_le_module = []
+                for valeur_du_choix, libelle_du_choix in Event.CHOIX_DU_STATUT_DE_COMMUNICATION:
+                    if valeur_du_choix != Event.COMMUNICATION_PROGRAMMEE:
+                        choix_sans_le_module.append((valeur_du_choix, libelle_du_choix))
+                kwargs["choices"] = choix_sans_le_module
+        return super().formfield_for_choice_field(db_field, request, **kwargs)
+
     def get_fieldsets(self, request, obj=None):
         """
-        Les blocs de la fiche événement. Sans le module réservation, le champ
-        « Ressource bloquée » n'a pas de sens : on le retire du bloc « Interne ».
-        / Without the booking module, the "Blocked resource" field is removed.
+        Les blocs de la fiche événement. Un champ lié à un module éteint n'a pas de
+        sens : on le retire de la fiche.
+        - Sans le module réservation : « Ressource bloquée » (bloc « Interne »).
+        - Sans le module bénévolat : « Afficher une invitation au planning bénévole ».
+        / Fields tied to a module that is off are removed from the form.
 
         LOCALISATION : Administration/admin_tenant.py
         """
         fieldsets_de_la_fiche = super().get_fieldsets(request, obj)
-        module_reservation_actif = Configuration.get_solo().module_booking
-        if module_reservation_actif:
+        config = Configuration.get_solo()
+
+        champs_a_retirer = []
+        if not config.module_booking:
+            champs_a_retirer.append("ressource_bloquee")
+        if not config.module_benevolat:
+            champs_a_retirer.append("afficher_invitation_benevolat")
+        if not champs_a_retirer:
             return fieldsets_de_la_fiche
 
         # On reconstruit la liste : `fieldsets` est un attribut de la classe, il ne
         # doit pas être modifié en place.
         # / Rebuild the list: `fieldsets` is a class attribute, never mutate it.
-        fieldsets_sans_ressource = []
+        fieldsets_sans_les_champs_retires = []
         for titre_du_bloc, options_du_bloc in fieldsets_de_la_fiche:
             champs_du_bloc = []
             for nom_du_champ in options_du_bloc["fields"]:
-                if nom_du_champ != "ressource_bloquee":
+                if nom_du_champ not in champs_a_retirer:
                     champs_du_bloc.append(nom_du_champ)
-            options_sans_ressource = dict(options_du_bloc)
-            options_sans_ressource["fields"] = tuple(champs_du_bloc)
-            fieldsets_sans_ressource.append((titre_du_bloc, options_sans_ressource))
-        return fieldsets_sans_ressource
+            options_du_bloc_filtre = dict(options_du_bloc)
+            options_du_bloc_filtre["fields"] = tuple(champs_du_bloc)
+            fieldsets_sans_les_champs_retires.append((titre_du_bloc, options_du_bloc_filtre))
+        return fieldsets_sans_les_champs_retires
 
     @display(description=_("Event start"), ordering="datetime")
     def display_datetime_with_weekday(self, instance: Event):
@@ -4891,6 +5269,11 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         # Set published to False
         duplicate.published = False
 
+        # Le doublon n'a encore aucune publication : il repart à « Pas besoin de
+        # com' ». Sinon il hériterait d'un statut « Programmée » sans rien derrière.
+        # / The duplicate has no publication yet: reset its communication status.
+        duplicate.statut_communication = Event.COMMUNICATION_PAS_BESOIN
+
         # Adjust the date based on the date_adjustment parameter
         if date_adjustment == "day":
             # Add 1 day to the date
@@ -4923,6 +5306,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         # duplicate.options_radio.set(obj.options_radio.all())
         # duplicate.options_checkbox.set(obj.options_checkbox.all())
         duplicate.carrousel.set(obj.carrousel.all())
+        self._dupliquer_la_preparation_de_communication(obj, duplicate)
 
         # Duplicate child events of type ACTION
         for child in obj.children.filter(categorie=Event.ACTION):
@@ -4934,6 +5318,10 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
 
             # Child events should be published
             child_duplicate.published = True
+
+            # Le doublon d'un enfant repart lui aussi à « Pas besoin de com' ».
+            # / The child's duplicate also resets its communication status.
+            child_duplicate.statut_communication = Event.COMMUNICATION_PAS_BESOIN
 
             # Adjust the date based on the date_adjustment parameter
             if date_adjustment == "day":
@@ -4966,8 +5354,49 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             # child_duplicate.options_radio.set(child.options_radio.all())
             # child_duplicate.options_checkbox.set(child.options_checkbox.all())
             child_duplicate.carrousel.set(child.carrousel.all())
+            self._dupliquer_la_preparation_de_communication(child, child_duplicate)
 
         return duplicate
+
+    def _dupliquer_la_preparation_de_communication(self, evenement_original, evenement_doublon):
+        """
+        Donne au doublon la préparation de com' de l'original (onglet « Réseaux sociaux »).
+        / Gives the duplicate the original's social networks preparation.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Sont recopiés : les comptes à mentionner, la mise en forme des images et les images de remplacement (le
+        doublon pointe vers les mêmes fichiers). Les textes sont régénérés depuis les
+        modèles du lieu : ils reprennent la date du doublon. Les publications ne sont
+        jamais recopiées : elles appartiennent à l'original.
+        Sans préparation sur l'original, rien n'est créé : la fiche du doublon la
+        créera à sa première ouverture (EventAdmin.changeform_view).
+        / Mentions and images are copied, texts regenerated, publications never copied.
+        """
+        preparation_originale = PreparationCommunication.objects.filter(
+            event=evenement_original
+        ).first()
+        if preparation_originale is None:
+            return
+
+        textes_du_doublon = textes_depuis_les_modeles(
+            evenement_doublon,
+            ConfigurationReseauxSociaux.get_solo(),
+            mentions_instagram=preparation_originale.mentions_instagram,
+            mentions_mastodon=preparation_originale.mentions_mastodon,
+        )
+        PreparationCommunication.objects.create(
+            event=evenement_doublon,
+            texte_instagram=textes_du_doublon["texte_instagram"],
+            texte_mastodon=textes_du_doublon["texte_mastodon"],
+            texte_relance_mastodon=textes_du_doublon["texte_relance_mastodon"],
+            mentions_instagram=preparation_originale.mentions_instagram,
+            mentions_mastodon=preparation_originale.mentions_mastodon,
+            image_post=preparation_originale.image_post,
+            image_story=preparation_originale.image_story,
+            mode_image_post=preparation_originale.mode_image_post,
+            mode_image_story=preparation_originale.mode_image_story,
+        )
 
     @action(
         description=_("Approuver et publier la proposition"),
@@ -5250,8 +5679,8 @@ class ReservationAddAdmin(ModelForm):
         # / "price" is "event_uuid:price_uuid": the event is explicit (a rate can
         #   be shared across events). Materialize ProductSold/PriceSold if needed.
         event, price = self._extraire_evenement_et_tarif(cleaned_data.pop('price'))
-        productsold, _created = ProductSold.objects.get_or_create(
-            product=price.product, event=event,
+        productsold = obtenir_ou_creer_produit_vendu(
+            produit=price.product, evenement=event,
         )
         pricesold, _created = PriceSold.objects.get_or_create(
             productsold=productsold, price=price, prix=price.prix,
@@ -5593,6 +6022,7 @@ class ReservationAdmin(ModelAdmin):
                 "to_mail",
                 "mail_send",
                 "mail_error",
+                "codes_promo_de_la_reservation",
             )
         return ()
 
@@ -5604,6 +6034,7 @@ class ReservationAdmin(ModelAdmin):
         'tickets_count',
         # 'options_str',
         'total_paid',
+        'codes_promo_de_la_reservation',
     )
     # readonly_fields = list_display
 
@@ -5675,12 +6106,20 @@ class ReservationAdmin(ModelAdmin):
         errors = []
         for resa in reservations_cochees:
             try:
+                # Ce que l'annulation a vraiment rendu, pour le mail, sur toutes les
+                # réservations touchées (un pass annule aussi ses autres événements).
+                # / What was refunded, over every touched reservation (a pass too).
+                reservations_concernees = reservations_concernees_par_l_annulation(resa)
+                montant_paye_avant_l_annulation = montant_paye_par_les_reservations(reservations_concernees)
                 msg = resa.cancel_and_refund_resa(
                     annulation_par_l_admin=True,
                     moyen_rembourse=moyen_choisi,
                 )
+                montant_rembourse_en_centimes = dec_to_int(
+                    montant_paye_avant_l_annulation - montant_paye_par_les_reservations(reservations_concernees)
+                )
                 try:
-                    send_reservation_cancellation_user.delay(str(resa.uuid))
+                    send_reservation_cancellation_user.delay(str(resa.uuid), montant_rembourse_en_centimes)
                 except Exception as ce:
                     logger.error(f"Failed to queue reservation cancellation email for {resa.uuid}: {ce}")
                 success_count += 1
@@ -5699,13 +6138,21 @@ class ReservationAdmin(ModelAdmin):
     def tickets_count(self, instance: Reservation):
         return instance.tickets.filter(status__in=[Ticket.SCANNED, Ticket.NOT_SCANNED]).count()
 
+    @display(description=_("Codes promo"))
+    def codes_promo_de_la_reservation(self, instance: Reservation):
+        # Les codes promo lus sur les lignes de vente (Reservation.noms_des_codes_promo).
+        # / Promo codes read on the sale lines.
+        return instance.noms_des_codes_promo()
+
     # @display(description=_("Options"))
     # def options_str(self, instance: Reservation):
     #     return " - ".join([option.name for option in instance.options.all()])
 
     # Deux boutons d'envoi, jamais affichés en même temps :
     # - « renvoyer les billets » : la réservation a au moins un billet valide ;
-    # - « valider et envoyer » : la réservation attend la validation du mail (FREERES).
+    # - « valider et envoyer » : une ancienne réservation gratuite encore en FREERES (F),
+    #   qui attend l'activation du compte. Les nouvelles réservations gratuites sont
+    #   toujours FA (BaseBillet/validators.py, TicketCreator).
     # / Two sending buttons, never shown together.
     actions_detail = ["send_ticket_to_mail", "validate_and_send_ticket_to_mail", ]
 
@@ -5734,13 +6181,15 @@ class ReservationAdmin(ModelAdmin):
     )
     def validate_and_send_ticket_to_mail(self, request, object_id):
         """
-        Valide une réservation gratuite en attente du mail, puis envoie les billets.
-        / Validates a free booking waiting for email validation, then sends the tickets.
+        Valide une ancienne réservation gratuite en attente (FREERES), puis envoie les billets.
+        / Validates an old pending free booking (FREERES), then sends the tickets.
 
         LOCALISATION : Administration/admin_tenant.py
 
         Le bouton n'apparaît que si la réservation est en FREERES (F).
         Voir has_validate_and_send_ticket_to_mail_permission.
+        Seules d'anciennes réservations sont en F : une réservation gratuite est créée
+        directement en FA (BaseBillet/validators.py, TicketCreator).
 
         Pas de contrôle de jauge ici : l'admin valide en connaissance de cause.
         Le compte de l'utilisateur reste non activé : seule la réservation est validée.
@@ -5769,8 +6218,9 @@ class ReservationAdmin(ModelAdmin):
 
     def has_send_ticket_to_mail_permission(self, request, object_id):
         # Bouton « renvoyer les billets » : affiché seulement s'il y a au moins un billet valide.
-        # Sans billet valide (attente du mail, annulée, non payée), le mail partirait sans PDF,
-        # et ticket_celery_mailer forcerait quand même la réservation en VALID.
+        # Sans billet valide (ancienne réservation gratuite en attente, annulée, non payée),
+        # le mail partirait sans PDF, et ticket_celery_mailer forcerait quand même la
+        # réservation en VALID.
         # Unfold appelle cette méthode pour afficher le bouton ET à l'appel de l'URL.
         # / "Resend tickets" button: shown only if the booking has at least one valid ticket.
         if not TenantAdminPermissionWithRequest(request):
@@ -5782,9 +6232,9 @@ class ReservationAdmin(ModelAdmin):
         return reservation_a_au_moins_un_billet_valide
 
     def has_validate_and_send_ticket_to_mail_permission(self, request, object_id):
-        # Bouton « valider et envoyer » : affiché seulement si la réservation attend
-        # la validation du mail (FREERES).
-        # / "Validate and send" button: shown only for bookings waiting for email validation.
+        # Bouton « valider et envoyer » : affiché seulement pour une ancienne réservation
+        # gratuite encore en FREERES (F), qui attend l'activation du compte.
+        # / "Validate and send" button: shown only for an old pending free booking (FREERES).
         if not TenantAdminPermissionWithRequest(request):
             return False
         reservation_attend_la_validation_du_mail = Reservation.objects.filter(
@@ -5804,6 +6254,32 @@ class ReservationAdmin(ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+def description_du_scan_du_billet(billet):
+    """
+    Texte « quand et par qui » d'un billet scanné, pour l'admin.
+    Ex. « 12/12/2026 21:04 — Entrée nord ». Une partie inconnue est omise : un billet
+    scanné avant ce suivi n'a ni heure ni auteur.
+    / "When and by whom" text of a scanned ticket, for the admin.
+
+    LOCALISATION : Administration/admin_tenant.py
+    Utilisée par TicketAdmin (colonne « Scan » et fiche du billet).
+    """
+    if billet.status != Ticket.SCANNED:
+        return _("Pas encore scanné")
+
+    morceaux_du_texte = []
+    if billet.scanned_at is not None:
+        heure_locale_du_scan = timezone.localtime(billet.scanned_at)
+        morceaux_du_texte.append(heure_locale_du_scan.strftime("%d/%m/%Y %H:%M"))
+    nom_de_qui_a_scanne = billet.nom_de_qui_a_scanne()
+    if nom_de_qui_a_scanne is not None:
+        morceaux_du_texte.append(nom_de_qui_a_scanne)
+
+    if not morceaux_du_texte:
+        return _("Scanné (heure et auteur inconnus)")
+    return " — ".join(morceaux_du_texte)
 
 
 class TicketChangeAdmin(ModelForm):
@@ -5855,11 +6331,37 @@ class TicketCustomFormSection(TemplateSection):
     verbose_name = _("Custom form answers")
 
 
+class TicketFilterPrice(DropdownFilter):
+    # Liste déroulante avec recherche (Unfold)
+    title = _("-> Prix vendu")
+    parameter_name = 'price_sold'
+
+    def lookups(self, request, model_admin):
+        event_future = request.GET.get("event_future",None)
+
+        # Filtre seulement les prix lié à des produit de type billet,
+        # qui sont publié et qui ne sont PAS archivé
+        prices = Price.objects.filter(archived=False, publish=True, product__categorie_article__in=[Product.BILLET,Product.FREERES])
+
+        # Si on filtre aussi les billets sur l'évenement, affiche seulement les prix qui y sont lié
+        if event_future:
+            prices = prices.filter(product__event=event_future)
+
+        return [(str(p.pk), str(p)) for p in prices]
+
+    def queryset(self, request, queryset):
+        if self.value():
+            if queryset.model == Ticket:
+                return queryset.filter(pricesold__price=self.value())
+        return queryset
+
+
 @admin.register(Ticket, site=staff_admin_site)
-class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAdmin):
+class TicketAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, ModelAdmin, ExportActionModelAdmin):
     ordering = ('-reservation__datetime',)
     list_filter = [
         EventFutureFilter,
+        TicketFilterPrice,
         EventPastFilter,
         TicketValidFilter,
         "reservation__datetime",
@@ -5882,6 +6384,7 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
         # 'options',
         'product_name',
         'price_name',
+        'code_promo_du_billet',
         'state',
         'scan',
         'reservation__datetime',
@@ -5890,7 +6393,7 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
     resource_classes = [TicketExportResource]
     export_form_class = ExportForm
 
-    actions = ["action_unscan_selected", "action_cancel_refund_selected"]
+    actions = ["action_unscan_selected", "action_cancel_refund_selected", "export_pdf_selected"]
 
     # Expandable section to display parent reservation custom form answers
     list_sections = [TicketCustomFormSection]
@@ -5901,13 +6404,46 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
     # Formulaire de modification
     form = TicketChangeAdmin
 
+    # Quand et par qui le billet a été scanné, en lecture seule.
+    # / When and by whom the ticket was scanned, read-only.
+    readonly_fields = ["scan_du_billet", "code_promo_du_billet"]
+
+    @admin.action(description=_("Exporter les billets sélectionnés en PDF"))
+    def export_pdf_selected(self, request, queryset):
+        files = []
+        # Parcours tout les billets et les convertis en dictionnaire
+        # {pdf : LE_PDF_EN_BINAIRE, name : LE_NOM_DU_FICHIER_PDF}
+        for billet in queryset:
+            pdf_binary = create_ticket_pdf(billet)
+            files.append({"pdf":pdf_binary, "name":billet.pdf_filename()})
+
+        # Crée un fichier ZIP
+        outfile = io.BytesIO()
+        with zipfile.ZipFile(outfile, 'w') as zf:
+            # Parcours les fichiers et les ajoute au ZIP
+            for file in files:
+                zf.writestr("{}.pdf".format(file["name"]), file["pdf"])
+
+
+        # Create the HTTP response and return the zip
+        response = HttpResponse(outfile.getvalue(), content_type='application/octet-stream')
+        response['Content-Disposition'] = f'attachment; filename={_("billets")}.zip'
+
+        return response
+
+
     @admin.action(description=_("Unscan selected tickets"))
     def action_unscan_selected(self, request, queryset):
         updated = 0
         skipped = 0
         for ticket in queryset.select_related('reservation'):
             if ticket.status == Ticket.SCANNED:
+                # Un billet dé-scanné n'a plus de scan : on efface aussi qui et quand.
+                # / An unscanned ticket has no scan anymore: clear who and when too.
                 ticket.status = Ticket.NOT_SCANNED
+                ticket.scanned_by = None
+                ticket.scanned_by_user = None
+                ticket.scanned_at = None
                 ticket.save()
                 updated += 1
             else:
@@ -5982,12 +6518,17 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
                 total_in_resa = resa.tickets.count()
                 if len(selected_tickets) == total_in_resa:
                     # All tickets of reservation selected -> cancel whole reservation
+                    reservations_concernees = reservations_concernees_par_l_annulation(resa)
+                    montant_paye_avant_l_annulation = montant_paye_par_les_reservations(reservations_concernees)
                     msg = resa.cancel_and_refund_resa(
                         annulation_par_l_admin=True,
                         moyen_rembourse=moyen_choisi,
                     )
+                    montant_rembourse_en_centimes = dec_to_int(
+                        montant_paye_avant_l_annulation - montant_paye_par_les_reservations(reservations_concernees)
+                    )
                     try:
-                        send_reservation_cancellation_user.delay(str(resa.uuid))
+                        send_reservation_cancellation_user.delay(str(resa.uuid), montant_rembourse_en_centimes)
                     except Exception as ce:
                         logger.error(f"Failed to queue reservation cancellation email for {resa.uuid}: {ce}")
                     resa_success += 1
@@ -5995,13 +6536,21 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
                     # Partial selection -> cancel each selected ticket
                     for t in selected_tickets:
                         try:
+                            reservations_concernees = reservations_concernees_par_l_annulation(resa, t)
+                            montant_paye_avant_l_annulation = montant_paye_par_les_reservations(
+                                reservations_concernees
+                            )
                             msg = resa.cancel_and_refund_ticket(
                                 t,
                                 annulation_par_l_admin=True,
                                 moyen_rembourse=moyen_choisi,
                             )
+                            montant_rembourse_en_centimes = dec_to_int(
+                                montant_paye_avant_l_annulation
+                                - montant_paye_par_les_reservations(reservations_concernees)
+                            )
                             try:
-                                send_ticket_cancellation_user.delay(str(t.uuid))
+                                send_ticket_cancellation_user.delay(str(t.uuid), montant_rembourse_en_centimes)
                             except Exception as ce:
                                 logger.error(f"Failed to queue ticket cancellation email for {t.uuid}: {ce}")
                             ticket_success += 1
@@ -6039,12 +6588,31 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
         return (
             queryset
             .select_related('reservation', 'reservation__event', 'reservation__event__parent',
-                            'reservation__user_commande')
+                            'reservation__user_commande', 'scanned_by', 'scanned_by_user')
             .prefetch_related(
                 # 'reservation__options',
                 'reservation__tickets__pricesold__price__product__form_fields',
+                # Les lignes de vente des réservations, avec leur code promo : lues par
+                # Ticket.ligne_de_vente() pour la colonne « Code promo » et l'export
+                # (code promo, moyen de paiement). Sans ce préchargement, une requête
+                # par billet. L'export passe aussi par ce get_queryset.
+                # / Sale lines with their promo code, read by Ticket.ligne_de_vente()
+                # for the column and the export. Without it: one query per ticket.
+                Prefetch(
+                    'reservation__lignearticles',
+                    queryset=LigneArticle.objects.select_related('promotional_code'),
+                ),
             )
         )
+
+    @admin.display(description=_("Code promo"))
+    def code_promo_du_billet(self, obj: Ticket):
+        # Le code promo utilisé pour acheter le billet (Ticket.code_promo).
+        # / The promo code used to buy the ticket.
+        code_promo = obj.code_promo()
+        if code_promo is None:
+            return ""
+        return code_promo.name
 
     @admin.display(ordering='reservation__datetime', description=_('Booked at'))
     def reservation__datetime(self, obj):
@@ -6067,7 +6635,10 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
         return None, obj.get_status_display()
 
     # noinspection PyTypeChecker
-    @display(description=_("Scan"), label={True: "success"})
+    # La clé du label doit exister dans le dictionnaire : sinon Unfold affiche la clé
+    # (« - » pour None) au lieu du texte.
+    # / The label key must exist in the dict, otherwise Unfold shows the key, not the text.
+    @display(description=_("Scan"), label={True: "success", "scanned": "warning"})
     def scan(self, obj: Ticket):
         if obj.status == Ticket.NOT_SCANNED:
             scan_one = _("SCAN 1")
@@ -6081,7 +6652,13 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
                 )
             return True, format_html(
                 f'<button><a href="{reverse("staff_admin:ticket-scann", args=[obj.pk])}" class="button">{scan_one}</a></button>&nbsp;')
+        if obj.status == Ticket.SCANNED:
+            return "scanned", description_du_scan_du_billet(obj)
         return None, ""
+
+    @admin.display(description=_("Scan"))
+    def scan_du_billet(self, obj: Ticket):
+        return description_du_scan_du_billet(obj)
 
     def get_urls(self):
         urls = super().get_urls()
@@ -6095,6 +6672,11 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
         return custom_urls + urls
 
     def scanner(self, request, ticket_pk, *arg, **kwarg):
+        # TODO : ce scan depuis l'admin n'a pas de verrou (select_for_update) et fait un
+        # save() complet. Un scan simultané par l'application Scan peut donc passer
+        # aussi. Modèle à suivre : BaseBillet/views_scan.py,
+        # chercher_le_billet_verrouille() et passer_le_billet_en_scanne_s_il_est_valide().
+        # / TODO: no row lock and a full save(); see the Scan API helpers in views_scan.py.
         list_to_scan = []
         ticket = Ticket.objects.get(pk=ticket_pk)
         list_to_scan.append(ticket)
@@ -6104,10 +6686,22 @@ class TicketAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelAd
 
         for ticket in list_to_scan:
             if ticket.status == Ticket.NOT_SCANNED:
+                # Scan depuis l'admin : on garde le compte connecté et l'heure.
+                # Pas d'appareil Scan dans ce cas.
+                # / Admin scan: keep the logged-in account and the time. No Scan device.
                 ticket.status = Ticket.SCANNED
+                ticket.scanned_by = None
+                ticket.scanned_by_user = request.user
+                ticket.scanned_at = timezone.now()
                 ticket.save()
 
-        return redirect(request.META["HTTP_REFERER"])
+        # Sans en-tête Referer (lien ouvert directement), on revient à la liste des billets.
+        # / Without a Referer header, go back to the ticket list.
+        page_precedente = request.META.get(
+            "HTTP_REFERER",
+            reverse("staff_admin:BaseBillet_ticket_changelist"),
+        )
+        return redirect(page_precedente)
 
     @display(description=_("Ticket n°"))
     def ticket(self, instance: Ticket):
@@ -6434,7 +7028,7 @@ class TenantAdmin(ModelAdmin):
 
 
 @admin.register(RootConfiguration, site=staff_admin_site)
-class RootConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
+class RootConfigurationAdmin(SingletonAdmin):
     """
     Config ROOT — ici on n'expose QUE la whitelist des domaines d'integration
     iframe (bloc IFRAME de l'app pages). JAMAIS les cles Stripe/Fedow. Reserve au
@@ -6478,7 +7072,7 @@ class RootConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
 ### Connect
 
 @admin.register(FederationConfiguration, site=staff_admin_site)
-class FederationConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
+class FederationConfigurationAdmin(SingletonAdmin):
     compressed_fields = True
     warn_unsaved_form = True
 
@@ -6508,6 +7102,7 @@ class FederationConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
         (_("Agenda participatif"), {"fields": (
             "module_agenda_participatif",
             "proposition_anonyme_autorisee",
+            "autoriser_un_autre_lieu",
             "tag_auto_proposition",
         )}),
     )
@@ -6609,7 +7204,7 @@ class GhostConfigAddform(ModelForm):
 
 
 @admin.register(GhostConfig, site=staff_admin_site)
-class GhostConfigAdmin(SingletonModelAdmin, ModelAdmin):
+class GhostConfigAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 
@@ -6743,7 +7338,7 @@ class FormbricksConfigAddform(ModelForm):
 
 
 @admin.register(FormbricksConfig, site=staff_admin_site)
-class FormbricksConfigAdmin(SingletonModelAdmin, ModelAdmin):
+class FormbricksConfigAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 
@@ -6871,7 +7466,7 @@ class BrevoConfigAddform(ModelForm):
 
 
 @admin.register(BrevoConfig, site=staff_admin_site)
-class BrevoConfigAdmin(SingletonModelAdmin, ModelAdmin):
+class BrevoConfigAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 
@@ -6897,8 +7492,14 @@ class BrevoConfigAdmin(SingletonModelAdmin, ModelAdmin):
         defaults.update(kwargs)
         return super().get_form(request, obj, **defaults)
 
-    def save_model(self, request, obj: FormbricksConfig, form, change):
-        if change:
+    def save_model(self, request, obj: BrevoConfig, form, change):
+        # On chiffre SEULEMENT une clé qui vient d'être saisie (formulaire d'ajout).
+        # Le formulaire de modification n'a pas de champ de clé : obj.api_key y est
+        # déjà chiffrée. La chiffrer encore enverrait à Brevo un jeton illisible,
+        # et Brevo répondrait « Key not found ».
+        # / Encrypt ONLY a freshly typed key. Re-encrypting the stored key breaks it.
+        une_nouvelle_cle_a_ete_saisie = "api_key" in form.changed_data
+        if change and une_nouvelle_cle_a_ete_saisie:
             obj.set_api_key(obj.api_key)
             messages.success(request, _("Clé Api chiffrée"))
 
@@ -6921,11 +7522,11 @@ class BrevoConfigAdmin(SingletonModelAdmin, ModelAdmin):
             messages.success(request, _("Api OK"))
         except ApiException as e:
             brevo_config.last_log = f"{e}"
-            logger.warning("ApiException when calling AccountApi->get_account: %s\n" % e)
+            logger.warning("ApiException when calling AccountApi->get_account: %s" % e)
             messages.error(request, _(f"Api not OK : {e}"))
         except Exception as e:
             brevo_config.last_log = f"{type(e)} - {e}"
-            logger.error("Exception when calling AccountApi->get_account: %s\n" % e)
+            logger.error("Exception when calling AccountApi->get_account: %s" % e)
             messages.error(request, f"Error : {type(e)} - {e}")
 
         brevo_config.save()
@@ -7012,7 +7613,7 @@ class AssetAdmin(ModelAdmin):
 
     # On affiche que les assets non adhésions + origin + fédéré
     def get_queryset(self, request):
-        logger.info(f"get_queryset AssetAdmin : {request.user}")
+        logger.info(f"get_queryset AssetAdmin : user {uuid_court(request.user.pk)}")
         # Synchronise les assets acceptes depuis Fedow, seulement si le lieu y est
         # relie. Sinon, instancier FedowAPI lance create_place() (handshake reseau
         # involontaire) et plante sur un lieu sans admin, comme `meta` : la page
@@ -7288,7 +7889,7 @@ class AssetAdmin(ModelAdmin):
 
 
 @admin.register(CrowdConfig, site=staff_admin_site)
-class CrowdConfigAdmin(SingletonModelAdmin, ModelAdmin):
+class CrowdConfigAdmin(SingletonAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
 

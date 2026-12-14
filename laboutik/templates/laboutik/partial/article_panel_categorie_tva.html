@@ -1,0 +1,74 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — CHANGER DE CATÉGORIE : QUELLE TVA ? (mode gérant)
+/ Article panel — change category: which VAT? (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_categorie_tva.html
+
+Rendu par ArticlePanelViewSet.categorie_choisir() (laboutik/views.py) quand la
+catégorie choisie a une TVA différente de celle de l'article. Rien n'est encore
+enregistré.
+
+FLUX :
+1. Le gérant touche une catégorie (article_panel_categorie.html).
+2. Sa TVA diffère de celle de l'article : cet écran s'affiche.
+3. « Prendre » ou « Garder » renvoie le même POST, avec tva_de_la_categorie.
+   Le serveur enregistre la catégorie (et la TVA si « prendre »), puis revient
+   sur l'écran « Catégorie » avec un message ; la grille se recharge.
+4. « ← Retour » revient à la liste des catégories, sans rien changer.
+/ Take the category VAT or keep the article's; Back changes nothing.
+
+Variables : product, nouvelle_categorie, url_retour
+{% endcomment %}
+{% translate "Changer de catégorie" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre url_retour=url_retour %}
+
+{% blocktrans with taux=nouvelle_categorie.tva.tva_rate|floatformat:"-2" asvar tva_de_la_categorie %}TVA {{ taux }} %{% endblocktrans %}
+{% if product.tva %}
+    {% blocktrans with taux=product.tva.tva_rate|floatformat:"-2" asvar tva_de_l_article %}TVA {{ taux }} %{% endblocktrans %}
+{% else %}
+    {% translate "aucune TVA (taux par défaut du lieu)" as tva_de_l_article %}
+{% endif %}
+
+<div class="panel-body" data-loading-states data-testid="panel-categorie-tva">
+    <p class="panel-question">
+        {% blocktrans with categorie=nouvelle_categorie.name taux=nouvelle_categorie.tva.tva_rate|floatformat:"-2" %}TVA de la catégorie « {{ categorie }} » : {{ taux }} %.{% endblocktrans %}
+        <br>
+        {% if product.tva %}
+            {% blocktrans with article=product.name taux=product.tva.tva_rate|floatformat:"-2" %}TVA de « {{ article }} » : {{ taux }} %.{% endblocktrans %}
+        {% else %}
+            {% blocktrans with article=product.name %}« {{ article }} » n'a pas de TVA : le taux par défaut du lieu s'applique.{% endblocktrans %}
+        {% endif %}
+    </p>
+
+    <button class="panel-choix-btn"
+            style="{% if nouvelle_categorie.couleur_fond %}--choix-fond: {{ nouvelle_categorie.couleur_fond }};{% endif %}{% if nouvelle_categorie.couleur_texte %}--choix-texte: {{ nouvelle_categorie.couleur_texte }};{% endif %}"
+            hx-post="/laboutik/article-panel/{{ product.uuid }}/categorie/"
+            hx-vals='{"categorie_uuid": "{{ nouvelle_categorie.uuid }}", "tva_de_la_categorie": "prendre"}'
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-categorie-tva-prendre">
+        <span class="panel-choix-label">
+            {% translate "Prendre la TVA de la catégorie" %}
+            <span class="panel-choix-detail">{{ tva_de_la_categorie }}</span>
+        </span>
+    </button>
+
+    <button class="panel-choix-btn"
+            hx-post="/laboutik/article-panel/{{ product.uuid }}/categorie/"
+            hx-vals='{"categorie_uuid": "{{ nouvelle_categorie.uuid }}", "tva_de_la_categorie": "garder"}'
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-categorie-tva-garder">
+        <span class="panel-choix-label">
+            {% translate "Garder la TVA de l'article" %}
+            <span class="panel-choix-detail">{{ tva_de_l_article }}</span>
+        </span>
+    </button>
+
+    <p class="panel-aide">
+        {% translate "Dans les deux cas, l'article change de catégorie. Les ventes déjà faites gardent leur TVA." %}
+    </p>
+</div>

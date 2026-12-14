@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Scan · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+  <link rel="stylesheet" href="revue.css">
+</head>
+<!--
+MAQUETTE 03 — SCAN EN ATTENTE (EN LIGNE)
+/ Mockup 03 — Waiting for a QR (online)
+
+La camera est derriere la page : body porte ecran--camera (fond transparent).
+La classe maquette-camera (revue.css) simule le flux camera, SEULEMENT ici.
+Le compteur « 47 / 120 » est rafraichi apres chaque scan et toutes les 30 s.
+-->
+<body class="ecran ecran--camera maquette-camera" data-testid="ecran-scan">
+  <header class="entete" data-testid="entete">
+    <a class="bouton-icone" href="02-evenements.html" aria-label="Retour aux événements" data-testid="entete-retour">
+      <span class="icone icone--retour" aria-hidden="true"></span>
+    </a>
+    <p class="entete__lieu" data-testid="entete-lieu">
+      <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+      Le Fanal
+    </p>
+    <p class="reseau reseau--en-ligne" role="status" data-testid="entete-reseau">
+      <span class="icone icone--petite icone--en-ligne" aria-hidden="true"></span>
+      En ligne
+    </p>
+    <p class="entete__evenement" data-testid="entete-evenement">Bal maloya · Ti Kabar · sam. 12 déc. · <span class="heure">21:00</span></p>
+  </header>
+
+  <main class="camera" data-testid="scan-camera">
+    <p class="camera__consigne" data-testid="scan-consigne">
+      <span class="icone icone--scan" aria-hidden="true"></span>
+      Visez le QR code du billet
+    </p>
+    <div class="camera__cadre" data-testid="scan-cadre" aria-hidden="true">
+      <span class="camera__coin camera__coin--haut-gauche"></span>
+      <span class="camera__coin camera__coin--haut-droite"></span>
+      <span class="camera__coin camera__coin--bas-gauche"></span>
+      <span class="camera__coin camera__coin--bas-droite"></span>
+    </div>
+  </main>
+
+  <section class="panneau-scan" aria-label="Avancement des entrées" data-testid="scan-panneau">
+    <div class="compteur" aria-live="polite" data-testid="compteur">
+      <p class="compteur__chiffres">
+        <span class="compteur__nombre" data-testid="compteur-scannes">47</span><span class="compteur__total"><span aria-hidden="true"> / </span><span class="visuellement-cache"> sur </span><span data-testid="compteur-valides">120</span></span>
+      </p>
+      <p class="compteur__libelle">billets scannés</p>
+      <progress class="compteur__jauge" max="120" value="47" aria-hidden="true">47 sur 120</progress>
+    </div>
+    <a class="bouton bouton--secondaire bouton--bloc" href="09-billets.html" data-testid="scan-liste-billets">
+      <span class="icone icone--liste" aria-hidden="true"></span>
+      Liste des billets
+    </a>
+  </section>
+</body>
+</html>

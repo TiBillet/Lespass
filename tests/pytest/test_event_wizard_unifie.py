@@ -243,6 +243,10 @@ def test_garde_acces_anonyme_selon_config():
         federation_config = FederationConfiguration.get_solo()
         module_avant = federation_config.module_agenda_participatif
         anonyme_avant = federation_config.proposition_anonyme_autorisee
+        # Ce test passe par le formulaire de lieu : un autre lieu doit être autorisé.
+        # / This test goes through the place form: another place must be allowed.
+        autre_lieu_avant = federation_config.autoriser_un_autre_lieu
+        federation_config.autoriser_un_autre_lieu = True
         federation_config.module_agenda_participatif = True
         federation_config.proposition_anonyme_autorisee = False
         federation_config.save()
@@ -254,11 +258,12 @@ def test_garde_acces_anonyme_selon_config():
             # Anonyme autorise -> acces OK (200).
             federation_config.proposition_anonyme_autorisee = True
             federation_config.save()
-            resp2 = http.get(reverse("event-wizard-place"))
+            resp2 = http.get(reverse("event-wizard-place") + "?modifier=1")
             assert resp2.status_code == 200
         finally:
             federation_config.module_agenda_participatif = module_avant
             federation_config.proposition_anonyme_autorisee = anonyme_avant
+            federation_config.autoriser_un_autre_lieu = autre_lieu_avant
             federation_config.save()
 
 
@@ -326,6 +331,10 @@ def test_wizard_map_get_sans_prefill_se_rend_sans_erreur():
         federation_config = FederationConfiguration.get_solo()
         module_avant = federation_config.module_agenda_participatif
         anonyme_avant = federation_config.proposition_anonyme_autorisee
+        # Créer un lieu suppose qu'un autre lieu soit autorisé.
+        # / Creating a place requires another place to be allowed.
+        autre_lieu_avant = federation_config.autoriser_un_autre_lieu
+        federation_config.autoriser_un_autre_lieu = True
         federation_config.module_agenda_participatif = True
         federation_config.proposition_anonyme_autorisee = True
         federation_config.save()
@@ -346,6 +355,7 @@ def test_wizard_map_get_sans_prefill_se_rend_sans_erreur():
         with tenant_context(lespass):
             federation_config.module_agenda_participatif = module_avant
             federation_config.proposition_anonyme_autorisee = anonyme_avant
+            federation_config.autoriser_un_autre_lieu = autre_lieu_avant
             federation_config.save()
 
 
@@ -370,6 +380,10 @@ def test_wizard_place_email_obligatoire_pour_anonyme():
         federation_config = FederationConfiguration.get_solo()
         module_avant = federation_config.module_agenda_participatif
         anonyme_avant = federation_config.proposition_anonyme_autorisee
+        # Ce test passe par le formulaire de lieu : un autre lieu doit être autorisé.
+        # / This test goes through the place form: another place must be allowed.
+        autre_lieu_avant = federation_config.autoriser_un_autre_lieu
+        federation_config.autoriser_un_autre_lieu = True
         federation_config.module_agenda_participatif = True
         federation_config.proposition_anonyme_autorisee = True
         federation_config.save()
@@ -394,6 +408,7 @@ def test_wizard_place_email_obligatoire_pour_anonyme():
         with tenant_context(lespass):
             federation_config.module_agenda_participatif = module_avant
             federation_config.proposition_anonyme_autorisee = anonyme_avant
+            federation_config.autoriser_un_autre_lieu = autre_lieu_avant
             federation_config.save()
 
 
@@ -425,6 +440,10 @@ def test_use_tierslieux_anonyme_garde_email_en_session():
         federation_config = FederationConfiguration.get_solo()
         module_avant = federation_config.module_agenda_participatif
         anonyme_avant = federation_config.proposition_anonyme_autorisee
+        # Créer un lieu suppose qu'un autre lieu soit autorisé.
+        # / Creating a place requires another place to be allowed.
+        autre_lieu_avant = federation_config.autoriser_un_autre_lieu
+        federation_config.autoriser_un_autre_lieu = True
         federation_config.module_agenda_participatif = True
         federation_config.proposition_anonyme_autorisee = True
         federation_config.save()
@@ -456,4 +475,341 @@ def test_use_tierslieux_anonyme_garde_email_en_session():
         with tenant_context(lespass):
             federation_config.module_agenda_participatif = module_avant
             federation_config.proposition_anonyme_autorisee = anonyme_avant
+            federation_config.autoriser_un_autre_lieu = autre_lieu_avant
             federation_config.save()
+
+
+def _ouvrir_les_propositions_anonymes(autoriser_un_autre_lieu):
+    """
+    Allume l'agenda participatif et les propositions anonymes sur `lespass`, avec
+    le choix d'un autre lieu autorisé ou non. Renvoie les valeurs d'avant, pour les remettre.
+    / Turns on the participatory agenda and anonymous proposals; returns old values.
+    """
+    from BaseBillet.models import FederationConfiguration
+
+    federation_config = FederationConfiguration.get_solo()
+    valeurs_avant = (
+        federation_config.module_agenda_participatif,
+        federation_config.proposition_anonyme_autorisee,
+        federation_config.autoriser_un_autre_lieu,
+    )
+    federation_config.module_agenda_participatif = True
+    federation_config.proposition_anonyme_autorisee = True
+    federation_config.autoriser_un_autre_lieu = autoriser_un_autre_lieu
+    federation_config.save()
+    return valeurs_avant
+
+
+def _remettre_la_configuration(valeurs_avant):
+    """Remet les valeurs d'avant. / Restores the previous values."""
+    from BaseBillet.models import FederationConfiguration
+
+    federation_config = FederationConfiguration.get_solo()
+    (
+        federation_config.module_agenda_participatif,
+        federation_config.proposition_anonyme_autorisee,
+        federation_config.autoriser_un_autre_lieu,
+    ) = valeurs_avant
+    federation_config.save()
+
+
+@pytest.mark.django_db
+def test_lieu_impose_saute_l_etape_et_prend_l_adresse_du_lieu():
+    """
+    Autre lieu non autorisé (valeur par défaut) : l'étape « Lieu » renvoie directement
+    à l'étape « Évènements », avec l'adresse du lieu en session, même avec ?modifier=1.
+    L'étape « Évènements » demande l'e-mail et n'a ni « Précédent » ni « Modifier ».
+    / Imposed place: the place step always jumps to the events step.
+    """
+    from django.test.client import Client as DjangoClient
+    from django.urls import reverse
+    from django_tenants.utils import tenant_context
+    from BaseBillet.models import Configuration
+
+    lespass = Client.objects.get(schema_name="lespass")
+    http = DjangoClient(HTTP_HOST=lespass.get_primary_domain().domain)  # anonyme
+
+    with tenant_context(lespass):
+        adresse_du_lieu = Configuration.get_solo().postal_address
+        if adresse_du_lieu is None:
+            pytest.fail("Le lieu 'lespass' (seed) n'a pas d'adresse postale.")
+        valeurs_avant = _ouvrir_les_propositions_anonymes(autoriser_un_autre_lieu=False)
+    try:
+        reponse_lieu = http.get(reverse("event-wizard-place"))
+        assert reponse_lieu.status_code == 302
+        assert reponse_lieu.url == reverse("event-wizard-event")
+        assert http.session.get("event_wizard_postal_address_pk") == adresse_du_lieu.pk
+
+        reponse_evenements = http.get(reverse("event-wizard-event"))
+        assert reponse_evenements.status_code == 200
+        page = reponse_evenements.content.decode()
+        assert 'data-testid="wizard-events-email"' in page
+        assert 'data-testid="wizard-events-prev"' not in page
+        assert 'data-testid="wizard-events-change-place"' not in page
+
+        reponse_modifier = http.get(reverse("event-wizard-place") + "?modifier=1")
+        assert reponse_modifier.status_code == 302
+    finally:
+        with tenant_context(lespass):
+            _remettre_la_configuration(valeurs_avant)
+
+
+@pytest.mark.django_db
+def test_proposition_anonyme_avec_l_email_de_l_etape_evenements():
+    """
+    Lieu imposé : l'e-mail arrive avec le formulaire d'envoi. Sans e-mail,
+    rien n'est créé. Avec un e-mail, la proposition est créée à l'adresse du lieu,
+    liée au compte de cet e-mail.
+    / Place not asked: the email comes with the finalize form.
+    """
+    from django.test.client import Client as DjangoClient
+    from django.urls import reverse
+    from django_tenants.utils import tenant_context
+    from AuthBillet.models import TibilletUser
+    from BaseBillet.models import Configuration, Event
+
+    lespass = Client.objects.get(schema_name="lespass")
+    http = DjangoClient(HTTP_HOST=lespass.get_primary_domain().domain)  # anonyme
+    nom_de_l_evenement = f"Proposition sans lieu {uuidlib.uuid4().hex[:8]}"
+    email = f"anon-evenements-{uuidlib.uuid4().hex[:8]}@example.org"
+
+    with tenant_context(lespass):
+        adresse_du_lieu = Configuration.get_solo().postal_address
+        valeurs_avant = _ouvrir_les_propositions_anonymes(autoriser_un_autre_lieu=False)
+    try:
+        http.get(reverse("event-wizard-place"))
+        session = http.session
+        session["event_wizard_event_drafts"] = [_draft_minimal(nom_de_l_evenement)]
+        session.save()
+
+        # Sans e-mail : rien n'est créé.
+        # / Without email: nothing is created.
+        http.post(reverse("event-wizard-event"), {})
+        with tenant_context(lespass):
+            assert not Event.objects.filter(name=nom_de_l_evenement).exists()
+
+        # Avec e-mail : la proposition est créée, à l'adresse du lieu.
+        # / With an email: the proposal is created, at the venue's address.
+        reponse = http.post(reverse("event-wizard-event"), {"email_proposeur": email})
+        assert reponse.status_code == 302
+        assert reponse.url == reverse("event-wizard-done")
+        with tenant_context(lespass):
+            evenement = Event.objects.get(name=nom_de_l_evenement)
+            assert evenement.is_proposal is True
+            assert evenement.postal_address == adresse_du_lieu
+            assert evenement.created_by.email == email
+    finally:
+        with tenant_context(lespass):
+            Event.objects.filter(name=nom_de_l_evenement).delete()
+            TibilletUser.objects.filter(email=email).delete()
+            _remettre_la_configuration(valeurs_avant)
+
+
+@pytest.mark.django_db
+def test_les_mentions_proposees_arrivent_dans_la_preparation_de_com():
+    """
+    Des comptes à mentionner saisis : l'évènement créé a sa préparation de com',
+    avec ces comptes et des textes tirés des modèles. Sans mention, aucune
+    préparation n'est créée.
+    / Typed mentions: the created event has its social networks preparation.
+    """
+    from django.contrib.auth.models import AnonymousUser
+    from django_tenants.utils import tenant_context
+    from BaseBillet.views import _creer_event_depuis_brouillon
+    from BaseBillet.models import Event, PostalAddress
+    from reseaux_sociaux.models import PreparationCommunication
+
+    lespass = Client.objects.get(schema_name="lespass")
+    with tenant_context(lespass):
+        adresse = PostalAddress.objects.first()
+        brouillon_avec_mentions = _draft_minimal(f"Avec mentions {uuidlib.uuid4().hex[:8]}")
+        brouillon_avec_mentions["mentions_instagram"] = "@artiste"
+        brouillon_avec_mentions["mentions_mastodon"] = "@artiste@pouet.example"
+        brouillon_sans_mention = _draft_minimal(f"Sans mention {uuidlib.uuid4().hex[:8]}")
+
+        evenement_avec_mentions = _creer_event_depuis_brouillon(
+            brouillon_avec_mentions, adresse, AnonymousUser(), est_staff=False)
+        evenement_sans_mention = _creer_event_depuis_brouillon(
+            brouillon_sans_mention, adresse, AnonymousUser(), est_staff=False)
+        try:
+            preparation = PreparationCommunication.objects.get(event=evenement_avec_mentions)
+            assert preparation.mentions_instagram == "@artiste"
+            assert preparation.mentions_mastodon == "@artiste@pouet.example"
+            assert preparation.texte_mastodon != ""
+            assert not PreparationCommunication.objects.filter(
+                event=evenement_sans_mention
+            ).exists()
+        finally:
+            Event.objects.filter(
+                pk__in=[evenement_avec_mentions.pk, evenement_sans_mention.pk]
+            ).delete()
+
+
+@pytest.mark.django_db
+def test_les_mentions_saisies_sont_gardees_dans_le_brouillon():
+    """
+    Le sous-formulaire d'ajout garde les comptes à mentionner dans le brouillon,
+    sans espaces autour.
+    / The add sub-form keeps the typed mentions in the draft.
+    """
+    from django.test.client import Client as DjangoClient
+    from django.urls import reverse
+    from django_tenants.utils import tenant_context
+
+    lespass = Client.objects.get(schema_name="lespass")
+    http = DjangoClient(HTTP_HOST=lespass.get_primary_domain().domain)  # anonyme
+
+    with tenant_context(lespass):
+        valeurs_avant = _ouvrir_les_propositions_anonymes(autoriser_un_autre_lieu=False)
+    try:
+        http.get(reverse("event-wizard-place"))
+        reponse = http.post(reverse("event-wizard-events-add"), {
+            "name": f"Brouillon avec mentions {uuidlib.uuid4().hex[:8]}",
+            "datetime": "2030-01-15T19:00",
+            "mentions_instagram": "  @artiste  ",
+            "mentions_mastodon": "@artiste@pouet.example",
+        })
+        assert reponse.status_code == 200
+        brouillons = http.session.get("event_wizard_event_drafts")
+        assert brouillons[-1]["mentions_instagram"] == "@artiste"
+        assert brouillons[-1]["mentions_mastodon"] == "@artiste@pouet.example"
+    finally:
+        with tenant_context(lespass):
+            _remettre_la_configuration(valeurs_avant)
+
+
+def _navigateur_du_staff(lieu):
+    """Un client HTTP connecté avec un superadmin du lieu. / A logged-in staff client."""
+    from django.test.client import Client as DjangoClient
+    from django_tenants.utils import tenant_context
+    from AuthBillet.models import TibilletUser
+
+    with tenant_context(lieu):
+        superadmin = TibilletUser.objects.filter(
+            is_superuser=True, client_admin=lieu
+        ).first()
+    if superadmin is None:
+        pytest.fail("Le lieu 'lespass' (seed) n'a pas de superadmin.")
+    navigateur = DjangoClient(HTTP_HOST=lieu.get_primary_domain().domain)
+    navigateur.force_login(superadmin)
+    return navigateur
+
+
+@pytest.mark.django_db
+def test_le_staff_suit_la_meme_regle_de_lieu():
+    """
+    Le staff suit la même règle que le public. Autre lieu non autorisé : l'adresse du
+    lieu est imposée, pas de lien « Modifier ». Autre lieu autorisé : l'adresse du lieu
+    est gardée, et « Modifier » (?modifier=1) ouvre le formulaire de lieu.
+    / Staff follows the same place rule as the public.
+    """
+    from django.urls import reverse
+    from django_tenants.utils import tenant_context
+    from BaseBillet.models import Configuration, FederationConfiguration
+
+    lespass = Client.objects.get(schema_name="lespass")
+    with tenant_context(lespass):
+        adresse_du_lieu = Configuration.get_solo().postal_address
+        federation_config = FederationConfiguration.get_solo()
+        autre_lieu_avant = federation_config.autoriser_un_autre_lieu
+    if adresse_du_lieu is None:
+        pytest.fail("Le lieu 'lespass' (seed) n'a pas d'adresse postale.")
+    navigateur = _navigateur_du_staff(lespass)
+    adresse_pour_modifier = f"{reverse('event-wizard-place')}?modifier=1"
+
+    def _regler_l_autre_lieu(valeur):
+        with tenant_context(lespass):
+            federation_config = FederationConfiguration.get_solo()
+            federation_config.autoriser_un_autre_lieu = valeur
+            federation_config.save()
+
+    try:
+        # --- Autre lieu non autorisé / Another place not allowed ---
+        _regler_l_autre_lieu(False)
+        reponse_lieu = navigateur.get(reverse("event-wizard-place"))
+        assert reponse_lieu.url == reverse("event-wizard-event")
+        assert navigateur.session.get("event_wizard_postal_address_pk") == adresse_du_lieu.pk
+        page_evenements = navigateur.get(reverse("event-wizard-event")).content.decode()
+        assert 'data-testid="wizard-events-change-place"' not in page_evenements
+        assert navigateur.get(adresse_pour_modifier).status_code == 302
+
+        # --- Autre lieu autorisé / Another place allowed ---
+        _regler_l_autre_lieu(True)
+        reponse_lieu = navigateur.get(reverse("event-wizard-place"))
+        assert reponse_lieu.url == reverse("event-wizard-event")
+        page_evenements = navigateur.get(reverse("event-wizard-event")).content.decode()
+        assert f'href="{adresse_pour_modifier}"' in page_evenements
+        assert navigateur.get(adresse_pour_modifier).status_code == 200
+    finally:
+        _regler_l_autre_lieu(autre_lieu_avant)
+
+
+@pytest.mark.django_db
+def test_seuls_les_reseaux_connectes_ont_leur_champ_de_mentions():
+    """
+    Module « Réseaux sociaux » allumé : seul Mastodon connecté -> seul le champ
+    Mastodon ; seul Instagram connecté -> seul le champ Instagram.
+    / Only the connected networks get their mentions field.
+    """
+    from django.urls import reverse
+    from django_tenants.utils import tenant_context
+    from BaseBillet.models import Configuration
+    from reseaux_sociaux.models import ConfigurationReseauxSociaux
+
+    lespass = Client.objects.get(schema_name="lespass")
+    navigateur = _navigateur_du_staff(lespass)
+
+    with tenant_context(lespass):
+        configuration = Configuration.get_solo()
+        module_avant = configuration.module_reseaux_sociaux
+        configuration.module_reseaux_sociaux = True
+        configuration.save()
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+        comptes_avant = (
+            configuration_reseaux.mastodon_url_instance,
+            configuration_reseaux.mastodon_jeton,
+            configuration_reseaux.instagram_identifiant_utilisateur,
+            configuration_reseaux.instagram_jeton,
+        )
+
+    def _champs_affiches(mastodon_connecte, instagram_connecte):
+        """Connecte les réseaux demandés, puis lit l'étape « Évènements »."""
+        with tenant_context(lespass):
+            configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+            configuration_reseaux.mastodon_url_instance = (
+                "https://pouet.example" if mastodon_connecte else None
+            )
+            configuration_reseaux.mastodon_jeton = None
+            if mastodon_connecte:
+                configuration_reseaux.set_jeton_mastodon("jeton-de-test")
+            configuration_reseaux.instagram_identifiant_utilisateur = (
+                "17841400000000000" if instagram_connecte else None
+            )
+            configuration_reseaux.instagram_jeton = None
+            if instagram_connecte:
+                configuration_reseaux.set_jeton_instagram("jeton-de-test")
+            configuration_reseaux.save()
+        navigateur.get(reverse("event-wizard-place"))
+        page = navigateur.get(reverse("event-wizard-event")).content.decode()
+        return (
+            'data-testid="wizard-event-mentions-mastodon"' in page,
+            'data-testid="wizard-event-mentions-instagram"' in page,
+        )
+
+    try:
+        assert _champs_affiches(mastodon_connecte=True, instagram_connecte=False) == (True, False)
+        assert _champs_affiches(mastodon_connecte=False, instagram_connecte=True) == (False, True)
+        assert _champs_affiches(mastodon_connecte=False, instagram_connecte=False) == (False, False)
+    finally:
+        with tenant_context(lespass):
+            configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+            (
+                configuration_reseaux.mastodon_url_instance,
+                configuration_reseaux.mastodon_jeton,
+                configuration_reseaux.instagram_identifiant_utilisateur,
+                configuration_reseaux.instagram_jeton,
+            ) = comptes_avant
+            configuration_reseaux.save()
+            configuration = Configuration.get_solo()
+            configuration.module_reseaux_sociaux = module_avant
+            configuration.save()

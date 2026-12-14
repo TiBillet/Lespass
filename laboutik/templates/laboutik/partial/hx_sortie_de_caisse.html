@@ -23,7 +23,7 @@ Validation JS avant envoi (htmx:configRequest) :
   - total > fond + especes : erreur bloquante
   - total > especes seules : avertissement + propose nouveau fond de caisse
 
-Champs envoyes : uuid_pv, tag_id_cm, type_app (pour garder params_ventes), coupure_<centimes>.
+Champs envoyes : uuid_pv, type_app (pour garder params_ventes), coupure_<centimes>.
 {% endcomment %}
 
 {# Header : titre « Sortie de caisse », retour vers l'ecran Ventes #}
@@ -43,9 +43,8 @@ Champs envoyes : uuid_pv, tag_id_cm, type_app (pour garder params_ventes), coupu
         data-especes="{{ especes_nettes_du_service_centimes }}">
     {% csrf_token %}
     <input type="hidden" name="uuid_pv" value="{{ uuid_pv }}">
-    {# tag_id_cm et type_app : renvoyes pour garder les params dans les URLs Ventes #}
+    {# type_app : renvoye pour garder les params dans les URLs Ventes #}
     {# / Sent back to keep params in Sales URLs #}
-    <input type="hidden" name="tag_id_cm" value="{{ tag_id_cm }}">
     <input type="hidden" name="type_app" value="{{ type_app }}">
 
     {# ============ ETAT DE LA CAISSE / CASH DRAWER STATE ============ #}

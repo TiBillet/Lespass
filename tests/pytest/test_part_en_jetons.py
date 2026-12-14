@@ -106,6 +106,9 @@ CHANTIER-05-briefs/05-H-1b-1.md, 05-H-1b-1-bis.md et 05-H-1-ter.md (test 7).
 Lancer / Run : make test ARGS="tests/pytest/test_part_en_jetons.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import uuid as uuid_module
 from datetime import timedelta
 from decimal import Decimal
@@ -662,6 +665,9 @@ def test_caisse_ligne_porte_sa_part_en_jetons(lieu):
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=200)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau_du_lieu(lieu), 300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     cle_d_idempotence = nouvelle_cle_d_idempotence()
 
     reponse = payer_par_la_carte_du_client(
@@ -949,6 +955,9 @@ def test_avoir_total_ligne_mixte_rend_lg_et_argent(lieu):
     """
     vente_mixte = vendre_la_biere_mixte(lieu)
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
 
     reponse_de_l_ecran = client_de_l_admin.get(url_de_l_avoir_total(vente_mixte.vente))
     assert reponse_de_l_ecran.status_code == 200
@@ -1076,6 +1085,9 @@ def test_ligne_mixte_a_de_l_argent_a_rendre(lieu):
     assert ligne_sans_argent_a_rendre(ligne_historique_payee_en_jetons) is True
 
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
     ecran_de_la_ligne_mixte = client_de_l_admin.get(
         url_de_l_avoir_d_une_ligne(vente_mixte.ligne)
     )
@@ -1172,6 +1184,9 @@ def test_ancien_rapport_caisse_n_est_plus_joignable(lieu):
     entry leads to them.
     """
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
 
     reponse_du_rapport = client_de_l_admin.get(
         ADRESSE_DU_RAPPORT_TEMPS_REEL_DE_LA_CAISSE
@@ -1273,6 +1288,9 @@ def test_avoir_jetons_payes_par_deux_cartes_un_reglement_sans_carte(lieu):
     card. Two token currencies: refused from the screen on, and by the POST.
     """
     client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
 
     # Même monnaie, deux cartes. / Same currency, two cards.
     vente_deux_cartes = vendre_une_biere_en_jetons_par_deux_reglements(

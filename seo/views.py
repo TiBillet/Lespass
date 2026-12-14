@@ -19,11 +19,12 @@ import json
 import logging
 import random
 
+from django.conf import settings
 from django.http import Http404, HttpResponse
 from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
 
-from seo.features import DOC_BASE, FEATURE_DETAILS
+from seo.features import FEATURE_DETAILS
 from seo.models import SEOCache
 from seo.views_common import (
     build_json_ld_federation,
@@ -259,7 +260,7 @@ def landing(request):
             "locales pour les lieux culturels et associatifs. Logiciel libre et fédéré."
         )),
         "url": request.build_absolute_uri("/"),
-        "softwareHelp": DOC_BASE,
+        "softwareHelp": settings.DOCUMENTATION_URL,
         # Gratuit et libre : offre a 0 EUR + licence AGPLv3.
         # / Free and libre: 0 EUR offer + AGPLv3 license.
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},

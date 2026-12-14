@@ -103,6 +103,9 @@ Q-H13) ; brief CHANTIER-05-briefs/05-H-1-ter.md (tests 5 et 6).
 Lancer / Run : make test ARGS="tests/pytest/test_tireuse_et_qr_une_ligne.py"
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import json
 import logging
 import os
@@ -1107,6 +1110,9 @@ def test_tireuse_affichee_en_litres_au_detail_au_ticket_et_au_z(lieu):
     # L'écran du détail de la vente (caisse activée en mémoire).
     # / The sale detail screen (register module on in memory).
     client_de_l_administrateur = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_administrateur)
     with configuration_modifiee(module_caisse=True, module_monnaie_locale=True):
         reponse = client_de_l_administrateur.get(
             f"{DEBUT_DE_L_URL_DU_DETAIL_D_UNE_VENTE}{vente.uuid}/"
@@ -1127,8 +1133,9 @@ def test_tireuse_affichee_en_litres_au_detail_au_ticket_et_au_z(lieu):
     assert "0,50 L" in texte_du_ticket, texte_du_ticket
     assert "/L" in texte_du_ticket, texte_du_ticket
 
-    # Le rapport : la ligne du fût dans « Ventes par produit ».
-    # / The report: the keg's row in "Sales by product".
+    # Le rapport : la ligne du fût dans le tableau de sa catégorie (colonnes :
+    # article, quantité vendue, …).
+    # / The report: the keg's row in its category table.
     rapport = rapport_de_l_instant_de_la_vente(vente)
     sections_affichees = sections_pour_affichage(
         {
@@ -1136,18 +1143,16 @@ def test_tireuse_affichee_en_litres_au_detail_au_ticket_et_au_z(lieu):
             "detail": rapport.section_detail(),
         }
     )
-    tableau_par_produit = None
+    lignes_du_fut = []
     for section in sections_affichees:
         for tableau in section["tableaux"]:
-            if tableau["testid"] == "detail-ventes-par-produit":
-                tableau_par_produit = tableau
-    assert tableau_par_produit is not None, "Le tableau « Ventes par produit » manque."
-    lignes_du_fut = []
-    for ligne_du_tableau in tableau_par_produit["lignes"]:
-        if ligne_du_tableau[1]["texte"] == nom_du_fut:
-            lignes_du_fut.append(ligne_du_tableau)
-    assert len(lignes_du_fut) == 1
-    cellule_de_la_quantite = lignes_du_fut[0][2]
+            if not tableau["testid"].startswith("detail-categorie-"):
+                continue
+            for ligne_du_tableau in tableau["lignes"]:
+                if ligne_du_tableau[0]["texte"] == nom_du_fut:
+                    lignes_du_fut.append(ligne_du_tableau)
+    assert len(lignes_du_fut) == 1, "La ligne du fût manque dans le détail."
+    cellule_de_la_quantite = lignes_du_fut[0][1]
     quantite_lue, unite_lue = quantite_et_unite(
         texte_normalise(cellule_de_la_quantite["texte"])
     )
@@ -1550,6 +1555,9 @@ def test_liste_des_ventes_tirage_avec_ecart_un_article(lieu):
     vente_du_tirage, tireuse = servir_un_tirage_avec_un_ecart(lieu)
 
     client_de_l_administrateur = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_administrateur)
     with configuration_modifiee(module_caisse=True, module_monnaie_locale=True):
         reponse = client_de_l_administrateur.get(
             "/laboutik/caisse/liste-ventes/",

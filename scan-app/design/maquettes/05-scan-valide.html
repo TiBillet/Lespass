@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Valide · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+</head>
+<!--
+MAQUETTE 05 — RETOUR « VALIDE » (code ticket_scanned)
+/ Mockup 05 — "Valid" feedback
+
+Aplat chouchou plein ecran, icone rond coche, mot « Valide ».
+Ce billet fait partie d'une reservation de 3 : le bouton « Valider les 2 autres
+billets » utilise reservation.remaining_count (issue #539).
+Sans ce bouton, l'ecran vert se ferme seul apres un court delai.
+-->
+<body class="ecran" data-testid="ecran-scan">
+  <section class="retour-scan retour-scan--valide" role="alert" aria-labelledby="retour-scan-mot" data-testid="retour-scan" data-etat="valide">
+    <div class="retour-scan__tete">
+      <span class="retour-scan__icone icone icone--valide" aria-hidden="true"></span>
+      <h1 class="retour-scan__mot" id="retour-scan-mot" data-testid="retour-scan-mot">Valide</h1>
+      <p class="retour-scan__raison" data-testid="retour-scan-raison">Billet scanné, bonne soirée</p>
+    </div>
+
+    <dl class="retour-scan__details" data-testid="retour-scan-details">
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Titulaire</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-nom">Marie Payet</dd>
+      </div>
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Tarif</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-tarif">Plein tarif · 15,00 €</dd>
+      </div>
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Réservation</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-reservation">3 billets, 2 pas encore entrés</dd>
+      </div>
+    </dl>
+
+    <div class="retour-scan__actions">
+      <button class="bouton bouton--sur-aplat bouton--bloc" type="button" data-testid="retour-scan-valider-reservation">
+        Valider les 2 autres billets
+      </button>
+      <button class="retour-scan__continuer" type="button" data-testid="retour-scan-continuer">
+        Continuer le scan
+      </button>
+    </div>
+  </section>
+</body>
+</html>

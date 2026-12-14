@@ -5,6 +5,8 @@ import logging
 import os
 import smtplib
 import time
+from decimal import Decimal
+from html.parser import HTMLParser
 from io import BytesIO
 from time import sleep
 from uuid import UUID
@@ -35,13 +37,17 @@ from weasyprint import HTML, CSS
 from weasyprint.text.fonts import FontConfiguration
 
 from Administration.utils import clean_html
+from alertes.models import CodeAlerte
+from alertes.services import signaler_aux_admins
 from ApiBillet.serializers import LigneArticleSerializer, MembershipSerializer
 from AuthBillet.models import TibilletUser
+from AuthBillet.otp_service import envoyer_email_otp
 from BaseBillet.models import Reservation, Ticket, Configuration, Membership, Webhook, LigneArticle, \
     GhostConfig, BrevoConfig, Product, Price, Paiement_stripe
 from Customers.models import Client
 from MetaBillet.models import WaitingConfiguration
 from TiBillet.celery import app
+from TiBillet.identifiants_pour_les_logs import uuid_court
 from fedow_connect.fedow_api import FedowAPI
 from fedow_connect.utils import dround
 
@@ -132,6 +138,95 @@ def contexte_commun_des_mails(adresses_de_reponse):
     }
 
 
+class _LecteurDeTexteDuMail(HTMLParser):
+    """
+    Lit le HTML d'un mail et garde le texte visible, ligne par ligne.
+    Utilisé seulement par texte_brut_depuis_le_html.
+    / Reads an email's HTML and keeps the visible text, line by line.
+    Only used by texte_brut_depuis_le_html.
+    """
+
+    # Balises dont le contenu ne s'affiche pas. / Tags whose content is not displayed.
+    BALISES_INVISIBLES = {"head", "style", "script", "title"}
+    # Balises qui passent à la ligne. / Tags that start a new line.
+    BALISES_DE_BLOC = {"p", "div", "tr", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.morceaux = []
+        self.profondeur_invisible = 0
+        # Pile des <div> ouvertes : True si la div est masquée (texte d'aperçu).
+        # / Stack of open <div>: True if the div is hidden (preview text).
+        self.pile_des_div_masquees = []
+        self.lien_en_cours = None
+
+    def handle_starttag(self, balise, attributs):
+        attributs = dict(attributs)
+        if balise in self.BALISES_INVISIBLES:
+            self.profondeur_invisible += 1
+        if balise == "div":
+            style = (attributs.get("style") or "").replace(" ", "")
+            div_masquee = "display:none" in style
+            self.pile_des_div_masquees.append(div_masquee)
+            if div_masquee:
+                self.profondeur_invisible += 1
+        if balise in self.BALISES_DE_BLOC:
+            self.morceaux.append("\n")
+        if balise == "a":
+            self.lien_en_cours = attributs.get("href")
+
+    def handle_endtag(self, balise):
+        if balise in self.BALISES_INVISIBLES:
+            self.profondeur_invisible -= 1
+        if balise == "div" and self.pile_des_div_masquees:
+            if self.pile_des_div_masquees.pop():
+                self.profondeur_invisible -= 1
+        if balise in self.BALISES_DE_BLOC:
+            self.morceaux.append("\n")
+        if balise == "a":
+            # Le lien est écrit après son texte, sinon le lecteur ne peut pas cliquer.
+            # / The link is written after its text, otherwise the reader cannot click.
+            lien = self.lien_en_cours
+            if lien and lien.startswith("http") and self.profondeur_invisible == 0:
+                self.morceaux.append(f" ({lien})")
+            self.lien_en_cours = None
+
+    def handle_data(self, texte):
+        if self.profondeur_invisible == 0:
+            self.morceaux.append(texte)
+
+
+def texte_brut_depuis_le_html(html):
+    """
+    Fabrique la version texte brut (text/plain) d'un mail à partir de son HTML.
+    Sans elle, le text/plain part vide : SpamAssassin ajoute MIME_HTML_ONLY et
+    MPART_ALT_DIFF (texte et HTML différents), et le mail perd des points anti-spam.
+    / Builds the plain-text (text/plain) version of an email from its HTML.
+    Without it, text/plain is empty: SpamAssassin adds MIME_HTML_ONLY and
+    MPART_ALT_DIFF (text and HTML differ), and the email loses anti-spam points.
+
+    LOCALISATION : BaseBillet/tasks.py
+    """
+    lecteur = _LecteurDeTexteDuMail()
+    lecteur.feed(html)
+    lecteur.close()
+    texte = "".join(lecteur.morceaux)
+
+    # Espaces insécables et caractères invisibles : des espaces simples, ou rien.
+    # / Non-breaking spaces and invisible characters: plain spaces, or nothing.
+    texte = texte.replace("\xa0", " ").replace("‌", "")
+
+    # Une ligne = ses mots séparés par un seul espace. Au plus une ligne vide d'affilée.
+    # / One line = its words separated by a single space. At most one blank line in a row.
+    lignes_propres = []
+    for ligne in texte.split("\n"):
+        ligne = " ".join(ligne.split())
+        if ligne == "" and (not lignes_propres or lignes_propres[-1] == ""):
+            continue
+        lignes_propres.append(ligne)
+    return "\n".join(lignes_propres).strip()
+
+
 class CeleryMailerClass():
 
     def __init__(self,
@@ -146,6 +241,11 @@ class CeleryMailerClass():
                  ):
 
         self.title = title
+        # Nom du gabarit, pour le journal. Le titre n'y est JAMAIS écrit : celui du
+        # mail de connexion commence par le code à 6 chiffres (otp_service).
+        # / Template name, for the log. The title is never logged: the login-code
+        # email title starts with the 6-digit code.
+        self.nom_du_gabarit = template or "texte brut"
         # Adresse de réponse imposée par l'appelant (ex. : le visiteur du formulaire
         # de contact). Vide : c'est l'adresse du lieu (voir adresse_de_reponse).
         # / Reply-To forced by the caller; empty means the venue address.
@@ -169,6 +269,12 @@ class CeleryMailerClass():
             if context:
                 contexte_complet.update(context)
             self.html = render_to_string(template, context=contexte_complet)
+            # Sans texte fourni (gabarit .txt), on le tire du HTML : un text/plain vide
+            # coûte des points anti-spam (MIME_HTML_ONLY, MPART_ALT_DIFF).
+            # / Without a given text (.txt template), derive it from the HTML: an empty
+            # text/plain costs anti-spam points (MIME_HTML_ONLY, MPART_ALT_DIFF).
+            if not self.text:
+                self.text = texte_brut_depuis_le_html(self.html)
         else:
             self.html = self.text
 
@@ -230,7 +336,7 @@ class CeleryMailerClass():
         if self.html and self.config_valid():
             to = self.email if type(self.email) is list else [self.email, ]
 
-            logger.info(f'  WORKDER CELERY : send_mail - {self.title}')
+            logger.info(f'  WORKDER CELERY : send_mail - {self.nom_du_gabarit}')
             mail = EmailMultiAlternatives(
                 self.title,
                 self.text,
@@ -258,7 +364,10 @@ class CeleryMailerClass():
                 # logger.info(f'          html len : {len(str(self.html))}')
                 # logger.info(f'          return_email : {self.return_email}')
             else:
-                logger.error(f'     WORKER CELERY mail non envoyé : {mail_return} - {self.email}')
+                # Jamais l'adresse entiere dans les logs : seul le domaine sert au diagnostic.
+                # / Never the full address in logs: only the domain helps the diagnosis.
+                domaine_de_l_email = str(self.email).split("@")[-1]
+                logger.error(f'     WORKER CELERY mail non envoyé : {mail_return} - @{domaine_de_l_email}')
 
             return mail_return
         else:
@@ -1465,6 +1574,16 @@ def redirect_post_webhook_stripe_from_public(url, data):
 
 @app.task
 def contact_mailer(sender, subject, message):
+    """
+    Envoie le message du formulaire de contact au lieu, avec une copie à `sender`.
+    `sender` DOIT être l'adresse du compte connecté (request.user.email), jamais
+    une adresse saisie : un robot y mettait l'adresse de sa cible, et TiBillet lui
+    envoyait du spam à notre nom (incident du 2026-11-10).
+    / Sends the contact form message to the venue, with a copy to `sender`.
+    `sender` MUST be the logged-in account's address (request.user.email), never
+    a typed address: a bot typed its target's address there, and TiBillet
+    spammed it in our name (incident of 2026-11-10).
+    """
     configuration = Configuration.get_solo()
     mail = CeleryMailerClass(
         email=[sender, configuration.email],
@@ -1511,7 +1630,10 @@ def connexion_celery_mailer(self, user_email,
     :type url: str
     :type tenant_name: str
     """
-    logger.info(f'WORKDER CELERY app.task connexion_celery_mailer : {user_email}')
+    # Jamais l'adresse entiere dans les logs : seul le domaine sert au diagnostic.
+    # / Never the full address in logs: only the domain helps the diagnosis.
+    domaine_de_l_email = str(user_email).split("@")[-1]
+    logger.info(f'WORKDER CELERY app.task connexion_celery_mailer : adresse @{domaine_de_l_email}')
     User = get_user_model()
     user = User.objects.get(email=user_email)
     connexion_url = forge_connexion_url(user, base_url)
@@ -1521,7 +1643,10 @@ def connexion_celery_mailer(self, user_email,
 
 
     logger.info(f"connexion_celery_mailer -> connection.tenant.schema_name : {connection.tenant.schema_name}")
-    logger.info(f"{connexion_url}")
+    # JAMAIS le lien de connexion dans les logs hors DEBUG : son jeton ouvre le compte
+    # pendant 72 h, et les logs restent un an dans la supervision. Il est loggé plus bas,
+    # sous `if settings.DEBUG`, pour le dev.
+    # / NEVER the login link in logs outside DEBUG: its token opens the account for 72 h.
 
     config = Configuration.get_solo()
     activate(config.language)
@@ -1561,15 +1686,62 @@ def connexion_celery_mailer(self, user_email,
             logger.info(f"mail.sent: {mail.sended}")
 
         except smtplib.SMTPRecipientsRefused as e:
-            logger.error(f"ERROR {timezone.now()} Erreur envoie de mail pour connexion {user.email} : {e}")
+            logger.error(f"ERROR {timezone.now()} Erreur envoie de mail pour connexion user {uuid_court(user.pk)} : {e}")
             logger.error(f"mail.sent: {mail.sended}")
             User = get_user_model()
             # ATTENTION : Jamais de user.save() dans celery : s'il ya un traitement en cours dans Django, ça va ecraser l'objet.
             User.objects.filter(pk=user.pk).update(is_active=False, email_error=True)
 
     except Exception as e:
-        logger.error(f"{timezone.now()} Erreur envoie de mail pour connexion {user.email} : {e}")
+        logger.error(f"{timezone.now()} Erreur envoie de mail pour connexion user {uuid_court(user.pk)} : {e}")
         raise Exception
+
+
+@app.task(autoretry_for=(smtplib.SMTPException, ConnectionError, TimeoutError), retry_backoff=True,
+          retry_backoff_max=60, retry_jitter=True, max_retries=2)
+def code_de_connexion_celery_mailer(email, code, langue):
+    """
+    Envoie le mail qui contient le code de connexion à 6 chiffres.
+    / Sends the email holding the 6-digit login code.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    FLUX : AuthBillet/connexion_par_code.py::envoyer_un_code_de_connexion
+    appelle `.delay()` DANS `tenant_context(lieu)`. La tâche tourne donc sur le
+    schéma du lieu (TenantAwareCeleryApp) : `Configuration.get_solo()` donne le
+    nom du lieu, qui est écrit dans le mail.
+    / Called with .delay() inside tenant_context(venue): the task runs on the
+    venue schema, so the email carries the venue name.
+
+    Nouvelles tentatives courtes (2 au plus, 60 s au plus entre deux) : le code
+    expire au bout de 10 minutes. Des tentatives plus longues livreraient un
+    code déjà mort.
+    / Short retries: the code expires after 10 minutes.
+
+    Le code n'est jamais écrit dans le journal ici.
+    / The code is never logged here.
+
+    :param email: adresse du destinataire, déjà normalisée / recipient email
+    :param code: code en clair à 6 chiffres / cleartext code
+    :param langue: langue de la personne (get_language() de la requête) / user language
+    """
+    # Celery n'a pas de LocaleMiddleware : sans activate(), le sujet part en anglais.
+    # / No LocaleMiddleware in Celery: without activate() the subject is English.
+    activate(langue)
+
+    config = Configuration.get_solo()
+    mail_est_parti = envoyer_email_otp(
+        email,
+        code,
+        libelle_action=_("Connexion"),
+        nom_organisation=config.organisation,
+    )
+
+    if not mail_est_parti:
+        # Jamais l'adresse entiere dans les logs : seul le domaine sert au diagnostic.
+        # / Never the full address in logs: only the domain helps the diagnosis.
+        domaine_de_l_email = str(email).split("@")[-1]
+        logger.error(f"code_de_connexion_celery_mailer : mail du code de connexion NON envoyé à @{domaine_de_l_email}")
 
 
 # NOTE 2026-05-16 : les tasks `new_tenant_mailer` et
@@ -1622,9 +1794,13 @@ def ticket_celery_mailer(reservation_uuid: str):
     # L'image de l'événement s'affiche dans le mail. Pas d'image : pas de bloc image.
     # Le logo du lieu vient du contexte commun des mails (contexte_commun_des_mails).
     # / The event image is shown; the venue logo comes from the common email context.
+    # Sans image principale, la 1re image de la galerie de l'événement est utilisée.
+    # / Without a main image, the event's first gallery image is used.
     image_url_event = ""
-    if reservation.event and reservation.event.img:
-        image_url_event = f"https://{domain}{reservation.event.img.med.url}"
+    if reservation.event:
+        image_de_l_evenement = reservation.event.image_de_l_evenement_ou_de_sa_galerie()
+        if image_de_l_evenement:
+            image_url_event = f"https://{domain}{image_de_l_evenement.med.url}"
 
     if not reservation.to_mail:
         reservation.status = Reservation.PAID_NOMAIL
@@ -1678,7 +1854,7 @@ def ticket_celery_mailer(reservation_uuid: str):
 
 
         except Exception as e:
-            logger.error(f"{timezone.now()} Erreur envoie de mail pour reservation {reservation} : {e}")
+            logger.error(f"{timezone.now()} Erreur envoie de mail pour reservation {uuid_court(reservation.pk)} : {e}")
             raise Exception
 
 
@@ -1725,10 +1901,7 @@ def webhook_membership(membership_pk):
                 response = requests.request("POST", webhook.url, data=data_sended, timeout=2,
                                             headers={"Content-type": "application/json"},
                                             verify=bool(not settings.DEBUG))
-                logger.debug(f"############### webhook_membership ###############\n")
-                logger.debug(f"data sended : {data_sended}\n")
-                logger.debug(f"response : {response.content}")
-                logger.debug(f"############### webhook_membership ###############\n")
+                logger.debug(f"webhook_membership response : {response.content}")
                 webhook.last_response = f"{timezone.now()} - status code {response.status_code} - {response.content}"
                 if not response.ok:
                     logger.error(f"webhook_membership ERROR : {membership_pk} {timezone.now()} {response.content}")
@@ -1761,9 +1934,12 @@ def send_to_brevo(membership_pk):
         try:
             # First, check if the contact already exists
             api_instance.get_contact_info(membership.user.email)
-            logger.info(f"Contact with email {membership.user.email} already exists in Brevo")
+            logger.info(f"Contact of user {uuid_court(membership.user.pk)} already exists in Brevo")
             brevo_config.last_log = f"Contact already exists: {membership.user.email}"
-            brevo_config.save()
+            # update_fields : un save() complet réécrirait brevo_folder_id (app openbadge)
+            # avec la valeur lue avant que la tâche des badges ne crée le dossier.
+            # / update_fields: a full save would overwrite brevo_folder_id.
+            brevo_config.save(update_fields=["last_log"])
             return  # Exit as there's nothing more to do
 
         except ApiException as e:
@@ -1773,8 +1949,22 @@ def send_to_brevo(membership_pk):
                 create_contact = sib_api_v3_sdk.CreateContact(email=membership.user.email)
                 api_response = api_instance.create_contact(create_contact)
                 brevo_config.last_log = f"Contact created: {api_response}"
-                brevo_config.save()
+                # Même raison que plus haut : update_fields protège brevo_folder_id.
+                # / Same reason as above: update_fields protects brevo_folder_id.
+                brevo_config.save(update_fields=["last_log"])
             else:
+                # Un 401 : Brevo refuse la clé API du lieu. Seul l'admin du lieu peut
+                # régler ça : le récap du matin le lui dira (app alertes).
+                # Le raise reste : Sentry doit voir l'erreur.
+                # Jamais l'e-mail de l'adhérent dans le détail : seulement la réponse de Brevo.
+                # / A 401: Brevo refuses the key. The morning recap tells the admin.
+                # The raise stays for Sentry. Never the member's e-mail in the detail.
+                if e.status == 401:
+                    signaler_aux_admins(
+                        code=CodeAlerte.BREVO_CLE_REFUSEE,
+                        detail=f"{e.status} {e.reason} — {e.body}",
+                        lien="/admin/BaseBillet/brevoconfig/",
+                    )
                 # Any other API exception should be handled as an error
                 logger.error(f"send_to_brevo ERROR : {e}")
                 raise e
@@ -1793,6 +1983,9 @@ def send_to_ghost_email(email, name=None, etiquettes_en_plus=None):
     / Extra Ghost labels. An existing member gets the missing ones.
     """
     etiquettes_en_plus = etiquettes_en_plus or []
+    # Jamais l'adresse entiere dans les logs : seul le domaine sert au diagnostic.
+    # / Never the full address in logs: only the domain helps the diagnosis.
+    domaine_de_l_email = str(email).split("@")[-1]
     ghost_config = GhostConfig.get_solo()
     ghost_url = ghost_config.ghost_url
     ghost_key = ghost_config.get_api_key()
@@ -1861,19 +2054,21 @@ def send_to_ghost_email(email, name=None, etiquettes_en_plus=None):
                     # Décoder la réponse JSON
                     j = response.json()
                     members = j['members']
-                    logger.info(f"Le nouveau membre a été créé avec succès : {members}")
+                    # Pas la reponse de Ghost : elle contient l'e-mail et le nom du membre.
+                    # / Not Ghost's answer: it holds the member's email and name.
+                    logger.info(f"Le nouveau membre @{domaine_de_l_email} a été créé avec succès dans Ghost")
                 elif response.status_code == 422 and 'Member already exists' in response.text:
                     # Idempotent case: member already exists in Ghost, treat as success
-                    logger.info(f"Le membre {email} existe déjà (détection via 422), aucune action nécessaire.")
+                    logger.info(f"Le membre @{domaine_de_l_email} existe déjà (détection via 422), aucune action nécessaire.")
                 else:
                     logger.warning(
                         f"Erreur lors de la création du nouveau membre Ghost : "
-                        f"status={response.status_code}, email={email}, "
+                        f"status={response.status_code}, email=@{domaine_de_l_email}, "
                         f"response={response.text[:500] if response.text else '(vide)'}"
                     )
             else:
                 # Afficher la liste des membres
-                logger.info(f"Le membre {email} existe déja dans : {members}")
+                logger.info(f"Le membre @{domaine_de_l_email} existe déja dans Ghost")
 
                 # Membre existant : on lui ajoute les étiquettes demandées qu'il n'a pas.
                 # Ghost remplace la liste entière : on renvoie ses étiquettes + les manquantes.
@@ -1891,13 +2086,13 @@ def send_to_ghost_email(email, name=None, etiquettes_en_plus=None):
                     )
                     if not response.ok:
                         logger.warning(
-                            f"Ghost : ajout des étiquettes {etiquettes_manquantes} refusé pour {email} : "
+                            f"Ghost : ajout des étiquettes {etiquettes_manquantes} refusé pour @{domaine_de_l_email} : "
                             f"status={response.status_code}"
                         )
         else:
             logger.error(
                 f"Erreur lors de la récupération des membres Ghost : "
-                f"status={response.status_code}, url={ghost_url}, email={email}, "
+                f"status={response.status_code}, url={ghost_url}, email=@{domaine_de_l_email}, "
                 f"response={response.text[:500] if response.text else '(vide)'}"
             )
 
@@ -2298,9 +2493,18 @@ def test_logger():
 
 
 @app.task
-def send_reservation_cancellation_user(reservation_uuid: str):
+def send_reservation_cancellation_user(reservation_uuid: str, montant_rembourse_en_centimes=None):
     """
     Envoie un email à l'utilisateur pour confirmer l'annulation de sa réservation.
+    / Emails the user to confirm the cancellation of their reservation.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    `montant_rembourse_en_centimes` : ce que l'annulation a vraiment rendu (donné par
+    l'appelant). S'il est positif, le mail annonce le remboursement et ce montant, même
+    après le délai (l'admin peut rembourser après lui). Sinon, le texte et le montant
+    dépendent de la date (can_refund).
+    / The amount actually refunded; when positive, the mail announces it, whatever the date.
     """
     config = Configuration.get_solo()
     activate(config.language)
@@ -2322,13 +2526,18 @@ def send_reservation_cancellation_user(reservation_uuid: str):
                 refund_amount += ticket.paid()
     except Exception:
         refund_amount = None
+    cancel_text = reservation.cancel_text()
+
+    if montant_rembourse_en_centimes:
+        refund_amount = Decimal(montant_rembourse_en_centimes) / 100
+        cancel_text = reservation.texte_d_annulation_remboursee()
 
     currency_symbol = "€"
     context = {
         'title': title,
         'organisation': config.organisation,
         'reservation': reservation,
-        'cancel_text': reservation.cancel_text(),
+        'cancel_text': cancel_text,
         'refund_amount': refund_amount,
         'currency_symbol': currency_symbol,
     }
@@ -2344,10 +2553,15 @@ def send_reservation_cancellation_user(reservation_uuid: str):
 
 
 @app.task
-def send_ticket_cancellation_user(ticket_uuid: str):
+def send_ticket_cancellation_user(ticket_uuid: str, montant_rembourse_en_centimes=None):
     """
     Envoie un email à l'utilisateur pour confirmer l'annulation d'un billet (ticket) individuel,
     avec indication sur le remboursement selon la politique en vigueur.
+    / Emails the user to confirm a single ticket cancellation.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    `montant_rembourse_en_centimes` : voir send_reservation_cancellation_user.
     """
     config = Configuration.get_solo()
     activate(config.language)
@@ -2373,6 +2587,10 @@ def send_ticket_cancellation_user(ticket_uuid: str):
             refund_amount = ticket.paid()
     except Exception:
         refund_amount = None
+
+    if montant_rembourse_en_centimes:
+        refund_amount = Decimal(montant_rembourse_en_centimes) / 100
+        cancel_text = reservation.texte_d_annulation_remboursee()
 
     currency_symbol = "€"
     context = {

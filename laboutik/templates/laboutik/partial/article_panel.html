@@ -10,52 +10,148 @@
 </div>
 
 <div class="panel-body">
-    {% if has_stock %}
+    {% comment %}
+    FICHE DE L'ARTICLE : la mini-tuile (couleur et icône que la caisse affiche,
+    apparence_de_l_article), la catégorie, la TVA et le compte comptable que la vente
+    prendra (tva_et_compte_de_l_article : règles de la vente et de l'export).
+    En orange : article sans TVA propre (« taux du lieu »), TVA inconnue, ou aucun
+    compte (l'export comptable le signalera).
+    STYLE : laboutik/static/css/mode_edition.css (.fiche-article, .mini-tuile).
+    / Article card: mini tile, category, VAT and account the sale will use.
+    {% endcomment %}
+    <div class="fiche-article" data-testid="panel-fiche-article">
+        <span class="mini-tuile mini-tuile-grande"
+              style="--mini-tuile-fond: {{ apparence.couleur_fond }}; --mini-tuile-encre: {{ apparence.couleur_texte }};"
+              aria-hidden="true">
+            {% if apparence.icone %}
+                <span class="material-symbols-outlined">{{ apparence.icone }}</span>
+            {% else %}
+                {{ product.name|first|upper }}
+            {% endif %}
+        </span>
+        <span class="fiche-article-texte">
+            <span class="fiche-article-categorie">
+                {% if product.categorie_pos %}{{ product.categorie_pos.name }}{% else %}{% translate "Sans catégorie" %}{% endif %}
+            </span>
+            <span class="fiche-article-badges">
+                {% if compta.taux_de_tva is None %}
+                    <span class="tva-badge tva-badge-absente" data-testid="panel-fiche-tva">
+                        {% translate "TVA inconnue" %}
+                    </span>
+                {% elif compta.tva_du_lieu %}
+                    <span class="tva-badge tva-badge-absente" data-testid="panel-fiche-tva">
+                        {% blocktrans with taux=compta.taux_de_tva|floatformat:"-2" %}TVA {{ taux }} % (taux du lieu){% endblocktrans %}
+                    </span>
+                {% else %}
+                    <span class="tva-badge" data-testid="panel-fiche-tva">
+                        {% blocktrans with taux=compta.taux_de_tva|floatformat:"-2" %}TVA {{ taux }} %{% endblocktrans %}
+                    </span>
+                {% endif %}
+                {% if compta.numero_de_compte %}
+                    <span class="tva-badge" data-testid="panel-fiche-compte">
+                        {% blocktrans with numero=compta.numero_de_compte libelle=compta.libelle_du_compte %}Compte {{ numero }} · {{ libelle }}{% endblocktrans %}
+                    </span>
+                {% else %}
+                    <span class="tva-badge tva-badge-absente" data-testid="panel-fiche-compte">
+                        {% translate "Sans compte comptable" %}
+                    </span>
+                {% endif %}
+            </span>
+        </span>
+    </div>
+
+    {% comment %}
+    INFOS DES BOUTONS (ArticlePanelViewSet.panel, laboutik/views.py) :
+    - Stock : ce qui reste (stock_restant), en orange sous le seuil d'alerte, en
+      rouge en rupture, comme la pastille des tuiles ; « non suivi » sinon.
+      Toujours actif : l'écran Stock porte l'interrupteur « Suivre le stock ».
+    - Catégorie : son nom et sa TVA par défaut.
+    - Points de vente : les points de vente visibles qui proposent l'article.
+    Tarifs et Apparence : sans info.
+    / Buttons show: stock left, category name and VAT, points of sale.
+    {% endcomment %}
     <button class="panel-menu-btn"
             hx-get="/laboutik/article-panel/{{ product.uuid }}/stock/"
             hx-target="#article-panel"
             hx-swap="innerHTML"
             data-loading-disable
             data-testid="panel-btn-stock">
-        <span class="panel-menu-icon">📦</span>
+        <span class="panel-menu-icon" aria-hidden="true">📦</span>
         <span class="panel-menu-label">{% translate "Stock" %}</span>
-    </button>
-    {% else %}
-    <button class="panel-menu-btn" disabled
-            data-testid="panel-btn-stock-disabled">
-        <span class="panel-menu-icon">📦</span>
-        <span class="panel-menu-label">{% translate "Stock" %}</span>
-        <span class="panel-menu-badge">{% translate "non configuré" %}</span>
-    </button>
-    {% endif %}
-
-    <button class="panel-menu-btn" disabled data-testid="panel-btn-categorie">
-        <span class="panel-menu-icon">🏷️</span>
-        <span class="panel-menu-label">{% translate "Catégorie" %}</span>
-        <span class="panel-menu-badge">{% translate "bientôt" %}</span>
+        {% if stock_restant %}
+        <span class="panel-menu-badge panel-menu-badge-stock{% if stock_restant.en_rupture %} article-stock-badge-rupture{% elif stock_restant.en_alerte %} article-stock-badge-alerte{% endif %}"
+              data-testid="panel-btn-stock-restant">
+            {% blocktrans with quantite=stock_restant.quantite_lisible %}Reste {{ quantite }}{% endblocktrans %}
+        </span>
+        {% else %}
+        <span class="panel-menu-badge" data-testid="panel-btn-stock-non-suivi">{% translate "non suivi" %}</span>
+        {% endif %}
     </button>
 
-    <button class="panel-menu-btn" disabled data-testid="panel-btn-pdv">
-        <span class="panel-menu-icon">🏪</span>
-        <span class="panel-menu-label">{% translate "Point de vente" %}</span>
-        <span class="panel-menu-badge">{% translate "bientôt" %}</span>
+    {% comment %}
+    Tout le panneau est réservé au mode gérant : ArticlePanelViewSet.panel()
+    (laboutik/views.py) refuse sinon. Les boutons ci-dessous sont donc toujours actifs.
+    / The whole panel is manager mode only: the server refuses otherwise.
+    {% endcomment %}
+    <button class="panel-menu-btn"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/categorie/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-btn-categorie">
+        <span class="panel-menu-icon" aria-hidden="true">🏷️</span>
+        <span class="panel-menu-label">
+            {% translate "Catégorie" %}
+            <span class="panel-menu-detail" data-testid="panel-btn-categorie-detail">
+                {% if product.categorie_pos %}
+                    {{ product.categorie_pos.name }}
+                    <span aria-hidden="true">·</span>
+                    {% if product.categorie_pos.tva %}
+                        {% blocktrans with taux=product.categorie_pos.tva.tva_rate|floatformat:"-2" %}TVA {{ taux }} %{% endblocktrans %}
+                    {% else %}
+                        {% translate "TVA non définie" %}
+                    {% endif %}
+                {% else %}
+                    {% translate "Sans catégorie" %}
+                {% endif %}
+            </span>
+        </span>
     </button>
-
-    <button class="panel-menu-btn" disabled data-testid="panel-btn-prix">
-        <span class="panel-menu-icon">💰</span>
-        <span class="panel-menu-label">{% translate "Prix" %}</span>
-        <span class="panel-menu-badge">{% translate "bientôt" %}</span>
+    <button class="panel-menu-btn"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/points-de-vente/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-btn-pdv">
+        <span class="panel-menu-icon" aria-hidden="true">🏪</span>
+        <span class="panel-menu-label">
+            {% translate "Points de vente" %}
+            <span class="panel-menu-detail{% if not noms_des_points_de_vente %} panel-menu-detail-alerte{% endif %}"
+                  data-testid="panel-btn-pdv-detail">
+                {% if noms_des_points_de_vente %}
+                    {{ noms_des_points_de_vente|join:", " }}
+                {% else %}
+                    {% translate "Aucun point de vente" %}
+                {% endif %}
+            </span>
+        </span>
     </button>
-
-    <button class="panel-menu-btn" disabled data-testid="panel-btn-apparence">
-        <span class="panel-menu-icon">🎨</span>
+    <button class="panel-menu-btn"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/tarifs/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-btn-prix">
+        <span class="panel-menu-icon" aria-hidden="true">💰</span>
+        <span class="panel-menu-label">{% translate "Tarifs" %}</span>
+    </button>
+    <button class="panel-menu-btn"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/apparence/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="panel-btn-apparence">
+        <span class="panel-menu-icon" aria-hidden="true">🎨</span>
         <span class="panel-menu-label">{% translate "Apparence" %}</span>
-        <span class="panel-menu-badge">{% translate "bientôt" %}</span>
-    </button>
-
-    <button class="panel-menu-btn" disabled data-testid="panel-btn-dupliquer">
-        <span class="panel-menu-icon">📋</span>
-        <span class="panel-menu-label">{% translate "Dupliquer" %}</span>
-        <span class="panel-menu-badge">{% translate "bientôt" %}</span>
     </button>
 </div>

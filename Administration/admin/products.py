@@ -1,8 +1,10 @@
 import json
 import logging
 import re
+from decimal import Decimal, InvalidOperation
 
 from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
 from django.db import models
 from django.forms import ModelForm
@@ -32,6 +34,9 @@ from unfold.widgets import (
 )
 
 from Administration.admin.help_messages_dictionnary import HELP_MESSAGES_DICT
+# L'onglet « Badges » des fiches (app openbadge).
+# / The "Badges" tab of the change pages (openbadge app).
+from Administration.admin.openbadge import BadgesDuProduitInline, inlines_avec_l_onglet_badges
 from Administration.admin.mixins import HelpDisplayMixin
 from Administration.admin.site import staff_admin_site, sanitize_textfields
 from inventaire.models import UniteStock
@@ -53,6 +58,7 @@ from BaseBillet.models import (
     Configuration,
     Product,
     TicketProduct,
+    PassProduct,
     MembershipProduct,
     POSProduct,
     FutProduct,
@@ -62,6 +68,8 @@ from BaseBillet.models import (
     ProductFormField,
     Tva,
     ResourceProduct,
+    EvenementDuPass,
+    Event,
 )
 
 logger = logging.getLogger(__name__)
@@ -510,9 +518,13 @@ class IconPickerWidget(forms.Widget):
 
 class BasePriceInlineForm(ModelForm):
     """Formulaire de base pour les tarifs inline (TabularInline).
-    Validation commune : prix entre 0 et 1 EUR interdit.
-    / Base form for inline prices (TabularInline).
-    Common validation: price between 0 and 1 EUR forbidden."""
+    Validation commune : prix entre 0 et 1 EUR interdit. C'est un minimum de
+    Stripe : il ne vaut que pour un produit vendu en ligne. Les inlines des
+    billets, adhésions, ressources et pass le gardent ; ceux de la caisse
+    (POSPriceInlineForm) et des fûts (FutPriceInlineForm) le lèvent ou le
+    jugent selon le produit (Product.est_vendu_en_ligne).
+    / Base form for inline prices. "Not between 0 and 1 €" is a Stripe minimum:
+    online products only."""
 
     class Meta:
         model = Price
@@ -778,6 +790,8 @@ class TicketPriceInline(BasePriceInline):
         ("prix", "free_price"),
         ("stock", "max_per_user"),
         "adhesions_obligatoires",
+        "vendu_seulement_accompagne",
+        "instruction_au_scan",
         ("publish", "order"),
         # Trigger billet : recompense le wallet de l'acheteur au scan du billet
         # (champ reward_on_ticket_scanned, consomme dans signals.py:check_reward
@@ -858,9 +872,11 @@ class POSPriceInlineForm(BasePriceInlineForm):
     """
 
     def clean_prix(self):
-        # La regle « pas entre 0 et 1 » ne vaut que pour les euros : elle est
-        # jugee dans clean(), qui connait la case « non fiduciaire ».
-        # / The "not between 0 and 1" rule only applies to euros: see clean().
+        # La regle « pas entre 0 et 1 € » est un minimum de Stripe : elle ne vaut
+        # que pour un produit vendu en ligne, et seul le formset connait le
+        # produit (POSPriceInlineFormSet.clean). Un article de caisse peut donc
+        # valoir 0,50 €.
+        # / The "not between 0 and 1 €" Stripe rule is judged by the formset.
         return self.cleaned_data.get("prix")
 
     def clean(self):
@@ -870,8 +886,6 @@ class POSPriceInlineForm(BasePriceInlineForm):
 
         if not tarif_en_points:
             cleaned["asset"] = None
-            if prix is not None and 0 < prix < 1:
-                self.add_error("prix", _("A rate cannot be between 0€ and 1€"))
             return cleaned
 
         if cleaned.get("asset") is None:
@@ -916,6 +930,25 @@ class POSPriceInlineFormSet(PaginationInlineFormSet):
         super().clean()
 
         produit = self.instance
+
+        # Un produit aussi vendu en ligne (adhésion vendue en caisse) : pas de
+        # tarif en euros entre 0 et 1 €, minimum imposé par Stripe. Un article
+        # vendu seulement en caisse n'a pas cette limite.
+        # / Product also sold online: no euro price between 0 and 1 € (Stripe).
+        if produit.est_vendu_en_ligne():
+            for formulaire_du_tarif in self.forms:
+                if not hasattr(formulaire_du_tarif, "cleaned_data"):
+                    continue
+                if formulaire_du_tarif.cleaned_data.get("DELETE"):
+                    continue
+                if formulaire_du_tarif.cleaned_data.get("non_fiduciaire"):
+                    continue
+                prix = formulaire_du_tarif.cleaned_data.get("prix")
+                if prix is not None and 0 < prix < 1:
+                    formulaire_du_tarif.add_error(
+                        "prix", _("A rate cannot be between 0€ and 1€")
+                    )
+
         produit_est_une_vente = produit.methode_caisse == Product.VENTE
         produit_est_une_adhesion = produit.categorie_article == Product.ADHESION
         if produit_est_une_vente or produit_est_une_adhesion:
@@ -1180,8 +1213,40 @@ class ProductAdminCustomForm(ModelForm):
     def clean(self):
         categorie = self.data.get("categorie_article")
 
-        # Vérification que la clé Stripe est opérationnelle :
-        if categorie != Product.FREERES:
+        # On cherche un tarif payant parmi les tarifs envoyés par l'inline.
+        # Un tarif est payant s'il coûte plus de 0 €, ou s'il est à prix libre.
+        # Un tarif coché « supprimer » ne compte pas.
+        # Le prix est lu brut dans self.data : l'inline des tarifs est validé
+        # après ce formulaire, ses cleaned_data n'existent pas encore.
+        # / Look for a paid price among the prices sent by the inline.
+        nombre_de_tarifs_envoyes = int(self.data.get("prices-TOTAL_FORMS") or 0)
+        le_produit_a_un_tarif_payant = False
+        for numero_du_tarif in range(nombre_de_tarifs_envoyes):
+            prefixe = f"prices-{numero_du_tarif}"
+            tarif_a_supprimer = self.data.get(f"{prefixe}-DELETE") == "on"
+            if tarif_a_supprimer:
+                continue
+
+            tarif_a_prix_libre = self.data.get(f"{prefixe}-free_price") == "on"
+            if tarif_a_prix_libre:
+                le_produit_a_un_tarif_payant = True
+                break
+
+            # Un prix illisible est refusé plus tard par l'inline : on l'ignore ici.
+            # / An unreadable price is refused later by the inline: ignored here.
+            prix_saisi = (self.data.get(f"{prefixe}-prix") or "0").replace(",", ".")
+            try:
+                prix_du_tarif = Decimal(prix_saisi)
+            except InvalidOperation:
+                continue
+            if prix_du_tarif > 0:
+                le_produit_a_un_tarif_payant = True
+                break
+
+        # Vérification que la clé Stripe est opérationnelle, seulement si un
+        # tarif est payant. Un produit gratuit ne passe jamais par Stripe.
+        # / Stripe check, only when a price is paid. A free product never uses Stripe.
+        if categorie != Product.FREERES and le_produit_a_un_tarif_payant:
             config = Configuration.get_solo()
             if not config.stripe_payouts_enabled:
                 raise forms.ValidationError(
@@ -1190,19 +1255,16 @@ class ProductAdminCustomForm(ModelForm):
                     )
                 )
 
-        # Vérification qu'il existe au moins un tarif si produit payant
-        if categorie not in [Product.FREERES, Product.BADGE]:
-            try:
-                # récupération du dictionnaire data pour vérifier qu'on a bien au moin un tarif dans le inline :
-                if int(self.data.getlist("prices-TOTAL_FORMS")[0]) > 0:
-                    return super().clean()
-                raise forms.ValidationError(
-                    _("Please add at least one rate to this product.")
-                )
-            except Exception:
-                raise forms.ValidationError(
-                    _("Please add at least one rate to this product.")
-                )
+        # Il doit rester au moins un tarif, sans compter les tarifs cochés « supprimer »
+        # (voir verifier_qu_il_reste_un_tarif). Un badge n'a pas de tarif.
+        # Les formulaires caisse (POSProductForm) et fût (FutProductForm) sautent cette
+        # méthode exprès : la caisse masque un article sans tarif, la tireuse refuse un
+        # fût sans prix au litre.
+        # / At least one non-deleted price must remain. Badges have no price. POS and
+        #   keg forms skip this method on purpose.
+        if categorie != Product.BADGE:
+            verifier_qu_il_reste_un_tarif(compter_les_tarifs_envoyes(self.data), categorie)
+        return super().clean()
 
 class ResourcePriceInlineForm(BasePriceInlineForm):
     """Formulaire inline specifique aux tarifs ressource.
@@ -1272,6 +1334,9 @@ class CheckStripeComponent(BaseComponent):
             "admin/product/checkstripe_component.html",
             {
                 "stripe_payouts_enabled": config.stripe_payouts_enabled,
+                # Rendu sans requete : le context processor ne tourne pas ici.
+                # / Rendered without the request: no context processor here.
+                "DOCUMENTATION_URL": settings.DOCUMENTATION_URL,
             },
         )
         return context
@@ -1541,6 +1606,11 @@ class ProductAdmin(ModelAdmin):
             )
             nouveau_tarif.save()
 
+            # Les adhésions obligatoires (« Abonnements requis ») : une relation M2M que la
+            # copie par pk=None ne reprend pas.
+            # / Required memberships: an M2M relation that the pk=None copy does not carry.
+            nouveau_tarif.adhesions_obligatoires.set(tarif_original.adhesions_obligatoires.all())
+
         # 4. DUPLICATION DES FORMULAIRES DYNAMIQUES (ProductFormField)
         # 4. DUPLICATION OF DYNAMIC FORM FIELDS (ProductFormField)
 
@@ -1564,6 +1634,21 @@ class ProductAdmin(ModelAdmin):
             nouveau_formulaire_fb.pk = None
             nouveau_formulaire_fb.product = nouveau_produit
             nouveau_formulaire_fb.save()
+
+        # 6. PASS : SES ÉVÉNEMENTS ET LEUR PRIX (EvenementDuPass)
+        # 6. PASS: ITS EVENTS AND THEIR PRICE
+
+        # Puis la même synchronisation qu'à l'enregistrement d'un pass : prix du tarif et
+        # rattachement aux événements (la copie n'est pas publiée, elle n'est pas vendue).
+        # / Then the same sync as when saving a pass (the copy is unpublished).
+        if produit_source.est_un_pass:
+            for ligne_originale in produit_source.evenements_du_pass.all():
+                EvenementDuPass.objects.create(
+                    produit=nouveau_produit,
+                    evenement=ligne_originale.evenement,
+                    prix=ligne_originale.prix,
+                )
+            synchroniser_le_produit_pass(nouveau_produit)
 
         # Retourne le produit nouvellement créé
         # Returns the newly created product
@@ -1660,10 +1745,12 @@ class ProductAdmin(ModelAdmin):
 
         Il reste ici :
         - les produits archives ne sont jamais proposes ;
-        - Stock : uniquement les articles de vente (VT). Pas de limit_choices_to
-          sur Stock.product, car les futs (categorie U) ont aussi un stock.
+        - Stock : uniquement les articles de vente (VT) qui n'ont pas encore de
+          stock. Pas de limit_choices_to sur Stock.product, car les futs
+          (categorie U) ont aussi un stock.
         / Remaining: archived products are never offered; Stock autocomplete
-        offers sale articles only (no limit_choices_to: kegs have stock too).
+        offers sale articles without a stock yet (no limit_choices_to: kegs
+        have stock too).
         """
         queryset, use_distinct = super().get_search_results(
             request, queryset, search_term
@@ -1674,12 +1761,29 @@ class ProductAdmin(ModelAdmin):
 
         queryset = queryset.exclude(archive=True)
 
-        referer = request.headers.get("Referer", "")
-        if "inventaire/stock" in referer:
-            # Autocomplete depuis StockAdmin : uniquement articles de vente (VT)
-            # Pas les recharges, adhésions, consignes, etc.
-            # / Autocomplete from StockAdmin: only sale articles (VT)
-            queryset = queryset.filter(methode_caisse=Product.VENTE)
+        # Django nomme le champ source dans les paramètres GET de l'autocomplétion.
+        # / Django names the source field in the autocomplete GET parameters.
+        champ_source_de_l_autocompletion = (
+            request.GET.get("app_label"),
+            request.GET.get("model_name"),
+            request.GET.get("field_name"),
+        )
+        demande_par_le_champ_produit_du_stock = (
+            champ_source_de_l_autocompletion == ("inventaire", "stock", "product")
+        )
+        if demande_par_le_champ_produit_du_stock:
+            # Uniquement les articles de vente (VT) : pas les recharges,
+            # adhésions, consignes, etc.
+            # On retire aussi les articles qui ont déjà un stock : un produit
+            # n'a qu'un seul stock (OneToOne).
+            # Ce filtre ne pilote que l'affichage. La validation est faite par
+            # StockAdmin.formfield_for_foreignkey et par la contrainte OneToOne.
+            # / Sale articles without a stock yet. Display only: validation is
+            # done by StockAdmin.formfield_for_foreignkey and the OneToOne.
+            queryset = queryset.filter(
+                methode_caisse=Product.VENTE,
+                stock_inventaire__isnull=True,
+            )
 
         return queryset, use_distinct
 
@@ -1742,6 +1846,135 @@ class ProductAdmin(ModelAdmin):
 # ---------------------------------------------------------------------------
 
 
+class EvenementDuPassInline(TabularInline):
+    """
+    Les événements d'un pass et leur prix (page admin « Pass », PassProductAdmin).
+    Le gabarit template_before retire des choix les événements déjà pris.
+    / The pass events and their price; the template hides already chosen events.
+
+    LOCALISATION : Administration/admin/products.py
+    """
+
+    model = EvenementDuPass
+    template_before = "admin/product/evenements_du_pass_before.html"
+    fk_name = "produit"
+    extra = 0
+    fields = ("evenement", "prix")
+    autocomplete_fields = ["evenement"]
+    verbose_name = _("Événement du pass")
+    verbose_name_plural = _("Événements du pass")
+
+    def get_extra(self, request, obj=None, **kwargs):
+        # Lignes vierges jusqu'à 2, le minimum d'un pass : 2 sur un nouveau pass.
+        # / Blank rows up to 2, a pass minimum: 2 on a new pass.
+        nombre_d_evenements_enregistres = 0
+        if obj is not None:
+            nombre_d_evenements_enregistres = obj.evenements_du_pass.count()
+        return max(0, 2 - nombre_d_evenements_enregistres)
+
+    def has_delete_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_add_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_change_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_view_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+
+def synchroniser_le_produit_pass(produit_pass):
+    """
+    Aligne un pass enregistré sur ses événements : le tarif prend la somme des prix (le
+    minimum, s'il est à prix libre), et le produit n'est rattaché qu'aux événements du pass.
+    / Aligns a saved pass: price = sum, attached to its events only.
+
+    LOCALISATION : Administration/admin/products.py
+
+    Hors de la classe admin : Unfold enveloppe les méthodes d'un ModelAdmin.
+    / Module-level: Unfold wraps ModelAdmin methods.
+
+    :return: dict avec "prix_du_pass", "evenements_ajoutes", "evenements_retires"
+    """
+    prix_du_pass = produit_pass.prix_total_du_pass()
+
+    # update() : écrit le prix sans repasser par la validation du formulaire de tarif.
+    # / update(): writes the price without the price form validation.
+    produit_pass.prices.filter(archived=False).update(prix=prix_du_pass)
+
+    evenements_du_pass = []
+    for ligne_du_pass in produit_pass.lignes_du_pass():
+        evenements_du_pass.append(ligne_du_pass.evenement)
+
+    evenements_ajoutes = []
+    for evenement in evenements_du_pass:
+        if not evenement.products.filter(pk=produit_pass.pk).exists():
+            evenement.products.add(produit_pass)
+            evenements_ajoutes.append(evenement)
+
+    evenements_retires = []
+    for evenement in Event.objects.filter(products=produit_pass):
+        if evenement not in evenements_du_pass:
+            evenement.products.remove(produit_pass)
+            evenements_retires.append(evenement)
+
+    return {
+        "prix_du_pass": prix_du_pass,
+        "evenements_ajoutes": evenements_ajoutes,
+        "evenements_retires": evenements_retires,
+    }
+
+
+def compter_les_tarifs_envoyes(donnees_du_formulaire):
+    """
+    Compte les tarifs de l'inline envoyé qui ne sont pas cochés « supprimer ».
+    / Counts the submitted inline prices not marked for deletion.
+
+    LOCALISATION : Administration/admin/products.py
+
+    :return: dict avec "gardes" (tarifs non supprimés), "nouveaux" et "a_prix_libre" (parmi
+        eux, ceux pas encore enregistrés et ceux à prix libre), "deja_enregistres" (INITIAL_FORMS)
+    """
+    nombre_de_tarifs_deja_enregistres = int(donnees_du_formulaire.get("prices-INITIAL_FORMS", 0))
+    nombre_de_formulaires_de_tarif = int(donnees_du_formulaire.get("prices-TOTAL_FORMS", 0))
+    nombre_de_tarifs_gardes = 0
+    nombre_de_nouveaux_tarifs = 0
+    nombre_de_tarifs_a_prix_libre = 0
+    for numero_du_tarif in range(nombre_de_formulaires_de_tarif):
+        nom_du_tarif = donnees_du_formulaire.get(f"prices-{numero_du_tarif}-name", "")
+        tarif_a_supprimer = donnees_du_formulaire.get(f"prices-{numero_du_tarif}-DELETE") == "on"
+        if nom_du_tarif and not tarif_a_supprimer:
+            nombre_de_tarifs_gardes += 1
+            if numero_du_tarif >= nombre_de_tarifs_deja_enregistres:
+                nombre_de_nouveaux_tarifs += 1
+            if donnees_du_formulaire.get(f"prices-{numero_du_tarif}-free_price") == "on":
+                nombre_de_tarifs_a_prix_libre += 1
+    return {
+        "gardes": nombre_de_tarifs_gardes,
+        "nouveaux": nombre_de_nouveaux_tarifs,
+        "a_prix_libre": nombre_de_tarifs_a_prix_libre,
+        "deja_enregistres": nombre_de_tarifs_deja_enregistres,
+    }
+
+
+def verifier_qu_il_reste_un_tarif(tarifs_envoyes, categorie):
+    """
+    Refuse d'enregistrer un produit sans tarif. Un tarif coché « supprimer » ne compte
+    pas : sinon on pourrait enregistrer un produit en supprimant son dernier tarif.
+    Exception : un produit gratuit qu'on crée, dont le tarif à 0 € est créé par le signal
+    post_save_Product.
+    / Refuses a product without a non-deleted price (except a new free product).
+
+    LOCALISATION : Administration/admin/products.py
+    Appelée par ProductAdminCustomForm.clean (billets, pass, ressources, adhésions).
+    """
+    nouveau_produit_gratuit = categorie == Product.FREERES and tarifs_envoyes["deja_enregistres"] == 0
+    if tarifs_envoyes["gardes"] == 0 and not nouveau_produit_gratuit:
+        raise forms.ValidationError(_("Please add at least one rate to this product."))
+
+
 class TicketProductForm(ProductAdminCustomForm):
     """Formulaire produit restreint aux types billetterie.
     Product form restricted to ticket types."""
@@ -1757,6 +1990,144 @@ class TicketProductForm(ProductAdminCustomForm):
         widget=UnfoldAdminSelectWidget(),
         label=_("Product type"),
     )
+
+
+class PassPriceInlineForm(TicketPriceInlineForm):
+    """
+    Tarif d'un pass : libellés adaptés à un pass, et prix posé par le serveur.
+    / Pass price: pass labels, price set by the server.
+
+    LOCALISATION : Administration/admin/products.py
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "stock" in self.fields:
+            self.fields["stock"].label = _("Nombre maximum de pass")
+            self.fields["stock"].help_text = _(
+                "Tous événements confondus. Vide : pas de limite, en dehors des places "
+                "de chaque événement."
+            )
+        if "max_per_user" in self.fields:
+            self.fields["max_per_user"].label = _("Maximum de pass par personne")
+            self.fields["max_per_user"].help_text = _("Vide : pas de limite.")
+        if "free_price" in self.fields:
+            self.fields["free_price"].help_text = _(
+                "Le prix ci-contre est le minimum. Chaque événement reçoit son prix dans le "
+                "pass, puis le reste du montant payé est partagé à parts égales."
+            )
+        if "reward_on_ticket_scanned" in self.fields:
+            self.fields["reward_on_ticket_scanned"].help_text = _(
+                "Le portefeuille est crédité à chaque billet scanné : un pass de 2 "
+                "événements crédite 2 fois."
+            )
+
+    def save(self, commit=True):
+        # Le prix n'est pas dans le formulaire : synchroniser_le_produit_pass le pose
+        # après l'enregistrement. La base exige une valeur pour un nouveau tarif.
+        # / The price is not in the form; the sync sets it. The DB needs a value now.
+        if self.instance.prix is None:
+            self.instance.prix = Decimal("0")
+        return super().save(commit=commit)
+
+
+class PassPriceInline(TicketPriceInline):
+    """
+    Le tarif unique d'un pass. Le prix est la somme des prix par événement : affiché, pas
+    saisi (c'est le minimum si le tarif est à prix libre). Pas d'ordre. Pour un tarif
+    adhérent, on crée un second pass.
+    / The single pass price: shown, not typed (the minimum for a free price).
+
+    LOCALISATION : Administration/admin/products.py
+    """
+
+    form = PassPriceInlineForm
+    readonly_fields = ("prix",)
+    # Un seul tarif : le lien d'ajout disparaît dès qu'il existe. PassProductForm.clean
+    # refuse aussi un second tarif envoyé quand même.
+    # / One price: the add link disappears once it exists; the form also refuses a second.
+    max_num = 1
+
+    def get_extra(self, request, obj=None, **kwargs):
+        # Une ligne vierge tant que le pass n'a pas de tarif.
+        # / One blank row while the pass has no price.
+        if obj is not None and obj.prices.filter(archived=False).exists():
+            return 0
+        return 1
+
+    fields = (
+        "name",
+        ("prix", "free_price"),
+        ("stock", "max_per_user"),
+        "adhesions_obligatoires",
+        "vendu_seulement_accompagne",
+        "instruction_au_scan",
+        "publish",
+        "reward_on_ticket_scanned",
+        ("fedow_reward_asset", "fedow_reward_amount"),
+    )
+
+
+class PassProductForm(ProductAdminCustomForm):
+    """
+    Formulaire d'un pass : payant (billet) ou gratuit (réservation gratuite).
+    Règles : un seul tarif, et au moins 2 événements avec leur prix.
+    / Pass form: one price, at least 2 events with their price.
+
+    LOCALISATION : Administration/admin/products.py
+    """
+
+    class Meta(ProductAdminCustomForm.Meta):
+        model = PassProduct
+
+    categorie_article = forms.ChoiceField(
+        choices=[
+            (Product.BILLET, _("Ticket booking")),
+            (Product.FREERES, _("Free booking")),
+        ],
+        widget=UnfoldAdminSelectWidget(),
+        label=_("Product type"),
+    )
+
+    def clean(self):
+        # Les événements d'abord, avant super().clean() qui vérifie déjà un tarif : le
+        # formulaire s'arrête au premier refus. On lit l'inline envoyé, pas la base : il
+        # contient les lignes ajoutées ou supprimées dans ce même enregistrement.
+        # / Events first (first refusal wins), read from the submitted inline, not the DB.
+        nombre_d_evenements_du_pass = 0
+        nombre_de_formulaires_d_evenement = int(self.data.get("evenements_du_pass-TOTAL_FORMS", 0))
+        for numero_de_la_ligne in range(nombre_de_formulaires_d_evenement):
+            evenement_de_la_ligne = self.data.get(f"evenements_du_pass-{numero_de_la_ligne}-evenement", "")
+            prix_de_la_ligne = self.data.get(f"evenements_du_pass-{numero_de_la_ligne}-prix", "")
+            ligne_a_supprimer = self.data.get(f"evenements_du_pass-{numero_de_la_ligne}-DELETE") == "on"
+            if evenement_de_la_ligne and prix_de_la_ligne != "" and not ligne_a_supprimer:
+                nombre_d_evenements_du_pass += 1
+        if nombre_d_evenements_du_pass < 2:
+            raise forms.ValidationError(
+                _("Un pass doit couvrir au moins 2 événements, chacun avec son prix dans le pass.")
+            )
+
+        resultat_du_formulaire_de_base = super().clean()
+
+        categorie = self.cleaned_data.get("categorie_article")
+        tarifs_envoyes = compter_les_tarifs_envoyes(self.data)
+        if tarifs_envoyes["gardes"] > 1:
+            raise forms.ValidationError(
+                _("Un pass n'a qu'un seul tarif : son prix est la somme des prix par événement.")
+            )
+
+        if categorie == Product.FREERES and tarifs_envoyes["a_prix_libre"] > 0:
+            raise forms.ValidationError(_("Un pass gratuit ne peut pas être à prix libre."))
+
+        # Pass gratuit : le signal post_save_Product lui crée son tarif à 0 €. Un tarif
+        # ajouté ici en ferait un second.
+        # / Free pass: the Product signal creates its 0 € price; another would be a second.
+        if categorie == Product.FREERES and tarifs_envoyes["nouveaux"] > 0:
+            raise forms.ValidationError(
+                _("Un pass gratuit reçoit son tarif à 0 € automatiquement : n'en ajoutez pas.")
+            )
+
+        return resultat_du_formulaire_de_base
 
 
 class MembershipProductForm(ProductAdminCustomForm):
@@ -1776,6 +2147,28 @@ class MembershipProductForm(ProductAdminCustomForm):
         initial=Product.ADHESION,
     )
 
+    def clean(self):
+        # Récupère le nombre de formulaires de prix dans l'inline
+        prices_form_number = int(self.data.get("prices-TOTAL_FORMS"))
+
+        # Itère sur ces formulaires, et vérifie s'il y a au moins un prix publié.
+        product_has_published_price = False
+        for i in range(0, prices_form_number):
+
+            # Vérifie si le prix est publié, et qu'il n'est pas en train de se faire supprimer.
+            # Un prix publié, mais qui se fait supprimer n'aurait pas d'intéret
+            price_is_publish = self.data.get(f"prices-{i}-publish", None)
+            price_must_be_deleted = self.data.get(f"prices-{i}-DELETE", None)
+            if price_is_publish == 'on' and not price_must_be_deleted == 'on':
+                product_has_published_price = True
+                break
+
+        # S'il n'y a pas de prix publié, raise une erreur
+        if not product_has_published_price:
+            raise forms.ValidationError(_("Votre produit d'adhésion doit avoir au moins un tarif publié (un tarif gratuit fonctionne)."))
+
+        return super().clean()
+
 
 @admin.register(TicketProduct, site=staff_admin_site)
 class TicketProductAdmin(ProductAdmin):
@@ -1786,6 +2179,93 @@ class TicketProductAdmin(ProductAdmin):
     inlines = [TicketPriceInline, ProductFormFieldInline]
 
     list_filter = ["publish", ProductArchiveFilter]  # categorie_article inutile, deja filtre
+
+    # Onglet « Badges » (app openbadge), seulement si le module est actif.
+    # / "Badges" tab (openbadge app), only when the module is on.
+    def get_inlines(self, request, obj):
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), BadgesDuProduitInline
+        )
+
+
+@admin.register(PassProduct, site=staff_admin_site)
+class PassProductAdmin(ProductAdmin):
+    """
+    Page admin « Pass » : un produit billet qui couvre plusieurs événements.
+    / "Pass" admin page: a ticket product covering several events.
+
+    LOCALISATION : Administration/admin/products.py
+    """
+
+    form = PassProductForm
+    # Les événements d'abord : le prix du tarif en découle.
+    # / Events first: the price derives from them.
+    inlines = [EvenementDuPassInline, PassPriceInline, ProductFormFieldInline]
+
+    list_filter = ["publish", ProductArchiveFilter]
+
+    # Sans les champs réservés aux adhésions : descriptions, texte du bouton d'adhésion,
+    # lien vers les mentions légales. Sans le maximum par personne du produit : celui du
+    # tarif unique dit la même chose. L'image sert à la tuile de caisse et à Stripe.
+    # / Without membership-only fields nor the product max per person (the price one says
+    # the same). The image is used by the POS tile and Stripe.
+    fieldsets = (
+        (
+            _("General"),
+            {
+                "fields": (
+                    "name",
+                    "categorie_article",
+                    "tva",
+                    "img",
+                    "poids",
+                    "publish",
+                    "archive",
+                ),
+            },
+        ),
+    )
+
+    # Onglet « Badges » (app openbadge), seulement si le module est actif.
+    # / "Badges" tab (openbadge app), only when the module is on.
+    def get_inlines(self, request, obj):
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), BadgesDuProduitInline
+        )
+
+    def save_model(self, request, obj, form, change):
+        # Le formulaire n'a pas de case : un produit enregistré ici est toujours un pass.
+        # Le maximum par personne vit sur le tarif : on vide celui du produit, qui ne
+        # s'affiche plus et limiterait sans qu'on le voie.
+        # / Always a pass. The max per person lives on the price: clear the hidden product one.
+        obj.est_un_pass = True
+        obj.max_per_user = None
+        super().save_model(request, obj, form, change)
+
+    def save_related(self, request, form, formsets, change):
+        """
+        Aligne le pass (synchroniser_le_produit_pass) APRÈS super() : Django réécrit les
+        M2M et les inlines pendant super().save_related().
+        / Align the pass AFTER super(): Django rewrites M2M and inlines there.
+        """
+        super().save_related(request, form, formsets, change)
+
+        resultat = synchroniser_le_produit_pass(form.instance)
+        messages.info(
+            request,
+            _("Prix du pass : %(prix)s € (somme des prix par événement).")
+            % {"prix": resultat["prix_du_pass"]},
+        )
+        for evenement in resultat["evenements_ajoutes"]:
+            messages.info(
+                request,
+                _("Le pass est maintenant proposé sur « %(evenement)s ».") % {"evenement": evenement},
+            )
+        for evenement in resultat["evenements_retires"]:
+            messages.warning(
+                request,
+                _("Le pass n'est plus proposé sur « %(evenement)s ».") % {"evenement": evenement},
+            )
 
 
 @admin.register(MembershipProduct, site=staff_admin_site)
@@ -1805,6 +2285,13 @@ class MembershipProductAdmin(HelpDisplayMixin, ProductAdmin):
     changeform_help_url = HELP_MESSAGES_DICT["ADHESION_PRODUIT"]["changeform_help_url"]
 
     list_filter = ["publish", ProductArchiveFilter]  # categorie_article inutile, deja filtre
+
+    # Onglet « Badges » (app openbadge), seulement si le module est actif.
+    # / "Badges" tab (openbadge app), only when the module is on.
+    def get_inlines(self, request, obj):
+        return inlines_avec_l_onglet_badges(
+            super().get_inlines(request, obj), BadgesDuProduitInline
+        )
 
 
 class ResourceProductForm(ProductAdminCustomForm):
@@ -1893,13 +2380,19 @@ class POSProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
         required=False,
     )
 
-    # Methode de caisse : obligatoire pour un produit POS
-    # / POS method: required for a POS product
+    # Méthode de caisse : champ caché. Pour l'instant, l'admin ne crée que des
+    # articles « Vente ». La valeur envoyée par le navigateur est ignorée :
+    # clean_methode_caisse() décide seul. Le champ reste dans le formulaire
+    # (caché) car Alpine.js lit sa valeur pour afficher « Rembourse la consigne »
+    # (voir conditional_fields de POSProductAdmin).
+    # / POS method: hidden field. The admin only creates "Sale" items for now.
+    #   The posted value is ignored: clean_methode_caisse() decides.
     methode_caisse = forms.ChoiceField(
         choices=Product.METHODE_CAISSE_CHOICES,
-        widget=UnfoldAdminSelectWidget(),
+        widget=forms.HiddenInput(),
         label=_("POS method"),
-        help_text=_("Payment/action method at the cash register."),
+        initial=Product.VENTE,
+        required=False,
     )
 
     # --- Champs d'affichage POS / POS display fields ---
@@ -1947,6 +2440,18 @@ class POSProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
             "leur catégorie : bouton « Synchroniser la TVA » de la catégorie."
         )
 
+        # Aide du prix d'achat : il sert à calculer le bénéfice, ce n'est pas le
+        # prix de vente. Écrite ici et pas dans le modèle : changer le help_text
+        # du modèle créerait une migration.
+        # Le champ n'existe que si le fieldset de l'admin le demande.
+        # / Purchase price help: used to compute the profit, not the sale price.
+        if "prix_achat" in self.fields:
+            self.fields["prix_achat"].help_text = _(
+                "Prix auquel vous achetez cet article, en centimes, par unité de "
+                "vente (kg, litre, pièce). Il sert à calculer le bénéfice. "
+                "0 = inconnu. Le prix de vente se règle plus bas, dans les tarifs."
+            )
+
         # « Rembourse la consigne » : seuls les articles de caisse ordinaires (méthode
         # « Vente ») peuvent être une consigne remboursée. INDISPENSABLE : le queryset
         # du champ VALIDE la valeur postée, la liste affichée n'est qu'un confort.
@@ -1962,6 +2467,20 @@ class POSProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
         """Pas de validation de categorie pour les produits POS.
         No category validation for POS products."""
         return self.cleaned_data.get("categorie_article", Product.NONE)
+
+    def clean_methode_caisse(self):
+        """La méthode de caisse ne vient jamais du navigateur.
+        Nouvel article : toujours « Vente ». Article existant : sa méthode reste
+        celle enregistrée en base, elle ne peut pas changer depuis l'admin.
+        / The POS method never comes from the browser. New item: always "Sale".
+        Existing item: keeps its stored method."""
+        # _state.adding et pas « not self.instance.pk » : la clé UUID a une
+        # valeur par défaut, elle existe donc déjà avant l'enregistrement.
+        # / _state.adding, not "not pk": the UUID pk has a default value.
+        article_en_creation = self.instance._state.adding
+        if article_en_creation:
+            return Product.VENTE
+        return self.instance.methode_caisse
 
     def clean_couleur_fond_pos(self):
         """Le fond est écrit dans le CSS de la caisse : #rrggbb ou vide.
@@ -2071,10 +2590,11 @@ class POSProductAdmin(ProductAdmin):
 
     def save_related(self, request, form, formsets, change):
         """Apres sauvegarde des inlines : si un tarif a poids_mesure=True
-        et que le produit n'a pas de Stock, en creer un vide.
+        et que le produit n'a pas de Stock, en creer un vide et NON SUIVI
+        (actif=False) : il ne sert qu'a porter l'unite (g).
         Si le Stock existe mais est en unite UN (pieces), avertir.
         / After saving inlines: if a price has poids_mesure=True
-        and the product has no Stock, create an empty one.
+        and the product has no Stock, create an empty, untracked one.
         If Stock exists but uses UN (pieces), warn."""
         super().save_related(request, form, formsets, change)
         produit = form.instance
@@ -2105,18 +2625,26 @@ class POSProductAdmin(ProductAdmin):
         except Exception:
             # Pas de stock → en creer un vide en grammes
             # / No stock → create an empty one in grams
+            # Le stock créé ici n'est PAS suivi (actif=False) : il porte l'unité
+            # (g ou cl) des ventes au poids/volume, sans décompte. Si « Suivre le
+            # stock » était coché, enregistrer_section_stock (save_model, avant
+            # save_related) a déjà créé un stock suivi et on n'arrive pas ici.
+            # / The stock created here is NOT tracked: it carries the weight/volume
+            # unit only. A checked "Track stock" already created a tracked one.
             Stock.objects.create(
                 product=produit,
                 quantite=0,
                 unite=UniteStock.GR,
                 seuil_alerte=0,
                 autoriser_vente_hors_stock=True,
+                actif=False,
             )
             messages.info(
                 request,
                 _(
-                    "Stock automatically created in grams (quantity=0). "
-                    "Remember to add stock via a reception."
+                    "Unité de vente enregistrée en grammes. Le stock n'est pas "
+                    "suivi : pour le compter, utilisez « Suivre le stock » dans "
+                    "la section Stock."
                 ),
             )
 
@@ -2458,6 +2986,11 @@ class FutPriceInlineForm(BasePriceInlineForm):
     / Keg price form: the price entered is a price per liter.
     LOCALISATION : Administration/admin/products.py"""
 
+    def clean_prix(self):
+        # Un fût n'est vendu qu'en caisse : pas de minimum Stripe (0 à 1 €).
+        # / A keg is POS-only: no Stripe minimum.
+        return self.cleaned_data.get("prix")
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Un fût est toujours vendu au volume : le prix est donc au litre.
@@ -2578,18 +3111,26 @@ class FutProductAdmin(ProductAdmin):
         except Exception:
             # Pas de stock → en creer un vide en centilitres (futs = liquides)
             # / No stock → create an empty one in centiliters (kegs = liquids)
+            # Le stock créé ici n'est PAS suivi (actif=False) : il porte l'unité
+            # (g ou cl) des ventes au poids/volume, sans décompte. Si « Suivre le
+            # stock » était coché, enregistrer_section_stock (save_model, avant
+            # save_related) a déjà créé un stock suivi et on n'arrive pas ici.
+            # / The stock created here is NOT tracked: it carries the weight/volume
+            # unit only. A checked "Track stock" already created a tracked one.
             Stock.objects.create(
                 product=produit,
                 quantite=0,
                 unite=UniteStock.CL,
                 seuil_alerte=0,
                 autoriser_vente_hors_stock=True,
+                actif=False,
             )
             messages.info(
                 request,
                 _(
-                    "Stock automatically created in centiliters (quantity=0). "
-                    "Remember to add stock via a reception."
+                    "Unité de vente enregistrée en centilitres. Le stock n'est pas "
+                    "suivi : pour le compter, utilisez « Suivre le stock » dans "
+                    "la section Stock."
                 ),
             )
 

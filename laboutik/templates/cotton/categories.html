@@ -38,12 +38,38 @@
         <div class="category-touch"></div>
       </div>
     {% else %}
-      {# Catégorie standard — inchangée #}
-      {# / Standard category — unchanged #}
-      <div class="BF-col category-item active" data-sel="cat-{{ cat.id }}">
+      {# Catégorie standard. Si elle a une couleur, un liseré de cette couleur #}
+      {# s'affiche à gauche (categories.css, .category-item-coloree). #}
+      {# / Standard category. If colored, a stripe of that color shows on the left. #}
+      {# category-item-deplacable : se glisse en mode édition (mode_edition.js). #}
+      {# Absente des boutons de repli « Divers » et « Adhésions ».               #}
+      {# / Draggable in edit mode. Not on the fallback buttons.                   #}
+      <div class="BF-col category-item active{% if cat.couleur_fond %} category-item-coloree{% endif %}{% if cat.deplacable %} category-item-deplacable{% endif %}"
+           data-sel="cat-{{ cat.id }}"
+           data-testid="categorie-sidebar-{{ cat.id }}"
+           {% if cat.couleur_fond %}style="--couleur-categorie: {{ cat.couleur_fond }}"{% endif %}>
         <span class="material-symbols-outlined category-icon" aria-hidden="true">{{ cat.icon }}</span>
         <div class="category-nom">{{ cat.name }}</div>
         <div class="category-touch"></div>
+        {% comment %}
+        CRAYON — ouvre l'écran couleur / icône / TVA de la catégorie
+        (ModeEditionViewSet.categorie_formulaire). Visible seulement en mode
+        édition, sur la catégorie active (mode_edition.css).
+        Placé APRÈS .category-touch et au-dessus (z-index) : sinon le voile de la
+        catégorie capte le toucher. Toucher la catégorie elle-même filtre toujours.
+        / Pencil: opens the category color/icon/VAT screen; edit mode, active only.
+        {% endcomment %}
+        {% if cat.deplacable and card.mode_gerant %}
+          <button type="button"
+                  class="category-crayon"
+                  hx-get="/laboutik/mode-edition/categories/{{ cat.id }}/"
+                  hx-target="#article-panel"
+                  hx-swap="innerHTML"
+                  aria-label="{% translate 'Modifier la catégorie' %}"
+                  data-testid="categorie-bouton-crayon-{{ cat.id }}">
+            <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+          </button>
+        {% endif %}
       </div>
     {% endif %}
   {% endfor %}

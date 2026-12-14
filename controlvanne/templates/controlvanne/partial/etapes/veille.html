@@ -15,7 +15,7 @@ Sources des données (fût actif = Product, admin : Fûts) :
                 nettoyé par sanitize_textfields à l'enregistrement → |safe)
 - étiquette   : fut_actif.img
 - brasserie   : fut_actif.short_description
-- prix        : bec.prix_verre_25cl et bec.prix_litre (partial biere_prix.html)
+- prix        : 25 cl, 50 cl et 1 L (partial biere_liste_prix.html)
 Sans fût actif : écran « Aucun fût branché » à la place de la fiche.
 
 Variable attendue : {{ bec }} — instance de TireuseBec
@@ -47,7 +47,7 @@ Variable attendue : {{ bec }} — instance de TireuseBec
         </div>
       {% endif %}
 
-      {% include "controlvanne/partial/biere_prix.html" with classe="beer-card__price" %}
+      {% include "controlvanne/partial/biere_liste_prix.html" with classe="beer-card__price" %}
 
       <div class="present-hint">
         <span class="present-hint__icon" aria-hidden="true">

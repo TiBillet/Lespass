@@ -47,12 +47,30 @@ de fil d'Ariane. L'onglet du navigateur, lui, doit porter le nom du module.
         {# une meme page, c'est faux pour un lecteur d'ecran. Le niveau   #}
         {# de titre ne dicte pas la taille : celle-ci vient du CSS.       #}
         {# / Unfold's header already carries the page's only <h1>.        #}
-        <h2 class="tb-entete-titre">
-            {% if icone_du_module %}
-                <span class="material-symbols-outlined" aria-hidden="true">{{ icone_du_module }}</span>
+        {# Le titre, et en face un bouton pour ouvrir l'interface du module.  #}
+        {# Aujourd'hui, seul le module Caisse en a un (page_de_module).        #}
+        {# / The title, with a button facing it to open the module's interface. #}
+        <div class="tb-entete-ligne">
+            <h2 class="tb-entete-titre">
+                {% if icone_du_module %}
+                    <span class="material-symbols-outlined" aria-hidden="true">{{ icone_du_module }}</span>
+                {% endif %}
+                {{ titre_du_module }}
+            </h2>
+
+            {% if lien_ouvrir_la_caisse %}
+                {# Nouvel onglet : l'admin reste ouverte derriere la caisse. #}
+                {# / New tab: the admin stays open behind the POS. #}
+                <a class="tb-carte-ouvrir"
+                   href="{{ lien_ouvrir_la_caisse }}"
+                   target="_blank" rel="noopener noreferrer"
+                   data-testid="module-page-ouvrir-caisse">
+                    {% translate "Ouvrir la caisse" %}
+                    <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
+                    <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">{% translate "(nouvel onglet)" %}</span>
+                </a>
             {% endif %}
-            {{ titre_du_module }}
-        </h2>
+        </div>
 
         {% if sous_titre_du_domaine %}
             <p class="tb-entete-sous-titre">{{ sous_titre_du_domaine }}</p>
@@ -81,31 +99,39 @@ de fil d'Ariane. L'onglet du navigateur, lui, doit porter le nom du module.
     {# La liste des admins de l'onglet ouvert : une ligne par page. #}
     {# / The open tab's admin pages: one row each. #}
     {% if pages_de_l_onglet %}
-        {# La categorie ouverte est posee sur la LISTE : c'est elle qui   #}
-        {# donne sa couleur aux pastilles, comme dans la maquette ou une   #}
-        {# ligne de « Configurer » est orange et une de « Analyser » bleue.#}
-        {# / The open category colours the whole list's icon tiles.        #}
-        <ul class="tb-pagelist"
-            data-categorie="{{ categorie_ouverte }}"
-            aria-live="polite"
-            data-testid="module-page-list">
-            {% for page in pages_de_l_onglet %}
-                <li>
-                    <a href="{{ page.link }}" data-testid="module-page-row">
-                        <span class="tb-prow-icone" aria-hidden="true">
-                            <span class="material-symbols-outlined">{{ page.icon|default:"list" }}</span>
-                        </span>
-                        <span class="tb-prow-texte">
-                            <span class="tb-prow-nom">{{ page.title }}</span>
-                            {% if page.description %}
-                                <span class="tb-prow-desc">{{ page.description }}</span>
-                            {% endif %}
-                        </span>
-                        <span class="material-symbols-outlined tb-prow-fleche" aria-hidden="true">chevron_right</span>
-                    </a>
-                </li>
+        {# Une carte par categorie : un module sans onglets affiche plusieurs  #}
+        {# cartes, separees par le fond de la page (tibillet-admin.css,        #}
+        {# « .tb-pagelist + .tb-pagelist »). Un onglet n'en affiche qu'une.     #}
+        {# Les pages arrivent deja triees par categorie (page_de_module).      #}
+        {# Chaque ligne porte sa categorie : elle donne sa couleur a la        #}
+        {# pastille (vert « Gérer », orange « Configurer », bleu « Analyser »). #}
+        {# / One card per category, spaced by the page background. Each row    #}
+        {#   carries its category, which colours its icon tile.                 #}
+        {% regroup pages_de_l_onglet by categorie as pages_par_categorie %}
+        <div aria-live="polite" data-testid="module-page-list">
+            {% for groupe_de_pages in pages_par_categorie %}
+                <ul class="tb-pagelist"
+                    data-categorie="{{ groupe_de_pages.grouper }}"
+                    data-testid="module-page-list-{{ groupe_de_pages.grouper }}">
+                    {% for page in groupe_de_pages.list %}
+                        <li data-categorie="{{ page.categorie }}">
+                            <a href="{{ page.link }}" data-testid="module-page-row">
+                                <span class="tb-prow-icone" aria-hidden="true">
+                                    <span class="material-symbols-outlined">{{ page.icon|default:"list" }}</span>
+                                </span>
+                                <span class="tb-prow-texte">
+                                    <span class="tb-prow-nom">{{ page.title }}</span>
+                                    {% if page.description %}
+                                        <span class="tb-prow-desc">{{ page.description }}</span>
+                                    {% endif %}
+                                </span>
+                                <span class="material-symbols-outlined tb-prow-fleche" aria-hidden="true">chevron_right</span>
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
             {% endfor %}
-        </ul>
+        </div>
     {% else %}
         <p class="text-font-subtle-light dark:text-font-subtle-dark text-sm">
             {% translate "Aucune page dans cette catégorie." %}

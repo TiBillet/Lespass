@@ -41,7 +41,7 @@
                 </h1>
 
                 {# Admin buttons #}
-                {% if user.is_staff or user.is_superuser or user.is_current_tenant_admin %}
+                {% if user.is_superuser or user.is_current_tenant_admin %}
                     <div class="d-flex gap-2 flex-shrink-0" data-testid="admin-actions">
                         {% if not initiative.closed %}
                             <form method="post" action="{{ initiative.get_absolute_url }}close/" style="display:inline;">
@@ -83,7 +83,7 @@
 
         </header>
 
-        <p class="lead">{{ initiative.description |safe |default:"" }}</p>
+        <div class="lead">{{ initiative.description |safe |default:"" }}</div>
 
         {# 1) Votes #}
         {% if initiative.vote %}
@@ -630,25 +630,12 @@
             });
 
             // --- Vote (detail page): only login helper, swap handled by HTMX returning HTML ---
+            // Personne non connectée (voter, contribuer, proposer) : direction le guichet
+            // de connexion, avec le retour sur cette page (vue BaseBillet/views.py, connexion).
+            // / Anonymous visitor: off to the login desk, back to this page.
             window.crowdsVoteRequireLogin = window.crowdsVoteRequireLogin || function () {
-                Swal.fire({
-                    icon: 'info',
-                    title: '{% translate "Connexion requise" %}',
-                    text: '{% translate "Veuillez vous connecter pour continuer." %}',
-                    showCancelButton: true,
-                    confirmButtonText: '{% translate "Se connecter" %}',
-                    cancelButtonText: '{% translate "Annuler" %}'
-                }).then((result) => {
-                    if (result.isConfirmed) {
-                        const panel = document.getElementById('loginPanel');
-                        if (panel) {
-                            const offcanvas = new bootstrap.Offcanvas(panel);
-                            offcanvas.show();
-                        } else {
-                            window.location.href = '/accounts/login/';
-                        }
-                    }
-                });
+                const page_courante = window.location.pathname + window.location.search;
+                window.location.href = '/connexion/?next=' + encodeURIComponent(page_courante);
             };
 
             // Feedback visuel après vote via HX-Trigger

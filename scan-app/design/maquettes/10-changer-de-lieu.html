@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Changer de lieu · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+</head>
+<!--
+MAQUETTE 10 — CHANGER DE LIEU (confirmation)
+/ Mockup 10 — Change venue (confirmation)
+
+L'app a tente une synchro. Il reste 3 billets hors ligne non envoyes :
+le bandeau d'alerte dit qu'ils seront perdus et propose de reessayer.
+« Oui, changer de lieu » est le seul bouton danger de l'app.
+« Annuler » ramene a la liste des evenements.
+-->
+<body class="ecran" data-testid="ecran-changer-lieu">
+  <header class="entete" data-testid="entete">
+    <a class="bouton-icone" href="02-evenements.html" aria-label="Retour aux événements" data-testid="entete-retour">
+      <span class="icone icone--retour" aria-hidden="true"></span>
+    </a>
+    <p class="entete__lieu" data-testid="entete-lieu">
+      <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+      Le Fanal
+    </p>
+    <p class="reseau reseau--hors-ligne" role="status" data-testid="entete-reseau">
+      <span class="icone icone--petite icone--hors-ligne" aria-hidden="true"></span>
+      Hors ligne
+    </p>
+  </header>
+
+  <main class="ecran__contenu">
+    <div>
+      <h1 class="titre-ecran">Quitter Le Fanal ?</h1>
+    </div>
+
+    <section class="bloc" aria-label="Ce qui va se passer" data-testid="changer-lieu-explication">
+      <p>Ce téléphone ne pourra plus scanner les billets du Fanal.</p>
+      <p>Pour scanner dans un autre lieu, il faudra un nouveau QR d'appairage, affiché dans l'administration de ce lieu.</p>
+    </section>
+
+    <div class="bandeau bandeau--alerte" role="alert" data-testid="bandeau-billets-en-attente">
+      <span class="bandeau__icone icone icone--consigne" aria-hidden="true"></span>
+      <div class="bandeau__corps">
+        <p class="bandeau__titre">3 billets scannés hors ligne ne sont pas envoyés</p>
+        <p class="bandeau__texte">Si vous changez de lieu maintenant, ils seront perdus. Le serveur ne saura pas que ces personnes sont entrées.</p>
+        <button class="bandeau__action bouton bouton--secondaire bouton--compact" type="button" data-testid="changer-lieu-reessayer">
+          <span class="icone icone--synchro" aria-hidden="true"></span>
+          Réessayer l'envoi
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <footer class="ecran__pied">
+    <button class="bouton bouton--danger bouton--bloc" type="button" data-testid="changer-lieu-confirmer">
+      Oui, changer de lieu
+    </button>
+    <a class="bouton bouton--secondaire bouton--bloc" href="02-evenements.html" data-testid="changer-lieu-annuler">
+      Annuler
+    </a>
+  </footer>
+</body>
+</html>

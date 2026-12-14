@@ -1,0 +1,146 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — CONFIRMER LE SUIVI DU STOCK (mode gérant)
+/ Article panel — confirm stock tracking (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_stock_activer.html
+
+Rendu par ArticlePanelViewSet (laboutik/views.py) :
+- stock_suivi_activer_formulaire() (GET), ouvert par l'interrupteur sur OFF ;
+- stock_suivi_reprendre() / stock_suivi_commencer() (POST), en cas d'erreur,
+  avec le message et la saisie gardée.
+C'est le symétrique de la confirmation du OFF (article_panel_stock_arreter.html).
+
+Deux cas, selon `stock` :
+- stock désactivé : « Reprendre le suivi ». La quantité comptée est obligatoire,
+  dans les unités du stock (g/kg, cl/L, ou aucune pour des pièces).
+- pas de stock (`stock` vide) : « Commencer le suivi ». Le gérant choisit le type
+  de stock (Unité, Poids, Volume), comme dans l'admin. Changer le type recharge cet
+  écran (hx-get, valeurs du formulaire en paramètres) : le champ quantité propose
+  alors g/kg (poids), cl/L (volume) ou rien (unité).
+Le choix g/kg ou cl/L ne se fait que sur le champ quantité.
+
+FLUX : le bouton de confirmation envoie hx-post vers url_du_formulaire. Le serveur
+valide (PanneauQuantiteCompteeSerializer), allume le suivi, puis renvoie l'écran
+Stock sur ON avec l'en-tête HX-Trigger « articleModifieDepuisLePanneau »
+(articles.js recharge la grille). « Annuler » revient à l'écran Stock sur OFF.
+/ The confirm button posts the counted quantity; Cancel goes back to the OFF screen.
+
+Variables : product, stock, derniere_quantite_lisible, types_de_stock (liste de
+{code, libelle}, vide pour une reprise), unite_du_stock, choix_des_unites (codes :
+g, kg, cl, L), unite_choisie, quantite_saisie, url_du_formulaire, url_retour,
+erreur_feedback
+{% endcomment %}
+{% if stock %}{% translate "Reprendre le suivi du stock" as titre %}{% else %}{% translate "Commencer le suivi du stock" as titre %}{% endif %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre url_retour=url_retour %}
+
+<div class="panel-body" data-loading-states>
+    <form class="panel-formulaire"
+          hx-post="{{ url_du_formulaire }}"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="stock-formulaire-suivi">
+
+        <div class="stock-info-card">
+            <div style="font-weight: bold; font-size: 1.1rem; margin-bottom: 8px;">
+                {{ product.name }}
+            </div>
+            {% if stock %}
+            <p style="margin: 0;" data-testid="stock-derniere-quantite">
+                {% blocktrans with quantite=derniere_quantite_lisible %}Dernière quantité connue : {{ quantite }}. Les ventes n'ont pas été décomptées depuis : comptez le stock réel.{% endblocktrans %}
+            </p>
+            {% else %}
+            <p style="margin: 0;">
+                {% translate "Choisissez le type de stock et indiquez la quantité de départ." %}
+            </p>
+            {% endif %}
+        </div>
+
+        {% if types_de_stock %}
+        <div class="stock-form-label" id="stock-type-libelle">{% translate "Type de stock" %}</div>
+        <div class="stock-unite-toggle"
+             role="radiogroup"
+             aria-labelledby="stock-type-libelle"
+             hx-get="/laboutik/article-panel/{{ product.uuid }}/stock/suivi/activer/"
+             hx-trigger="change"
+             hx-include="closest form"
+             hx-target="#article-panel"
+             hx-swap="innerHTML"
+             data-testid="stock-type-toggle">
+            {% for type_de_stock in types_de_stock %}
+            <input type="radio"
+                   class="stock-unite-radio"
+                   id="stock-type-{{ type_de_stock.code }}"
+                   name="unite_du_stock"
+                   value="{{ type_de_stock.code }}"
+                   {% if type_de_stock.code == unite_du_stock %}checked{% endif %}
+                   data-testid="stock-type-{{ type_de_stock.code|lower }}">
+            <label class="stock-unite-label" for="stock-type-{{ type_de_stock.code }}">{{ type_de_stock.libelle }}</label>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <label class="stock-form-label" for="stock-quantite-comptee">
+            {% if stock %}{% translate "Quantité comptée" %}{% else %}{% translate "Quantité de départ" %}{% endif %}
+        </label>
+        <div class="stock-form-input-row">
+            <input type="number"
+                   id="stock-quantite-comptee"
+                   name="quantite"
+                   class="stock-form-input"
+                   min="0"
+                   step="any"
+                   inputmode="decimal"
+                   value="{{ quantite_saisie }}"
+                   required
+                   data-testid="stock-input-quantite-comptee">
+            {% if choix_des_unites %}
+            <div class="stock-unite-toggle"
+                 role="radiogroup"
+                 aria-label="{% translate 'Unité de la quantité' %}"
+                 data-testid="stock-unite-toggle">
+                {% for code_unite in choix_des_unites %}
+                <input type="radio"
+                       class="stock-unite-radio"
+                       id="stock-suivi-unite-{{ code_unite }}"
+                       name="unite_choisie"
+                       value="{{ code_unite }}"
+                       {% if code_unite == unite_choisie %}checked{% endif %}
+                       data-testid="stock-unite-{{ code_unite|lower }}">
+                <label class="stock-unite-label" for="stock-suivi-unite-{{ code_unite }}">{{ code_unite }}</label>
+                {% endfor %}
+            </div>
+            {% else %}
+            <span class="stock-form-unit">{% translate "pièces" %}</span>
+            {% endif %}
+        </div>
+
+        <div class="panel-boutons-confirmation">
+            <button type="submit"
+                    class="stock-action-btn stock-action-btn-reception"
+                    data-loading-disable
+                    data-testid="stock-btn-activer-suivi">
+                {% if stock %}{% translate "Reprendre le suivi" %}{% else %}{% translate "Commencer le suivi" %}{% endif %}
+            </button>
+            <button type="button"
+                    class="stock-action-btn panel-bouton-annuler"
+                    hx-get="{{ url_retour }}"
+                    hx-target="#article-panel"
+                    hx-swap="innerHTML"
+                    data-loading-disable
+                    data-testid="stock-activer-annuler">
+                {% translate "Annuler" %}
+            </button>
+        </div>
+    </form>
+
+    {% if stock %}
+    <p class="panel-aide">
+        {% translate "La quantité comptée est enregistrée comme un ajustement « Reprise du suivi » dans le journal des mouvements." %}
+    </p>
+    {% else %}
+    <p class="panel-aide">
+        {% translate "Le blocage en rupture se règle ensuite sur l'écran Stock, le seuil d'alerte dans l'administration." %}
+    </p>
+    {% endif %}
+</div>

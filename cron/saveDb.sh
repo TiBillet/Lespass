@@ -66,10 +66,27 @@ export BORG_PASSPHRASE=$BORG_PASSPHRASE
 export BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes
 export BORG_RELOCATED_REPO_ACCESS_IS_OK=yes
 
+# Le .env part avec le dump : FERNET_KEY chiffre des champs en base. Sans le .env de la
+# meme epoque, la base restauree a des champs illisibles. L'archive est chiffree : la
+# passphrase borg qu'il contient ne sert a rien sans elle.
+# Le .env est en droits 600 : le conteneur (uid 1000) ne le lit que si son proprietaire
+# sur l'hote est aussi l'uid 1000. S'il est illisible, on sauvegarde sans lui plutot que
+# de faire echouer toute la sauvegarde (borg sortirait en code 1, set -e arreterait tout).
+# make check signale alors son absence.
+# / The .env goes with the dump (FERNET_KEY encrypts database fields). Unreadable .env:
+# back up without it rather than fail the whole backup; make check reports it.
+FICHIER_ENV="/DjangoFiles/.env"
+FICHIERS_A_SAUVEGARDER_AVEC_LE_DUMP="$DUMPS_DIRECTORY"
+if [ -r "$FICHIER_ENV" ]; then
+  FICHIERS_A_SAUVEGARDER_AVEC_LE_DUMP="$DUMPS_DIRECTORY $FICHIER_ENV"
+else
+  echo $DATE_NOW" $FICHIER_ENV illisible pour $(id -un) : archive SANS le .env" >&2
+fi
+
 echo $DATE_NOW" on cree l'archive borg "
 /usr/bin/borg create -vs --compression lz4 \
   $BORG_REPO::$PREFIX-$DATE_NOW \
-  $DUMPS_DIRECTORY
+  $FICHIERS_A_SAUVEGARDER_AVEC_LE_DUMP
 
 ### BORG WWW FOLDER : media and logs
 echo $DATE_NOW" on cree l'archive pour www (media et logs) "
@@ -78,5 +95,30 @@ echo $DATE_NOW" on cree l'archive pour www (media et logs) "
   /DjangoFiles/www
 
 
-echo $DATE_NOW" on prune les vieux borg :"
-/usr/bin/borg prune -v --list --keep-within=7d --keep-daily=30 --keep-weekly=12 --keep-monthly=-1 --keep-yearly=-1 $BORG_REPO
+#### BORG PRUNE ET COMPACT ####
+# Le prune se fait EN DEUX FOIS : une fois pour les dumps, une fois pour les medias.
+# Un seul prune sur tout le depot melangerait les deux sortes d'archives : chaque jour,
+# --keep-daily garderait seulement la derniere archive creee, c'est-a-dire celle des
+# medias. Au-dela de 7 jours, il ne resterait plus aucun dump.
+# Les deux motifs couvrent tous les numeros de migration (M????) :
+#   - dumps  : <DOMAIN>-M0247-2026-12-01-20-30 (la date suit directement la migration) ;
+#   - medias : <DOMAIN>-M0247-MEDIA-2026-12-01-20-30.
+# Les deux sortes ont la meme politique et sont creees au meme passage : un dump garde
+# a donc toujours ses medias du meme passage (make secours et make restore les apparient).
+# / Prune dumps and medias SEPARATELY: a single prune keeps only the last archive of each
+# day (the media one), and no dump would survive past 7 days.
+REGLES_DE_CONSERVATION="--keep-within=7d --keep-daily=30 --keep-weekly=12 --keep-monthly=-1 --keep-yearly=-1"
+
+echo $DATE_NOW" on prune les vieux dumps borg :"
+/usr/bin/borg prune -v --list $REGLES_DE_CONSERVATION \
+  --glob-archives "$DOMAIN-M????-20*" $BORG_REPO
+
+echo $DATE_NOW" on prune les vieilles archives medias borg :"
+/usr/bin/borg prune -v --list $REGLES_DE_CONSERVATION \
+  --glob-archives "$DOMAIN-M????-MEDIA-*" $BORG_REPO
+
+# Depuis borg 1.2, prune ne libere pas la place sur le disque : il faut compact.
+# compact est rapide quand il y a peu a liberer : on le lance a chaque passage.
+# / Since borg 1.2, prune frees no disk space: compact does.
+echo $DATE_NOW" on compacte le depot borg :"
+/usr/bin/borg compact $BORG_REPO

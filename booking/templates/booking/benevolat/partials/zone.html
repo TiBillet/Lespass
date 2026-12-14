@@ -17,7 +17,10 @@ lit l'en-tête HX-Target) ; hx-push-url met ?semaine= dans l'adresse, qu'on peut
 / ONE week. Week links: plain href, plus hx-get of the zone and hx-push-url.
 
 Contexte : construire_le_planning() (booking/benevolat.py) → planning, jours, lignes,
-compteur, semaine, il_y_a_des_besoins_a_venir, il_y_a_des_evenements_sur_les_jours_affiches.
+compteur, semaine, il_y_a_des_besoins_a_venir, afficher_la_navigation,
+il_y_a_des_evenements_sur_les_jours_affiches.
+afficher_la_navigation : vrai s'il y a de l'à-venir, ou si la personne peut parcourir le
+passé (ConfigurationBenevolat, droits_sur_le_passe dans booking/benevolat.py).
 -->
 <div id="benevolat-planning" class="bv-zone"
      hx-target="#benevolat-planning" hx-swap="outerHTML"
@@ -25,7 +28,7 @@ compteur, semaine, il_y_a_des_besoins_a_venir, il_y_a_des_evenements_sur_les_jou
 
     {% include "booking/benevolat/partials/compteur.html" %}
 
-    {% if il_y_a_des_besoins_a_venir %}
+    {% if afficher_la_navigation %}
         {% url 'benevolat-planning' slug=planning.slug as adresse_du_planning %}
         {# Les liens gardent le même id d'une semaine à l'autre : htmx y remet le focus clavier. #}
         {# / Links keep their id across weeks: htmx puts keyboard focus back on them. #}
@@ -57,6 +60,16 @@ compteur, semaine, il_y_a_des_besoins_a_venir, il_y_a_des_evenements_sur_les_jou
         {% if jours %}
             {% include "booking/benevolat/partials/grille.html" %}
             {% include "booking/benevolat/partials/jours_mobile.html" %}
+            {% if legende_des_badges %}
+                {# Légende des pastilles des groupes (app openbadge : un Badge s'appelle « groupe »). Elle est dans la zone : #}
+                {# chaque action sur un besoin la recalcule avec la grille. #}
+                {# / Badge dots legend (openbadge app), refreshed with the zone. #}
+                <ul class="bv-legende-badges list-inline" aria-label="{% translate 'Groupes des bénévoles' %}" data-testid="benevolat-legende-badges">
+                    {% for badge in legende_des_badges %}
+                        <li class="list-inline-item"><span class="bv-pastille-badge" style="background-color:{{ badge.couleur }};" aria-hidden="true"></span> {{ badge.nom }}</li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
         {% else %}
             <p class="bv-vide" data-testid="benevolat-semaine-vide">
                 {% translate "Aucun besoin cette semaine." %}

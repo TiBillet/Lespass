@@ -1,0 +1,73 @@
+{% load i18n %}
+{% comment %}
+PANNEAU ARTICLE — ÉCRAN STOCK, INTERRUPTEUR SUR OFF (mode gérant)
+/ Article panel — Stock screen, switch OFF (manager mode)
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_stock_non_suivi.html
+
+Rendu par ArticlePanelViewSet (laboutik/views.py) :
+- stock_detail() (GET), quand l'article n'a pas de stock suivi ;
+- stock_suivi_arreter() (POST), juste après l'arrêt du suivi.
+
+L'écran ne contient que l'interrupteur et l'explication de l'état. Un appui sur
+l'interrupteur ouvre l'écran de confirmation (article_panel_stock_activer.html),
+qui demande la quantité comptée : c'est le symétrique de la confirmation du OFF
+(article_panel_stock_arreter.html).
+/ Only the switch and the explanation. A tap opens the confirmation screen.
+
+Deux cas, selon `stock` :
+- stock désactivé : la dernière quantité connue n'est plus à jour ;
+- pas de stock (`stock` vide) : l'article n'a encore jamais eu de stock.
+
+Variables : product, stock, derniere_quantite_lisible, message_feedback
+{% endcomment %}
+{% translate "Stock" as titre %}
+{% comment %}
+url_retour="" est indispensable : le contexte porte url_retour (pour l'écran de
+confirmation), et l'include en hériterait. « Retour » rechargerait alors cet écran
+au lieu du menu du panneau.
+/ url_retour="" is required: otherwise Back would reload this same screen.
+{% endcomment %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre url_retour="" %}
+
+<div class="panel-body" data-loading-states>
+    {% comment %}
+    INTERRUPTEUR « SUIVRE LE STOCK » sur OFF : ouvre la confirmation du ON.
+    / Tracking switch OFF: opens the ON confirmation.
+    {% endcomment %}
+    <button type="button"
+            class="panel-interrupteur-btn panel-interrupteur-stock"
+            role="switch"
+            aria-checked="false"
+            hx-get="/laboutik/article-panel/{{ product.uuid }}/stock/suivi/activer/"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            data-loading-disable
+            data-testid="stock-interrupteur-suivi">
+        <span class="panel-choix-label">{% translate "Suivre le stock" %}</span>
+        <span class="panel-interrupteur-etat" aria-hidden="true">OFF</span>
+        <span class="panel-interrupteur" aria-hidden="true"></span>
+    </button>
+
+    <div class="stock-info-card" data-testid="stock-non-suivi-explication">
+        <div style="font-weight: bold; font-size: 1.1rem; margin-bottom: 8px;">
+            {{ product.name }}
+        </div>
+        {% if stock %}
+        <p style="margin: 0 0 6px 0;">
+            {% translate "Le stock n'est pas suivi : les ventes ne le décomptent pas, la tuile n'affiche pas de pastille et l'article n'est jamais bloqué." %}
+        </p>
+        <p style="margin: 0;" data-testid="stock-derniere-quantite">
+            {% blocktrans with quantite=derniere_quantite_lisible %}Dernière quantité connue : {{ quantite }}. Elle n'est plus à jour.{% endblocktrans %}
+        </p>
+        {% else %}
+        <p style="margin: 0;">
+            {% translate "Cet article n'a pas encore de stock." %}
+        </p>
+        {% endif %}
+    </div>
+
+    <p class="panel-aide">
+        {% translate "Activez l'interrupteur pour suivre le stock : il faudra indiquer la quantité comptée." %}
+    </p>
+</div>

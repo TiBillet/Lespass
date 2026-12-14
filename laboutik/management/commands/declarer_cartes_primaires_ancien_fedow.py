@@ -34,7 +34,7 @@ from Customers.models import Client
 from fedow_connect.fedow_api import CarteInconnueDeFedow
 from fedow_connect.models import FedowConfig
 from laboutik.carte_primaire_ancien_fedow import declarer_la_carte_primaire_a_l_ancien_fedow
-from laboutik.models import CartePrimaire
+from laboutik.models import ResponsableCaisse
 
 
 class Command(BaseCommand):
@@ -70,9 +70,13 @@ class Command(BaseCommand):
         # Les cartes primaires sont des données du lieu : tout se lit dans son schéma.
         # / Primary cards are venue data: everything is read in its schema.
         with tenant_context(lieu):
-            cartes_primaires_du_lieu = list(
-                CartePrimaire.objects.select_related("carte").order_by("carte__tag_id")
-            )
+            # Une carte primaire est la carte du compte d'un responsable de caisse.
+            # / A primary card is the card of a register manager's account.
+            cartes_primaires_du_lieu = []
+            for responsable in ResponsableCaisse.objects.select_related("user"):
+                carte_du_responsable = responsable.carte_primaire()
+                if carte_du_responsable is not None:
+                    cartes_primaires_du_lieu.append(carte_du_responsable)
             lieu_relie_a_l_ancien_fedow = FedowConfig.get_solo().can_fedow()
 
             self.stdout.write(
@@ -82,7 +86,7 @@ class Command(BaseCommand):
             )
             for carte_primaire in cartes_primaires_du_lieu:
                 self.stdout.write(
-                    f"  - {carte_primaire.carte.tag_id} (n° {carte_primaire.carte.number})"
+                    f"  - {carte_primaire.tag_id} (n° {carte_primaire.number})"
                 )
 
             if not lieu_relie_a_l_ancien_fedow:
@@ -98,9 +102,9 @@ class Command(BaseCommand):
             nombre_de_cartes_declarees = 0
             nombre_de_cartes_refusees = 0
             for carte_primaire in cartes_primaires_du_lieu:
-                tag_de_la_carte = carte_primaire.carte.tag_id
+                tag_de_la_carte = carte_primaire.tag_id
                 try:
-                    declarer_la_carte_primaire_a_l_ancien_fedow(carte_primaire.carte)
+                    declarer_la_carte_primaire_a_l_ancien_fedow(carte_primaire)
                     nombre_de_cartes_declarees += 1
                     self.stdout.write(f"  {tag_de_la_carte} : déclarée.")
 

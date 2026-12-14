@@ -28,7 +28,7 @@ balance is on the card check, except points and time, which the total leaves out
 <div class="succes-carte" data-testid="succes-carte-{{ rang }}">
   <div class="succes-carte-ref">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M7.6 8.4a5.6 5.6 0 0 1 0 7.2"/><path d="M11.7 5.4a10.4 10.4 0 0 1 0 13.2"/><path d="M15.8 2.4a15.2 15.2 0 0 1 0 19.2"/></g></svg>
-    {% translate "Carte" %} <b>{{ carte.tag_id }}</b>
+    {% translate "Carte" %} <b>{{ carte.numero_imprime }}</b>
     {% if nombre_de_cartes > 1 %}
       <span class="succes-carte-rang">{% if rang == 1 %}{% translate "1re carte" %}{% else %}{% translate "2e carte" %}{% endif %}</span>
     {% endif %}

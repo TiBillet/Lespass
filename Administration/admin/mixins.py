@@ -1,5 +1,8 @@
 import logging
 
+from django.http import HttpResponseRedirect
+from django.urls import reverse
+
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
@@ -47,6 +50,54 @@ class ExportCsvLisibleParExcelMixin:
             kwargs["encoding"] = "utf-8-sig"
 
         return super().get_export_data(file_format, request, queryset, **kwargs)
+
+
+class ExportToutSelectionnerParLesFiltresMixin:
+    """
+    « Tout sélectionner » puis l'action « Exporter » : l'export part des filtres de la
+    liste, pas d'une liste d'identifiants.
+    / "Select all" then the "Export" action: the export uses the list filters, not a
+    list of ids.
+
+    LOCALISATION : Administration/admin/mixins.py
+
+    INDISPENSABLE : l'action d'export de django-import-export
+    (`ExportActionMixin.export_admin_action`) écrit UN champ caché par objet coché dans
+    le formulaire d'export. Au-delà de 1 000 objets, Django refuse le formulaire
+    envoyé (`DATA_UPLOAD_MAX_NUMBER_FIELDS`) : l'utilisateur voit « Bad Request (400) ».
+
+    Quand « tout sélectionner » est coché (`select_across` = "1"), on redirige donc
+    vers la page d'export normale (bouton « Exporter » de la liste), avec les filtres
+    de la liste dans l'adresse. Cette page lit les filtres (`get_export_queryset`) et
+    n'écrit aucun identifiant dans le formulaire.
+
+    Une sélection cochée à la main reste sur le chemin normal : elle ne dépasse pas
+    une page de la liste.
+
+    UTILISATION : placer ce mixin AVANT ExportActionModelAdmin dans l'héritage.
+
+    FLUX : action « Exporter » -> CETTE METHODE
+    - tout sélectionné -> redirection vers <admin>/<modele>/export/?<filtres>
+    - sinon -> ExportActionMixin.export_admin_action (django-import-export)
+    """
+
+    def export_admin_action(self, request, queryset):
+        tout_est_selectionne = request.POST.get("select_across") == "1"
+        if not tout_est_selectionne:
+            return super().export_admin_action(request, queryset)
+
+        # L'action est envoyée à l'adresse de la liste : ses filtres sont dans
+        # request.GET. Le numéro de page (`p`) est ignoré par l'export.
+        # / The action is posted to the list URL: its filters are in request.GET.
+        nom_de_l_url_d_export = (
+            f"{self.admin_site.name}:"
+            f"{self.model._meta.app_label}_{self.model._meta.model_name}_export"
+        )
+        url_d_export = reverse(nom_de_l_url_d_export)
+        filtres_de_la_liste = request.GET.urlencode()
+        if filtres_de_la_liste:
+            url_d_export = f"{url_d_export}?{filtres_de_la_liste}"
+        return HttpResponseRedirect(url_d_export)
 
 
 class HelpDisplayMixin:

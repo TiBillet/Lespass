@@ -37,6 +37,8 @@ from fedow_core.models import Asset, Federation, Token, Transaction
 from AuthBillet.models import Wallet
 from QrcodeCashless.models import CarteCashless
 
+from TiBillet.identifiants_pour_les_logs import carte_courte
+
 logger = logging.getLogger(__name__)
 
 
@@ -261,11 +263,75 @@ class WalletService:
 
         NB : a remplacer par tenant.wallet quand la convention sera formalisee
         sur le modele Customers.Client.
+
+        LOCALISATION : fedow_core/services.py
+
+        APPELEE PAR : la tireuse (`controlvanne/billing.py`), le vidage de carte
+        (`laboutik/views.py`), le virement recu (`BankTransferService`) et la
+        creation d'un asset dans l'admin (`fedow_core/admin.py`). Aucun autre code
+        ne doit creer ce portefeuille.
+        / Called by the tap, the card emptying, the bank transfer and the asset admin.
+
+        UN SEUL PORTEFEUILLE PAR LIEU, MEME SOUS CHARGE :
+        La table `AuthBillet_wallet` n'a pas de contrainte d'unicite sur
+        (origin, name). Un simple `get_or_create` laisse deux requetes lire « rien »,
+        puis creer chacune leur portefeuille. Ici, la creation passe sous un verrou
+        PostgreSQL `pg_advisory_xact_lock` : la seconde requete attend la fin de la
+        premiere, relit, et trouve le portefeuille.
+        / No unique constraint: the creation runs under an advisory lock, so two
+        concurrent first calls create a single wallet.
+
+        FLUX :
+        1. Le portefeuille existe (cas de tous les appels sauf le premier) : il est
+           rendu tout de suite, sans verrou.
+        2. Sinon : verrou sur (lieu, nom), relecture, creation si absent. Le verrou
+           est relache a la fin de la transaction la plus exterieure.
+        / 1. Exists: returned at once. 2. Otherwise lock, read again, create.
+
+        DOUBLONS DEJA EN BASE : `get()` leve `Wallet.MultipleObjectsReturned`, et
+        c'est VOULU. Ce portefeuille porte de l'argent : choisir l'un des doublons
+        en silence enverrait des credits sur un portefeuille et des debits sur
+        l'autre. Un humain repare (Fedow fait foi), puis les appels repartent.
+        Fiche : TECH_DOC/SESSIONS/CHARGE/CHANTIER-09-get-or-create-concurrents.md
+        / Existing duplicates: MultipleObjectsReturned is raised ON PURPOSE. This wallet
+        holds money: a human repairs it, never a silent pick.
         """
-        wallet, _created = Wallet.objects.get_or_create(
-            origin=tenant,
-            name=f"Lieu {tenant.schema_name}",
+        nom_du_portefeuille_du_lieu = f"Lieu {tenant.schema_name}"
+
+        # 1. Cas courant : le portefeuille existe deja. Pas de verrou.
+        # get() et non filter().first() : un doublon doit planter (voir plus haut).
+        # / 1. Common case: the wallet exists. get(), not first(): a duplicate must fail.
+        try:
+            return Wallet.objects.get(origin=tenant, name=nom_du_portefeuille_du_lieu)
+        except Wallet.DoesNotExist:
+            pass
+
+        # 2. Premiere creation : verrou sur la cle naturelle (lieu, nom). Meme facon
+        # de calculer la cle que le verrou des ventes (`encaisser_vente`). La table
+        # est dans le schema public : la cle porte l'identifiant du lieu, pas le
+        # schema courant.
+        # / 2. First creation: lock on the natural key (venue, name), computed like
+        # the sales lock. Public table: the key holds the venue id, not the schema.
+        nom_du_verrou_du_portefeuille = (
+            f"portefeuille-du-lieu-{tenant.pk}-{nom_du_portefeuille_du_lieu}"
         )
+
+        # Le `atomic()` est indispensable meme si l'appelant n'a pas de transaction :
+        # le verrou ne dure que jusqu'a la fin de la transaction.
+        # / atomic() is required: the lock only lasts until the end of the transaction.
+        with transaction.atomic():
+            with connection.cursor() as curseur:
+                curseur.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                    [nom_du_verrou_du_portefeuille],
+                )
+
+            # Relecture sous verrou : une autre requete a pu le creer pendant l'attente.
+            # / Read again under lock: another request may have created it meanwhile.
+            wallet, _created = Wallet.objects.get_or_create(
+                origin=tenant,
+                name=nom_du_portefeuille_du_lieu,
+            )
         return wallet
 
     @staticmethod
@@ -450,7 +516,7 @@ class WalletService:
         carte.save(update_fields=["user", "wallet_ephemere"])
 
         logger.info(
-            f"Fusion wallet ephemere terminee pour carte {carte.tag_id} "
+            f"Fusion wallet ephemere terminee pour carte {carte_courte(carte.number)} "
             f"vers user {user.email} (tenant={tenant.schema_name})"
         )
 
@@ -549,8 +615,9 @@ class WalletService:
 
         Cree :
         - 1 Transaction(action=REFUND, sender=wallet_carte, receiver=receiver_wallet) par asset
-        - Si vider_carte=True : carte.user=None, carte.wallet_ephemere=None,
-          CartePrimaire.objects.filter(carte=carte).delete()
+        - Si vider_carte=True : carte.user=None, carte.wallet_ephemere=None.
+          Detachee de son compte, la carte n'est plus primaire (carte du compte
+          d'un responsable de caisse)
         Aucune LigneArticle : la caisse ecrit la vente VIDAGE_CARTE (D12), un
         reglement par remboursement, dans le meme bloc atomic.
         / No LigneArticle: the register writes the VIDAGE_CARTE sale (D12).
@@ -569,7 +636,7 @@ class WalletService:
         :param tenant: Client (le tenant courant)
         :param receiver_wallet: Wallet (le wallet receveur des REFUND, generalement le wallet du lieu)
         :param ip: str (adresse IP de la requete)
-        :param vider_carte: bool (si True, reset user + wallet_ephemere + CartePrimaire)
+        :param vider_carte: bool (si True, reset user + wallet_ephemere)
         :param ancien_fedow_a_repris_des_jetons: True si l'ancien Fedow a repris au moins
             un jeton (argent ou cadeau)
         :param carte_videe_sur_l_ancien_fedow: True si la carte a ete envoyee a l'ancien
@@ -626,7 +693,7 @@ class WalletService:
         )
         carte_deliee_sur_l_ancien_fedow = vider_carte and carte_videe_sur_l_ancien_fedow
         if rien_a_reprendre_nulle_part and not carte_deliee_sur_l_ancien_fedow:
-            raise NoEligibleTokens(carte_tag_id=carte.tag_id)
+            raise NoEligibleTokens(numero_imprime_de_la_carte=carte.number)
 
         # 3. Atomic : transactions REFUND + reset eventuel
         # / 3. Atomic: REFUND transactions + optional reset
@@ -668,14 +735,9 @@ class WalletService:
             # 5. Reset optionnel de la carte (action VV)
             # / 5. Optional card reset (VV action)
             if vider_carte:
-                # Import local : laboutik n'est pas toujours dispo selon le contexte
-                # / Local import: laboutik may not be available depending on context
-                try:
-                    from laboutik.models import CartePrimaire
-
-                    CartePrimaire.objects.filter(carte=carte).delete()
-                except ImportError:
-                    pass
+                # Detachee de son compte, la carte n'est plus primaire : une carte
+                # primaire est la carte du compte d'un responsable de caisse.
+                # / Detached from its account, the card is no longer primary.
                 carte.user = None
                 carte.wallet_ephemere = None
                 carte.save(update_fields=["user", "wallet_ephemere"])
@@ -1566,6 +1628,6 @@ class CarteService:
         carte.save(update_fields=["user", "wallet_ephemere"])
 
         logger.info(
-            f"Carte {number_printed} declaree perdue par user {user.email}"
+            f"Carte {carte_courte(number_printed)} declaree perdue par user {user.email}"
         )
         return carte

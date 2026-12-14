@@ -46,6 +46,11 @@ from fedow_core.models import Asset, Token
 from fedow_core.services import AssetService, WalletService
 from BaseBillet.models_vente import Reglement
 from laboutik.models import PointDeVente
+from fabriques_responsable_caisse import (
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
+)
 
 
 def _extraire_hidden(contenu_html, nom_champ):
@@ -151,8 +156,9 @@ class TestPaiementComplementaire(FastTenantTestCase):
         Token.objects.create(wallet=self.wallet1, asset=self.asset_tlf, value=600)
         Token.objects.create(wallet=self.wallet2, asset=self.asset_tlf, value=800)
 
-        # Caissier : admin du tenant, session navigateur (bypass carte primaire).
-        # / Cashier: tenant admin, browser session (bypasses primary card check).
+        # Caissier : admin du tenant, session navigateur, caisse ouverte avec lui comme
+        # responsable (ci-dessous, après la création du point de vente).
+        # / Cashier: tenant admin, browser session, register opened with him as manager.
         self.admin, _ = TibilletUser.objects.get_or_create(
             email='admin-complement@tibillet.localhost',
             defaults={
@@ -164,6 +170,9 @@ class TestPaiementComplementaire(FastTenantTestCase):
         self.admin.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.admin)
 
     def _creer_carte_avec_wallet(self, tag_id, prefixe_email):
         """Crée un user + wallet local + CarteCashless liée.
@@ -197,13 +206,9 @@ class TestPaiementComplementaire(FastTenantTestCase):
         return self.client_http.post('/laboutik/paiement/payer/', data=data)
 
     def _post_complementaire_nfc(self, tag_id_carte2, tag_id_carte1,
-                                 cascade_carte1, total_nfc_carte1, quantite,
-                                 tag_id_carte_primaire=None):
+                                 cascade_carte1, total_nfc_carte1, quantite):
         """POST /laboutik/paiement/payer_complementaire/ moyen_complement=nfc (2e carte).
-        `tag_id_carte_primaire` : envoyé dans `tag_id_cm`, comme #addition-form ;
-        None : champ absent.
-        / POST payer_complementaire moyen_complement=nfc (2nd card). The primary card
-        tag goes in `tag_id_cm`; None: field left out."""
+        / POST payer_complementaire moyen_complement=nfc (2nd card)."""
         data = {
             'uuid_pv': str(self.pv.uuid),
             'moyen_complement': 'nfc',
@@ -213,8 +218,6 @@ class TestPaiementComplementaire(FastTenantTestCase):
             'total_nfc_carte1': total_nfc_carte1,
             f'repid-{self.produit.uuid}': str(quantite),
         }
-        if tag_id_carte_primaire is not None:
-            data['tag_id_cm'] = tag_id_carte_primaire
         return self.client_http.post(
             '/laboutik/paiement/payer_complementaire/', data=data
         )
@@ -222,6 +225,32 @@ class TestPaiementComplementaire(FastTenantTestCase):
     # ------------------------------------------------------------------ #
     #  Test : NFC1 + NFC2 insuffisante → STOP
     # ------------------------------------------------------------------ #
+
+    def test_lire_nfc_complement_refuse_le_get(self):
+        """L'attente de la 2e carte ne répond qu'en POST : le tag de la 1re carte
+        ne passe jamais dans une URL.
+        / The 2nd card wait is POST only: the 1st card tag never goes into a URL."""
+        reponse = self.client_http.get(
+            '/laboutik/paiement/lire_nfc_complement/',
+            {'tag_id_carte1': 'A49E4F2A', 'total_nfc_carte1': '600'},
+        )
+        assert reponse.status_code == 405
+
+    def test_lire_nfc_complement_en_post_garde_les_donnees_de_la_carte_1(self):
+        """En POST, l'écran d'attente reçoit le tag, la cascade et le total de la carte 1.
+        / In POST, the wait screen gets card 1's tag, cascade and total."""
+        reponse = self.client_http.post(
+            '/laboutik/paiement/lire_nfc_complement/',
+            {
+                'tag_id_carte1': 'A49E4F2A',
+                'cascade_carte1': '[["uuid-asset", 400]]',
+                'total_nfc_carte1': '600',
+            },
+        )
+        assert reponse.status_code == 200
+        assert reponse.context['tag_id_carte1'] == 'A49E4F2A'
+        assert reponse.context['cascade_carte1_json'] == '[["uuid-asset", 400]]'
+        assert reponse.context['total_nfc_carte1'] == '600'
 
     def test_2e_carte_nfc_insuffisante_arrete_sans_debit_ni_ligne(self):
         """3 vins (15 €), carte1 TLF 6 € + carte2 TLF 8 € → 8 < reste 9 € : STOP.
@@ -655,13 +684,20 @@ class TestPaiementComplementaire(FastTenantTestCase):
         """Bug C, chemin succès : carte1 (0 local + 6 € FED) + carte2 (9 € local) couvre tout.
 
         Le paiement se finalise : FED de carte1 **débité** (différé) par la carte1 et la
-        carte primaire du caissier, carte2 débitée, compta = 15 €, et un règlement en
+        carte primaire du responsable de caisse, carte2 débitée, compta = 15 €, et un règlement en
         **STRIPE_FED** (le réseau).
         / Success path: card1 FED (deferred debit, through card1 and the cashier's
         primary card) + card2 local cover all → finalize.
         """
         FED_UUID = "33333333-3333-3333-3333-333333333333"
-        TAG_DE_LA_CARTE_PRIMAIRE = 'CPLCM001'
+        # Le responsable de caisse est dans la session du caissier : sa carte signe le
+        # débit du FED sur l'ancien Fedow.
+        # / The register manager is in the cashier's session: its card signs the debit.
+        responsable_du_caissier = creer_un_responsable_de_caisse(
+            points_de_vente=[self.pv]
+        )
+        ouvrir_la_caisse_en_session(self.client_http, responsable_du_caissier)
+        tag_de_la_carte_primaire = responsable_du_caissier.carte_primaire().tag_id
         Token.objects.filter(wallet=self.wallet1, asset=self.asset_tlf).update(value=0)
         Token.objects.filter(wallet=self.wallet2, asset=self.asset_tlf).update(value=900)
         tag_id_carte1 = self.carte1.tag_id
@@ -709,7 +745,6 @@ class TestPaiementComplementaire(FastTenantTestCase):
                 cascade_carte1=cascade_carte1,
                 total_nfc_carte1=total_nfc_carte1,
                 quantite=3,
-                tag_id_carte_primaire=TAG_DE_LA_CARTE_PRIMAIRE,
             )
             assert reponse2.status_code == 200
             contenu2 = reponse2.content.decode()
@@ -718,12 +753,12 @@ class TestPaiementComplementaire(FastTenantTestCase):
         # / Success: no complement re-render.
         assert 'data-testid="complement-reste-a-payer"' not in contenu2
 
-        # Un seul débit du FED : carte1, signé par la carte primaire du caissier, 6 €.
-        # / One FED debit: card1, signed by the cashier's primary card, 6 €.
+        # Un seul débit du FED : carte1, signé par la carte primaire du responsable de caisse, 6 €.
+        # / One FED debit: card1, signed by the register manager's primary card, 6 €.
         assert debit_legacy.call_count == 1
         carte_debitee, tag_signataire, montant_debite, _uuid = debit_legacy.call_args.args
         assert carte_debitee.tag_id == self.carte1.tag_id
-        assert tag_signataire == TAG_DE_LA_CARTE_PRIMAIRE
+        assert tag_signataire == tag_de_la_carte_primaire
         assert montant_debite == 600
 
         lignes = LigneArticle.objects.filter(sale_origin=SaleOrigin.LABOUTIK)

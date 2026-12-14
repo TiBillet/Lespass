@@ -74,6 +74,10 @@ from BaseBillet.models import LigneArticle, Membership, Product
 from BaseBillet.models_vente import Vente
 from Customers.models import Client
 from fabriques_controlvanne import donner_une_carte_primaire_au_lieu
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
+)
 from fabriques_panier import (
     configuration_modifiee,
     creer_adhesion,
@@ -94,6 +98,7 @@ from test_caisse_ecrit_la_vente import (
     nouvelle_cle_d_idempotence,
     payer_le_reste_avec_une_deuxieme_carte,
     retrouver_la_vente_de_la_cle,
+    un_responsable_de_caisse_du_caissier,
 )
 from test_caisse_ouverture_ancien_fedow import (
     ouvrir_la_caisse,
@@ -428,10 +433,13 @@ def solde_du_portefeuille(portefeuille, monnaie):
 def client_du_caissier(lieu):
     """
     Le client HTTP d'un administrateur du lieu connecté, qui demande les écrans en
-    français : sans carte primaire, la caisse accepte la session d'un administrateur.
-    / A logged-in venue admin client asking for French screens.
+    français. La caisse est ouverte avec cet administrateur comme responsable : à
+    appeler APRÈS la création des points de vente du test.
+    / A logged-in venue admin client asking for French screens, register opened with
+    that admin as manager: call it AFTER the test creates its points of sale.
     """
     client_http = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_pour_ce_compte(client_http)
     client_http.defaults["HTTP_ACCEPT_LANGUAGE"] = "fr"
     return client_http
 
@@ -578,8 +586,9 @@ def scanner_pour_payer_en_nfc(preparation, tag_id):
 def preparer_une_recharge(lieu):
     """
     Une recharge de 10 € en monnaie locale du lieu (celle que la caisse lit), au point
-    de vente, et le caissier.
-    / A 10 € top-up in the venue's local currency, and the cashier.
+    de vente, et le caissier. Son responsable de caisse est en « mode recharge » et
+    ouvert dans la session : il a le droit de recharger.
+    / A 10 € top-up in the venue's local currency, and the cashier (top-up mode).
     """
     monnaie_locale = monnaie_locale_du_lieu(lieu)
     recharge = creer_un_article_de_caisse(
@@ -589,12 +598,19 @@ def preparer_une_recharge(lieu):
         methode_caisse=Product.RECHARGE_EUROS,
         asset=monnaie_locale,
     )
+    point_de_vente = creer_un_point_de_vente([recharge.produit])
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(
+        point_de_vente, mode_recharge=True
+    )
+    client_http = client_du_caissier(lieu)
+    ouvrir_la_caisse_en_session(client_http, responsable_du_caissier)
     return SimpleNamespace(
         lieu=lieu,
         monnaie_locale=monnaie_locale,
         recharge=recharge,
-        point_de_vente=creer_un_point_de_vente([recharge.produit]),
-        client_http=client_du_caissier(lieu),
+        point_de_vente=point_de_vente,
+        responsable_du_caissier=responsable_du_caissier,
+        client_http=client_http,
     )
 
 
@@ -725,9 +741,10 @@ def scanner_pour_le_check_carte(preparation, tag_id):
 
 def preparer_le_vidage_de_carte(lieu):
     """
-    Un point de vente, la carte primaire du caissier, et le caissier connecté
-    (test_caisse_vider_carte_deux_fedow.py), qui demande les écrans en français.
-    / A point of sale, the cashier's primary card, and the logged-in cashier.
+    Un point de vente, le responsable de caisse du caissier (ouvert dans la session), et
+    le caissier connecté (test_caisse_vider_carte_deux_fedow.py), qui demande les écrans
+    en français.
+    / A point of sale, the cashier's register manager, and the logged-in cashier.
     """
     caisse = preparer_le_vidage_a_la_caisse(lieu)
     caisse.client_du_caissier.defaults["HTTP_ACCEPT_LANGUAGE"] = "fr"
@@ -739,7 +756,6 @@ def donnees_du_vidage(caisse, tag_id):
     """Les champs postés par l'écran du vidage. / The emptying screen's fields."""
     return {
         "tag_id": tag_id,
-        "tag_id_cm": caisse.carte_du_caissier.tag_id,
         "uuid_pv": str(caisse.point_de_vente.uuid),
     }
 
@@ -1795,11 +1811,14 @@ def test_41_zone_recharger_d_un_tag_inconnu_n_interroge_jamais_fedow(lieu):
     inconnu en local répond 404, sans lire l'ancien Fedow ni créer de carte.
     / `recharge_carte` is not wired: unknown tag gives 404, no retrieve.
     """
-    client_http = client_du_caissier(lieu)
+    # La zone « Recharger » exige le mode recharge du responsable.
+    # / The "Top up" zone requires the manager's top-up mode.
+    client_http = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_pour_ce_compte(client_http, mode_recharge=True)
     tag_inconnu_en_local = tag_neuf()
 
     with ancien_fedow_simule() as fedow:
-        reponse = client_http.get(
+        reponse = client_http.post(
             URL_DE_LA_ZONE_RECHARGER, {"tag_id": tag_inconnu_en_local}
         )
 
@@ -1808,30 +1827,26 @@ def test_41_zone_recharger_d_un_tag_inconnu_n_interroge_jamais_fedow(lieu):
     assert not la_carte_existe_en_local(tag_inconnu_en_local)
 
 
-def test_41_carte_primaire_inconnue_au_vidage_n_interroge_jamais_fedow(lieu):
+def test_41_responsable_de_la_carte_inconnue_n_interroge_jamais_fedow(lieu):
     """
-    `_charger_carte_primaire` n'est PAS branché : il tourne DANS des blocs atomic.
-    Au vidage, une carte primaire inconnue en local donne « Carte inconnue », sans lire
-    l'ancien Fedow ni créer de carte (la carte du client, elle, est locale).
-    / `_charger_carte_primaire` is not wired: unknown primary card, no retrieve.
+    `_trouver_le_responsable_de_la_carte` n'est PAS branché : c'est une lecture locale
+    pure. Un tag inconnu en local donne « Carte inconnue » (ni responsable, ni carte),
+    sans lire l'ancien Fedow ni créer de carte.
+    / `_trouver_le_responsable_de_la_carte` is not wired: a pure local read. Unknown
+    tag: no manager, no card, no retrieve.
     """
-    caisse = preparer_le_vidage_de_carte(lieu)
-    carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=500)
-    tag_de_la_carte_primaire_inconnue = tag_neuf()
-    donnees = {
-        "tag_id": carte_du_client.tag_id,
-        "tag_id_cm": tag_de_la_carte_primaire_inconnue,
-        "uuid_pv": str(caisse.point_de_vente.uuid),
-        "vider_carte": "false",
-    }
+    from laboutik.views import _trouver_le_responsable_de_la_carte
+
+    tag_inconnu = tag_neuf()
 
     with ancien_fedow_simule() as fedow:
-        reponse = caisse.client_du_caissier.post(URL_DU_VIDAGE_DE_CARTE, donnees)
+        responsable, carte, erreur = _trouver_le_responsable_de_la_carte(tag_inconnu)
 
-    assert reponse.status_code == 200
-    assert message_de_la_caisse(reponse) == MESSAGE_CARTE_INCONNUE
+    assert responsable is None
+    assert carte is None
+    assert erreur
     assert fedow.tags_demandes == []
-    assert not la_carte_existe_en_local(tag_de_la_carte_primaire_inconnue)
+    assert not la_carte_existe_en_local(tag_inconnu)
 
 
 # ==========================================================================
@@ -2060,8 +2075,9 @@ def test_44_demo_ne_cree_plus_la_carte_inconnue_des_simulateurs_chez_fedow(tenan
     (`_seed_cartes_nfc_fedow`). `DEMO_TAGID_CLIENT4` est le bouton « Carte inconnue »
     des simulateurs (caisse, borne, tireuse) : créée chez Fedow, elle serait rapatriée
     au premier scan et cesserait d'être inconnue. Elle n'est donc plus envoyée ; les
-    quatre autres le sont toujours.
-    / The demo no longer sends DEMO_TAGID_CLIENT4 to Fedow; the four others still go.
+    autres le sont toujours, une par une (l'ancien Fedow refuse tout un lot dès
+    qu'une seule carte existe déjà).
+    / The demo no longer sends DEMO_TAGID_CLIENT4 to Fedow; the others go one by one.
     """
     from Administration.management.commands.demo_data_v2 import Command
 
@@ -2075,8 +2091,10 @@ def test_44_demo_ne_cree_plus_la_carte_inconnue_des_simulateurs_chez_fedow(tenan
         with patch.object(NFCcardFedow, "create", new=faux_create):
             Command()._seed_cartes_nfc_fedow({})
 
-    assert len(listes_envoyees_a_fedow) == 1
-    tags_envoyes = [carte["first_tag_id"] for carte in listes_envoyees_a_fedow[0]]
+    tags_envoyes = []
+    for liste_envoyee in listes_envoyees_a_fedow:
+        assert len(liste_envoyee) == 1
+        tags_envoyes.append(liste_envoyee[0]["first_tag_id"])
     assert settings.DEMO_TAGID_CLIENT4 not in tags_envoyes
     assert sorted(tags_envoyes) == sorted(
         [
@@ -2084,5 +2102,8 @@ def test_44_demo_ne_cree_plus_la_carte_inconnue_des_simulateurs_chez_fedow(tenan
             settings.DEMO_TAGID_CLIENT1,
             settings.DEMO_TAGID_CLIENT2,
             settings.DEMO_TAGID_CLIENT3,
+            settings.DEMO_TAGID_CM_CARTE_SEULE,
+            settings.DEMO_TAGID_CM_BENEVOLE,
+            settings.DEMO_TAGID_CM_SANS_COMPTE,
         ]
     )

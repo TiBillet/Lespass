@@ -18,7 +18,7 @@
     <!-- link = first sales point of the primary card -->
     <div class="header-img"
          data-nav-spinner
-         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}'">
+         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&type_app={{ type_app }}'">
       <img class="pointer" alt="TiBillet" src="{% static 'images/logo.svg' %}" />
     </div>
     {% if retour_pv %}
@@ -91,20 +91,61 @@
         {% translate "Tables" %}
       </button>
     {% endif %}
+    {% comment %}
+    BOUTON « MODIFIER » — entre et sort du mode édition de la caisse
+    / "Modifier" button — enters and leaves the POS edit mode
+
+    Affiché seulement si l'écran le demande (bouton_modifier="True", passé par
+    common_user_interface.html, l'écran de vente) ET si le responsable est en mode
+    gérant (card.mode_gerant, lu en base). Les écrans Tables, Ventes et Restaurant
+    ne le demandent pas. Le même bouton existe dans #menu-small (petit écran).
+    Clic -> mode_edition.js:basculerLeModeEdition().
+    / Shown only on the sales screen and in manager mode.
+    {% endcomment %}
+    {% if bouton_modifier and card.mode_gerant %}
+      <button type="button"
+              class="hdr-nav-btn bouton-mode-edition"
+              aria-pressed="false"
+              onclick="basculerLeModeEdition()"
+              data-testid="caisse-bouton-modifier">
+        <span class="material-symbols-outlined" aria-hidden="true">edit</span>{% translate "Modifier" %}
+      </button>
+    {% endif %}
     <button class="hdr-nav-btn"
             data-dest="ventes"
-            hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}"
+            hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}"
             hx-target="body"
             hx-swap="innerHTML"
             hx-push-url="true">
       <span class="material-symbols-outlined" aria-hidden="true">bar_chart</span>Ventes
     </button>
-      <button type="button" class="hdr-nav-btn menu-burger-icon" data-dest="parametres" aria-label="Paramètres"
-            onclick="toggleMenuBurger(event,'right');showSubMenu(event, '.sub-menu-params')">
-      <span class="material-symbols-outlined" aria-hidden="true">settings</span>
-    </button>
+    {% comment %}
+    SYNCHRO — recharge la page du point de vente affiché : articles, prix et stock
+    relus sur le serveur. Rechargement complet (pas de hx-get) : les écouteurs JS
+    de la caisse (articles.js, addition.js, tarif.js) sont reposés au chargement.
+    Le même bouton existe dans le menu burger (petit écran).
+    / Synchro: full reload of the current point of sale page.
+    {% endcomment %}
+    <a class="hdr-nav-btn"
+       href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}"
+       data-nav-spinner
+       data-testid="caisse-bouton-synchro">
+      <span class="material-symbols-outlined" aria-hidden="true">sync</span>{% translate "Synchro" %}
+    </a>
   </nav>
   <nav id="menu-small" class="hdr-nav">
+    {# Bouton « Modifier » du petit écran : voir le commentaire dans #menu-large. #}
+    {# / Small-screen "Modifier" button: see the comment in #menu-large.         #}
+    {% if bouton_modifier and card.mode_gerant %}
+      <button type="button"
+              class="hdr-burger-btn curseur-action bouton-mode-edition"
+              aria-pressed="false"
+              aria-label="{% translate 'Modifier' %}"
+              onclick="basculerLeModeEdition()"
+              data-testid="caisse-bouton-modifier-petit-ecran">
+        <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+      </button>
+    {% endif %}
     {# Vrai <button> : joignable au clavier et annonce par le lecteur d'ecran.     #}
     {# L'icone seule est cachee (aria-hidden), le nom vient de aria-label.        #}
     {# aria-expanded est mis a jour par toggleMenuBurger() / hideMenuBurger().     #}
@@ -146,7 +187,7 @@
       </a>
     {% endif %}
     <div class="menu-burger-item menu-burger-item-content"
-         hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}"
+         hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}"
          hx-target="body"
          hx-swap="innerHTML"
          hx-push-url="true"
@@ -157,11 +198,15 @@
          aria-hidden="true">bar_chart</span>
       <div class="menu-burger-item-content">{% translate "VENTES" %}</div>
     </div>
-    <div class="menu-burger-item menu-burger-item-content"
-         onclick="showSubMenu(event, '.sub-menu-params')">
-      <span class="material-symbols-outlined menu-burger-item-content" aria-hidden="true">settings</span>
-      <div class="menu-burger-item-content">{% translate "PARAMÈTRES" %}</div>
-    </div>
+    {# Synchro : voir le commentaire du bouton dans #menu-large. #}
+    {# / Synchro: see the comment of the button in #menu-large.  #}
+    <a class="menu-burger-item menu-burger-item-content"
+       href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}"
+       data-nav-spinner
+       data-testid="menu-synchro">
+      <span class="material-symbols-outlined menu-burger-item-content" aria-hidden="true">sync</span>
+      <div class="menu-burger-item-content">{% translate "SYNCHRO" %}</div>
+    </a>
   </div>
   <!-- sub menu points de vente -->
   <div class="sub-menu-pvs sub-menu hide">
@@ -176,7 +221,7 @@
       {# Un swap HTMX body detruit ces listeners et le POS ne fonctionne plus.       #}
       {# / Full reload (no hx-get) so JS event listeners are re-attached on POS load.#}
       <a class="menu-burger-item menu-burger-item-content"
-         href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv_item.uuid }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}"
+         href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv_item.uuid }}&type_app={{ type_app }}"
          data-nav-spinner
          {% if pv_item.uuid == pv.id %}aria-current="true" data-testid="menu-pv-courant"{% endif %}>
         <span class="material-symbols-outlined menu-burger-item-content"
@@ -188,19 +233,6 @@
         {% endif %}
       </a>
     {% endfor %}
-  </div>
-  <!-- dev sub menu paramètres -->
-  <div class="sub-menu-params sub-menu hide">
-    <span class="menu-panel-title menu-burger-item-content">{% translate "Paramètres" %}</span>
-    <div class="menu-burger-item menu-burger-item-content"
-         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}'">
-      <span class="material-symbols-outlined menu-burger-item-content" aria-hidden="true">refresh</span>
-      <div class="menu-burger-item-content">{% translate 'Synchroniser' %}</div>
-    </div>
-    <div class="menu-burger-item menu-burger-item-content">
-      <span class="material-symbols-outlined menu-burger-item-content" aria-hidden="true">restaurant</span>
-      <div class="menu-burger-item-content">params 2</div>
-    </div>
   </div>
 </nav>
 <script>

@@ -486,6 +486,15 @@ def _un_utilisateur():
     return TibilletUser.objects.create(email=email, username=email, first_name="Camille", last_name="Test")
 
 
+# L'onglet « Badges » (app openbadge) : son formulaire de gestion, que le navigateur envoie
+# quand le module est actif. Ignoré quand il est éteint.
+# / The "Badges" tab management form, sent by the browser when the module is on.
+ONGLET_BADGES_SANS_LIGNE = {
+    "PlanningBenevole_badges_a_donner-TOTAL_FORMS": "0",
+    "PlanningBenevole_badges_a_donner-INITIAL_FORMS": "0",
+}
+
+
 def donnees_de_la_fiche(planning, lignes, **champs_du_planning):
     """
     Le POST de la fiche d'un planning hebdomadaire, avec ses lignes.
@@ -507,6 +516,7 @@ def donnees_de_la_fiche(planning, lignes, **champs_du_planning):
         "semaine_type-INITIAL_FORMS": str(len([ligne for ligne in lignes if ligne.get("uuid")])),
         "semaine_type-MIN_NUM_FORMS": "0",
         "semaine_type-MAX_NUM_FORMS": "1000",
+        **ONGLET_BADGES_SANS_LIGNE,
     }
     if planning.published:
         donnees["published"] = "on"
@@ -777,6 +787,7 @@ def test_passer_un_planning_ponctuel_en_hebdomadaire_s_enregistre(admin_client, 
             "horizon_en_semaines": "4",
             "besoins-TOTAL_FORMS": "0", "besoins-INITIAL_FORMS": "0",
             "besoins-MIN_NUM_FORMS": "0", "besoins-MAX_NUM_FORMS": "1000",
+            **ONGLET_BADGES_SANS_LIGNE,
         }
         reponse = admin_client.post(f"/admin/booking/planningbenevole/{planning.pk}/change/", donnees)
 

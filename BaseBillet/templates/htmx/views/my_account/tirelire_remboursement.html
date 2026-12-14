@@ -22,7 +22,7 @@ Ouvert par un bouton data-bs-toggle="offcanvas" data-bs-target="#refundPanel".
                     <div class="alert  alert-primary" role="alert">
                         <h4>{% trans "Don't panic! You've got time left…" %}</h4>
                         <p>
-                            {% translate 'TiBillet works on a <a href="https://tibillet.github.io/documentation_v3/">melting funds</a> principle.' %}
+                            {% blocktranslate %}TiBillet fonctionne sur un principe de <a href="{{ DOCUMENTATION_URL }}">monnaie fondante</a>.{% endblocktranslate %}
                             {% translate "You can get your leftover balance back for 14 months after your last Pass card use." %}
                             {% translate "We send a reminder a month before expiration." %}
                         </p>
@@ -46,7 +46,7 @@ Ouvert par un bouton data-bs-toggle="offcanvas" data-bs-target="#refundPanel".
 
                     <button type="button" class="btn btn-primary d-block w-100 mb-3"
                             data-bs-dismiss="offcanvas" aria-label="{% trans 'Close' %}"
-                            hx-get="/my_account/refund_online/" hx-indicator="#tibillet-spinner">
+                            hx-post="/my_account/refund_online/" hx-indicator="#tibillet-spinner">
                         {% trans "Send request" %}</button>
 
                     {#                            <button disabled type="button" class="btn btn-secondary d-block w-100 mb-3"#}

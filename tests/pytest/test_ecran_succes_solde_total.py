@@ -65,19 +65,33 @@ from test_caisse_ecrit_la_vente import (
     payer_le_reste_avec_une_deuxieme_carte,
     payer_le_reste_en_especes_ou_en_cb,
     payer_par_la_carte_du_client,
-    tag_de_la_carte_primaire_du_caissier,
+    un_responsable_de_caisse_du_caissier,
     transaction_fed_du_reseau,
 )
 from test_caracterisation_caisse import (
     creer_un_point_de_vente,
     creer_une_carte_nfc_chargee,
 )
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte
 from test_caracterisation_en_ligne import creer_un_administrateur_du_lieu
 
 pytestmark = pytest.mark.django_db
 
 PRIX_DU_CAFE_EN_EUROS = "3.10"
 PRIX_DU_CAFE_EN_CENTIMES = 310
+
+
+def client_de_l_admin_avec_la_caisse_ouverte(lieu):
+    """
+    Un admin du lieu connecté, la caisse ouverte à son nom : sans responsable en
+    session, tout compte est renvoyé vers l'écran d'ouverture. À appeler après la
+    création des points de vente du test.
+    / A logged-in venue admin with the register open in their name.
+    """
+    client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
+    return client_de_l_admin
+
 
 
 @pytest.fixture(autouse=True)
@@ -104,8 +118,8 @@ def lieu(tenant):
 @pytest.fixture
 def comptoir(lieu):
     """
-    Un café à 3,10 €, son point de vente, le caissier et sa carte primaire.
-    / A 3.10 € coffee, its point of sale, the cashier and the primary card.
+    Un café à 3,10 €, son point de vente, le caissier et son responsable de caisse.
+    / A 3.10 € coffee, its point of sale, the cashier and the register manager.
     """
     cafe = creer_un_article_de_caisse(
         "cafe", prix_en_euros=PRIX_DU_CAFE_EN_EUROS, taux_tva="20.00"
@@ -114,8 +128,8 @@ def comptoir(lieu):
     return SimpleNamespace(
         cafe=cafe,
         point_de_vente=point_de_vente,
-        client_du_caissier=creer_un_administrateur_du_lieu(lieu),
-        tag_de_la_carte_primaire=tag_de_la_carte_primaire_du_caissier(point_de_vente),
+        client_du_caissier=client_de_l_admin_avec_la_caisse_ouverte(lieu),
+        responsable_du_caissier=un_responsable_de_caisse_du_caissier(point_de_vente),
     )
 
 
@@ -130,7 +144,7 @@ def payer_un_cafe(comptoir, carte, cle_d_idempotence=None):
         {f"repid-{cle_de_panier(comptoir.cafe)}": "1"},
         carte,
         cle_d_idempotence or nouvelle_cle_d_idempotence(),
-        tag_id_carte_primaire=comptoir.tag_de_la_carte_primaire,
+        responsable=comptoir.responsable_du_caissier,
     )
 
 
@@ -256,7 +270,7 @@ def test_local_et_fed_insuffisants_le_reste_en_especes(lieu, comptoir):
             carte,
             "espece",
             nouvelle_cle_d_idempotence(),
-            tag_id_carte_primaire=comptoir.tag_de_la_carte_primaire,
+            responsable=comptoir.responsable_du_caissier,
         )
 
     contenu = reponse.content.decode()
@@ -314,7 +328,7 @@ def test_deux_cartes_chaque_carte_a_son_total(lieu, comptoir):
             carte_1,
             carte_2,
             nouvelle_cle_d_idempotence(),
-            tag_id_carte_primaire=comptoir.tag_de_la_carte_primaire,
+            responsable=comptoir.responsable_du_caissier,
         )
 
     contenu = reponse.content.decode()
@@ -343,7 +357,7 @@ def test_la_deuxieme_carte_paie_en_fed_son_total_compte_le_debit(lieu, comptoir)
             carte_1,
             carte_2,
             nouvelle_cle_d_idempotence(),
-            tag_id_carte_primaire=comptoir.tag_de_la_carte_primaire,
+            responsable=comptoir.responsable_du_caissier,
         )
 
     contenu = reponse.content.decode()
@@ -425,7 +439,7 @@ def test_second_ecran_du_complement_compte_le_fed_de_la_premiere_carte(lieu, com
             carte_1,
             carte_2,
             nouvelle_cle_d_idempotence(),
-            tag_id_carte_primaire=comptoir.tag_de_la_carte_primaire,
+            responsable=comptoir.responsable_du_caissier,
         )
 
     contenu = reponse.content.decode()
@@ -446,6 +460,9 @@ def test_carte_anonyme_qui_prend_une_adhesion_garde_le_bon_total(lieu):
     adhesion = creer_adhesion(prix="5.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=1000)
     adherente = creer_utilisateur(prenom="Ada", nom="Lovelace")
     adherente.wallet = Wallet.objects.create(
@@ -499,7 +516,10 @@ def test_carte_anonyme_qui_prend_une_adhesion_compte_le_fed_de_l_adherente(lieu)
     adhesion = creer_adhesion(prix="5.00")
     point_de_vente = creer_un_point_de_vente([adhesion.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
-    tag_de_la_carte_primaire = tag_de_la_carte_primaire_du_caissier(point_de_vente)
+    # La caisse est ouverte au nom de l'admin : sans responsable en session, tout
+    # compte est renvoyé vers l'écran d'ouverture. / Open the register as the admin.
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+    responsable_du_caissier = un_responsable_de_caisse_du_caissier(point_de_vente)
     carte = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=100)
     adherente = creer_utilisateur(prenom="Ada", nom="Lovelace")
     adherente.wallet = Wallet.objects.create(
@@ -540,7 +560,7 @@ def test_carte_anonyme_qui_prend_une_adhesion_compte_le_fed_de_l_adherente(lieu)
                     },
                     carte,
                     nouvelle_cle_d_idempotence(),
-                    tag_id_carte_primaire=tag_de_la_carte_primaire,
+                    responsable=responsable_du_caissier,
                 )
 
     contenu = reponse.content.decode()

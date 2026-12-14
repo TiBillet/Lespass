@@ -5,7 +5,6 @@ Admin du module tireuse connectee (controlvanne).
 LOCALISATION : controlvanne/admin.py
 
 Admins enregistres sur staff_admin_site :
-- DebitmetreAdmin
 - CarteMaintenanceAdmin
 - TireuseBecAdmin
 - RfidSessionAdmin
@@ -19,6 +18,7 @@ Admins enregistres sur staff_admin_site :
 import csv
 import datetime
 
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import SimpleListFilter
 from django.db import connection
@@ -29,10 +29,9 @@ from django.utils.translation import gettext_lazy as _
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
-from Administration.admin.base import ModelAdmin
+from Administration.admin.base import ModelAdmin, SingletonAdmin
 from unfold.contrib.filters.admin import RelatedDropdownFilter
 from unfold.decorators import display
-from solo.admin import SingletonModelAdmin
 
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
@@ -40,7 +39,6 @@ from QrcodeCashless.models import CarteCashless
 from .models import (
     CarteMaintenance,
     ConfigurationTireuse,
-    Debimetre,
     HistoriqueCarte,
     HistoriqueMaintenance,
     HistoriqueTireuse,
@@ -107,37 +105,6 @@ class DateRangeFilter(SimpleListFilter):
 
 
 # ──────────────────────────────────────────────────────────────────────
-# DebitmetreAdmin — gestion des capteurs de debit
-# / DebitmetreAdmin — flow meter management
-# ──────────────────────────────────────────────────────────────────────
-
-
-@admin.register(Debimetre, site=staff_admin_site)
-class DebitmetreAdmin(ModelAdmin):
-    """
-    Admin pour les debitmetres (capteurs de debit).
-    La colonne flow_calibration_factor est editable directement dans la liste.
-    / Admin for flow meters (flow sensors).
-    The flow_calibration_factor column is editable directly in the list.
-    """
-
-    list_display = ("name", "flow_calibration_factor")
-    list_editable = ("flow_calibration_factor",)
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_add_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_change_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-
-# ──────────────────────────────────────────────────────────────────────
 # CarteMaintenanceAdmin — cartes NFC de maintenance
 # / CarteMaintenanceAdmin — maintenance NFC cards
 # ──────────────────────────────────────────────────────────────────────
@@ -152,15 +119,11 @@ class CarteMaintenanceAdmin(ModelAdmin):
 
     # La colonne « carte » affiche le NUMERO IMPRIME (CarteCashless.__str__), soit
     # l'identifiant lisible a l'oeil sur la carte physique — le meme que celui
-    # propose par l'autocompletion du formulaire. On affiche le Tag ID a cote :
-    # c'est un identifiant DIFFERENT (il vient de la puce, pas du QR code), et
-    # l'operateur doit pouvoir rapprocher les deux.
-    # Meme patron que CartePrimaireAdmin (Administration/admin/laboutik.py).
-    # / The "carte" column shows the PRINTED NUMBER (CarteCashless.__str__) — the
-    # identifier readable on the physical card, the same one the form's autocomplete
-    # offers. The Tag ID sits next to it: it is a DIFFERENT identifier (it comes from
-    # the chip, not the QR code). Same pattern as CartePrimaireAdmin.
-    list_display = ("carte", "carte_tag_id", "produit", "notes")
+    # propose par l'autocompletion du formulaire. JAMAIS le Tag ID : il est secret,
+    # qui le connait peut copier la puce.
+    # / The "carte" column shows the PRINTED NUMBER (CarteCashless.__str__). NEVER
+    # the Tag ID: it is secret (chip cloning).
+    list_display = ("carte", "produit", "notes")
 
     # On cherche sur les DEUX identifiants : le numero imprime (lu sur la carte) et
     # le Tag ID (lu sur la puce). / Search on BOTH identifiers.
@@ -170,17 +133,10 @@ class CarteMaintenanceAdmin(ModelAdmin):
     # le Tag ID lu sur la puce (ou le numero imprime) et les resultats arrivent en
     # direct. La recherche s'appuie sur les search_fields de
     # QrcodeCashless.admin.CarteCashlessAdmin (tag_id, number, user__email).
-    # Meme patron que CartePrimaireAdmin (Administration/admin/laboutik.py).
     # / Search field instead of typing the card's numeric pk. Type the NFC Tag ID
     # (or printed number) and results stream in. Relies on CarteCashlessAdmin's
-    # search_fields. Same pattern as CartePrimaireAdmin.
+    # search_fields.
     autocomplete_fields = ("carte",)
-
-    @admin.display(description=_("Card (tag_id)"))
-    def carte_tag_id(self, obj):
-        # Afficher le tag_id de la carte associee
-        # / Display the tag_id of the linked card
-        return obj.carte.tag_id if obj.carte else "—"
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         """
@@ -217,6 +173,68 @@ class CarteMaintenanceAdmin(ModelAdmin):
 
 
 # ──────────────────────────────────────────────────────────────────────
+# TireuseBecForm — refuse un nom deja pris par un autre point de vente ou terminal
+# / TireuseBecForm — rejects a name already used by another POS or terminal
+# ──────────────────────────────────────────────────────────────────────
+
+
+class TireuseBecForm(forms.ModelForm):
+    """
+    Formulaire de la tireuse dans l'admin.
+    / Tap form in the admin.
+
+    LOCALISATION : controlvanne/admin.py
+
+    A la creation, le signal tireusebec_post_save (controlvanne/signals.py) fabrique un
+    point de vente et un terminal qui portent le nom de la tireuse. Ces deux noms sont
+    uniques en base. Si l'un d'eux est deja pris, l'enregistrement planterait. On refuse
+    donc ce nom ici, avec un message qui dit quoi faire.
+
+    Cas frequent : une tireuse supprimee laisse son point de vente et son terminal en
+    base (on_delete=SET_NULL). Ils gardent son nom. Le signal ne les reprend JAMAIS :
+    le terminal peut etre celui d'un Raspberry Pi perdu ou vole, encore appaire.
+
+    En modification, le nom de la tireuse ne renomme ni le point de vente ni le
+    terminal : on ne verifie donc rien.
+    """
+
+    class Meta:
+        model = TireuseBec
+        fields = "__all__"
+
+    def clean_nom_tireuse(self):
+        from laboutik.models import PointDeVente, Terminal
+
+        nom_tireuse = self.cleaned_data["nom_tireuse"]
+
+        la_tireuse_est_en_creation = self.instance._state.adding
+        if not la_tireuse_est_en_creation:
+            return nom_tireuse
+
+        nom_pris_par_un_point_de_vente = PointDeVente.objects.filter(
+            name=nom_tireuse
+        ).exists()
+        if nom_pris_par_un_point_de_vente:
+            raise forms.ValidationError(
+                _(
+                    "Un point de vente porte déjà ce nom. Choisissez un autre nom, "
+                    "ou renommez l'ancien point de vente."
+                )
+            )
+
+        nom_pris_par_un_terminal = Terminal.objects.filter(name=nom_tireuse).exists()
+        if nom_pris_par_un_terminal:
+            raise forms.ValidationError(
+                _(
+                    "Un terminal porte déjà ce nom. Choisissez un autre nom, "
+                    "ou renommez l'ancien terminal."
+                )
+            )
+
+        return nom_tireuse
+
+
+# ──────────────────────────────────────────────────────────────────────
 # TireuseBecAdmin — tireuse physique (admin principal)
 # / TireuseBecAdmin — physical tap (main admin)
 # ──────────────────────────────────────────────────────────────────────
@@ -226,13 +244,16 @@ class CarteMaintenanceAdmin(ModelAdmin):
 class TireuseBecAdmin(ModelAdmin):
     """
     Admin principal pour les tireuses physiques.
-    list_editable sur fut_actif, debimetre, enabled pour modifier rapidement depuis la liste.
+    list_editable sur fut_actif, enabled pour modifier rapidement depuis la liste.
     Le change_form_before_template affiche un lien vers la vue kiosk de la tireuse.
     / Main admin for physical taps.
-    list_editable on fut_actif, debimetre, enabled for quick updates from the list.
+    list_editable on fut_actif, enabled for quick updates from the list.
     The change_form_before_template shows a link to the tap's kiosk view.
     """
 
+    # Refuse a la creation un nom deja pris par un point de vente ou un terminal.
+    # / Rejects on creation a name already used by a POS or a terminal.
+    form = TireuseBecForm
     compressed_fields = True
     warn_unsaved_form = True
 
@@ -261,6 +282,11 @@ class TireuseBecAdmin(ModelAdmin):
         "enabled",
         "reservoir_illimite",
         "notes",
+        # Débitmètre de cette tireuse : modèle du capteur et facteur.
+        # Le facteur s'affine avec le bouton « Calibrer le débitmètre ».
+        # / This tap's flow meter: sensor model and factor.
+        "flow_meter_model",
+        "flow_calibration_factor",
     )
 
     @display(description=_("Raspberry Pi appairé"), boolean=True)
@@ -302,23 +328,34 @@ class TireuseBecAdmin(ModelAdmin):
         """
         En edition, affiche le point de vente, le terminal et le code PIN en lecture seule :
         tous trois sont fabriques par le signal a la creation de la tireuse.
+        Les adresses du Pi et l'heure du dernier ping sont ecrites par la vue ping.
         En creation, on ne les affiche pas — ils n'existent pas encore.
-        / On edit, show point of sale, terminal and PIN read-only. On creation, hide them.
+        / On edit, show point of sale, terminal, PIN and Pi addresses read-only.
         """
         if obj is not None:
-            return ("uuid", "point_de_vente", "terminal", "pin_code_display")
+            return (
+                "uuid",
+                "point_de_vente",
+                "terminal",
+                "pin_code_display",
+                "ip_locale",
+                "ip_publique",
+                "dernier_ping",
+            )
         return ("uuid",)
 
     def get_fields(self, request, obj=None):
         """
-        En edition, ajoute le point de vente, le terminal et le code PIN apres le nom.
-        / On edit, add point of sale, terminal and PIN after the name.
+        En edition, ajoute le point de vente, le terminal et le code PIN apres le nom,
+        et les adresses du Pi a la fin.
+        / On edit, add point of sale, terminal and PIN after the name, Pi addresses at the end.
         """
         champs_de_base = list(self.fields)
         if obj is not None:
             champs_de_base.insert(1, "point_de_vente")
             champs_de_base.insert(2, "terminal")
             champs_de_base.insert(3, "pin_code_display")
+            champs_de_base.extend(["ip_locale", "ip_publique", "dernier_ping"])
         return champs_de_base
 
     search_fields = ("nom_tireuse", "notes")
@@ -899,7 +936,7 @@ class SessionCalibrationAdmin(ModelAdmin):
 
 
 @admin.register(ConfigurationTireuse, site=staff_admin_site)
-class ConfigurationTireuseAdmin(SingletonModelAdmin, ModelAdmin):
+class ConfigurationTireuseAdmin(SingletonAdmin):
     """
     Admin singleton : un seul objet possible (django-solo).
     SingletonModelAdmin affiche le formulaire directement à l'URL de liste,

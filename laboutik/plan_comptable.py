@@ -125,8 +125,8 @@ def charger_le_plan_comptable_par_defaut():
        a aucune (une correspondance existante, même vide, n'est pas touchée).
     3. Les catégories connues (financement participatif, écarts), reliées à leur
        compte si elles existent et n'ont pas encore de compte. Seule la catégorie
-       « Financement participatif » est créée si elle manque ; les produits des
-       contributions crowds sans catégorie y sont rangés.
+       « Financement participatif » peut être créée, et seulement s'il y a des
+       produits des contributions crowds sans catégorie à y ranger.
     4. Les deux uuid du FED (fedow_core et ancien Fedow), reliés au 467000 s'ils
        existent et n'ont pas encore de compte.
 
@@ -205,24 +205,30 @@ def charger_le_plan_comptable_par_defaut():
             )
 
         # --- 3. Les catégories connues / The known categories ---
-        # La catégorie du financement participatif est créée si elle manque, et les
-        # produits des contributions crowds sans catégorie y sont rangés : sans elle,
-        # une contribution n'a pas de compte (754000).
-        # / The crowdfunding category is created if missing, and crowds products
-        # without category are put in it.
+        # Les produits des contributions crowds sans catégorie sont rangés dans la
+        # catégorie du financement participatif : sans elle, une contribution n'a pas
+        # de compte (754000). La catégorie n'est créée que s'il y a de tels produits.
+        # Un lieu sans contribution ne la reçoit pas : `_get_or_create_crowdfunding_price`
+        # (crowds/views.py) la crée à la première contribution.
+        # / Crowds products without category are filed in the crowdfunding category,
+        # created only when there are such products.
         # Le nom d'une catégorie n'est pas unique en base : on prend la première.
         # / A category name is not unique in the database: take the first one.
-        categorie_financement_participatif = CategorieProduct.objects.filter(
-            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
-        ).first()
-        if categorie_financement_participatif is None:
-            categorie_financement_participatif = CategorieProduct.objects.create(
-                name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
-            )
         produits_crowds_sans_categorie = Product.objects.filter(
             name__iexact=NOM_DU_PRODUIT_DE_FINANCEMENT_PARTICIPATIF,
             categorie_pos__isnull=True,
         )
+        categorie_financement_participatif = CategorieProduct.objects.filter(
+            name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+        ).first()
+        il_faut_creer_la_categorie = (
+            categorie_financement_participatif is None
+            and produits_crowds_sans_categorie.exists()
+        )
+        if il_faut_creer_la_categorie:
+            categorie_financement_participatif = CategorieProduct.objects.create(
+                name=NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF
+            )
         for produit_crowds in produits_crowds_sans_categorie:
             produit_crowds.categorie_pos = categorie_financement_participatif
             produit_crowds.save(update_fields=["categorie_pos"])

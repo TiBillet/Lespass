@@ -1,0 +1,59 @@
+{% load i18n %}
+{% comment %}
+CHOIX D'UNE COULEUR DE FOND : pastilles de la palette pastel de l'admin
+/ Background color choice: admin pastel palette swatches
+
+LOCALISATION : laboutik/templates/laboutik/partial/article_panel_choix_couleur.html
+
+Inclus par article_panel_apparence.html et article_panel_categorie_nouvelle.html.
+Palette : PALETTE_PASTEL_CAISSE (Administration/admin/products.py).
+Colonne 1 : « Aucune » (valeur vide). Puis une colonne par teinte (clair, moyen,
+soutenu). Chaque pastille est un radio caché + un label coloré : pas de JS.
+Le radio reste au clavier (Tab puis flèches) et au lecteur d'écran.
+/ "None" first, then one column per hue. Hidden radio + colored label, no JS.
+
+Variables :
+- nom_du_champ : nom du champ posté (ex : "couleur_fond_pos", "couleur_fond")
+- couleur_actuelle : code coché ("" = Aucune)
+- groupes_de_couleurs : PALETTE_PASTEL_CAISSE
+- libelle_aucune : texte de la pastille « Aucune »
+- couleur_hors_palette (optionnelle) : la couleur actuelle quand elle n'est pas
+  dans la palette (choisie dans l'admin, ou par les fixtures). Elle est proposée
+  en tête, cochée : sans elle, aucune pastille ne serait cochée et enregistrer
+  effacerait la couleur. Utilisée par categorie_panel.html.
+  / Current out-of-palette color, offered first and checked.
+{% endcomment %}
+<div class="panel-pastilles-grille{% if couleur_hors_palette %} panel-pastilles-grille--avec-actuelle{% endif %}" role="radiogroup" aria-label="{% translate 'Couleur de fond' %}">
+    {% if couleur_hors_palette %}
+    <input type="radio" class="panel-radio-cache" name="{{ nom_du_champ }}" value="{{ couleur_hors_palette }}"
+           id="panel-couleur-actuelle" checked>
+    <label for="panel-couleur-actuelle" class="panel-pastille"
+           style="background: {{ couleur_hors_palette }};"
+           title="{% translate 'Actuelle' %}"
+           data-testid="panel-pastille-actuelle">
+        <span class="visually-hidden">{% translate "Actuelle" %}</span>
+    </label>
+    {% endif %}
+    <input type="radio" class="panel-radio-cache" name="{{ nom_du_champ }}" value=""
+           id="panel-couleur-aucune" {% if not couleur_actuelle and not couleur_hors_palette %}checked{% endif %}>
+    <label for="panel-couleur-aucune" class="panel-pastille panel-pastille-aucune"
+           title="{{ libelle_aucune }}"
+           data-testid="panel-pastille-aucune">
+        <span class="visually-hidden">{{ libelle_aucune }}</span>
+    </label>
+    {% for nom_teinte, couleurs_de_la_teinte in groupes_de_couleurs %}
+    <div class="panel-pastilles-colonne">
+        {% for code_couleur, nom_couleur in couleurs_de_la_teinte %}
+        <input type="radio" class="panel-radio-cache" name="{{ nom_du_champ }}" value="{{ code_couleur }}"
+               id="panel-couleur-{{ code_couleur|slice:'1:' }}"
+               {% if couleur_actuelle == code_couleur %}checked{% endif %}>
+        <label for="panel-couleur-{{ code_couleur|slice:'1:' }}" class="panel-pastille"
+               style="background: {{ code_couleur }};"
+               title="{{ nom_couleur }}"
+               data-testid="panel-pastille-{{ code_couleur|slice:'1:' }}">
+            <span class="visually-hidden">{{ nom_couleur }}</span>
+        </label>
+        {% endfor %}
+    </div>
+    {% endfor %}
+</div>

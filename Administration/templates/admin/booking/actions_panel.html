@@ -19,7 +19,8 @@ et le message (toast) de l'admin.
 
 CONTEXTE (injecté par BookingAdmin.changeform_view, Administration/admin/resources.py) :
 - booking_du_panneau  : le Booking (absent = pas de panneau)
-- tarif_de_la_demande : le tarif du créneau (information « adhésion »)
+- tarif_de_la_demande : le tarif du créneau (information « adhésion », ligne « montant »)
+- montant_de_la_demande : le montant de la ligne en centimes (prix libre : montant proposé)
 - lien_de_paiement    : l'adresse du bouton « Payer » du mail
 -->
 {% if booking_du_panneau %}
@@ -45,6 +46,18 @@ CONTEXTE (injecté par BookingAdmin.changeform_view, Administration/admin/resour
                 {% endif %}
             </p>
         </div>
+
+        {# Tarif et montant de la ligne. Pour un prix libre : le montant proposé par la personne, même à 0 €. #}
+        {# / Rate and line amount. For a free price: the amount the person offered, even 0 €. #}
+        {% if tarif_de_la_demande %}
+            <p style="font-size:.8125rem;margin:.75rem 0 0" data-testid="booking-action-amount">
+                {% if tarif_de_la_demande.free_price %}
+                    {% blocktrans with tarif=tarif_de_la_demande.name montant=montant_de_la_demande|dround %}Tarif : {{ tarif }} (prix libre) — montant proposé : <strong>{{ montant }} €</strong>{% endblocktrans %}
+                {% else %}
+                    {% blocktrans with tarif=tarif_de_la_demande.name montant=montant_de_la_demande|dround %}Tarif : {{ tarif }} — montant : <strong>{{ montant }} €</strong>{% endblocktrans %}
+                {% endif %}
+            </p>
+        {% endif %}
 
         {# Information seulement : une demande peut être validée sans l'adhésion. #}
         {# / Information only: a request can be accepted without the membership. #}

@@ -8,7 +8,7 @@ LOCALISATION : tests/pytest/test_pos_adhesion_fusion_wallet_fedow.py
 
 POURQUOI CE FICHIER / WHY THIS FILE :
 Depuis toujours, TiBillet ne lie JAMAIS une carte chargee d'un seul cote. Le parcours web
-`/qr/link/` fait les trois etapes dans l'ordre (`BaseBillet/views.py`) :
+`POST /qr/<uuid>/lier/` fait les trois etapes dans l'ordre (`BaseBillet/views.py`) :
    1. `get_or_create_wallet(user)`      — Fedow cree le wallet du user AVEC sa cle publique
    2. `linkwallet_card_number(...)`     — Fedow absorbe le wallet ephemere de la carte
    3. fusion locale des Tokens          — Lespass deplace le solde local
@@ -62,6 +62,11 @@ from QrcodeCashless.models import CarteCashless
 from fedow_connect.models import FedowConfig
 from fedow_core.models import Asset, Token
 from fedow_core.services import AssetService
+from fabriques_responsable_caisse import (
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
+)
 from laboutik.models import PointDeVente
 
 
@@ -248,6 +253,9 @@ class TestPosAdhesionFusionWalletFedow(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.caissier)
 
         # L'email du membre identifie au comptoir. Il n'existe pas encore en base :
         # c'est le cas nominal, celui d'un nouvel adherent.
@@ -824,6 +832,15 @@ class TestPosAdhesionFusionWalletFedow(FastTenantTestCase):
         produit_recharge = Product.objects.get(asset=self.asset_tlf)
         tarif_dix_euros = produit_recharge.prices.get(prix=Decimal("10.00"))
         self.point_de_vente.products.add(produit_recharge)
+
+        # Le caissier a le droit de recharger : son responsable de caisse est en « mode
+        # recharge », ouvert dans la session. Sans lui, la caisse refuse la recharge.
+        # / The cashier may top up: the register manager is in top-up mode, opened in
+        # the session.
+        responsable_du_caissier = creer_un_responsable_de_caisse(
+            points_de_vente=[self.point_de_vente], mode_recharge=True
+        )
+        ouvrir_la_caisse_en_session(self.client_http, responsable_du_caissier)
 
         wallet_fedow_du_user = Wallet.objects.create(
             uuid=uuid_module.uuid4(), origin=self.tenant, name="Wallet Fedow recharge"

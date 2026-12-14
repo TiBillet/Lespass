@@ -1,5 +1,11 @@
 # FEDOW_IMPORT — Hub du chantier
 
+> **⏩ 2026-12-13 — La suite est dans `../BASCULE_V2/`.** Le mainteneur a décidé de migrer les
+> anciens lieux vers le moteur V2 (monnaies locales et cadeau avec tout l'historique, caisse LaBoutik V1
+> avec toutes ses ventes). La règle « aucune migration » de S6 ne vaut plus pour ces lieux. Voir
+> `../BASCULE_V2/00-DECISION.md`. Attention : ce HANDOFF dit le bug B1 corrigé, c'est faux pour
+> `verify_transactions` (voir `../BASCULE_V2/SPEC.md` §2).
+
 **Scénario acté (2026-06-10) : S6 — hybride additif.** Aucune fusion, aucune
 migration. Fedow standalone reste en place pour les 500 lieux existants et
 pour le FED. La caisse laboutik V2 + `fedow_core` sont copiées de lespass-main

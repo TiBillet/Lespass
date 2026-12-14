@@ -30,7 +30,8 @@ ceux-ci ne marchent que dans la liste d'un ModelAdmin. Ici, c'est un formulaire 
 qui reprend les classes CSS des champs d'Unfold (unfold_input_classes, unfold_select_classes).
 
 CONTEXTE (préparé par la vue) :
-- event, les compteurs number_of_*_tickets, valid_tickets_percent (jauge)
+- event, les compteurs number_of_*_tickets, valid_tickets_percent (jauge),
+  total_amount_of_valid_tickets (somme payée pour les billets valides)
 - email_filter, ticket_status_choices, form_questions : l'état des filtres
 - et tout ce qu'utilise partials/event_detail_results.html
 {% endcomment %}
@@ -76,6 +77,12 @@ CONTEXTE (préparé par la vue) :
                 <p class="sr-only">
                     {% blocktrans with percent=valid_tickets_percent %}Jauge remplie à {{ percent }} pour cent.{% endblocktrans %}
                 </p>
+            </div>
+        {% endcomponent %}
+        {% component "unfold/components/card.html" %}
+            <div data-testid="admin-event-detail-total-amount">
+                <p class="text-sm text-gray-500 dark:text-gray-400">{% translate "Total des billets valides" %}</p>
+                <p class="font-semibold text-2xl">{{ total_amount_of_valid_tickets|floatformat:2 }} €</p>
             </div>
         {% endcomponent %}
         {% component "unfold/components/card.html" %}

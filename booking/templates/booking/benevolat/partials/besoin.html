@@ -10,6 +10,10 @@ Inclus par grille.html (avec_tache=False, suffixe="") et jours_mobile.html
 le même besoin est affiché dans les deux vues.
 Contexte : case = case_du_besoin() (booking/benevolat.py). case.action dit quel bouton
 afficher (tableau des états, spec §5.2).
+Créneau terminé (case.est_termine, passé visible via ConfigurationBenevolat) : badge
+« Terminé ». Sans le droit de modifier le passé, case.action vaut "termine" : aucun
+bouton. Le serveur refuse de toute façon (droits_sur_le_passe dans chaque vue).
+/ Finished slot: "Terminé" badge; read-only when action is "termine".
 
 Les boutons postent en htmx. hx-target / hx-swap sont hérités de la zone
 (partials/zone.html) : la réponse remplace toute la zone.
@@ -23,7 +27,7 @@ sur ces boutons : un bouton désactivé perd le focus avant le remplacement. Le 
 est géré côté serveur (get_or_create, retrait déjà fait = rien à faire).
 / The action button keeps the SAME id in every state: htmx restores focus by id.
 -->
-<div class="bv-besoin{% if case.user_est_inscrit %} bv-besoin--moi{% elif case.est_couvert %} bv-besoin--couvert{% endif %}"
+<div class="bv-besoin{% if case.user_est_inscrit %} bv-besoin--moi{% elif case.est_termine %} bv-besoin--termine{% elif case.est_couvert %} bv-besoin--couvert{% endif %}"
      data-testid="benevolat-besoin-{{ suffixe }}{{ case.besoin.pk }}">
 
     <div class="bv-besoin__tete">
@@ -40,7 +44,7 @@ est géré côté serveur (get_or_create, retrait déjà fait = rien à faire).
 
     <ul class="bv-places" aria-label="{{ case.description_des_places }}">
         {% for personne in case.personnes %}
-            <li class="bv-place{% if personne.c_est_moi %} bv-place--moi{% endif %}">{{ personne.prenom }}</li>
+            <li class="bv-place{% if personne.c_est_moi %} bv-place--moi{% endif %}">{{ personne.prenom }}{% for badge in personne.badges %}<span class="bv-pastille-badge" style="background-color:{{ badge.couleur }};" title="{{ badge.nom }}" aria-hidden="true" data-testid="benevolat-pastille-badge"></span><span class="visually-hidden">, {{ badge.nom }}</span>{% endfor %}</li>
         {% endfor %}
         {% for place_libre in case.places_libres_a_afficher %}
             <li class="bv-place bv-place--libre">{% translate "libre" %}</li>
@@ -51,15 +55,24 @@ est géré côté serveur (get_or_create, retrait déjà fait = rien à faire).
     </ul>
 
     <div class="bv-besoin__action">
-        {% if case.action == "connexion" %}
+        {% if case.est_termine %}
+            <span class="bv-badge bv-badge--termine" data-testid="benevolat-termine-{{ suffixe }}{{ case.besoin.pk }}">{% translate "Terminé" %}</span>
+        {% endif %}
+        {% if case.action == "termine" %}
+            {# Lecture seule : aucun bouton. / Read only: no button. #}
+        {% elif case.action == "connexion" %}
             {% if case.est_couvert %}<span class="bv-badge bv-badge--couvert">{% translate "Couvert" %}</span>{% endif %}
-            <button type="button" class="bv-btn bv-btn--secondaire bv-btn--plein"
-                    id="benevolat-action-{{ suffixe }}{{ case.besoin.pk }}"
-                    data-bs-toggle="offcanvas" data-bs-target="#loginPanel" aria-controls="loginPanel"
-                    aria-label="{% blocktranslate with tache=case.tache.name jour=case.jour|date:'l j F' plage=case.plage %}Me connecter pour venir : {{ tache }}, {{ jour }}, {{ plage }}{% endblocktranslate %}"
-                    data-testid="benevolat-connexion-{{ suffixe }}{{ case.besoin.pk }}">
+            {# Lien direct vers le guichet de connexion. Retour sur ce planning, à la semaine #}
+            {# de la case (?semaine=). Ce partiel est aussi rendu par htmx : on construit #}
+            {# l'adresse du planning, jamais request.path (ce serait l'adresse htmx). #}
+            {# / Direct link to the login desk, back on this planning at the slot's week. #}
+            <a class="bv-btn bv-btn--secondaire bv-btn--plein"
+               id="benevolat-action-{{ suffixe }}{{ case.besoin.pk }}"
+               href="/connexion/?next={% filter urlencode:'' %}{% url 'benevolat-planning' slug=planning.slug %}?semaine={{ case.jour|date:'Y-m-d' }}{% endfilter %}"
+               aria-label="{% blocktranslate with tache=case.tache.name jour=case.jour|date:'l j F' plage=case.plage %}Me connecter pour venir : {{ tache }}, {{ jour }}, {{ plage }}{% endblocktranslate %}"
+               data-testid="benevolat-connexion-{{ suffixe }}{{ case.besoin.pk }}">
                 {% translate "Me connecter pour venir" %}
-            </button>
+            </a>
 
         {% elif case.action == "reserve" %}
             <span class="bv-badge bv-badge--reserve" data-testid="benevolat-reserve-{{ suffixe }}{{ case.besoin.pk }}">{% translate "Réservé aux adhérent·es" %}</span>

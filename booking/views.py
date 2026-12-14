@@ -13,6 +13,7 @@ import html
 import logging
 import re
 from collections import defaultdict
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import stripe
@@ -28,18 +29,20 @@ from django.utils.html import strip_tags
 from django.utils.text import Truncator
 from rest_framework import permissions, viewsets
 from django.contrib import messages
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from rest_framework.decorators import action
 
 from BaseBillet.models import Configuration, Event, Paiement_stripe, Price, PaymentMethod, ProductFormField, Ticket
-from BaseBillet.services_libelle_prix import TYPE_RESSOURCE, libelle_prix
+from BaseBillet.services_libelle_prix import TYPE_RESSOURCE, formater_montant, libelle_prix, tarif_est_en_euros
 from BaseBillet.views import get_context, reponses_du_formulaire_personnalise_pour_le_panier
 from booking.benevolat import lire_la_semaine_demandee, lundi_de_la_semaine, titre_de_la_semaine
 from booking.booking_engine import Interval, compute_slots, confirmer_booking_gratuit, get_checkout_stripe, validate_new_booking
 from booking.booking_engine import annotate_slots_for_display, get_existing_bookings_for_resource
 from booking.booking_engine import validate_resource_booking_form
 from booking.models import Booking, Resource
+from booking.montants import minimum_d_un_creneau, montant_d_un_creneau, prix_horaire_d_un_montant_par_creneau
 from booking.tasks import send_booking_cancellation_user
 from booking.tasks import send_booking_request_admin, send_booking_request_user
 from booking.tasks import send_booking_accepted_user, send_booking_refused_user
@@ -86,6 +89,156 @@ def texte_brut_d_un_texte_riche(texte_riche):
 # car elles sont partagées avec BaseBillet/views.py.
 # / Moved to booking/booking_engine.py because they are shared with BaseBillet/views.py.
 
+# ── Tarifs du formulaire / Booking form prices ─────────────────────────────
+
+
+def tarifs_du_formulaire(resource, slot_duration_minutes):
+    """
+    Les tarifs en vente de la ressource, prêts pour le formulaire de réservation :
+    chacun reçoit son libellé par créneau et le texte indicatif de son champ de montant.
+    / The resource's prices on sale, with their per-slot label and amount field text.
+
+    LOCALISATION : booking/views.py
+
+    Règles : TECH_DOC/SESSIONS/BOOKING/CHANTIER-02-prix-par-creneau.md, section « Tarifs ».
+    - tarif fixe : « <nom> - 36 € / créneau »
+    - tarif à prix libre : « <nom> - prix libre dès 15 € / créneau »,
+      ou « <nom> - prix libre » quand le minimum vaut 0
+    - tarif gratuit (fixe à 0 €) : « <nom> - gratuit »
+    Les montants sont écrits sans centimes inutiles, selon la langue (formater_montant).
+    / Amounts are written without useless cents, in the active language.
+    """
+    # Les textes sont posés sur chaque tarif, comme des attributs : le gabarit
+    # (book_form.html) les affiche tels quels, sans calcul.
+    # / The texts are set on each price as attributes: the template shows them as is.
+    tarifs_prets_pour_le_formulaire = []
+    for tarif in resource.published_prices():
+        if tarif.free_price:
+            minimum_par_creneau = minimum_d_un_creneau(tarif.prix, slot_duration_minutes)
+            tarif.minimum_par_creneau = minimum_par_creneau
+            if minimum_par_creneau > 0:
+                minimum_en_texte = formater_montant(minimum_par_creneau)
+                description_du_tarif = gettext("prix libre dès %(montant)s € / créneau") % {
+                    "montant": minimum_en_texte,
+                }
+                tarif.texte_indicatif_du_montant = gettext(
+                    "Montant par créneau, %(montant)s € minimum"
+                ) % {"montant": minimum_en_texte}
+            else:
+                description_du_tarif = gettext("prix libre")
+                tarif.texte_indicatif_du_montant = gettext("Montant par créneau")
+        elif tarif.prix == 0:
+            description_du_tarif = gettext("gratuit")
+        else:
+            montant_par_creneau = montant_d_un_creneau(tarif.prix, slot_duration_minutes)
+            description_du_tarif = gettext("%(montant)s € / créneau") % {
+                "montant": formater_montant(montant_par_creneau),
+            }
+        tarif.libelle_par_creneau = f"{tarif.name} - {description_du_tarif}"
+        tarifs_prets_pour_le_formulaire.append(tarif)
+    return tarifs_prets_pour_le_formulaire
+
+
+def libelle_prix_de_la_carte_d_une_ressource(resource):
+    """
+    Le texte de prix de la carte d'une ressource (liste /booking/), avec son unité.
+    / The price text of a resource card (/booking/ list), with its unit.
+
+    LOCALISATION : booking/views.py
+
+    Le prix est horaire en base, mais le réservant paie des créneaux. La carte doit
+    donc dire de quoi parle le montant :
+    - toutes les ouvertures ont la même durée de créneau : montants d'un créneau,
+      calculés comme dans le formulaire (booking/montants.py) -> « De 45 à 60 € / créneau » ;
+    - plusieurs durées (ou aucune ouverture) : on ne peut pas choisir un créneau,
+      on garde le prix horaire -> « De 15 à 20 € / h ».
+    Les règles du texte (prix libre, gratuit, de… à…) restent celles de
+    BaseBillet/services_libelle_prix.py, sauf pour un tarif fixe ET un prix libre
+    (voir _libelle_de_la_carte).
+    / The DB price is hourly but bookers pay slots: one slot duration -> per-slot
+    amounts; several durations or none -> hourly price with « / h ».
+    """
+    # Les durées de créneau des ouvertures de la semaine type de la ressource.
+    # / Slot durations of the resource's weekly opening.
+    durees_des_creneaux = set()
+    for ouverture in resource.weekly_opening.opening_entries.all():
+        durees_des_creneaux.add(ouverture.slot_duration_minutes)
+
+    tarifs_en_vente = list(resource.published_prices())
+
+    une_seule_duree_de_creneau = len(durees_des_creneaux) == 1
+    if not une_seule_duree_de_creneau:
+        return _libelle_de_la_carte(tarifs_en_vente, gettext("/ h"))
+
+    duree_du_creneau = durees_des_creneaux.pop()
+
+    # On fabrique une copie de chaque tarif avec le montant d'un créneau à la place
+    # du montant horaire. Mêmes arrondis que le formulaire de réservation :
+    # au centime le plus proche pour un tarif fixe, au centime supérieur pour le
+    # minimum d'un prix libre. Le vrai tarif n'est pas modifié.
+    # / Copy each price with the per-slot amount instead of the hourly one,
+    # rounded like the booking form. The real price is untouched.
+    tarifs_par_creneau = []
+    for tarif in tarifs_en_vente:
+        if tarif.free_price:
+            montant_du_creneau = minimum_d_un_creneau(tarif.prix, duree_du_creneau)
+        else:
+            montant_du_creneau = montant_d_un_creneau(tarif.prix, duree_du_creneau)
+        copie_du_tarif = SimpleNamespace(
+            prix=montant_du_creneau,
+            free_price=tarif.free_price,
+            asset_id=tarif.asset_id,
+            non_fiduciaire=tarif.non_fiduciaire,
+        )
+        tarifs_par_creneau.append(copie_du_tarif)
+
+    return _libelle_de_la_carte(tarifs_par_creneau, gettext("/ créneau"))
+
+
+def _libelle_de_la_carte(tarifs, unite):
+    """
+    Le texte de prix d'une carte de ressource, à partir de tarifs déjà convertis
+    (par créneau ou horaires).
+    / The price text of a resource card, from already converted prices.
+
+    LOCALISATION : booking/views.py
+    Appelée par : libelle_prix_de_la_carte_d_une_ressource.
+
+    Une ressource peut avoir un tarif fixe payant ET un prix libre. La règle 1 de
+    libelle_prix n'afficherait alors que « Prix libre dès X », et le tarif fixe
+    disparaîtrait de la carte. On affiche donc le texte des tarifs fixes, suivi de
+    « , ou prix libre » : « 60 € / créneau, ou prix libre ».
+    Un tarif fixe à 0 € ne compte pas : « Gratuit, ou prix libre » n'aurait pas de
+    sens, on garde alors la règle commune (ici « Prix libre », le minimum valant 0).
+    Les événements et les adhésions n'utilisent pas cette fonction.
+    / Paid fixed price + open price: show the fixed price, then ", ou prix libre".
+    Otherwise the common rules of libelle_prix apply.
+
+    :param tarifs: des tarifs avec prix, free_price, asset_id, non_fiduciaire
+    :param unite: texte ajouté après un montant (« / créneau » ou « / h »)
+    :return: le texte (str), ou None si rien n'est à afficher
+    """
+    # On range les tarifs en euros : les fixes payants d'un côté, les prix libres de l'autre.
+    # Les tarifs hors euros (monnaie locale, temps) se vendent à la caisse : ignorés.
+    # / Sort euro prices: paid fixed prices on one side, open prices on the other.
+    tarifs_fixes_payants = []
+    il_y_a_un_prix_libre = False
+    for tarif in tarifs:
+        if not tarif_est_en_euros(tarif):
+            continue
+        if tarif.free_price:
+            il_y_a_un_prix_libre = True
+        elif tarif.prix > 0:
+            tarifs_fixes_payants.append(tarif)
+
+    il_y_a_des_tarifs_fixes_et_un_prix_libre = il_y_a_un_prix_libre and tarifs_fixes_payants
+    if il_y_a_des_tarifs_fixes_et_un_prix_libre:
+        texte_des_tarifs_fixes = libelle_prix(tarifs_fixes_payants, TYPE_RESSOURCE, unite=unite)
+        return gettext("%(prix)s, ou prix libre") % {"prix": texte_des_tarifs_fixes}
+
+    return libelle_prix(tarifs, TYPE_RESSOURCE, unite=unite)
+
+
 # ── ViewSet ──────────────────────────────────────────────────────────────────
 
 
@@ -109,7 +262,9 @@ class BookingViewSet(viewsets.ViewSet):
 
         """
         all_resources = list(
-            Resource.objects.select_related('group', 'product').order_by('name')
+            Resource.objects.select_related('group', 'product', 'weekly_opening')
+            .prefetch_related('weekly_opening__opening_entries')
+            .order_by('name')
         )
 
         items_by_group  = defaultdict(list)
@@ -531,9 +686,7 @@ class BookingViewSet(viewsets.ViewSet):
         # Les regles sont dans BaseBillet/services_libelle_prix.py.
         # / Price label of each card. Rules live in services_libelle_prix.py.
         for resource in toutes_les_ressources:
-            resource.libelle_prix = libelle_prix(
-                resource.published_prices(), TYPE_RESSOURCE,
-            )
+            resource.libelle_prix = libelle_prix_de_la_carte_d_une_ressource(resource)
 
         # Texte de partage et des moteurs (meta description, og, twitter) : le texte
         # d'introduction de la page en texte brut (texte_brut_d_un_texte_riche),
@@ -785,12 +938,14 @@ class BookingViewSet(viewsets.ViewSet):
         Accès : authentifié uniquement.
         / Access: authenticated users only.
         """
-        # Redirige les visiteurs non connectés vers la page de connexion.
-        # / Redirect unauthenticated visitors to the login page.
+        # Visiteur non connecté : direction le guichet de connexion, avec le retour
+        # sur la page de la ressource. Il clique sur un créneau AVANT de remplir le
+        # formulaire : rien n'est encore saisi, donc rien n'est perdu.
+        # / Anonymous visitor: off to the login desk, back to the resource page.
         if not request.user.is_authenticated:
-            messages.add_message(request, messages.WARNING,
-                                 _("Please login to access this page."))
-            return HttpResponseClientRedirect('/')
+            page_de_la_ressource = reverse("booking-resource", kwargs={"pk": pk})
+            adresse_de_connexion = "/connexion/?" + urlencode({"next": page_de_la_ressource})
+            return HttpResponseClientRedirect(adresse_de_connexion)
 
         resource = get_object_or_404(
             Resource.objects.select_related('calendar', 'weekly_opening'),
@@ -891,6 +1046,9 @@ class BookingViewSet(viewsets.ViewSet):
         context = get_context(request)
         context.update({
             'resource':              resource,
+            'tarifs_du_formulaire':  tarifs_du_formulaire(
+                resource, requested_slot.slot_duration_minutes
+            ),
             'slot':                  requested_slot,
             'consecutive_slots':     consecutive_slots,
             'max_slot_count':        max_slot_count,
@@ -937,10 +1095,24 @@ class BookingViewSet(viewsets.ViewSet):
             )
             cancellation_possible = timezone.now() <= cancellation_deadline
 
+        # Durée qui sert aux montants par créneau. Sur certains refus, la vue n'a pas
+        # de durée (créneau introuvable) : on prend celle du créneau demandé, sinon une
+        # heure.
+        # / Duration for per-slot amounts; on some refusals there is none: use the
+        # requested slot's, else one hour.
+        duree_pour_les_tarifs = slot_duration_minutes
+        if not duree_pour_les_tarifs and requested_slot is not None:
+            duree_pour_les_tarifs = requested_slot.slot_duration_minutes
+        if not duree_pour_les_tarifs:
+            duree_pour_les_tarifs = 60
+
         context = get_context(request)
         context.update({
             'reponses_saisies': self._reponses_saisies_du_formulaire(request, resource),
             'resource': resource,
+            'tarifs_du_formulaire': tarifs_du_formulaire(
+                resource, duree_pour_les_tarifs
+            ),
             'slot': requested_slot,
             'consecutive_slots': consecutive_slots,
             'max_slot_count': max_slot_count,
@@ -1052,7 +1224,13 @@ class BookingViewSet(viewsets.ViewSet):
         firstname = request.POST.get("firstname", None)
         lastname = request.POST.get("lastname", None)
 
-        custom_amount = request.POST.get(f"custom_amount_{price_uuid}", None)
+        # Le formulaire envoie le montant d'un prix libre PAR CRÉNEAU : on le ramène à
+        # l'heure, comme le reste du calcul (booking/montants.py).
+        # / The form sends an open price's amount PER SLOT: convert it to hourly.
+        custom_amount = prix_horaire_d_un_montant_par_creneau(
+            request.POST.get(f"custom_amount_{price_uuid}", None),
+            slot_duration_minutes,
+        )
 
         # Réponses au formulaire dynamique du produit de la ressource.
         # Même fonction que le panier (PanierMVT.add_resource) : les réponses sont
@@ -1234,7 +1412,7 @@ class BookingViewSet(viewsets.ViewSet):
         """
         if not request.user.is_authenticated:
             login_url = reverse('connexion')
-            return redirect(f'{login_url}?next={request.get_full_path()}')
+            return redirect(f"{login_url}?{urlencode({'next': request.get_full_path()})}")
 
         booking = get_object_or_404(
             Booking.objects.select_related('resource'),
@@ -1442,7 +1620,7 @@ class BookingViewSet(viewsets.ViewSet):
         """
         if not request.user.is_authenticated:
             login_url   = reverse('connexion')
-            redirect_url = f'{login_url}?next={request.get_full_path()}'
+            redirect_url = f"{login_url}?{urlencode({'next': request.get_full_path()})}"
             return redirect(redirect_url)
 
         booking = get_object_or_404(

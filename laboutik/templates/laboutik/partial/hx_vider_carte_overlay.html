@@ -25,7 +25,6 @@ croix de fermeture. Seuls le titre et l'indication changent.
         hx-swap="outerHTML">
     {% csrf_token %}
     <input id="nfc-tag-id" name="tag_id" value="" />
-    <input name="tag_id_cm" value="{{ card.tag_id }}" />
     <input name="uuid_pv" value="{{ pv.uuid }}" />
   </form>
 </c-V2.read-nfc>

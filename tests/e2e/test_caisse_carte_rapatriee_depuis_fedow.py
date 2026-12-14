@@ -226,10 +226,22 @@ def test_une_carte_connue_seulement_de_l_ancien_fedow_est_rapatriee_au_premier_s
     zone_de_recharge.locator(
         '[data-testid^="recharge-produit-"]', has_text=NOM_DE_LA_MONNAIE_RECHARGEE
     ).click()
-    page.locator(
-        '[data-testid^="recharge-montant-"]',
-        has_text=re.compile(rf"^\s*{MONTANT_DE_LA_RECHARGE_EUROS}\s"),
-    ).click()
+    # Deux appuis sur « +5 » : le cumul monte a 5, puis a 10. On attend chaque
+    # cumul avant l'appui suivant : un appui pendant une requete est ignore
+    # (hx-sync « drop », hx_card_recharge.html).
+    # / Two taps on "+5": the sum goes to 5, then 10. Wait for each sum before the
+    #   next tap: a tap during a request is dropped.
+    bouton_plus_5 = page.locator(
+        '[data-testid^="recharge-montant-"]', has_text=re.compile(r"^\s*\+5\s")
+    )
+    cumul = page.locator('[data-testid="recharge-cumul"]')
+    bouton_plus_5.click()
+    expect(cumul).to_contain_text(re.compile(r"(?<!\d)5[,.]00"))
+    bouton_plus_5.click()
+    expect(cumul).to_contain_text(
+        re.compile(rf"(?<!\d){MONTANT_DE_LA_RECHARGE_EUROS}[,.]00")
+    )
+    page.locator('[data-testid="recharge-btn-cumul"]').click()
     expect(page.locator('[data-testid="recharge-confirmation"]')).to_be_visible()
     page.locator('[data-testid="recharge-btn-especes"]').click()
     page.locator('[data-testid="paiement-btn-valider"]').click()

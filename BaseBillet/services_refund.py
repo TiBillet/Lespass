@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from django.utils.translation import gettext_lazy as _
 
-from BaseBillet.models import Price, PriceSold, Product, ProductSold
+from BaseBillet.models import Price, PriceSold, Product
 
 
 def get_or_create_product_remboursement() -> Product:
@@ -59,11 +59,11 @@ def get_or_create_pricesold_refund(product: Product) -> PriceSold:
         defaults={"prix": Decimal(0)},
     )
 
-    productsold, _created_ps = ProductSold.objects.get_or_create(
-        product=product,
-        event=None,
-        defaults={"categorie_article": product.categorie_article},
-    )
+    # Import local : services_vente importe ce module au chargement.
+    # / Local import: services_vente imports this module when it loads.
+    from BaseBillet.services_vente import obtenir_ou_creer_produit_vendu
+
+    productsold = obtenir_ou_creer_produit_vendu(produit=product, evenement=None)
 
     pricesold, _created_pxs = PriceSold.objects.get_or_create(
         productsold=productsold,

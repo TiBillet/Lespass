@@ -9,6 +9,7 @@ https://docs.djangoproject.com/en/3.1/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/3.1/ref/settings/
 """
+import importlib.util
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -17,7 +18,6 @@ from django.db import connection
 from django.utils.translation import gettext_lazy as _
 from django.templatetags.static import static
 from django.urls import reverse_lazy
-from faker.utils.text import slugify
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve(strict=True).parent.parent
@@ -56,6 +56,22 @@ FEDOW_AUTORISER_ASSET_FED_LOCAL = False
 DEBUG = os.environ.get('DEBUG') == '1'
 
 TEST = os.environ.get('TEST') == '1'
+
+# Mobilizon en dev : le navigateur joint l'instance locale par son adresse publique
+# (https://mobilizon.tibillet.localhost), mais le conteneur Django ne la joint que par
+# le réseau Docker (http://mobilizon:4000). Ce dictionnaire donne, pour une adresse
+# publique, l'adresse à utiliser depuis le conteneur.
+# Format de la variable : "adresse_publique=adresse_interne".
+# Toujours vide hors DEBUG : en production, l'adresse publique sert.
+# / Mobilizon in dev: maps the public instance address to the address reachable from
+#   the Django container. Format "public=internal". Empty unless DEBUG.
+MOBILIZON_ADRESSE_INTERNE_EN_DEV = {}
+paire_d_adresses_mobilizon = os.environ.get('MOBILIZON_ADRESSE_INTERNE_EN_DEV', '').strip()
+if DEBUG and '=' in paire_d_adresses_mobilizon:
+    adresse_publique_mobilizon, adresse_interne_mobilizon = paire_d_adresses_mobilizon.split('=', 1)
+    MOBILIZON_ADRESSE_INTERNE_EN_DEV[adresse_publique_mobilizon.strip().rstrip('/')] = (
+        adresse_interne_mobilizon.strip().rstrip('/')
+    )
 
 # Age of cookie, in seconds (default: 2 weeks).
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 7 * 12  # 12 weeks (3 month)
@@ -112,9 +128,94 @@ CSRF_COOKIE_SAMESITE = 'Lax'
 # Sentry
 if not DEBUG and os.environ.get('SENTRY_DNS'):
     import sentry_sdk
+    from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
+
+    # Retire le code de connexion des événements de la tâche mail (arguments et
+    # variables locales de la pile). Détail dans TiBillet/sentry_filtres.py.
+    # / Strips the login code from the mail task's events (args and stack locals).
+    from TiBillet.sentry_filtres import retirer_le_code_de_connexion_des_evenements
+
+    # Sentry envoie les variables locales de la pile d'appels. Sa liste de noms
+    # masques ne connait que des noms exacts en anglais (`token`, `password`...).
+    # Les noms des variables qui portent un jeton des reseaux sociaux en clair
+    # (reseaux_sociaux/, Administration/admin/reseaux_sociaux.py) sont ajoutes ici :
+    # un nouveau nom de variable de jeton doit l'etre aussi. `entetes` porte
+    # l'en-tete « Authorization: Bearer <jeton> » (reseaux_sociaux/mastodon.py).
+    # / Sentry sends frame locals; its denylist only knows exact English names.
+    #   The social network token variable names are added here.
+    noms_des_variables_masquees_dans_sentry = DEFAULT_DENYLIST + [
+        "jeton",
+        "jeton_en_clair",
+        "nouveau_jeton",
+        "nouveau_jeton_mastodon",
+        "mastodon_jeton",
+        "instagram_jeton",
+        "nouvelle_cle_secrete",
+        "nouvelle_cle_secrete_instagram",
+        "cle_secrete_en_clair",
+        "cle_secrete_de_l_app",
+        "instagram_cle_secrete_de_l_app",
+        "entetes",
+        # Instagram (reseaux_sociaux/instagram.py, reseaux_sociaux/views.py) : le
+        # jeton, le secret de l'app et le code voyagent dans les parametres de la
+        # requete. `erreur_reseau` est une erreur de `requests`, dont le message
+        # contient l'adresse complete avec ses parametres.
+        # Les jetons et le secret de l'app voyagent dans la query string : le fil
+        # d'Ariane (breadcrumbs `httplib`) de Sentry la garde sous la cle `http.query`.
+        # / Instagram: token, app secret and code travel in the request parameters;
+        #   a requests error message holds the full URL with them; Sentry's httplib
+        #   breadcrumbs keep the query string under the `http.query` key.
+        "access_token",
+        "client_secret",
+        "code",
+        "code_d_autorisation",
+        "parametres",
+        "contenu_de_la_reponse",
+        "reponse_du_jeton_court",
+        "reponse_du_jeton_long",
+        "reponse_du_renouvellement",
+        "jeton_court",
+        "jeton_long",
+        "compte_instagram",
+        "erreur_reseau",
+        "liste_data",
+        "http.query",
+        # Mobilizon (reseaux_sociaux/) : Sentry masque les variables locales et les
+        # paramètres qui portent exactement ces noms. Le masquage n'est pas récursif :
+        # un dictionnaire local qui contient un jeton n'est pas masqué. Ne jamais garder
+        # un corps de requête ou une réponse brute contenant un jeton dans une variable
+        # locale d'un autre nom.
+        # / Mobilizon: Sentry masks locals and parameters with exactly these names. Not
+        #   recursive: never keep a raw body or response holding a token under another name.
+        "refresh_token",
+        "refreshToken",
+        "accessToken",
+        "variables",
+        "jeton_de_renouvellement",
+        "mobilizon_jeton",
+        "mobilizon_jeton_de_renouvellement",
+        "mobilizon_client_secret",
+        "client_secret_mobilizon",
+        "reponse_de_l_echange_du_code",
+        # Connexion par code (AuthBillet, vue /sso/code/verifier/, tache mail) :
+        # le code a 6 chiffres voyage sous les noms `code` (deja plus haut) et `code_saisi`.
+        # / Login code: travels as `code` (above) and `code_saisi`.
+        "code_saisi",
+        # Variables locales de l'envoi du code (AuthBillet/otp_service.py) : le code
+        # y est en clair. Doublon voulu de TiBillet/sentry_filtres.py, qui ne couvre
+        # que la tâche Celery.
+        # / Locals of the code mail: the code is in clear. Intentional overlap with
+        #   sentry_filtres.py, which only covers the Celery task.
+        "code_otp",
+        "contexte_email",
+        "sujet",
+        "corps_texte",
+    ]
 
     sentry_sdk.init(
+        before_send=retirer_le_code_de_connexion_des_evenements,
         dsn=os.environ.get('SENTRY_DNS'),
+        event_scrubber=EventScrubber(denylist=noms_des_variables_masquees_dans_sentry),
         # Tracing DESACTIVE (0.0) : le volume festival (4000 users + taches Celery)
         # saturait le budget de spans Sentry. Les events d'erreur (issues) restent
         # captures normalement ; seul le performance monitoring (spans/transactions)
@@ -158,40 +259,40 @@ if os.environ.get('ADDITIONAL_DOMAINS'):
         CSRF_TRUSTED_ORIGINS.append(f'https://*.{domain}')
 
 # ----------------------------------------------------------------------
-# CORS — ETAT REEL : LE PARTAGE CROSS-ORIGIN EST DESACTIVE
+# CORS — ETAT REEL : SEULES LES ORIGINES DE CETTE LISTE SONT AUTORISEES
 #
-# Ce bloc trompe la lecture, d'ou cet avertissement. DEUX raisons cumulees
-# font qu'aucun reglage CORS n'est actif aujourd'hui :
+# 1. `CORS_ORIGIN_WHITELIST` est l'ancien nom de `CORS_ALLOWED_ORIGINS`.
+#    django-cors-headers 4.9 (version du projet) le lit encore comme un alias :
+#    si `CORS_ALLOWED_ORIGINS` n'existe pas, il prend `CORS_ORIGIN_WHITELIST`
+#    (voir `corsheaders/conf.py`). Cette ligne est donc ACTIVE.
+#    Verification :
+#      manage.py shell -c "from corsheaders.conf import conf; \
+#          print(conf.CORS_ALLOWED_ORIGINS)"
 #
-# 1. `CORS_ORIGIN_WHITELIST` ci-dessous ne veut plus rien dire. Ce nom a ete
-#    remplace par `CORS_ALLOWED_ORIGINS` dans django-cors-headers 3.0, puis
-#    SUPPRIME en 4.0. Le projet est en 4.9 : ce reglage est ignore, en
-#    silence. Il n'autorise donc rien. (Accessoirement, les entrees a
-#    caractere joker comme `https://*.domaine` n'auraient de toute facon
-#    jamais fonctionne : CORS_ALLOWED_ORIGINS n'accepte que des origines
-#    exactes, les motifs passent par CORS_ALLOWED_ORIGIN_REGEXES.)
+# 2. `http://localhost` est INDISPENSABLE. L'application Scan (Cordova,
+#    dossier scan-app/) jusqu'a la version 1.1.2 envoie son scan en ligne par
+#    `fetch()` depuis la WebView, dont l'origine est `http://localhost`.
+#    Retirer cette origine casse le scan en ligne de ces applications.
+#    (Les autres appels de l'application passent par le plugin natif
+#    `cordova.plugin.http`, qui n'est pas soumis au CORS.)
 #
-# 2. Le bloc qui suit est encadre par des triples guillemets. Ce n'est pas
+# 3. Les entrees a joker de CSRF_TRUSTED_ORIGINS (`https://*.domaine`) ne
+#    servent a rien ici : CORS_ALLOWED_ORIGINS n'accepte que des origines
+#    exactes. Les motifs passent par CORS_ALLOWED_ORIGIN_REGEXES.
+#
+# 4. Le bloc qui suit est encadre par des triples guillemets. Ce n'est pas
 #    du code : c'est une CHAINE DE CARACTERES que Python evalue et jette.
-#    `CORS_ALLOW_ALL_ORIGINS = True` n'est donc PAS applique — ce qui est
-#    une bonne nouvelle, car combine a `CORS_ALLOW_CREDENTIALS = True` il
-#    aurait laisse n'importe quel site lire des reponses authentifiees.
+#    `CORS_ALLOW_ALL_ORIGINS = True` n'est donc PAS applique. Ne pas le sortir
+#    de ses guillemets : combine a `CORS_ALLOW_CREDENTIALS = True`, il
+#    laisserait n'importe quel site lire des reponses authentifiees.
 #
-# Verification, si un doute subsiste :
-#   manage.py shell -c "from django.conf import settings; \
-#       print(getattr(settings, 'CORS_ALLOW_ALL_ORIGINS', 'ABSENT'))"
-#
-# CONSEQUENCE PRATIQUE : le site ne repond a aucune requete cross-origin.
-# C'est la position la plus sure, et elle convient tant que tout est servi
-# depuis la meme origine (rendu serveur + HTMX). Si un client externe doit
-# un jour appeler l'API depuis un autre domaine, il faudra ecrire un vrai
-# `CORS_ALLOWED_ORIGINS` — ne PAS se contenter de sortir le bloc ci-dessous
-# de ses guillemets, il ouvrirait tout.
-# / CORS is fully OFF: `CORS_ORIGIN_WHITELIST` was removed in
-# django-cors-headers 4.0 (project runs 4.9) and the block below is a
-# string literal, not code. Safest position; keep it unless an external
-# origin genuinely needs the API — and then write CORS_ALLOWED_ORIGINS
-# properly rather than un-quoting the block.
+# Pour renommer en `CORS_ALLOWED_ORIGINS` un jour : garder la meme liste,
+# `http://localhost` compris, tant qu'une application Scan <= 1.1.2 tourne.
+# / CORS: django-cors-headers 4.9 still reads CORS_ORIGIN_WHITELIST as an
+# alias of CORS_ALLOWED_ORIGINS, so this line is active. `http://localhost`
+# is required: Scan apps <= 1.1.2 send their online scan with fetch() from
+# the Cordova WebView (origin http://localhost). The quoted block below is
+# a string literal, not code: keep it that way.
 # ----------------------------------------------------------------------
 CORS_ORIGIN_WHITELIST = CSRF_TRUSTED_ORIGINS + ['http://localhost', ]
 """
@@ -260,7 +361,6 @@ SHARED_APPS = (
     # tenant schema, each schema keeping its own isolated pages.
     'pages',
 
-    'django_extensions',
     'solo',
     'stdimage',
     'corsheaders',
@@ -268,6 +368,15 @@ SHARED_APPS = (
     'import_export',
     'django_cotton',
 )
+
+# Outils du groupe dev de Poetry : la production ne les installe pas (`poetry install
+# --without dev`, dockerfile). Ils ne sont donc declares qu'avec DEBUG, ET seulement
+# s'ils sont installes : l'image de production lance parfois des commandes avec DEBUG=1
+# (preparation du banc de charge, garde-fou DEBUG+TEST des scripts destructifs).
+# / Dev-group tools: declared only with DEBUG, and only if installed (the production
+# image sometimes runs commands with DEBUG=1).
+if DEBUG and importlib.util.find_spec('django_extensions') is not None:
+    SHARED_APPS += ('django_extensions',)
 
 if DEBUG and not TEST :
     SHARED_APPS += ('django_browser_reload',)
@@ -304,6 +413,15 @@ TENANT_APPS = (
     # Newsletter : pilote une instance Ghost auto-hebergee depuis TiBillet.
     # / Newsletter: drives a self-hosted Ghost instance from TiBillet.
     'newsletter',
+    # Réseaux sociaux : annonce les événements sur Instagram et Mastodon.
+    # / Social networks: announces events on Instagram and Mastodon.
+    'reseaux_sociaux',
+    # Groupes et reconnaissance : les groupes du lieu (« badges » dans le code).
+    # / Badges: the badges a venue gives to people.
+    'openbadge',
+    # Alertes : les problèmes que l'admin du lieu doit régler, envoyés dans le récap.
+    # / Alerts: problems the venue admin must fix, sent in the morning recap.
+    'alertes',
 )
 
 INSTALLED_APPS = list(SHARED_APPS) + [app for app in TENANT_APPS if app not in SHARED_APPS]
@@ -379,6 +497,27 @@ CACHES = {
 SOLO_CACHE = 'default'
 TENANT_LIMIT_SET_CALLS = True
 
+# Connexion par code (AuthBillet/connexion_par_code.py) : nombre maximum de
+# demandes de code par adresse IP, par tranche de 10 minutes, tous lieux confondus.
+# Le chiffre est haut exprès : le wifi d'un festival met des milliers de personnes
+# derrière une seule adresse IP. Avant un très gros festival, on l'augmente dans
+# le .env, puis on redémarre le conteneur. Une valeur vide = 500.
+# / Login code requests per IP per 10-minute window, all venues together.
+#   High on purpose (festival wifi = one IP). Empty value = 500.
+CONNEXION_CODE_PLAFOND_IP_10_MIN = int(os.environ.get('CONNEXION_CODE_PLAFOND_IP_10_MIN') or 500)
+
+# Adresse de l'API Stripe. Absente (production, dev, tests) : la bibliotheque `stripe`
+# garde son adresse officielle, rien ne change. Le banc de charge la fait pointer vers
+# son faux Stripe (benchmark/faux_stripe/), en HTTP simple : la bibliotheque verifie
+# les certificats avec son propre fichier et ignorerait l'autorite locale du banc.
+# Voir TECH_DOC/SESSIONS/CHARGE/SPEC.md §5.5 (decision D12).
+# / Stripe API address. Unset: the official address, nothing changes. The load bench
+#   points it to its fake Stripe (plain HTTP).
+STRIPE_API_BASE = os.environ.get('STRIPE_API_BASE')
+if STRIPE_API_BASE:
+    import stripe
+    stripe.api_base = STRIPE_API_BASE
+
 MIDDLEWARE = [
     'django_tenants.middleware.main.TenantMainMiddleware',
     # Redirige (301) vers le domaine principal du tenant si on arrive sur un
@@ -414,6 +553,19 @@ MIDDLEWARE = [
 
 if DEBUG and not TEST :
     MIDDLEWARE += ['django_browser_reload.middleware.BrowserReloadMiddleware', ]
+
+# PROFILAGE (dev seulement) : pyinstrument mesure ou part le temps de chaque requete et
+# ecrit un rapport HTML par requete dans profilage/ (ignore par git). Il faut DEBUG=1 ET
+# PROFILAGE_PYINSTRUMENT=1 : la production n'a jamais DEBUG, meme si `poetry install` y
+# installe aussi le groupe dev. Activation dans le pane du serveur de dev :
+#   export PROFILAGE_PYINSTRUMENT=1; rsp      (puis `unset PROFILAGE_PYINSTRUMENT; rsp`)
+# Le banc de charge, lui, profile avec py-spy, sans toucher au code (benchmark/README.md).
+# / Dev-only profiling: needs DEBUG=1 AND PROFILAGE_PYINSTRUMENT=1. One HTML report per request.
+if DEBUG and os.environ.get('PROFILAGE_PYINSTRUMENT') == '1':
+    # En tete de liste : le rapport couvre aussi les autres middlewares (tenant, session).
+    # / First in the list: the report also covers the other middlewares.
+    MIDDLEWARE.insert(0, 'pyinstrument.middleware.ProfilerMiddleware')
+    PYINSTRUMENT_PROFILE_DIR = os.path.join(BASE_DIR, 'profilage')
 
 # Detection HTTPS derriere proxy (Traefik termine TLS et forwarde HTTP au container).
 # Sans ce reglage, request.scheme = 'http' → canonical URLs et JSON-LD contiennent
@@ -468,10 +620,24 @@ TEMPLATES = [
                 # TiBillet/maptiler.py et static/cartes/tb_fond_de_carte.js.
                 # / Expose `maptiler_key: str` to every template rendering a map.
                 'TiBillet.maptiler.maptiler_context',
+                # Expose `DOCUMENTATION_URL: str` a tous les gabarits.
+                # Voir DOCUMENTATION_URL juste en dessous.
+                # / Expose `DOCUMENTATION_URL: str` to every template.
+                'BaseBillet.context_processors.documentation_context',
             ],
         },
     }
 ]
+
+# Adresse de la documentation de TiBillet. C'est la SEULE ecriture de cette adresse.
+# En Python : settings.DOCUMENTATION_URL. Dans un gabarit : {{ DOCUMENTATION_URL }}.
+# ATTENTION : le context processor ne tourne que si le gabarit est rendu AVEC la requete.
+# Un rendu sans requete (mail Celery, render_to_string sans request) doit passer
+# la valeur lui-meme dans son contexte.
+# / TiBillet documentation address. The ONLY place it is written. Python:
+# settings.DOCUMENTATION_URL, template: {{ DOCUMENTATION_URL }}. A render without
+# the request (Celery email, render_to_string without request) must pass it itself.
+DOCUMENTATION_URL = "https://notes.liiib.re/docs/a65fc672-d634-4f49-bec3-212439df49eb/"
 
 WSGI_APPLICATION = 'TiBillet.wsgi.application'
 
@@ -592,6 +758,13 @@ LANGUAGE_CODE = os.environ.get('LANGUAGE_CODE', 'fr')
 
 TIME_ZONE = os.environ.get('TIME_ZONE', 'UTC')
 
+FORMAT_MODULE_PATH = ["TiBillet.formats"]
+
+LANGUAGES = (
+    ("fr", "Français"),
+    ("en", "English"),
+)
+
 USE_I18N = True
 USE_L10N = True
 USE_TZ = True
@@ -677,7 +850,16 @@ CHANNEL_LAYERS = {
     'default': {
         'BACKEND': 'channels_redis.core.RedisChannelLayer',
         'CONFIG': {
-            "hosts": [('redis', 6379)],
+            # socket_timeout est OBLIGATOIRE et doit rester plus grand que 5.
+            # channels_redis attend les messages avec BZPOPMIN : Redis garde la
+            # demande ouverte 5 s (brpop_timeout), puis repond « rien ».
+            # Depuis redis-py 8, le client abandonne aussi la lecture apres 5 s par
+            # defaut. Il abandonne avant la reponse de Redis : le consumer plante et
+            # chaque websocket inactif (caisse, imprimante, kiosque) se coupe.
+            # 15 s laisse Redis repondre, et borne quand meme une connexion morte.
+            # / Must stay above channels_redis brpop_timeout (5 s): redis-py 8
+            # defaults socket_timeout to 5 s, which kills idle websockets.
+            "hosts": [{"host": "redis", "port": 6379, "socket_timeout": 15}],
         },
     },
 }
@@ -698,11 +880,23 @@ LOGGING = {
         'tenant_context': {
             '()': 'django_tenants.log.TenantContextFilter'
         },
+        # Retire les lignes de routine des taches Celery lancees en boucle.
+        # / Drops routine lines of looping Celery tasks.
+        'sans_routine_celery': {
+            '()': 'TiBillet.logging_filters.RetireLesLogsDeRoutineDesTachesCelery'
+        },
     },
     'formatters': {
         'simple': {
             'format': '%(levelname)s %(message)s',
             'datefmt': '%y %b %d, %H:%M:%S',
+        },
+        # Format de la console, lue par la supervision (OpenObserve).
+        # Pas d'heure : Docker et la supervision horodatent deja chaque ligne.
+        # Le schema dit de quel lieu vient la ligne, le nom dit quel module l'ecrit.
+        # / Console format read by the monitoring. No time: Docker already stamps lines.
+        'console': {
+            'format': '%(levelname)s [%(schema_name)s] %(name)s : %(message)s',
         },
         'tenant_context': {
             'format': '[%(schema_name)s:%(domain_url)s] '
@@ -713,8 +907,8 @@ LOGGING = {
         'console': {
             'level': LOGGING_LVL,
             'class': 'logging.StreamHandler',
-            'formatter': 'simple',
-            'filters': ['tenant_context'],
+            'formatter': 'console',
+            'filters': ['tenant_context', 'sans_routine_celery'],
         },
         'logfile': {
             'level': LOGGING_LVL,
@@ -737,6 +931,20 @@ LOGGING = {
         "handlers": ["console", "logfile"],
         "level": "INFO",
     },
+    'loggers': {
+        # weasyprint ecrit un avertissement pour chaque regle CSS qu'il ne connait
+        # pas (des milliers par jour, a chaque PDF). Seules ses erreurs comptent.
+        # Le handler est OBLIGATOIRE : a l'import, weasyprint remet son niveau a
+        # WARNING si son logger n'a aucun handler (weasyprint/logger.py).
+        # propagate False : sinon la ligne sortirait deux fois (ici et par root).
+        # / weasyprint warns on every unknown CSS rule. The handler is REQUIRED:
+        #   without one, weasyprint resets its level to WARNING on import.
+        'weasyprint': {
+            'level': 'ERROR',
+            'handlers': ['console'],
+            'propagate': False,
+        },
+    },
     'root': {
         'level': 'INFO',
         # 'handlers': ['console', 'logfile', 'weasyprint']
@@ -748,6 +956,7 @@ UNFOLD = {
     "ENVIRONMENT": "Administration.admin_tenant.environment_callback",  # environment name in header
     "DASHBOARD_CALLBACK": "Administration.admin_tenant.dashboard_callback",
     "SHOW_HISTORY": False,  # show/hide "History" button, default: True
+    "SHOW_LANGUAGES": True,
     "SITE_TITLE": "TiBillet",
     "THEME": "light",  # Force theme disable theme switcher
     # En haut du rail : le nom du lieu, puis une ligne de contexte.
@@ -955,6 +1164,15 @@ UNFOLD = {
 
         # Force le theme clair pour le style de l'admin
         lambda request: static("js/reset_unfold_theme.js"),
+
+        # Refuse un fichier trop lourd pour nginx avant l'envoi (sinon : page 413
+        # de nginx et formulaire perdu).
+        # / Rejects a file too heavy for nginx before sending (otherwise: nginx 413).
+        lambda request: static("js/admin_limite_upload.js"),
+
+        # Éditeur de texte (Trix) : empêche la fusion des paragraphes <p> voisins.
+        # / Text editor (Trix): stops neighbouring <p> paragraphs from merging.
+        lambda request: static("js/trix_paragraphes.js"),
     ],
 }
 
@@ -999,6 +1217,14 @@ DEMO_TAGID_CLIENT1 = os.environ.get('DEMO_TAGID_CLIENT1', '41726643').strip().up
 DEMO_TAGID_CLIENT2 = os.environ.get('DEMO_TAGID_CLIENT2', '52be6543').strip().upper()
 DEMO_TAGID_CLIENT3 = os.environ.get('DEMO_TAGID_CLIENT3', '33BC1DC3').strip().upper()
 DEMO_TAGID_CLIENT4 = os.environ.get('DEMO_TAGID_CLIENT4', 'E85C2C6E').strip().upper()
+# Cartes primaires de demonstration des responsables de caisse (create_test_pos_data) :
+# - CARTE_SEULE : responsable « ouverture par carte NFC uniquement », absent de la liste ;
+# - BENEVOLE : responsable avec carte, aussi choisissable dans la liste ;
+# - SANS_COMPTE : ancienne carte primaire sans compte (message « non liée à un responsable »).
+# / Demo primary cards of the register managers.
+DEMO_TAGID_CM_CARTE_SEULE = os.environ.get('DEMO_TAGID_CM_CARTE_SEULE', 'CA15E001').strip().upper()
+DEMO_TAGID_CM_BENEVOLE = os.environ.get('DEMO_TAGID_CM_BENEVOLE', 'CA15E002').strip().upper()
+DEMO_TAGID_CM_SANS_COMPTE = os.environ.get('DEMO_TAGID_CM_SANS_COMPTE', 'CA15E003').strip().upper()
 DEMO_EMAIL_CLIENT1 = os.environ.get('DEMO_EMAIL_CLIENT1', 'client1@test.loc')
 DEMO_EMAIL_CLIENT2 = os.environ.get('DEMO_EMAIL_CLIENT2', 'client2@test.loc')
 DEMO_EMAIL_CLIENT3 = os.environ.get('DEMO_EMAIL_CLIENT3', 'client3@test.loc')

@@ -45,6 +45,8 @@ from QrcodeCashless.models import CarteCashless, Detail
 from fedow_connect.models import FedowConfig
 from fedow_core.models import Asset, Token, Transaction
 from fedow_core.services import WalletService
+from fabriques_responsable_caisse import ouvrir_la_caisse_en_session
+from laboutik.models import responsable_de_la_carte
 
 # Prefixe des objets de ce fichier. La base de dev est partagee et sans
 # rollback : tout ce qui est cree ici doit etre reconnaissable et nettoye.
@@ -196,13 +198,24 @@ def carte_client_mixte(request, tenant, asset_monnaie_locale, asset_monnaie_fede
 
 @pytest.fixture
 def carte_du_caissier(request, tenant):
-    """La carte primaire qui autorise l'operation au point de vente.
-    / The primary card authorizing the operation at the point of sale."""
+    """La carte primaire qui autorise l'operation au point de vente : la carte du compte
+    du responsable de caisse (le responsable est cree par la fixture `point_de_vente`).
+    / The primary card authorizing the operation: the register manager account's card."""
+    from AuthBillet.models import TibilletUser
+
     with schema_context('lespass'):
         detail, _cree = Detail.objects.get_or_create(
             base_url=f'{PREFIXE_DE_TEST}_DETAIL',
             origine=tenant,
             defaults={"generation": 0},
+        )
+        adresse_du_responsable = f'{PREFIXE_DE_TEST}_responsable@example.com'
+        compte_du_responsable, _compte_cree = TibilletUser.objects.get_or_create(
+            email=adresse_du_responsable,
+            defaults={
+                "username": adresse_du_responsable,
+                "espece": TibilletUser.TYPE_HUM,
+            },
         )
         carte, _creee = CarteCashless.objects.get_or_create(
             tag_id=TAG_CARTE_CAISSIER,
@@ -212,6 +225,8 @@ def carte_du_caissier(request, tenant):
                 "detail": detail,
             },
         )
+        carte.user = compte_du_responsable
+        carte.save(update_fields=["user"])
 
         yield carte
 
@@ -223,15 +238,17 @@ def carte_du_caissier(request, tenant):
             return
         Transaction.objects.filter(primary_card=carte).delete()
         carte.delete()
+        compte_du_responsable.delete()
 
 
 @pytest.fixture
 def point_de_vente(request, carte_du_caissier):
-    """Un point de vente qui accepte la carte du caissier et le produit de
-    remboursement.
-    / A point of sale accepting the cashier's card and the refund product."""
+    """Un point de vente que le responsable de caisse (le compte de la carte du caissier)
+    peut ouvrir, avec le produit de remboursement.
+    / A point of sale the register manager (the cashier card's account) may open, with
+    the refund product."""
     from BaseBillet.services_refund import get_or_create_product_remboursement
-    from laboutik.models import CartePrimaire, PointDeVente
+    from laboutik.models import PointDeVente, ResponsableCaisse
 
     with schema_context('lespass'):
         pv, _cree = PointDeVente.objects.get_or_create(
@@ -242,11 +259,11 @@ def point_de_vente(request, carte_du_caissier):
             # tests' lists and break them.
             defaults={"comportement": "V", "hidden": True, "poid_liste": 9999},
         )
-        carte_primaire, _creee = CartePrimaire.objects.get_or_create(
-            carte=carte_du_caissier,
+        responsable, _cree = ResponsableCaisse.objects.get_or_create(
+            user=carte_du_caissier.user,
             defaults={"edit_mode": False},
         )
-        carte_primaire.points_de_vente.add(pv)
+        responsable.points_de_vente.add(pv)
         produit_de_remboursement = get_or_create_product_remboursement()
         pv.products.add(produit_de_remboursement)
 
@@ -259,8 +276,8 @@ def point_de_vente(request, carte_du_caissier):
         if request.node.get_closest_marker("django_db") is not None:
             return
         pv.products.remove(produit_de_remboursement)
-        carte_primaire.points_de_vente.remove(pv)
-        carte_primaire.delete()
+        responsable.points_de_vente.remove(pv)
+        responsable.delete()
         pv.delete()
 
 
@@ -436,7 +453,7 @@ def test_vider_une_carte_depuis_la_caisse_ecrit_la_vente_du_vidage(
     / The trail is the VIDAGE_CARTE sale: one payment per currency, then cash −1500.
 
     Ce test remplace la verification manuelle « vider une carte au point de
-    vente » : il passe par la vraie route HTTP, avec la carte primaire, le
+    vente » : il passe par la vraie route HTTP, avec le responsable de caisse, le
     controle d'acces au point de vente, et la garde anti-FED-local active — donc
     dans les conditions de production.
     / This replaces the manual "empty a card at the POS" check: it goes through
@@ -444,6 +461,11 @@ def test_vider_une_carte_depuis_la_caisse_ecrit_la_vente_du_vidage(
     local-FED guard ON — production conditions.
     """
     client, _administrateur = _connexion_caisse()
+    # Le responsable de caisse est dans la session : sa carte signe le vidage.
+    # / The register manager is in the session: its card signs the emptying.
+    with tenant_context(tenant):
+        responsable_du_caissier = responsable_de_la_carte(carte_du_caissier)
+    ouvrir_la_caisse_en_session(client, responsable_du_caissier)
 
     # Lieu non relie a l'ancien Fedow (simule) : vidage local seul, aucun appel reseau.
     # / Venue not linked to the old Fedow (faked): local emptying only, no network call.
@@ -452,7 +474,6 @@ def test_vider_une_carte_depuis_la_caisse_ecrit_la_vente_du_vidage(
             "/laboutik/paiement/vider_carte/",
             data={
                 "tag_id": carte_client_mixte.tag_id,
-                "tag_id_cm": carte_du_caissier.tag_id,
                 "uuid_pv": str(point_de_vente.uuid),
                 "vider_carte": "false",
             },

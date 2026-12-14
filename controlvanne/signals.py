@@ -79,12 +79,8 @@ def pousser_etat_de_la_tireuse(tireuse):
 
     LOCALISATION : controlvanne/signals.py
 
-    Appelée par :
-    - tireusebec_post_save (après un save() de la tireuse) ;
-    - _cloturer_session_et_facturer (controlvanne/viewsets.py) : le réservoir y
-      est décrémenté par un update() SQL, qui ne déclenche pas post_save.
-    / Called by the post_save signal, and by _cloturer_session_et_facturer
-    (whose SQL update() does not fire post_save).
+    Appelée par tireusebec_post_save (après un save() de la tireuse).
+    / Called by the post_save signal.
 
     on_commit : l'état est lu APRÈS la fin de la transaction (le réservoir se
     met à jour DANS l'atomic de facturation) ; en cas d'annulation, rien ne
@@ -188,7 +184,11 @@ def tireusebec_pre_save(sender, instance, **kwargs):
         try:
             from inventaire.models import Stock
 
-            stock = Stock.objects.filter(product_id=instance.fut_actif_id).first()
+            # Un stock non suivi (actif=False) compte comme « fût sans stock »
+            # / An untracked stock counts as "keg without stock"
+            stock = Stock.objects.filter(
+                product_id=instance.fut_actif_id, actif=True
+            ).first()
             if stock and stock.quantite > 0:
                 # Stock en centilitres → ml (×10)
                 # / Stock in centiliters → ml (×10)
@@ -247,8 +247,12 @@ def tireusebec_post_save(sender, instance, created, **kwargs):
         champs_a_mettre_a_jour = {}
 
         # --- Le point de vente ---
-        # nom_tireuse est unique (contrainte DB), donc le nom du POS l'est aussi.
-        # / nom_tireuse is unique (DB constraint), so the POS name is too.
+        # Le nom d'un point de vente et celui d'un terminal sont uniques en base. Un point
+        # de vente ou un terminal peut deja porter ce nom (par exemple ceux d'une tireuse
+        # supprimee : on_delete=SET_NULL les laisse en base). C'est TireuseBecForm
+        # (controlvanne/admin.py) qui refuse un tel nom, avant d'arriver ici.
+        # / POS and terminal names are unique. TireuseBecForm (admin.py) rejects a name
+        # already taken, before this signal runs.
         if instance.point_de_vente is None:
             from laboutik.models import PointDeVente
 

@@ -251,6 +251,55 @@ class TestPayerParQrCode(FastTenantTestCase):
         ).count()
         assert lignes_apres == lignes_avant
 
+    def test_un_tarif_en_double_n_empeche_pas_de_generer_ce_montant(self):
+        """Deux tarifs identiques pour un montant ne bloquent pas ce montant.
+
+        Un double appui sur « Initier un paiement » envoie deux POST en meme
+        temps. Rien n'interdit en base deux `Price` de meme nom, meme produit et
+        meme prix : chaque POST peut creer le sien. La generation suivante de ce
+        montant doit quand meme reussir.
+        / Two identical prices for one amount must not block that amount: a double
+        tap sends two concurrent POSTs, each may create its own Price.
+        """
+        from BaseBillet.models import Price
+
+        premiere_ligne = self._generer_un_qrcode()
+        tarif_cree = premiere_ligne.pricesold.price
+        Price.objects.create(
+            name=tarif_cree.name,
+            product=tarif_cree.product,
+            prix=tarif_cree.prix,
+        )
+
+        seconde_ligne = self._generer_un_qrcode()
+
+        assert seconde_ligne.uuid != premiere_ligne.uuid
+        assert seconde_ligne.amount == MONTANT_DEMANDE_CENTIMES
+
+    def test_un_tarif_vendu_en_double_n_empeche_pas_de_generer_ce_montant(self):
+        """Deux tarifs vendus identiques pour un montant ne bloquent pas ce montant.
+
+        Meme course que pour le tarif : deux POST simultanes trouvent le meme
+        `Price`, puis creent chacun leur `PriceSold`. La table n'a pas non plus de
+        contrainte d'unicite.
+        / Same race one step later: both POSTs find the same Price, then each
+        creates its own PriceSold. No unique constraint there either.
+        """
+        from BaseBillet.models import PriceSold
+
+        premiere_ligne = self._generer_un_qrcode()
+        tarif_vendu_cree = premiere_ligne.pricesold
+        PriceSold.objects.create(
+            productsold=tarif_vendu_cree.productsold,
+            price=tarif_vendu_cree.price,
+            prix=tarif_vendu_cree.prix,
+        )
+
+        seconde_ligne = self._generer_un_qrcode()
+
+        assert seconde_ligne.uuid != premiere_ligne.uuid
+        assert seconde_ligne.amount == MONTANT_DEMANDE_CENTIMES
+
     # ------------------------------------------------------------------
     # 2. Le scan — selon l'utilisateur qui scanne
     # ------------------------------------------------------------------

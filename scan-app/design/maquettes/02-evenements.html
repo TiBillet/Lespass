@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Événements · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+</head>
+<!--
+MAQUETTE 02 — CHOIX DE L'EVENEMENT
+/ Mockup 02 — Event choice
+
+Chaque evenement est un <button>. L'evenement deja choisi porte
+evenement--choisi, aria-current="true" et le badge « En cours de scan ».
+Un evenement non publie porte le badge neutre « Non publié ».
+« Changer de lieu » est rare : bouton discret en bas de la liste.
+-->
+<body class="ecran" data-testid="ecran-evenements">
+  <header class="entete" data-testid="entete">
+    <p class="entete__lieu" data-testid="entete-lieu">
+      <span class="icone icone--petite icone--lieu" aria-hidden="true"></span>
+      Le Fanal
+    </p>
+    <p class="reseau reseau--en-ligne" role="status" data-testid="entete-reseau">
+      <span class="icone icone--petite icone--en-ligne" aria-hidden="true"></span>
+      En ligne
+    </p>
+  </header>
+
+  <main class="ecran__contenu">
+    <div>
+      <h1 class="titre-ecran">Événements</h1>
+      <p class="texte-aide">Ceux des dernières 24 heures et ceux à venir. Touchez un événement pour scanner ses billets.</p>
+    </div>
+
+    <ul class="liste-evenements" aria-label="Événements à scanner" data-testid="evenements-liste">
+      <li>
+        <button class="evenement evenement--choisi" type="button" aria-current="true" data-testid="evenement-3f2a9c">
+          <span class="evenement__textes">
+            <span class="evenement__nom">Bal maloya · Ti Kabar</span>
+            <span class="evenement__date">Samedi 12 décembre · <span class="heure">21:00</span></span>
+            <span class="evenement__badges">
+              <span class="badge badge--choisi">
+                <span class="icone icone--petite icone--scan" aria-hidden="true"></span>
+                En cours de scan
+              </span>
+            </span>
+          </span>
+          <span class="evenement__chevron icone icone--chevron" aria-hidden="true"></span>
+        </button>
+      </li>
+      <li>
+        <button class="evenement" type="button" data-testid="evenement-8b71e0">
+          <span class="evenement__textes">
+            <span class="evenement__nom">Scène ouverte slam</span>
+            <span class="evenement__date">Vendredi 11 décembre · <span class="heure">20:30</span></span>
+          </span>
+          <span class="evenement__chevron icone icone--chevron" aria-hidden="true"></span>
+        </button>
+      </li>
+      <li>
+        <button class="evenement" type="button" data-testid="evenement-c40d52">
+          <span class="evenement__textes">
+            <span class="evenement__nom">Atelier sérigraphie en famille</span>
+            <span class="evenement__date">Dimanche 13 décembre · <span class="heure">14:00</span></span>
+          </span>
+          <span class="evenement__chevron icone icone--chevron" aria-hidden="true"></span>
+        </button>
+      </li>
+      <li>
+        <button class="evenement" type="button" data-testid="evenement-e9a613">
+          <span class="evenement__textes">
+            <span class="evenement__nom">Réveillon créole</span>
+            <span class="evenement__date">Jeudi 31 décembre · <span class="heure">20:00</span></span>
+            <span class="evenement__badges">
+              <span class="badge badge--neutre">Non publié</span>
+            </span>
+          </span>
+          <span class="evenement__chevron icone icone--chevron" aria-hidden="true"></span>
+        </button>
+      </li>
+    </ul>
+
+    <button class="bouton bouton--discret bouton--bloc" type="button" data-testid="evenements-changer-lieu">
+      <span class="icone icone--lieu" aria-hidden="true"></span>
+      Changer de lieu
+    </button>
+  </main>
+</body>
+</html>

@@ -37,6 +37,24 @@ def _on_sigterm(signum, frame):
     shutdown path runs: finally → cleanup() → valve closed."""
     raise KeyboardInterrupt
 
+# Fichier d'etat du demarrage. git-update.sh le cree, main.py y ajoute ses lignes,
+# xinitrc.bash l'affiche a l'ecran avant d'ouvrir la page de la tireuse.
+# / Startup status file: created by git-update.sh, appended here, shown by xinitrc.bash.
+FICHIER_ETAT_DEMARRAGE = "/tmp/tibeer_demarrage.txt"
+
+
+def noter_etat_demarrage(ligne):
+    """Ajoute une ligne a la page d'etat du demarrage.
+    Un echec d'ecriture ne doit jamais empecher la tireuse de demarrer.
+    / Appends a line to the startup status page. A write failure must never
+    stop the tap from starting."""
+    try:
+        with open(FICHIER_ETAT_DEMARRAGE, "a") as fichier_etat:
+            fichier_etat.write(ligne + "\n")
+    except OSError as e:
+        logger.warning(f"Impossible d'ecrire {FICHIER_ETAT_DEMARRAGE}: {e}")
+
+
 def main():
     """Point d'entree du programme. / Program entry point."""
     logger.info("Demarrage TiBeer...")
@@ -54,6 +72,7 @@ def main():
             "  make claim PIN=<code> [SERVER=<url>]\n"
             "Le code PIN est visible dans Admin → Tireuses → Taps (colonne PIN code)."
         )
+        noter_etat_demarrage("Appairage : Pi NON appairé — lancer make claim PIN=<code> en SSH")
         sys.exit(1)
 
     # 2. Init hardware / Init hardware
@@ -71,14 +90,17 @@ def main():
             tireuse_config = ping_result.get("tireuse", {})
             nom = tireuse_config.get("nom", "?")
             logger.info(f"Serveur OK. Tireuse: {nom}")
+            noter_etat_demarrage(f"Serveur : OK — tireuse « {nom} »")
             calibration = tireuse_config.get("calibration_factor")
             if calibration:
                 flow_meter.set_calibration_factor(calibration)
                 logger.info(f"Facteur calibration mis a jour: {calibration}")
         else:
             logger.warning(f"Ping: {ping_result.get('message', 'erreur')}")
+            noter_etat_demarrage(f"Serveur : réponse inattendue ({ping_result.get('message', 'erreur')})")
     except Exception as e:
         logger.warning(f"Ping echoue (on continue): {e}")
+        noter_etat_demarrage(f"Serveur : injoignable ({e})")
 
     # 4. Auth kiosk : obtenir un token a usage unique
     logger.info("Auth kiosk...")
@@ -87,8 +109,10 @@ def main():
         session_key, kiosk_token = client.auth_kiosk()
         kiosk_start_url = f"{kiosk_url}?kiosk_token={kiosk_token}"
         logger.info("Auth kiosk OK")
+        noter_etat_demarrage("Écran : authentifié")
     except Exception as e:
         logger.warning(f"Auth kiosk echoue (kiosk sans auth): {e}")
+        noter_etat_demarrage(f"Écran : NON authentifié ({e})")
         kiosk_start_url = kiosk_url
 
     # 5. Ecrire l'URL de demarrage pour xinitrc

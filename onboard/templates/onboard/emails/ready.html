@@ -56,7 +56,7 @@ Variables :
     </tr>
 
     {% trans "Découvrir la documentation" as texte_du_bouton %}
-    {% include "emails/composants/bouton.html" with url="https://tibillet.github.io/documentation_v3/" texte=texte_du_bouton %}
+    {% include "emails/composants/bouton.html" with url=DOCUMENTATION_URL texte=texte_du_bouton %}
 
     <tr>
         <td style="padding:8px 0 0; font:400 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#584854;">

@@ -255,6 +255,40 @@ def demander_les_taches_d_une_adhesion_payee(adhesion: Membership, ligne_article
         lambda: refill_from_lespass_to_user_wallet_from_price_solded.delay(pk_de_la_ligne)
     )
 
+    # Les badges du produit d'adhésion (app openbadge), après la validation en base.
+    # Enregistrée en DERNIER : l'ordre des tâches ci-dessus reste celui des tests de
+    # caractérisation. attribuer_les_badges_de ne fait rien si le module est éteint
+    # ou si l'adhésion n'a pas de compte (caisse).
+    # / The membership product's badges (openbadge app), after the commit. Registered LAST.
+    transaction.on_commit(
+        lambda: donner_les_badges_d_une_adhesion_payee(pk_de_l_adhesion)
+    )
+
+
+def donner_les_badges_d_une_adhesion_payee(pk_de_l_adhesion):
+    """
+    Donne à l'adhérent les badges de son produit d'adhésion.
+    / Gives the member the badges of their membership product.
+
+    LOCALISATION : BaseBillet/triggers.py
+
+    Appelée en on_commit par demander_les_taches_d_une_adhesion_payee. Ce point couvre
+    l'admin (même une adhésion offerte), la caisse V2, l'API v2, le 0 €, Stripe et les
+    renouvellements (spec TECH_DOC/SESSIONS/OPENBADGE/SPEC.md, §5.3).
+    / Called on commit. Covers admin, POS V2, API v2, free, Stripe and renewals.
+    """
+    from openbadge.models import AttributionDeBadge
+    from openbadge.services import attribuer_les_badges_de
+
+    adhesion = Membership.objects.select_related("price__product", "user").get(pk=pk_de_l_adhesion)
+    produit_d_adhesion = adhesion.price.product
+    attribuer_les_badges_de(
+        produit_d_adhesion,
+        adhesion.user,
+        AttributionDeBadge.ADHESION,
+        f"Adhésion : {produit_d_adhesion.name}",
+    )
+
 
 ### END MEMBERSHIP TRIGGER ####
 
@@ -297,10 +331,10 @@ class TRIGGER_LigneArticlePaid_ActionByCategorie:
         try:
             # on met en majuscule et on rajoute _ au début du nom de la catégorie.
             trigger_name = f"_{self.categorie.upper()}"
-            logger.info(f"\nSTART TRIGGER_LigneArticlePaid_ActionByCategorie : {self.ligne_article} - trigger_name : {trigger_name}")
+            logger.info(f"START TRIGGER_LigneArticlePaid_ActionByCategorie : {self.ligne_article} - trigger_name : {trigger_name}")
             trigger = getattr(self, f"trigger{trigger_name}")
             trigger()
-            logger.info(f"END TRIGGER_LigneArticlePaid_ActionByCategorie\n")
+            logger.info(f"END TRIGGER_LigneArticlePaid_ActionByCategorie")
 
         except AttributeError as exc:
             logger.info(f"Pas de trigger pour la categorie {self.categorie} - ERROR : {exc} - {type(exc)}")
@@ -349,7 +383,7 @@ class TRIGGER_LigneArticlePaid_ActionByCategorie:
         logger.info(f"        TRIGGER_C BOOKING PAID -> set ligne_article VALID (no save)")
         self.ligne_article.status = LigneArticle.VALID
 
-        logger.info(f"    END TRIGGER_C BOOKING PAID\n")
+        logger.info(f"    END TRIGGER_C BOOKING PAID")
 
 
     # Category BILLET
@@ -365,7 +399,7 @@ class TRIGGER_LigneArticlePaid_ActionByCategorie:
         logger.info(f"        TRIGGER_B BILLET PAID -> set ligne_article VALID (no save)")
         self.ligne_article.status = LigneArticle.VALID
 
-        logger.info(f"    END TRIGGER_A BILLET PAID\n")
+        logger.info(f"    END TRIGGER_A BILLET PAID")
 
     # Category Free Reservation
     # def trigger_F(self):
@@ -432,4 +466,4 @@ class TRIGGER_LigneArticlePaid_ActionByCategorie:
         # Envoi des webhooks lors du save membership
         # webhook_membership.delay(membership.pk)
 
-        logger.info(f"END    TRIGGER_A ADHESION PAID\n")
+        logger.info(f"END    TRIGGER_A ADHESION PAID")

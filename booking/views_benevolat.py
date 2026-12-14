@@ -15,6 +15,8 @@ Routes (booking/urls.py, préfixe /booking/) :
 - GET/POST benevolat/desistement/<jeton>/ → desistement : le lien « Je ne peux plus venir » des mails
 - GET/POST benevolat/besoin/<uuid>/inscrire-une-personne/ → inscrire_une_personne (équipe, §5.10)
 - GET  benevolat/besoin/<uuid>/chercher-une-personne/?q= → chercher_une_personne (équipe, §5.10)
+- GET/POST benevolat/<slug>/ajouter-un-creneau/?date= → ajouter_un_creneau (équipe)
+- GET  benevolat/<slug>/ajouter-un-creneau/champ-tache/ → champ_de_la_tache (équipe)
 
 FONCTIONNEMENT HTMX :
 Chaque bouton d'un besoin poste en htmx et la réponse remplace TOUTE la zone du
@@ -35,13 +37,16 @@ de planning.html. La réponse y est redirigée par l'en-tête HX-Retarget, et
 l'événement ouvrirModaleBenevolat l'ouvre (HX-Trigger-After-Settle).
 / The name dialog is reached with HX-Retarget, opened by an HX-Trigger event.
 """
+import datetime
 import json
 import logging
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
@@ -54,8 +59,10 @@ from BaseBillet.models import GhostConfig
 from BaseBillet.tasks import send_to_ghost_email
 from BaseBillet.views import get_context
 from booking.benevolat import (
+    aujourd_hui_au_lieu,
     compte_d_une_personne_inscrite_par_l_equipe,
     construire_le_planning,
+    droits_sur_le_passe,
     inscription_du_jeton,
     lire_la_semaine_demandee,
     peut_s_inscrire_au_planning,
@@ -64,7 +71,13 @@ from booking.benevolat import (
     resumes_des_plannings_a_venir,
     retirer_une_inscription,
 )
-from booking.models import BesoinBenevole, InscriptionBenevole, PlanningBenevole
+from booking.models import (
+    BesoinBenevole,
+    InscriptionBenevole,
+    PlanningBenevole,
+    TacheBenevole,
+    verifier_les_heures,
+)
 from booking.tasks import envoyer_confirmation_benevole
 from booking.views import texte_brut_d_un_texte_riche
 
@@ -205,6 +218,86 @@ class InscriptionParLEquipeSerializer(serializers.Serializer):
         return donnees
 
 
+
+class NouveauCreneauSerializer(serializers.Serializer):
+    """
+    « Ajouter un créneau » depuis la page publique : les mêmes champs que la ligne
+    « Besoin » de l'admin (Administration/admin/benevolat.py, BesoinBenevoleInline).
+    / "Add a slot" from the public page: same fields as the admin "need" row.
+
+    LOCALISATION : booking/views_benevolat.py
+
+    La tâche vient d'UN des deux blocs de la fenêtre (partials/champ_de_la_tache.html) :
+    - la liste des tâches existantes : le champ « tache » (uuid) ;
+    - le bloc « nouvelle tâche » : « nouvelle_tache » vaut 1 (champ caché), avec
+      « nouvelle_tache_nom » et « nouvelle_tache_consignes ».
+    La création de la tâche se fait dans la vue, jamais ici.
+    / The task comes from ONE of the two blocks: an existing task (uuid), or a new one.
+
+    Contexte : « passe_autorise » (bool). Vrai quand l'équipe peut modifier le passé
+    (droits_sur_le_passe, booking/benevolat.py) : un jour passé est alors accepté.
+    / Context "passe_autorise": a past day is accepted when the past is editable.
+    """
+    date = serializers.DateField(
+        error_messages={"invalid": _("Ce jour n'est pas valide.")},
+    )
+    tache = serializers.UUIDField(required=False, allow_null=True)
+    nouvelle_tache = serializers.BooleanField(required=False, default=False)
+    nouvelle_tache_nom = serializers.CharField(
+        max_length=200, required=False, allow_blank=True, trim_whitespace=True,
+    )
+    nouvelle_tache_consignes = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=True,
+    )
+    # Une heure vide arrive en "" : avec allow_null, DRF la lit comme None (formulaire HTML).
+    # / An empty hour arrives as "": with allow_null, DRF reads it as None.
+    heure_debut = serializers.TimeField(required=False, allow_null=True)
+    heure_fin = serializers.TimeField(required=False, allow_null=True)
+    # 32767 : la limite du PositiveSmallIntegerField en base.
+    # / 32767: the database PositiveSmallIntegerField limit.
+    nombre_souhaite = serializers.IntegerField(
+        min_value=1,
+        max_value=32767,
+        error_messages={
+            "min_value": _("Au moins une personne."),
+            "invalid": _("Écris un nombre."),
+            "required": _("Écris un nombre."),
+            "null": _("Écris un nombre."),
+        },
+    )
+
+    def validate(self, donnees):
+        erreurs = {}
+
+        # Un jour passé n'est accepté que si le passé est modifiable (ConfigurationBenevolat).
+        # / A past day is only accepted when the past is editable.
+        passe_autorise = self.context.get("passe_autorise", False)
+        if donnees["date"] < aujourd_hui_au_lieu() and not passe_autorise:
+            erreurs["date"] = _("Ce jour est passé.")
+
+        # Mêmes règles que l'admin : les deux heures ou aucune, et pas début = fin.
+        # / Same rules as the admin: both hours or none, and not start = end.
+        try:
+            verifier_les_heures(donnees.get("heure_debut"), donnees.get("heure_fin"))
+        except DjangoValidationError as erreur_des_heures:
+            erreurs["heures"] = erreur_des_heures.messages[0]
+
+        if donnees["nouvelle_tache"]:
+            if champ_est_vide(donnees.get("nouvelle_tache_nom")):
+                erreurs["nouvelle_tache_nom"] = _("Écris le nom de la tâche.")
+        else:
+            tache_choisie = None
+            if donnees.get("tache"):
+                tache_choisie = TacheBenevole.objects.filter(pk=donnees["tache"]).first()
+            if tache_choisie is None:
+                erreurs["tache"] = _("Choisis une tâche.")
+            donnees["tache_choisie"] = tache_choisie
+
+        if erreurs:
+            raise serializers.ValidationError(erreurs)
+        return donnees
+
+
 def jeton_csrf_valide(request):
     """
     Vérifie le jeton CSRF d'un POST, même pour une personne non connectée.
@@ -282,7 +375,8 @@ class BenevolatViewSet(viewsets.ViewSet):
         / Renders the up-to-date planning zone, with an optional toast.
 
         :param semaine: la date du besoin touché : la zone montre sa semaine. Une semaine
-            déjà passée retombe sur la semaine par défaut (choisir_la_semaine).
+            déjà passée retombe sur la semaine par défaut, sauf si la personne peut voir
+            le passé (choisir_la_semaine, droits_sur_le_passe).
         """
         context = construire_le_planning(
             planning, request.user, user_est_admin=user_est_admin_du_lieu(request), semaine=semaine,
@@ -435,11 +529,17 @@ class BenevolatViewSet(viewsets.ViewSet):
         # / The name dialog posts with fenetre_nom=1; a refusal must close it.
         vient_de_la_fenetre = request.POST.get("fenetre_nom") == "1"
 
-        if besoin.est_passe():
-            return self._reponse_zone(
-                request, planning, besoin.date, toast_texte=_("Ce créneau est passé."), toast_niveau="error",
-                fermer_la_fenetre=vient_de_la_fenetre, status=422,
-            )
+        # Un créneau terminé : refusé, sauf si la personne peut modifier le passé
+        # (ConfigurationBenevolat). Cacher le bouton ne suffit pas, on revérifie ici.
+        # / A finished slot: refused unless this person may edit the past.
+        besoin_est_termine = besoin.est_passe()
+        if besoin_est_termine:
+            peut_modifier_le_passe = droits_sur_le_passe(user_est_admin_du_lieu(request))["modifier"]
+            if not peut_modifier_le_passe:
+                return self._reponse_zone(
+                    request, planning, besoin.date, toast_texte=_("Ce créneau est passé."), toast_niveau="error",
+                    fermer_la_fenetre=vient_de_la_fenetre, status=422,
+                )
 
         if not peut_s_inscrire_au_planning(request.user, planning, timezone.now()):
             return self._reponse_zone(
@@ -486,6 +586,15 @@ class BenevolatViewSet(viewsets.ViewSet):
             user=request.user,
         )
 
+        # Créneau terminé : pas de mail de confirmation, il n'y a plus de rendez-vous.
+        # / Finished slot: no confirmation email, there is no appointment anymore.
+        if besoin_est_termine:
+            return self._reponse_zone(
+                request, planning, besoin.date,
+                toast_texte=_("C'est noté, merci pour ce temps donné !"),
+                fermer_la_fenetre=vient_de_la_fenetre,
+            )
+
         if inscription_vient_d_etre_creee:
             uuid_de_l_inscription = str(inscription.pk)
             transaction.on_commit(lambda: envoyer_confirmation_benevole.delay(uuid_de_l_inscription))
@@ -527,7 +636,9 @@ class BenevolatViewSet(viewsets.ViewSet):
 
         - Avant le délai (debut() - delai_desinscription_heures) : retrait silencieux.
         - Après le délai : le retrait marche aussi, et l'équipe est prévenue par mail (P10).
-        - Besoin passé : refusé (422).
+        - Besoin passé : refusé (422), sauf si la personne peut modifier le passé
+          (ConfigurationBenevolat). Le retrait est alors une simple correction :
+          l'équipe n'est pas prévenue.
         On ne supprime que l'inscription de la personne connectée.
         / Only the logged-in person's own sign-up is deleted.
         """
@@ -539,10 +650,13 @@ class BenevolatViewSet(viewsets.ViewSet):
             pk=pk,
             planning__published=True,
         )
-        if besoin.est_passe():
-            return self._reponse_du_retrait(
-                request, besoin, toast_texte=_("Ce créneau est passé."), toast_niveau="error", status=422,
-            )
+        besoin_est_termine = besoin.est_passe()
+        if besoin_est_termine:
+            peut_modifier_le_passe = droits_sur_le_passe(user_est_admin_du_lieu(request))["modifier"]
+            if not peut_modifier_le_passe:
+                return self._reponse_du_retrait(
+                    request, besoin, toast_texte=_("Ce créneau est passé."), toast_niveau="error", status=422,
+                )
 
         inscription_de_la_personne = InscriptionBenevole.objects.filter(
             besoin=besoin, user=request.user,
@@ -551,6 +665,12 @@ class BenevolatViewSet(viewsets.ViewSet):
             # Déjà retirée (double clic, autre onglet) : on montre l'état réel.
             # / Already withdrawn: show the real state.
             return self._reponse_du_retrait(request, besoin)
+
+        if besoin_est_termine:
+            # Correction du passé : on supprime, sans mail de désistement à l'équipe.
+            # / Correcting the past: delete, no withdrawal email to the team.
+            inscription_de_la_personne.delete()
+            return self._reponse_du_retrait(request, besoin, toast_texte=_("Tu n'es plus sur ce créneau."))
 
         # Même mécanisme que le lien du mail (desistement) : booking/benevolat.py.
         # / Same mechanism as the email link.
@@ -682,7 +802,8 @@ class BenevolatViewSet(viewsets.ViewSet):
 
         FLUX DU POST :
         1. Admin du lieu, revérifié ici (403 sinon) : cacher le lien ne protège rien.
-        2. Planning publié (404), besoin pas passé (422). PAS de contrôle d'adhésion :
+        2. Planning publié (404), besoin pas passé (422) sauf passé modifiable
+           (ConfigurationBenevolat, sans mail). PAS de contrôle d'adhésion :
            l'équipe décide qui elle inscrit.
         3. Personne nouvelle : compte_d_une_personne_inscrite_par_l_equipe (booking/benevolat.py)
            la rattache au lieu (compte inactif sans mot de passe) et n'écrit prénom et nom
@@ -704,7 +825,10 @@ class BenevolatViewSet(viewsets.ViewSet):
         if request.method == "GET":
             return self._reponse_fenetre_de_l_equipe(request, besoin)
 
-        if besoin.est_passe():
+        # Créneau terminé : accepté seulement si le passé est modifiable (ConfigurationBenevolat).
+        # / Finished slot: accepted only when the past is editable.
+        besoin_est_termine = besoin.est_passe()
+        if besoin_est_termine and not droits_sur_le_passe(user_est_admin=True)["modifier"]:
             return self._reponse_zone(
                 request, besoin.planning, besoin.date, toast_texte=_("Ce créneau est passé."), toast_niveau="error",
                 fermer_la_fenetre=True, status=422,
@@ -740,7 +864,9 @@ class BenevolatViewSet(viewsets.ViewSet):
             defaults={"inscrit_par": request.user},
         )
 
-        if inscription_vient_d_etre_creee:
+        # Pas de mail pour un créneau terminé : il n'y a plus de rendez-vous.
+        # / No email for a finished slot.
+        if inscription_vient_d_etre_creee and not besoin_est_termine:
             uuid_de_l_inscription = str(inscription.pk)
             transaction.on_commit(
                 lambda: envoyer_confirmation_benevole.delay(uuid_de_l_inscription, par_l_equipe=True)
@@ -801,3 +927,153 @@ class BenevolatViewSet(viewsets.ViewSet):
             "texte_trop_court": texte_trop_court,
         }
         return render(request, "booking/benevolat/partials/resultats_personnes.html", context)
+
+
+    # ------------------------------------------------------------------
+    # Ajouter un créneau depuis la page publique — équipe du lieu seulement
+    # / Add a slot from the public page — venue team only
+    # ------------------------------------------------------------------
+
+    def _contexte_du_choix_de_la_tache(self, montrer_la_nouvelle_tache, erreurs=None, valeurs=None):
+        """
+        Ce que lit partials/champ_de_la_tache.html : la liste des tâches, et quel bloc montrer.
+        Sans aucune tâche dans le lieu, la liste serait vide : on montre le bloc « nouvelle
+        tâche », sans le lien « choisir une tâche existante ».
+        / What the task field partial reads. No task at all: show the new-task block.
+        """
+        taches_existantes = list(TacheBenevole.objects.order_by("name"))
+        il_y_a_des_taches = len(taches_existantes) > 0
+        if not il_y_a_des_taches:
+            montrer_la_nouvelle_tache = True
+        return {
+            "taches_existantes": taches_existantes,
+            "il_y_a_des_taches": il_y_a_des_taches,
+            "montrer_la_nouvelle_tache": montrer_la_nouvelle_tache,
+            "erreurs": erreurs or {},
+            "valeurs": valeurs or {},
+        }
+
+    def _reponse_fenetre_du_creneau(self, request, planning, date_du_creneau, montrer_la_nouvelle_tache=False,
+                                    erreurs=None, status=200):
+        """
+        Le contenu de la fenêtre « Ajouter un créneau », envoyé dans le <dialog> par
+        HX-Retarget et ouvert par ouvrirModaleBenevolat (comme « Inscrire quelqu'un »).
+        / The "Add a slot" dialog content, same mechanism as "Sign someone up".
+        """
+        context = self._contexte_du_choix_de_la_tache(
+            montrer_la_nouvelle_tache, erreurs=erreurs, valeurs=request.POST,
+        )
+        context["planning"] = planning
+        context["date_du_creneau"] = date_du_creneau
+        # Les besoins récurrents se règlent dans la semaine type, sur la fiche du planning.
+        # / Recurring needs are set in the template week, on the planning admin page.
+        context["adresse_admin_du_planning"] = reverse(
+            "staff_admin:booking_planningbenevole_change", args=[planning.pk],
+        )
+        reponse = render(request, "booking/benevolat/partials/ajouter_un_creneau.html", context, status=status)
+        reponse["HX-Retarget"] = "#benevolat-modale-contenu"
+        reponse["HX-Reswap"] = "innerHTML"
+        reponse["HX-Trigger-After-Settle"] = json.dumps({"ouvrirModaleBenevolat": True})
+        return reponse
+
+    def ajouter_un_creneau(self, request, slug=None):
+        """
+        GET  /booking/benevolat/<slug>/ajouter-un-creneau/?date=AAAA-MM-JJ : la fenêtre.
+        POST : crée le besoin ce jour-là, et la tâche si elle est nouvelle.
+        / GET: the dialog. POST: creates the need that day, and the task if new.
+
+        Bouton « + » de l'en-tête de chaque jour (partials/grille.html, partials/jours_mobile.html).
+
+        FLUX DU POST :
+        1. Admin du lieu, revérifié ici (403 sinon) : cacher le bouton ne protège rien.
+        2. Planning publié (404 sinon).
+        3. NouveauCreneauSerializer : jour pas passé (sauf passé modifiable), heures, tâche.
+           Erreur → fenêtre en 422.
+        4. Nouvelle tâche : on réutilise une tâche qui porte déjà ce nom (majuscules
+           ignorées), sinon on la crée avec ses consignes. Puis le besoin, sans ligne de
+           semaine type : c'est un besoin ponctuel, comme ceux saisis dans l'admin.
+        5. La zone est rendue sur la semaine du jour, avec un toast, et la fenêtre se ferme.
+        """
+        if not user_est_admin_du_lieu(request):
+            return HttpResponse(status=403)
+
+        planning = get_object_or_404(PlanningBenevole, slug=slug, published=True)
+
+        if request.method == "GET":
+            try:
+                date_du_creneau = datetime.date.fromisoformat(request.GET.get("date") or "")
+            except ValueError:
+                return HttpResponse(status=400)
+            return self._reponse_fenetre_du_creneau(request, planning, date_du_creneau)
+
+        # L'équipe ajoute un créneau dans le passé seulement si le passé est modifiable.
+        # / The team adds a past slot only when the past is editable.
+        passe_autorise = droits_sur_le_passe(user_est_admin=True)["modifier"]
+        serializer = NouveauCreneauSerializer(data=request.POST, context={"passe_autorise": passe_autorise})
+        if not serializer.is_valid():
+            erreurs = {}
+            for nom_du_champ, messages_d_erreur in serializer.errors.items():
+                erreurs[nom_du_champ] = messages_d_erreur[0]
+            # Le jour vient du champ caché : illisible seulement si on l'a trafiqué.
+            # / The day comes from the hidden field: unreadable only if tampered with.
+            try:
+                date_du_creneau = datetime.date.fromisoformat(request.POST.get("date") or "")
+            except ValueError:
+                return HttpResponse(status=400)
+            montrer_la_nouvelle_tache = request.POST.get("nouvelle_tache") == "1"
+            return self._reponse_fenetre_du_creneau(
+                request, planning, date_du_creneau,
+                montrer_la_nouvelle_tache=montrer_la_nouvelle_tache, erreurs=erreurs, status=422,
+            )
+
+        donnees = serializer.validated_data
+        with transaction.atomic():
+            if donnees["nouvelle_tache"]:
+                nom_de_la_tache = donnees["nouvelle_tache_nom"]
+                tache = TacheBenevole.objects.filter(name__iexact=nom_de_la_tache).order_by("name").first()
+                if tache is None:
+                    tache = TacheBenevole.objects.create(
+                        name=nom_de_la_tache,
+                        description=donnees.get("nouvelle_tache_consignes", ""),
+                    )
+                    toast_texte = _("Créneau ajouté. Nouvelle tâche créée : « %(tache)s ».") % {"tache": tache.name}
+                else:
+                    toast_texte = _("Créneau ajouté, avec la tâche qui existait déjà : « %(tache)s ».") % {
+                        "tache": tache.name,
+                    }
+            else:
+                tache = donnees["tache_choisie"]
+                toast_texte = _("Créneau ajouté.")
+
+            BesoinBenevole.objects.create(
+                planning=planning,
+                tache=tache,
+                date=donnees["date"],
+                heure_debut=donnees.get("heure_debut"),
+                heure_fin=donnees.get("heure_fin"),
+                nombre_souhaite=donnees["nombre_souhaite"],
+            )
+
+        return self._reponse_zone(
+            request, planning, donnees["date"], toast_texte=toast_texte, fermer_la_fenetre=True,
+        )
+
+    def champ_de_la_tache(self, request, slug=None):
+        """
+        GET /booking/benevolat/<slug>/ajouter-un-creneau/champ-tache/?nouvelle=1 : le bloc
+        « Tâche » de la fenêtre. Avec nouvelle=1 : nom et consignes d'une nouvelle tâche.
+        Sans : la liste des tâches existantes.
+        / The dialog's task block: new-task fields (nouvelle=1) or the existing tasks list.
+
+        Le bloc remplace l'autre dans le MÊME formulaire : un seul envoi crée la tâche et
+        le créneau ensemble. Fermer la fenêtre ne laisse donc aucune tâche orpheline.
+        / The block swaps the other one in the SAME form: one submit creates both.
+        """
+        if not user_est_admin_du_lieu(request):
+            return HttpResponse(status=403)
+
+        planning = get_object_or_404(PlanningBenevole, slug=slug, published=True)
+        montrer_la_nouvelle_tache = request.GET.get("nouvelle") == "1"
+        context = self._contexte_du_choix_de_la_tache(montrer_la_nouvelle_tache)
+        context["planning"] = planning
+        return render(request, "booking/benevolat/partials/champ_de_la_tache.html", context)

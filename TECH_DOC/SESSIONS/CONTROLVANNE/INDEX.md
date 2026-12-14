@@ -15,6 +15,11 @@ chantiers de review appliqués), câblée dans Lespass le 2026-07-06.
 | [DEBUG-2026-07-12-issue-446.md](./DEBUG-2026-07-12-issue-446.md) | Issue #446 (régie, Starsky) : carte de maintenance impossible à créer. `raw_id_fields` → `autocomplete_fields` + **fuite cross-tenant** sur le queryset du champ `carte` | ✅ FAIT 2026-07-12 |
 | `controlvanne/Synthese_merge_vs_chantiers.md` | Synthèse du merge de Mike : 6 chantiers de review vs 11 étapes, divergences, PRs déférées | Référence |
 | [CHANTIER-04-appairage-unifie.md](./CHANTIER-04-appairage-unifie.md) | **Appairage unifié** : `TireuseBec.pairing_device` → `TireuseBec.terminal`, la tireuse gagne un `TermUser` + un `Terminal` → **elle devient révocable**. PIN expirable. `PairingDevice` devient jetable. **Faille de throttle corrigée** (`NUM_PROXIES`). Tutos et script du Pi corrigés | ✅ **FAIT 2026-07-14** — ⚠️ tireuses à ré-appairer |
+| [CHANTIER-05-fiabilite-client-pi.md](./CHANTIER-05-fiabilite-client-pi.md) | **Coupure de la vanne et fiabilité du client Pi** : retour du salon en 4G. Tirage gratuit possible via `card_removed` à 0 ml, calibration non appliquée par le Pi, plafond contrôlé 1×/s, plantages hors `try`, pas de `requests.Session`. Plan : mesurer, harnais de tests, correctifs courts. Message d'envoi : [MESSAGE-2026-11-19-mike.md](./MESSAGE-2026-11-19-mike.md) | EN COURS 2026-11-19 — reste D3 (Mike) et doc utilisateur |
+| `CHANGELOG/2026-11-12-tireuse-ecrans-responsive.md`, `CHANGELOG/2026-11-20-tireuse-un-debitmetre-par-tireuse.md` | Écrans responsive (unité `--tireuse-u`) ; débitmètre rangé sur la tireuse (migrations 0002/0003, modèle `Debimetre` supprimé) | ✅ FAIT (hors fiche) |
+| [CHANTIER-06-nouvelle-ux-ecran.md](./CHANTIER-06-nouvelle-ux-ecran.md) | **Nouvelle UX de l'écran** (maquette Brann-E v2) : liste de prix 25/50/1 L, boîte Départ / Servi / Reste, étapes allumées selon l'état (sans animation), « Santé » fusionné avec le bilan au retrait de la carte, verre retiré. Pas de détection « manette relevée ». Responsive 800×480 → 1920×1080 | ✅ COMMITÉ 2026-12-08 (`464b0074`) |
+| [CHANTIER-07-latence-ecran-et-lecteur-nfc.md](./CHANTIER-07-latence-ecran-et-lecteur-nfc.md) | **Lenteur de l'écran, lecteur NFC, coupure de la vanne** : outils de mesure (journaux Pi et serveur, sonde, OpenObserve), chaîne Pi→écran mesurée rapide (~150-200 ms), WebSocket coupé toutes les ~17 min (ouvert), Pi en Wi-Fi. RC522 : **une lecture sur deux à cause du protocole**, corrigée par la double lecture. Grâce de 3 s remplacée par **3 tours sans lecture (~0,6 s)**, relecture de la carte avant ouverture. Double boucle écartée (avis Fable) | EN COURS 2026-12-08 — étapes 3 et 6 sur le Pi |
+| [CHANTIER-08-boucle-locale-et-fil-reseau.md](./CHANTIER-08-boucle-locale-et-fil-reseau.md) | **Boucle locale + fil réseau** sur le Pi : la boucle lit la carte et pilote la vanne sans jamais attendre l'envoi des événements ; un envoyeur (fil à part, une file ordonnée) les envoie au serveur. `authorize` attend que la file soit vide (ordre = facture juste). Motivé par un appel bloqué 10,5 s (CHANTIER-07 §11). Aucun changement serveur | ✅ CODÉ 2026-12-08 (non commité) |
 
 ## Écarts au plan (découverts au câblage)
 
@@ -27,10 +32,10 @@ chantiers de review appliqués), câblée dans Lespass le 2026-07-06.
 ## Actions au merge de main-fedow-import (ne pas oublier)
 
 - **Repointer la branche par défaut du client Pi** vers la branche stable :
-  `controlvanne/Pi/install_pi.sh` (`DEFAULT_BRANCH`), `config/claim.sh`
-  (défaut `GIT_BRANCH`), `Makefile` (fallback `DEFAULT_BRANCH`), et les URLs
+  `controlvanne/Pi/install_pi.sh` (`DEFAULT_BRANCH`) et les URLs
   wget des deux README (`controlvanne/README.md` ×2, `controlvanne/Pi/README.md`).
-  Actuellement : `main-fedow-import` (l'ancien défaut `V2` pointait le proto).
+  Actuellement : `main`. La branche n'est plus écrite dans le `.env`
+  (2026-12-08) : c'est celle du clone qui est suivie.
 
 ## Reste à faire (par priorité)
 

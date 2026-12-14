@@ -3,9 +3,12 @@ import logging
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from http.cookiejar import DefaultCookiePolicy
 from uuid import UUID, uuid4
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -23,6 +26,8 @@ from fedow_connect.utils import sign_message, data_to_b64, verify_signature, rsa
 from fedow_connect.validators import WalletValidator, AssetValidator, TransactionValidator, \
     PaginatedTransactionValidator, CardValidator, QrCardValidator, validate_hex8
 from fedow_public.models import AssetFedowPublic
+
+from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +66,54 @@ class CarteNonLieeAuPorteurChezFedow(Exception):
     / A 404 means "this card is not, or no longer, this person's". Not an outage.
     """
     pass
+
+
+### CONNEXION HTTP VERS L'ANCIEN FEDOW / HTTP CONNECTION TO THE OLD FEDOW ###
+# Une seule session HTTP par processus (worker Gunicorn, enfant Celery, Daphne), pour
+# tous les appels de `_get` et `_post`. Elle garde ses connexions ouvertes (keep-alive)
+# et les réutilise d'un appel à l'autre. Une session neuve par appel referait à chaque
+# fois une connexion TCP et une poignée de main TLS complètes : 12 % du processeur des
+# workers au banc de charge (TECH_DOC/SESSIONS/CHARGE/CONSTATS-2026-12-01.md §7), plus la
+# latence réseau vers l'autre serveur en production.
+# / One HTTP session per process, keep-alive connections reused across calls.
+#
+# PARTAGÉE PAR TOUS LES LIEUX du processus : rien d'un lieu n'y est rangé. L'Api-Key, le
+# portefeuille et la signature passent dans les en-têtes de CHAQUE appel. Ne jamais
+# modifier la session après sa création (en-têtes, authentification) : plusieurs fils
+# (runserver, Daphne) peuvent l'utiliser en même temps.
+# Aucune connexion ne s'ouvre à l'import : la première s'ouvre au premier appel, donc
+# dans le processus enfant (Gunicorn tourne sans --preload).
+# / Shared by every venue: nothing venue-specific is stored in it. No connection at import.
+SESSION_HTTP_VERS_FEDOW = requests.Session()
+
+# COOKIES REFUSÉS : une session garde les cookies reçus et les renvoie à l'appel suivant,
+# donc à l'appel d'un AUTRE lieu. Fedow s'authentifie par les en-têtes : aucun cookie
+# n'est accepté.
+# / Cookies refused: they would leak from one venue's call to another's.
+SESSION_HTTP_VERS_FEDOW.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+
+# NOUVEL ESSAI, une seule fois, SANS JAMAIS RISQUER UN DOUBLE DÉBIT :
+# - connexion impossible à ouvrir (`connect`) : la demande n'est jamais partie. Nouvel
+#   essai pour toutes les méthodes, POST compris : sans risque.
+# - connexion coupée APRÈS l'envoi (`read`), par exemple une connexion gardée ouverte que
+#   le proxy ferme au même moment : Fedow a PEUT-ÊTRE traité la demande. Nouvel essai pour
+#   GET seulement (une lecture). Un POST (débit, recharge, création) n'est JAMAIS renvoyé :
+#   l'erreur remonte, comme une coupure réseau.
+# - toute autre erreur (`other`, par exemple TLS refusé) : pas de nouvel essai.
+# Effet de bord accepté : un GET qui dépasse son délai est essayé une 2e fois, donc
+# l'attente peut doubler quand Fedow est très lent.
+# / One retry: connect errors for any method (never sent), errors after sending for GET
+# only. A POST is never resent.
+NOUVEL_ESSAI_SANS_DOUBLE_DEBIT = Retry(
+    total=1,
+    connect=1,
+    read=1,
+    other=0,
+    allowed_methods=frozenset({"GET"}),
+)
+ADAPTATEUR_HTTP_VERS_FEDOW = HTTPAdapter(max_retries=NOUVEL_ESSAI_SANS_DOUBLE_DEBIT)
+SESSION_HTTP_VERS_FEDOW.mount("https://", ADAPTATEUR_HTTP_VERS_FEDOW)
+SESSION_HTTP_VERS_FEDOW.mount("http://", ADAPTATEUR_HTTP_VERS_FEDOW)
 
 
 ### GENERIC GET AND POST ###
@@ -103,13 +156,13 @@ def _post(fedow_config: FedowConfig = None,
             "Signature": f"{signature}",
         })
 
-    session = requests.Session()
+    # Session partagée : la connexion reste ouverte pour l'appel suivant (voir plus haut).
     # timeout obligatoire : sans lui, si Fedow ne repond pas, le thread
     # du serveur reste bloque pour toujours (incident du 2026-06-11 :
     # runserver gele 1h, toutes les requetes en 504).
-    # / Mandatory timeout: without it, if Fedow does not answer, the server
-    # thread hangs forever (2026-06-11 incident: runserver frozen, all 504).
-    request_fedow = session.post(
+    # / Shared session: the connection stays open. Mandatory timeout: without it, if
+    # Fedow does not answer, the server thread hangs forever (2026-06-11 incident).
+    request_fedow = SESSION_HTTP_VERS_FEDOW.post(
         f"https://{fedow_domain}/{path}/",
         headers=headers,
         data=json.dumps(data),
@@ -119,7 +172,6 @@ def _post(fedow_config: FedowConfig = None,
 
     # TODO: Vérifier la signature de FEDOW avec root_config.fedow_primary_pub_pem
 
-    session.close()
     return request_fedow
 
 
@@ -127,7 +179,10 @@ def _get(fedow_config: FedowConfig = None,
          user: TibilletUser = None,
          path: str = None,
          apikey: str = None,
-         timeout: int = 30):
+         timeout: int = 30,
+         params: dict = None):
+    # params : parametres de l'URL (?page=2&page_size=100), ajoutes par requests.
+    # / params: URL query parameters, added by requests.
     fedow_domain = fedow_config.fedow_domain()
     now = f"{datetime.now().isoformat()}"
 
@@ -160,16 +215,16 @@ def _get(fedow_config: FedowConfig = None,
             "Signature": f"{signature}",
         })
 
-    session = requests.Session()
+    # Session partagée : la connexion reste ouverte pour l'appel suivant (voir plus haut).
     # timeout obligatoire : meme raison que _post (incident 2026-06-11).
-    # / Mandatory timeout: same reason as _post (2026-06-11 incident).
-    request_fedow = session.get(
+    # / Shared session. Mandatory timeout: same reason as _post (2026-06-11 incident).
+    request_fedow = SESSION_HTTP_VERS_FEDOW.get(
         f"https://{fedow_domain}/{path}/",
         headers=headers,
+        params=params,
         verify=bool(not settings.DEBUG),
         timeout=timeout,
     )
-    session.close()
 
     # TODO: Vérifier la signature de réponse FEDOW
     return request_fedow
@@ -499,6 +554,43 @@ class WalletFedow():
 
         return total_fed
 
+    def get_total_fed_token_du_lieu(self, timeout: int = 5) -> int:
+        """
+        Le solde FED du portefeuille du lieu, en centimes, lu chez l'ancien Fedow.
+        / The venue wallet's FED balance, in cents, read from the old Fedow.
+
+        LOCALISATION : fedow_connect/fedow_api.py
+        APPELÉE PAR : Administration/admin/tableau_de_bord.py (tableau de bord de l'admin)
+
+        Fedow rend le portefeuille du lieu (`GET wallet/<uuid>/`, signé par la clé du
+        lieu) avec tous ses tokens. On additionne ceux de la monnaie fédérée (FED).
+        Rien n'est écrit en base : le JSON est lu tel quel, sans `WalletValidator`
+        (qui crée le `Wallet` local s'il manque).
+        / Fedow returns the venue wallet with all its tokens; FED ones are added up.
+        Nothing is written: the JSON is read as is, without WalletValidator.
+
+        `timeout` court : cet appel est fait à l'affichage d'une page. Fedow lent ou
+        injoignable lève une exception, que l'appelant affiche.
+        / Short timeout: called while rendering a page; errors are raised to the caller.
+
+        :return: le solde FED du lieu en centimes (0 si le lieu n'a aucun token FED)
+        """
+        reponse_de_fedow = _get(
+            self.fedow_config,
+            path=f"wallet/{self.fedow_config.fedow_place_wallet_uuid}",
+            timeout=timeout,
+        )
+        if reponse_de_fedow.status_code != 200:
+            raise Exception(
+                f"get_total_fed_token_du_lieu : Fedow répond {reponse_de_fedow.status_code}"
+            )
+
+        total_fed_en_centimes = 0
+        for token in reponse_de_fedow.json()["tokens"]:
+            if token["asset_category"] == AssetFedowPublic.STRIPE_FED_FIAT:
+                total_fed_en_centimes += token["value"]
+        return total_fed_en_centimes
+
     def cached_retrieve_by_signature(self, user):
         if not user.wallet:
             wallet = self.get_or_create_wallet(user)
@@ -570,7 +662,7 @@ class WalletFedow():
                     origin=connection.tenant,
                 )[0]
                 user.save()
-                logger.info(f"user {user} tout neuf, on ajoute le wallet : {user.wallet}")
+                logger.info(f"user {uuid_court(user.pk)} tout neuf, on ajoute le wallet : {uuid_court(user.wallet.uuid)}")
 
             # Wallet existe déja et est lié à l'user, on compare avec celui envoyé par Fedow
             elif user.wallet.uuid != UUID(response_link.json()):
@@ -769,7 +861,7 @@ class NFCcardFedow():
         # (voir BaseBillet.views.declarer_la_carte_perdue).
         # / warning, not error: the caller decides how serious it is.
         if response_lost_my_card.status_code == 404:
-            logger.warning(f"lost_my_card_by_signature : carte {number_printed} non liee a ce porteur (404)")
+            logger.warning(f"lost_my_card_by_signature : carte {carte_courte(number_printed)} non liee a ce porteur (404)")
             raise CarteNonLieeAuPorteurChezFedow(
                 f"lost_my_card_by_signature : carte {number_printed} non liee a ce porteur (404)"
             )
@@ -812,7 +904,7 @@ class NFCcardFedow():
             type_de_la_reponse = response_card.headers.get("Content-Type", "")
             reponse_json_de_fedow = type_de_la_reponse.startswith("application/json")
             if reponse_json_de_fedow:
-                raise CarteInconnueDeFedow(f"Carte inconnue de Fedow : {tag_id}")
+                raise CarteInconnueDeFedow(f"Carte inconnue de Fedow : {carte_courte(tag_id)}")
             logger.error(
                 f"NFCcardFedow.retrieve : 404 sans JSON ({type_de_la_reponse}), "
                 f"Fedow injoignable derrière le proxy ?"
@@ -965,7 +1057,7 @@ class NFCcardFedow():
             )
 
         logger.info(
-            f"NFCcardFedow.set_primary {tag_id} (retrait : {delete}) : "
+            f"NFCcardFedow.set_primary {carte_courte(tag_id)} (retrait : {delete}) : "
             f"{reponse_de_la_declaration.status_code}"
         )
 
@@ -1224,11 +1316,21 @@ class TransactionFedow():
             logger.error(response_hash.json())
             return response_hash.status_code
 
-    def paginated_list_by_wallet_signature(self, user):
+    def paginated_list_by_wallet_signature(self, user, page: int = None, page_size: int = None):
+        # Sans page ni page_size : la premiere page de Fedow (10 transactions, les plus recentes).
+        # page_size : 100 au maximum cote Fedow.
+        # / Without page/page_size: Fedow's first page (10 most recent). page_size max is 100.
+        parametres_de_l_url = {}
+        if page:
+            parametres_de_l_url['page'] = page
+        if page_size:
+            parametres_de_l_url['page_size'] = page_size
+
         response_link = _get(
             self.fedow_config,
             user=user,
-            path=f'transaction/paginated_list_by_wallet_signature'
+            path=f'transaction/paginated_list_by_wallet_signature',
+            params=parametres_de_l_url,
         )
 
         if not response_link.status_code == 200:

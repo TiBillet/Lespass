@@ -39,9 +39,6 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
           </svg>
         </span>
         <strong id="card-solde-titre">{{ erreur }}</strong>
-        {% if tag_id %}
-          <span class="card-ref">{% translate "carte" %} ·· {{ tag_id|slice:"-4:" }}</span>
-        {% endif %}
       </div>
       <button type="button" class="card-valider"
               hx-get="{% url 'laboutik-paiement-verifier_carte' %}"
@@ -55,7 +52,7 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
       {# --- EN-TETE : titulaire + solde total / HEADER: holder + total --- #}
       {# ================================================================== #}
       <div class="card-solde">
-        <span class="card-ref">{% translate "carte" %} ·· {{ tag_id|slice:"-4:" }}</span>
+        <span class="card-ref">{% translate "carte" %} {{ numero_imprime }}</span>
         {% if card.email %}
           <span class="card-owner" data-testid="retour-carte-nom">
             {% if card.first_name %}{{ card.first_name|title }}{% else %}{% translate "Carte liée" %}{% endif %}
@@ -144,7 +141,7 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
       {# (vider_carte_preview, aucune ecriture en base) avec le choix fait : #}
       {# - cloturer : la carte est reinitialisee (vider_carte=true)        #}
       {# - vider : le client garde sa carte (vider_carte=false)            #}
-      {# tag_id = la carte scannee. tag_id_cm et uuid_pv viennent de       #}
+      {# tag_id = la carte scannee. uuid_pv vient de                       #}
       {# #addition-form. La reponse porte son propre #messages : outerHTML. #}
       {# / The link unfolds two buttons; each opens the refund confirmation #}
       {# with the choice already made.                                     #}
@@ -157,7 +154,7 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
           <button type="button" class="vider-bouton vider-bouton--danger"
                   hx-post="{% url 'laboutik-paiement-vider_carte_preview' %}"
                   hx-vals='{"tag_id": "{{ tag_id|escapejs }}", "action_carte": "cloturer"}'
-                  hx-include="#addition-form [name='tag_id_cm'], #addition-form [name='uuid_pv']"
+                  hx-include="#addition-form [name='uuid_pv']"
                   hx-target="#messages" hx-swap="outerHTML"
                   data-loading-disable
                   data-testid="retour-carte-btn-cloturer">
@@ -167,7 +164,7 @@ Pas de id="messages" ici : l'element #messages existe dans base.html.
           <button type="button" class="vider-bouton vider-bouton--principal"
                   hx-post="{% url 'laboutik-paiement-vider_carte_preview' %}"
                   hx-vals='{"tag_id": "{{ tag_id|escapejs }}", "action_carte": "vider"}'
-                  hx-include="#addition-form [name='tag_id_cm'], #addition-form [name='uuid_pv']"
+                  hx-include="#addition-form [name='uuid_pv']"
                   hx-target="#messages" hx-swap="outerHTML"
                   data-loading-disable
                   data-testid="retour-carte-btn-vider">

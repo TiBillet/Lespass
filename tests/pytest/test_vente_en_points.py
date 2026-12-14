@@ -50,6 +50,7 @@ import re  # noqa: E402
 import uuid as uuid_module  # noqa: E402
 from datetime import timedelta  # noqa: E402
 from decimal import Decimal  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 from unittest import mock  # noqa: E402
 
 from django.core.management import call_command  # noqa: E402
@@ -86,15 +87,21 @@ from BaseBillet.services_vente import (  # noqa: E402
 )
 import comptabilite.tasks  # noqa: E402
 from comptabilite.models import ClotureCaisse as ClotureCaisseUnique  # noqa: E402
+from comptabilite.presentation import sections_pour_affichage  # noqa: E402
 from comptabilite.rapport import RapportDesVentes  # noqa: E402
 from fedow_core.models import Asset  # noqa: E402
 from fabriques_ecran import (  # noqa: E402
     texte_sans_espaces_en_trop,
     textes_des_elements,
 )
+from fabriques_responsable_caisse import (  # noqa: E402
+    creer_un_responsable_de_caisse,
+    ouvrir_la_caisse_en_session,
+    ouvrir_la_caisse_pour_ce_compte,
+)
 from fedow_core.services import AssetService, WalletService  # noqa: E402
+from laboutik.session_caisse import ouvrir_la_session_de_caisse  # noqa: E402
 from laboutik.models import (  # noqa: E402
-    CartePrimaire,
     CompteComptable,
     LaboutikConfiguration,
     PointDeVente,
@@ -267,6 +274,9 @@ class TestVenteEnPoints(FastTenantTestCase):
         self.admin_du_lieu.client_admin.add(self.tenant)
         self.navigateur = TenantClient(self.tenant)
         self.navigateur.force_login(self.admin_du_lieu)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.navigateur, self.admin_du_lieu)
 
     # ------------------------------------------------------------------
     # Utilitaires
@@ -316,15 +326,16 @@ class TestVenteEnPoints(FastTenantTestCase):
             configuration_fedow.get_solo.return_value.can_fedow.return_value = False
             return self.navigateur.post("/laboutik/paiement/payer/", data=donnees)
 
-    def _carte_primaire(self, tag_id, mode_gerant):
-        """Une carte primaire (carte du caissier) avec acces au point de vente.
-        / A primary card (cashier card) with access to the point of sale."""
-        carte_du_caissier = CarteCashless.objects.create(tag_id=tag_id, number=tag_id)
-        carte_primaire = CartePrimaire.objects.create(
-            carte=carte_du_caissier, edit_mode=mode_gerant
+    def _ouvrir_la_caisse_avec_un_responsable(self, mode_gerant):
+        """Un responsable de caisse avec acces au point de vente, ouvert dans la session
+        du navigateur.
+        / A register manager with access to the point of sale, opened in the browser
+        session."""
+        responsable = creer_un_responsable_de_caisse(
+            points_de_vente=[self.point_de_vente], edit_mode=mode_gerant
         )
-        carte_primaire.points_de_vente.add(self.point_de_vente)
-        return carte_du_caissier
+        ouvrir_la_caisse_en_session(self.navigateur, responsable)
+        return responsable
 
     def _creer_ligne_de_caisse(self, tarif, moyen, amount, qty, asset=None):
         """Ecrit une ligne de caisse validee, sans passer par la route de paiement.
@@ -500,6 +511,9 @@ class TestVenteEnPoints(FastTenantTestCase):
         ligne_en_points = self._vendre_un_pins_en_points()
         navigateur = TenantClient(self.tenant)
         navigateur.force_login(self.admin_du_lieu)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(navigateur, self.admin_du_lieu)
 
         reponse = navigateur.post(
             "/laboutik/paiement/corriger_moyen_paiement/",
@@ -708,11 +722,9 @@ class TestVenteEnPoints(FastTenantTestCase):
         elle-meme est testee par
         test_offrir_est_refuse_pour_un_panier_en_points_meme_en_mode_gerant.
         / A "gift" POST on a points cart is refused: NFC card only."""
-        carte_du_gerant = self._carte_primaire("GPT1AAAA", mode_gerant=True)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
 
-        reponse = self._payer(
-            "gift", {self.pins.uuid: 1}, {"tag_id_cm": carte_du_gerant.tag_id}
-        )
+        reponse = self._payer("gift", {self.pins.uuid: 1})
 
         assert reponse.status_code == 400
         assert "uniquement avec la carte du client" in reponse.content.decode()
@@ -721,13 +733,12 @@ class TestVenteEnPoints(FastTenantTestCase):
     def test_un_panier_en_points_ne_propose_que_la_carte_nfc(self):
         """Seul CASHLESS est propose, pas d'OFFRIR meme en mode gerant.
         / Only CASHLESS is offered, no GIFT even in manager mode."""
-        carte_du_gerant = self._carte_primaire("GPT2AAAA", mode_gerant=True)
+        self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
 
         reponse = self.navigateur.post(
             "/laboutik/paiement/moyens_paiement/",
             data={
                 "uuid_pv": str(self.point_de_vente.uuid),
-                "tag_id_cm": carte_du_gerant.tag_id,
                 f"repid-{self.pins.uuid}": "1",
             },
         )
@@ -1104,7 +1115,11 @@ class TestVenteEnPoints(FastTenantTestCase):
 
         from laboutik.views import _extraire_articles_du_panier, _panier_peut_etre_offert
 
-        carte_du_gerant = self._carte_primaire("GPT3AAAA", mode_gerant=True)
+        responsable_gerant = self._ouvrir_la_caisse_avec_un_responsable(mode_gerant=True)
+        # Une fausse requete : seule sa session compte (le responsable y est rangé).
+        # / A fake request: only its session matters (the manager is stored in it).
+        requete_du_gerant = SimpleNamespace(session={})
+        ouvrir_la_session_de_caisse(requete_du_gerant, responsable_gerant)
         panier_en_points = QueryDict(mutable=True)
         panier_en_points[f"repid-{self.pins.uuid}"] = "1"
         panier_en_euros = QueryDict(mutable=True)
@@ -1117,8 +1132,8 @@ class TestVenteEnPoints(FastTenantTestCase):
             panier_en_euros, self.point_de_vente
         )
 
-        assert not _panier_peut_etre_offert(articles_en_points, carte_du_gerant.tag_id)
-        assert _panier_peut_etre_offert(articles_en_euros, carte_du_gerant.tag_id)
+        assert not _panier_peut_etre_offert(articles_en_points, requete_du_gerant)
+        assert _panier_peut_etre_offert(articles_en_euros, requete_du_gerant)
 
     def test_les_tarifs_en_points_suivent_leur_ordre_d_affichage(self):
         """Euros d'abord, puis l'ordre d'affichage, meme entre deux monnaies.
@@ -1244,15 +1259,16 @@ class TestVenteEnPoints(FastTenantTestCase):
 
         assert formset.is_valid(), formset.errors
 
-    def test_un_tarif_en_euros_a_cinquante_centimes_reste_refuse(self):
-        """0,50 € : toujours refuse pour un tarif en euros.
-        / 0.50 €: still refused for a euro price."""
+    def test_un_tarif_en_euros_a_cinquante_centimes_est_accepte_en_caisse(self):
+        """0,50 € : accepte pour un article vendu seulement en caisse. Le minimum
+        de 1 € est une regle de Stripe : il ne vaut que pour un produit vendu en
+        ligne (voir tests/pytest/test_admin_tarif_entre_0_et_1_euro.py).
+        / 0.50 €: accepted for a POS-only article (the 1 € minimum is Stripe's)."""
         formset = self._formset_des_tarifs(
             self.vin, prix="0.50", case_non_fiduciaire=False, asset=None
         )
 
-        assert not formset.is_valid()
-        assert "prix" in formset.forms[0].errors, formset.errors
+        assert formset.is_valid(), formset.errors
 
     def test_un_tarif_en_points_a_prix_libre_est_refuse(self):
         """Un tarif en points n'est pas a prix libre.
@@ -1617,34 +1633,30 @@ class TestVenteEnPoints(FastTenantTestCase):
         assert "Points fidélité: 300.00" in ticket["footer"]
         assert ticket["total"]["amount"] == PRIX_VIN_CENTIMES
 
-    def test_l_ecran_de_cloture_montre_les_ventes_en_points(self):
-        """Ecran du Z, par la vraie route : les reglements de la J montrent les
-        points par monnaie, « Points fidélité » 300,00.
-        / Z screen, through the real route: the J's payments show points per
-        currency."""
+    def test_l_annexe_du_rapport_de_cloture_montre_les_ventes_en_points(self):
+        """L'annexe « Ventes en points ou en temps » du rapport de la J (fiche de
+        l'admin, PDF) montre « Points fidélité » 300,00. L'écran Z de la caisse ne
+        montre que l'essentiel en euros (chantier 08) : les points y sont absents, le
+        ticket Z les imprime (`test_le_ticket_z_imprime_mentionne_les_ventes_en_points`).
+        / The J report's points appendix shows 300.00 points; the register Z screen
+        only shows euro essentials."""
         self._vendre_un_pins_en_points_et_un_vin_en_especes()
 
-        reponse = self.navigateur.post(
-            "/laboutik/caisse/cloturer/", {"uuid_pv": str(self.point_de_vente.uuid)}
-        )
-
-        contenu = reponse.content.decode()
-        assert reponse.status_code == 200, contenu[:400]
-
-        debut_des_reglements = contenu.index('data-testid="cloture-reglements"')
-        bloc_des_reglements = contenu[debut_des_reglements:]
-        ligne_des_points = re.search(
-            r"<td[^>]*>Points fidélité</td>\s*<td[^>]*>([^<]*)</td>",
-            bloc_des_reglements,
-        )
-        assert ligne_des_points is not None, bloc_des_reglements[:800]
-        assert ligne_des_points.group(1).strip() == "300,00"
+        sections = sections_pour_affichage(self._cloture_unique_du_jour().rapport_json)
+        section_des_points = None
+        for section in sections:
+            if section["cle"] == "points":
+                section_des_points = section
+        assert section_des_points is not None, "Annexe des points absente."
+        ligne_des_points = section_des_points["tableaux"][0]["lignes"][0]
+        assert ligne_des_points[0]["texte"] == "Points fidélité"
+        assert ligne_des_points[1]["texte"] == "300,00"
 
     # La fiche d'une clôture, son PDF et le rapport temps réel de l'ancien moteur ne
     # sont plus joignables (tests/pytest/test_part_en_jetons.py, test 15), et l'ancien
     # moteur ne sait plus lire une vente de la caisse (moyen de la ligne vide, Q-H2).
-    # Les points de ces écrans sont lus sur le rapport des ventes unique : l'écran du
-    # Z (`test_l_ecran_de_cloture_montre_les_ventes_en_points`), le ticket Z et le
+    # Les points de ces écrans sont lus sur le rapport des ventes unique : l'annexe du
+    # Z (`test_l_annexe_du_rapport_de_cloture_montre_les_ventes_en_points`), le ticket Z et le
     # récapitulatif en cours (`test_l_ecran_du_ticket_x_montre_les_ventes_en_points`).
     # / The old engine's screens are unreachable and cannot read a register sale;
     # points are read on the single sales report (Z screen, Z ticket, current recap).

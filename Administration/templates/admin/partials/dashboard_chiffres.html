@@ -1,0 +1,391 @@
+{% load i18n %}
+{% comment %}
+LES CHIFFRES DU TABLEAU DE BORD (lecture seule)
+/ Dashboard figures (read-only)
+
+LOCALISATION : Administration/templates/admin/partials/dashboard_chiffres.html
+Inclus par admin/index.html.
+Contexte : `chiffres`, fourni par Administration.admin.tableau_de_bord
+.chiffres_du_tableau_de_bord() via dashboard_callback :
+  - journees : 3 dicts {jour_lisible, heures_lisibles, ...}, du plus recent au
+    plus ancien (textes deja ecrits en heure locale du lieu)
+  - chiffre_d_affaires : {lignes: [{code, nom, montants, moyens}], totaux}
+    ou `moyens` = [{code, nom, montants}], le detail de l'app par moyen de paiement
+    (montants deja ecrits en euros, un par journee ; vide pour un moyen a zero),
+    et `clotures` : une entree par journee (None pour la journee en cours, sinon
+    {existe, nombre, montant, identique, ecart, jours_lisibles, lien})
+
+Le detail par moyen est replie au chargement. Le chevron a gauche du nom de l'app
+l'ouvre et le ferme (Alpine.js, fourni par Unfold) : chaque app a son propre
+<tbody x-data>, ce qui est permis en HTML.
+/ The per-method detail starts folded; the chevron left of the app name toggles it.
+  - prochains_evenements : None (billetterie eteinte : section absente) ou
+    [{evenement, date_lisible, places_reservees, jauge, montant}]
+  - soldes_des_monnaies : None (monnaie locale eteinte, ou lieu V1 : section absente)
+    ou [{identifiant, nom, portefeuille_du_lieu, sur_les_comptes, sur_les_cartes,
+    total, porteurs}]
+  - monnaie_federee : None (federation eteinte, lieu V1, caisse et monnaie locale
+    eteintes, ou lieu non relie a Fedow) ou
+    {prochain_versement: {montant, fedow_injoignable}, dernier_versement: None ou
+    {montant, date_lisible}}
+
+Les chiffres sont calcules au chargement de la page. Aucun bouton, aucune action.
+/ Figures computed on page load. No button, no action.
+
+Styles en ligne : les classes Tailwind absentes du paquet d'Unfold ne s'affichent pas.
+/ Inline styles: Tailwind classes missing from Unfold's bundle do not render.
+{% endcomment %}
+
+{# --- Chiffre d'affaires des trois dernieres journees de service --- #}
+{# / Revenue of the last three service days #}
+<section data-testid="dashboard-chiffre-affaires"
+         aria-labelledby="dashboard-chiffre-affaires-titre"
+         class="bg-white flex flex-col p-6 rounded-default shadow-xs border border-base-200 dark:bg-base-900 dark:border-base-800">
+
+    <h2 id="dashboard-chiffre-affaires-titre" class="font-semibold text-lg text-important">
+        <span class="material-symbols-outlined" aria-hidden="true"
+              style="font-size:1.25rem;vertical-align:-0.2em;margin-right:0.25rem">payments</span>
+        {% translate "Chiffre d'affaires par journée de service" %}
+    </h2>
+    <p class="text-sm text-base-500 dark:text-base-400" style="margin-top:0.25rem;margin-bottom:1rem">
+        {% blocktranslate trimmed %}
+            Montants TTC des ventes réglées, avoirs déduits, recharges exclues. Une journée de
+            service va de l'heure de fermeture du lieu (plus deux heures) à la suivante. Le
+            chevron d'une app ouvre son détail par moyen de paiement. Une vente qui mélange
+            plusieurs apps et plusieurs moyens est comptée dans « Plusieurs moyens ». Une vente
+            dont le moyen a été corrigé compte dans son nouveau moyen, le jour de la vente : le
+            ticket Z de ce jour-là garde l'ancien moyen.
+        {% endblocktranslate %}
+    </p>
+
+    <div style="overflow-x:auto">
+        <table data-testid="dashboard-chiffre-affaires-tableau"
+               style="width:100%;border-collapse:collapse;font-size:0.875rem">
+            <caption style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">
+                {% translate "Chiffre d'affaires TTC par app et par moyen de paiement, sur les trois dernières journées de service" %}
+            </caption>
+            <thead>
+                <tr style="border-bottom:1px solid var(--color-base-200,#e5e7eb)">
+                    <th scope="col" style="text-align:left;padding:0.5rem 0.75rem 0.5rem 0">
+                        {% translate "App" %}
+                    </th>
+                    {% for journee in chiffres.journees %}
+                        <th scope="col" style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem"
+                            data-testid="dashboard-chiffre-affaires-journee-{{ forloop.counter0 }}">
+                            {% if forloop.first %}
+                                {% translate "Service en cours" %}
+                            {% elif forloop.counter == 2 %}
+                                {% translate "Veille" %}
+                            {% else %}
+                                {% translate "Avant-veille" %}
+                            {% endif %}
+                            <span style="display:block;font-weight:400;opacity:0.7">
+                                {{ journee.jour_lisible }}
+                            </span>
+                            <span style="display:block;font-weight:400;opacity:0.7;font-size:0.75rem">
+                                {{ journee.heures_lisibles }}
+                            </span>
+                        </th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            {% for ligne in chiffres.chiffre_d_affaires.lignes %}
+                <tbody x-data="{ detailOuvert: false }">
+                    <tr data-testid="dashboard-chiffre-affaires-app-{{ ligne.code }}"
+                        style="border-bottom:1px solid var(--color-base-100,#f3f4f6)">
+                        <th scope="row" style="text-align:left;font-weight:500;padding:0.5rem 0.75rem 0.5rem 0">
+                            {# Le bouton porte le nom de l'app : un lecteur d'ecran annonce #}
+                            {# « LaBoutik, detail par moyen de paiement, reduit ».          #}
+                            {# / The button carries the app name, with its expanded state. #}
+                            <button type="button"
+                                    data-testid="dashboard-chiffre-affaires-app-{{ ligne.code }}-bouton-detail"
+                                    aria-expanded="false"
+                                    :aria-expanded="detailOuvert.toString()"
+                                    @click="detailOuvert = !detailOuvert"
+                                    style="display:inline-flex;align-items:center;gap:0.25rem;font-weight:500;background:none;border:0;padding:0;cursor:pointer;color:inherit;text-align:left">
+                                <span class="material-symbols-outlined" aria-hidden="true"
+                                      :style="{ transform: detailOuvert ? 'rotate(90deg)' : 'none' }"
+                                      style="font-size:1.125rem;transition:transform 150ms ease">chevron_right</span>
+                                {{ ligne.nom }}
+                                <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">, {% translate "détail par moyen de paiement" %}</span>
+                            </button>
+                        </th>
+                        {% for montant in ligne.montants %}
+                            <td style="text-align:right;font-weight:500;padding:0.5rem 0 0.5rem 0.75rem;white-space:nowrap">{{ montant }}</td>
+                        {% endfor %}
+                    </tr>
+                    {# Le detail de l'app par moyen de paiement, en retrait et en plus #}
+                    {# petit. Le nom du moyen suit le nom de l'app, cache a l'ecran,   #}
+                    {# pour qu'un lecteur d'ecran annonce « LaBoutik, Especes ».      #}
+                    {# / The app's detail by payment method, indented and smaller.    #}
+                    {# Replie au chargement : `display:none` en ligne, que `x-show` retire #}
+                    {# a l'ouverture. / Folded on load: x-show removes the inline display:none. #}
+                    {% for moyen in ligne.moyens %}
+                        <tr data-testid="dashboard-chiffre-affaires-app-{{ ligne.code }}-moyen-{{ moyen.code }}"
+                            class="text-base-500 dark:text-base-400"
+                            x-show="detailOuvert"
+                            style="display:none;font-size:0.8125rem;border-bottom:1px solid var(--color-base-100,#f3f4f6)">
+                            <th scope="row" style="text-align:left;font-weight:400;padding:0.25rem 0.75rem 0.25rem 2.5rem">
+                                <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">{{ ligne.nom }},</span>
+                                {{ moyen.nom }}
+                            </th>
+                            {% for montant in moyen.montants %}
+                                <td style="text-align:right;padding:0.25rem 0 0.25rem 0.75rem;white-space:nowrap">{{ montant }}</td>
+                            {% endfor %}
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            {% empty %}
+                <tbody>
+                    <tr>
+                        <td colspan="4" style="padding:0.75rem 0;opacity:0.7"
+                            data-testid="dashboard-chiffre-affaires-vide">
+                            {% translate "Aucune vente sur ces trois journées." %}
+                        </td>
+                    </tr>
+                </tbody>
+            {% endfor %}
+            <tfoot>
+                <tr data-testid="dashboard-chiffre-affaires-total">
+                    <th scope="row" style="text-align:left;padding:0.5rem 0.75rem 0.5rem 0">
+                        {% translate "Total" %}
+                    </th>
+                    {% for total in chiffres.chiffre_d_affaires.totaux %}
+                        <td style="text-align:right;font-weight:600;padding:0.5rem 0 0.5rem 0.75rem;white-space:nowrap">{{ total }}</td>
+                    {% endfor %}
+                </tr>
+                {# Le chiffre d'affaires FIGE des clotures J, compare au calcul du tableau #}
+                {# de bord sur la periode des J. Couleur ET texte. Le montant mene a la    #}
+                {# cloture (ou a la liste filtree s'il y en a plusieurs).                  #}
+                {# / The FIXED revenue of the J closures, compared on their period; links. #}
+                <tr data-testid="dashboard-chiffre-affaires-clotures"
+                    style="border-top:1px solid var(--color-base-200,#e5e7eb);font-size:0.8125rem">
+                    <th scope="row" style="text-align:left;font-weight:500;padding:0.5rem 0.75rem 0.5rem 0">
+                        {% translate "Clôture J (chiffre figé)" %}
+                    </th>
+                    {% for cloture in chiffres.chiffre_d_affaires.clotures %}
+                        <td data-testid="dashboard-chiffre-affaires-cloture-{{ forloop.counter0 }}"
+                            style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem;white-space:nowrap">
+                            {% if cloture is None %}
+                                <span style="opacity:0.7">{% translate "pas encore" %}</span>
+                            {% elif not cloture.existe %}
+                                <span style="opacity:0.7">{% translate "aucune clôture" %}</span>
+                            {% else %}
+                                <span style="font-weight:600">{{ cloture.montant }}</span>
+                                {# « Clôture : <journees de service> » mene a la cloture (ou a la liste #}
+                                {# filtree), dans un nouvel onglet. Les journees sont celles de la J,  #}
+                                {# telles qu'elle les couvre : une J sur deux soirs les affiche toutes. #}
+                                {# / Links to the closure(s) in a new tab; shows the J's own days.     #}
+                                <a href="{{ cloture.lien }}"
+                                   target="_blank" rel="noopener"
+                                   data-testid="dashboard-cloture-lien-{{ forloop.counter0 }}"
+                                   style="display:block;white-space:normal;color:var(--color-primary-600);text-decoration:underline">
+                                    {% blocktranslate trimmed count nombre=cloture.nombre with jours=cloture.jours_lisibles %}
+                                        Clôture : {{ jours }}
+                                    {% plural %}
+                                        {{ nombre }} clôtures : {{ jours }}
+                                    {% endblocktranslate %}
+                                    <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">{% translate "(nouvel onglet)" %}</span>
+                                </a>
+                                {% if cloture.identique %}
+                                    <span data-testid="dashboard-cloture-identique"
+                                          style="display:block;color:#15803d">
+                                        <span aria-hidden="true">✓</span> {% translate "identique au calcul" %}
+                                    </span>
+                                {% else %}
+                                    <span data-testid="dashboard-cloture-ecart"
+                                          style="display:block;color:#b91c1c;font-weight:600">
+                                        <span aria-hidden="true">⚠</span>
+                                        {% blocktranslate trimmed with ecart=cloture.ecart %}
+                                            écart : {{ ecart }}
+                                        {% endblocktranslate %}
+                                    </span>
+                                {% endif %}
+                            {% endif %}
+                        </td>
+                    {% endfor %}
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+</section>
+
+{# --- Les trois prochains evenements (module billetterie allume seulement) --- #}
+{# / The next three events (ticketing module on only) #}
+{% if chiffres.prochains_evenements is not None %}
+<section data-testid="dashboard-prochains-evenements"
+         aria-labelledby="dashboard-prochains-evenements-titre"
+         class="bg-white flex flex-col p-6 rounded-default shadow-xs border border-base-200 dark:bg-base-900 dark:border-base-800">
+
+    <h2 id="dashboard-prochains-evenements-titre" class="font-semibold text-lg text-important"
+        style="margin-bottom:1rem">
+        <span class="material-symbols-outlined" aria-hidden="true"
+              style="font-size:1.25rem;vertical-align:-0.2em;margin-right:0.25rem">event</span>
+        {% translate "Prochains événements" %}
+    </h2>
+
+    {% if chiffres.prochains_evenements %}
+        <ul style="display:flex;flex-direction:column;gap:0.75rem">
+            {% for ligne in chiffres.prochains_evenements %}
+                <li data-testid="dashboard-evenement-{{ ligne.evenement.uuid }}"
+                    class="border border-base-200 dark:border-base-800 rounded-default"
+                    style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:0.5rem;padding:0.75rem">
+                    <div>
+                        <div class="font-medium text-important">{{ ligne.evenement.name }}</div>
+                        <div class="text-sm text-base-500 dark:text-base-400">
+                            {{ ligne.date_lisible }}
+                        </div>
+                    </div>
+                    {# margin-left:auto : sur un ecran etroit, le bloc passe a la ligne et #}
+                    {# reste colle a droite, ses deux lignes alignees sur le meme bord.    #}
+                    {# / Stays on the right edge when it wraps on a narrow screen.         #}
+                    <div style="text-align:right;margin-left:auto">
+                        <div data-testid="dashboard-evenement-places-{{ ligne.evenement.uuid }}">
+                            {% blocktranslate trimmed with places=ligne.places_reservees jauge=ligne.jauge %}
+                                {{ places }} / {{ jauge }} places
+                            {% endblocktranslate %}
+                        </div>
+                        <div class="text-sm text-base-500 dark:text-base-400"
+                             data-testid="dashboard-evenement-montant-{{ ligne.evenement.uuid }}">
+                            {% blocktranslate trimmed with montant=ligne.montant %}
+                                {{ montant }} encaissés
+                            {% endblocktranslate %}
+                        </div>
+                    </div>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="text-sm text-base-500 dark:text-base-400" data-testid="dashboard-evenements-vide">
+            {% translate "Aucun événement à venir." %}
+        </p>
+    {% endif %}
+</section>
+{% endif %}
+
+{# --- Les soldes des monnaies creees par le lieu (module monnaie locale, lieu V2) --- #}
+{# / The balances of the venue's own currencies (local currency module, V2 venue)     #}
+{% with monnaies=chiffres.soldes_des_monnaies %}
+{% if monnaies is not None %}
+<section data-testid="dashboard-soldes-monnaies"
+         aria-labelledby="dashboard-soldes-monnaies-titre"
+         class="bg-white flex flex-col p-6 rounded-default shadow-xs border border-base-200 dark:bg-base-900 dark:border-base-800">
+
+    <h2 id="dashboard-soldes-monnaies-titre" class="font-semibold text-lg text-important">
+        <span class="material-symbols-outlined" aria-hidden="true"
+              style="font-size:1.25rem;vertical-align:-0.2em;margin-right:0.25rem">account_balance_wallet</span>
+        {% translate "Soldes de vos monnaies" %}
+    </h2>
+    <p class="text-sm text-base-500 dark:text-base-400" style="margin-top:0.25rem;margin-bottom:1rem">
+        {% blocktranslate trimmed %}
+            Ce qui est, en ce moment, sur le portefeuille du lieu, sur les comptes des personnes
+            et sur les cartes anonymes, dans les monnaies créées par votre lieu.
+        {% endblocktranslate %}
+    </p>
+
+    <div style="overflow-x:auto">
+        <table data-testid="dashboard-soldes-monnaies-tableau"
+               style="width:100%;border-collapse:collapse;font-size:0.875rem">
+            <caption style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">
+                {% translate "Soldes par monnaie : portefeuille du lieu, comptes des personnes, cartes anonymes" %}
+            </caption>
+            <thead>
+                <tr style="border-bottom:1px solid var(--color-base-200,#e5e7eb)">
+                    <th scope="col" style="text-align:left;padding:0.5rem 0.75rem 0.5rem 0">{% translate "Monnaie" %}</th>
+                    <th scope="col" style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem">{% translate "Portefeuille du lieu" %}</th>
+                    <th scope="col" style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem">{% translate "Comptes des personnes" %}</th>
+                    <th scope="col" style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem">{% translate "Cartes anonymes" %}</th>
+                    <th scope="col" style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem">{% translate "Total" %}</th>
+                    <th scope="col" style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem">{% translate "Porteurs" %}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ligne in monnaies %}
+                    <tr data-testid="dashboard-soldes-monnaies-{{ ligne.identifiant }}"
+                        style="border-bottom:1px solid var(--color-base-100,#f3f4f6)">
+                        <th scope="row" style="text-align:left;font-weight:500;padding:0.5rem 0.75rem 0.5rem 0">{{ ligne.nom }}</th>
+                        <td style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem;white-space:nowrap">{{ ligne.portefeuille_du_lieu }}</td>
+                        <td style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem;white-space:nowrap">{{ ligne.sur_les_comptes }}</td>
+                        <td style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem;white-space:nowrap">{{ ligne.sur_les_cartes }}</td>
+                        <td style="text-align:right;font-weight:600;padding:0.5rem 0 0.5rem 0.75rem;white-space:nowrap">{{ ligne.total }}</td>
+                        <td style="text-align:right;padding:0.5rem 0 0.5rem 0.75rem">{{ ligne.porteurs }}</td>
+                    </tr>
+                {% endfor %}
+                {% if not monnaies %}
+                    <tr>
+                        <td colspan="6" style="padding:0.75rem 0;opacity:0.7"
+                            data-testid="dashboard-soldes-monnaies-vide">
+                            {% translate "Personne ne détient de token de vos monnaies." %}
+                        </td>
+                    </tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+{% endwith %}
+
+{# --- La monnaie federee (FED) : une boite a part --- #}
+{# / The federated currency (FED): its own box         #}
+{# Presente seulement avec le module federation, sur un lieu V2, avec le module  #}
+{# caisse OU monnaie locale, et un lien avec Fedow. Prochain versement = le FED   #}
+{# du portefeuille du lieu chez Fedow ; dernier versement = la derniere vente     #}
+{# « virement recu » du lieu.                                                     #}
+{# / Shown with federation, V2 venue, POS or local currency, Fedow link.         #}
+{% with fed=chiffres.monnaie_federee %}
+{% if fed is not None %}
+<section data-testid="dashboard-monnaie-federee"
+         aria-labelledby="dashboard-monnaie-federee-titre"
+         class="bg-white flex flex-col p-6 rounded-default shadow-xs border border-base-200 dark:bg-base-900 dark:border-base-800">
+
+    <h2 id="dashboard-monnaie-federee-titre" class="font-semibold text-lg text-important"
+        style="margin-bottom:1rem">
+        <span class="material-symbols-outlined" aria-hidden="true"
+              style="font-size:1.25rem;vertical-align:-0.2em;margin-right:0.25rem;color:var(--color-primary-600,#7c3aed)">hub</span>
+        {% translate "Monnaie fédérée (FED)" %}
+    </h2>
+
+    <dl style="display:flex;flex-wrap:wrap;gap:1.5rem">
+        <div data-testid="dashboard-fed-prochain-versement">
+            <dt class="text-sm text-base-500 dark:text-base-400">{% translate "Prochain versement" %}</dt>
+            {% if fed.prochain_versement.fedow_injoignable %}
+                <dd data-testid="dashboard-fed-prochain-versement-erreur" style="margin:0.25rem 0 0">
+                    {% translate "Solde indisponible pour le moment : Fedow ne l'a pas donné. Nouvel essai dans une minute." %}
+                </dd>
+            {% else %}
+                <dd data-testid="dashboard-fed-prochain-versement-montant"
+                    class="text-important"
+                    style="margin:0.25rem 0 0;font-size:1.5rem;font-weight:700;white-space:nowrap">
+                    {{ fed.prochain_versement.montant }}
+                </dd>
+                <dd class="text-sm text-base-500 dark:text-base-400" style="margin:0">
+                    {% translate "Le FED reçu sur le portefeuille du lieu, pas encore versé." %}
+                </dd>
+            {% endif %}
+        </div>
+        <div data-testid="dashboard-fed-dernier-versement">
+            <dt class="text-sm text-base-500 dark:text-base-400">{% translate "Versement précédent" %}</dt>
+            {% if fed.dernier_versement %}
+                <dd data-testid="dashboard-fed-dernier-versement-montant"
+                    class="text-important"
+                    style="margin:0.25rem 0 0;font-size:1.5rem;font-weight:700;white-space:nowrap">
+                    {{ fed.dernier_versement.montant }}
+                </dd>
+                <dd class="text-sm text-base-500 dark:text-base-400" style="margin:0">
+                    {% blocktranslate trimmed with date=fed.dernier_versement.date_lisible %}
+                        Dernier versement effectué le {{ date }}, disponible sur votre compte Stripe.
+                    {% endblocktranslate %}
+                </dd>
+            {% else %}
+                <dd data-testid="dashboard-fed-dernier-versement-aucun"
+                    class="text-sm text-base-500 dark:text-base-400" style="margin:0.25rem 0 0">
+                    {% translate "Aucun versement reçu pour l'instant." %}
+                </dd>
+            {% endif %}
+        </div>
+    </dl>
+
+</section>
+{% endif %}
+{% endwith %}

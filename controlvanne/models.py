@@ -6,9 +6,8 @@ LOCALISATION : controlvanne/models.py
 
 Modeles definis ici :
 - Configuration : singleton de configuration du module tireuse (django-solo)
-- Debimetre : modele et facteur de calibration du capteur de debit
 - CarteMaintenance : carte NFC dediee aux operations de maintenance (OneToOne CarteCashless)
-- TireuseBec : une tireuse physique avec son fut, son debimetre, son point de vente
+- TireuseBec : une tireuse physique avec son fut, son debitmetre (modele et facteur), son point de vente
 - RfidSession : session de service d'un liquide (de la pose a la depose de la carte NFC)
 - SessionCalibration : proxy RfidSession pour les sessions de calibration
 - HistoriqueMaintenance : proxy RfidSession pour les sessions de maintenance
@@ -106,39 +105,6 @@ class TireuseAPIKey(AbstractAPIKey):
 
 
 # ──────────────────────────────────────────────────────────────────────
-# Debimetre — capteur de debit
-# ──────────────────────────────────────────────────────────────────────
-
-
-class Debimetre(models.Model):
-    """
-    Modele de debitmetre utilise sur les tireuses.
-    Le facteur de calibration convertit les impulsions du capteur en volume.
-    / Flow meter model used on taps.
-    The calibration factor converts sensor pulses to volume.
-    LOCALISATION : controlvanne/models.py
-    """
-
-    name = models.CharField(
-        max_length=100,
-        verbose_name=_("Model"),
-        help_text=_("Flow meter model (e.g. YF-S201, FS300A)"),
-    )
-    flow_calibration_factor = models.FloatField(
-        default=6.5,
-        verbose_name=_("Calibration factor"),
-        help_text=_("Calibration factor (Hz per L/min) — 1 L = factor × 60 pulses"),
-    )
-
-    class Meta:
-        verbose_name = _("Flow meter")
-        verbose_name_plural = _("Flow meters")
-
-    def __str__(self):
-        return f"{self.name} (factor={self.flow_calibration_factor})"
-
-
-# ──────────────────────────────────────────────────────────────────────
 # CarteMaintenance — carte NFC de maintenance (OneToOne CarteCashless)
 # ──────────────────────────────────────────────────────────────────────
 
@@ -146,9 +112,9 @@ class Debimetre(models.Model):
 class CarteMaintenance(models.Model):
     """
     Carte NFC dediee aux operations de maintenance et nettoyage des tireuses.
-    Meme patron que CartePrimaire dans laboutik : OneToOne vers CarteCashless.
+    OneToOne vers CarteCashless.
     / NFC card dedicated to tap maintenance and cleaning operations.
-    Same pattern as CartePrimaire in laboutik: OneToOne to CarteCashless.
+    OneToOne to CarteCashless.
     LOCALISATION : controlvanne/models.py
     """
 
@@ -190,7 +156,7 @@ class CarteMaintenance(models.Model):
 
 class TireuseBec(models.Model):
     """
-    Une tireuse physique (un bec) avec son fut actif, son debimetre, et son POS.
+    Une tireuse physique (un bec) avec son fut actif, son debitmetre, et son POS.
     / A physical tap (one spout) with its active keg, flow meter, and POS.
     LOCALISATION : controlvanne/models.py
     """
@@ -236,14 +202,22 @@ class TireuseBec(models.Model):
         help_text=_("Product of type FUT currently on this tap."),
     )
 
-    debimetre = models.ForeignKey(
-        "controlvanne.Debimetre",
-        null=True,
+    # --- Débitmètre de la tireuse ---
+    # Chaque tireuse a son propre capteur, avec son propre écart : le facteur de
+    # calibration est donc rangé sur la tireuse. Le Pi le reçoit au démarrage
+    # (ping) et à chaque badge (authorize). La page de calibration le corrige.
+    # / Each tap has its own sensor and its own error: the calibration factor
+    # lives on the tap. The Pi gets it on ping and on every authorize.
+    flow_meter_model = models.CharField(
+        max_length=100,
         blank=True,
-        on_delete=models.SET_NULL,
-        related_name="tireuses",
         verbose_name=_("Flow meter"),
-        help_text=_("Associated flow meter (determines calibration factor)."),
+        help_text=_("Flow meter model (e.g. YF-S201, FS300A)"),
+    )
+    flow_calibration_factor = models.FloatField(
+        default=6.5,
+        verbose_name=_("Calibration factor"),
+        help_text=_("Calibration factor (Hz per L/min) — 1 L = factor × 60 pulses"),
     )
 
     # Le Raspberry Pi qui pilote cette tireuse.
@@ -271,6 +245,32 @@ class TireuseBec(models.Model):
         related_name="tireuse",
         verbose_name=_("Terminal (Raspberry Pi)"),
         help_text=_("Le Raspberry Pi qui pilote cette tireuse."),
+    )
+
+    # Adresses du Raspberry Pi, relevées à chaque « ping » (démarrage du Pi).
+    # Écrites par la vue ping (viewsets.py), jamais par l'admin.
+    # - ip_locale : l'adresse du Pi sur le réseau du lieu, envoyée par le Pi.
+    #   Sert à s'y connecter en SSH.
+    # - ip_publique : l'adresse vue par le serveur (sortie de la box ou 4G).
+    #   C'est l'adresse client du journal d'accès de Traefik.
+    # / Pi addresses, recorded on each ping (Pi startup). Written by the ping view.
+    ip_locale = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        verbose_name=_("Adresse IP locale du Pi"),
+        help_text=_("Adresse du Raspberry Pi sur le réseau du lieu, envoyée au démarrage."),
+    )
+    ip_publique = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        verbose_name=_("Adresse IP publique du Pi"),
+        help_text=_("Adresse vue par le serveur (box ou 4G), relevée au démarrage du Pi."),
+    )
+    dernier_ping = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("Dernier démarrage du Pi"),
+        help_text=_("Heure du dernier « ping » reçu du Raspberry Pi."),
     )
 
     # --- Volume / jauge ---
@@ -328,6 +328,12 @@ class TireuseBec(models.Model):
         return self.prix_litre * Decimal("0.25")
 
     @property
+    def prix_pinte_50cl(self) -> Decimal:
+        """Prix d'une pinte de 50 cl, pour la liste de prix de l'écran.
+        / Price of a 50 cl pint, for the screen price list."""
+        return self.prix_litre * Decimal("0.5")
+
+    @property
     def reservoir_max_ml(self) -> float:
         """Volume de reference (fut plein) en ml, pour calcul du % jauge.
         Lit la quantite initiale depuis le Stock inventaire du fut actif.
@@ -337,7 +343,11 @@ class TireuseBec(models.Model):
             try:
                 from inventaire.models import Stock
 
-                stock = Stock.objects.filter(product=self.fut_actif).first()
+                # Stock non suivi (actif=False) : même repli qu'un fût sans stock
+                # / Untracked stock: same fallback as a keg without stock
+                stock = Stock.objects.filter(
+                    product=self.fut_actif, actif=True
+                ).first()
                 if stock and stock.quantite > 0:
                     # Stock en centilitres → conversion en ml
                     # / Stock in centiliters → convert to ml

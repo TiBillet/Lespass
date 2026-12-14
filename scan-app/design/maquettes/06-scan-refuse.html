@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Refusé · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+</head>
+<!--
+MAQUETTE 06 — RETOUR « REFUSE » (code ticket_already_scanned)
+/ Mockup 06 — "Refused" feedback
+
+Aplat rouge brique plein ecran, icone octogone croix, mot « Refusé ».
+L'ecran reste affiche jusqu'au toucher (bouton « Touchez pour continuer »).
+Les details disent quand et par quel appareil le billet a deja ete scanne (U2).
+-->
+<body class="ecran" data-testid="ecran-scan">
+  <section class="retour-scan retour-scan--refuse" role="alert" aria-labelledby="retour-scan-mot" data-testid="retour-scan" data-etat="refuse">
+    <div class="retour-scan__tete">
+      <span class="retour-scan__icone icone icone--refuse" aria-hidden="true"></span>
+      <h1 class="retour-scan__mot" id="retour-scan-mot" data-testid="retour-scan-mot">Refusé</h1>
+      <p class="retour-scan__raison" data-testid="retour-scan-raison">Billet déjà scanné</p>
+    </div>
+
+    <dl class="retour-scan__details" data-testid="retour-scan-details">
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Scanné le</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-scanne-le">Samedi 12 déc. à <span class="heure">21:42</span></dd>
+      </div>
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Par</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-scanne-par">Téléphone « Entrée principale »</dd>
+      </div>
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Titulaire</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-nom">Marie Payet · Plein tarif</dd>
+      </div>
+    </dl>
+
+    <div class="retour-scan__actions">
+      <button class="retour-scan__continuer" type="button" data-testid="retour-scan-continuer">
+        Touchez pour continuer
+      </button>
+    </div>
+  </section>
+</body>
+</html>

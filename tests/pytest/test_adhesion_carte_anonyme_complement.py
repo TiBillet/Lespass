@@ -55,16 +55,30 @@ from test_caisse_ecrit_la_vente import (
     payer_le_reste_en_especes_ou_en_cb,
     payer_par_la_carte_du_client,
     reglements_de_la_vente,
-    tag_de_la_carte_primaire_du_caissier,
+    un_responsable_de_caisse_du_caissier,
     transaction_fed_du_reseau,
 )
 from test_caracterisation_caisse import (
     creer_un_point_de_vente,
     creer_une_carte_nfc_chargee,
 )
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte
 from test_caracterisation_en_ligne import creer_un_administrateur_du_lieu
 
 pytestmark = pytest.mark.django_db
+
+
+def client_de_l_admin_avec_la_caisse_ouverte(lieu):
+    """
+    Un admin du lieu connecté, la caisse ouverte à son nom : sans responsable en
+    session, tout compte est renvoyé vers l'écran d'ouverture. À appeler après la
+    création des points de vente du test.
+    / A logged-in venue admin with the register open in their name.
+    """
+    client_de_l_admin = creer_un_administrateur_du_lieu(lieu)
+    ouvrir_la_caisse_pour_ce_compte(client_de_l_admin)
+    return client_de_l_admin
+
 
 
 @pytest.fixture(autouse=True)
@@ -99,8 +113,8 @@ def vente(tenant):
                     adhesion=adhesion,
                     point_de_vente=point_de_vente,
                     adherente=adherente,
-                    client_du_caissier=creer_un_administrateur_du_lieu(lieu),
-                    tag_de_la_carte_primaire=tag_de_la_carte_primaire_du_caissier(
+                    client_du_caissier=client_de_l_admin_avec_la_caisse_ouverte(lieu),
+                    responsable_du_caissier=un_responsable_de_caisse_du_caissier(
                         point_de_vente
                     ),
                 )
@@ -605,7 +619,7 @@ def test_le_total_compte_le_fed_de_l_adherente_apres_la_fusion(vente):
                 carte,
                 "espece",
                 nouvelle_cle_d_idempotence(),
-                tag_id_carte_primaire=vente.tag_de_la_carte_primaire,
+                responsable=vente.responsable_du_caissier,
             )
 
     contenu = reponse.content.decode()
@@ -646,7 +660,7 @@ def test_reseau_qui_refuse_apres_le_debit_fed_le_caissier_est_prevenu(vente):
                 carte,
                 "espece",
                 nouvelle_cle_d_idempotence(),
-                tag_id_carte_primaire=vente.tag_de_la_carte_primaire,
+                responsable=vente.responsable_du_caissier,
             )
 
     contenu = reponse.content.decode()

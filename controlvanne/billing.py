@@ -27,7 +27,7 @@ Dépendances :
   _obtenir_ou_creer_wallet, _taux_tva_de_la_ligne_de_caisse, lire_depensable_fed_frais,
   _debiter_legacy, _verifier_carte_primaire_aupres_de_l_ancien_fedow (ancien Fedow ;
   importés au moment de l'appel)
-- laboutik.models : CartePrimaire
+- laboutik.models : carte_primaire_la_plus_ancienne_du_lieu
 """
 
 import logging
@@ -35,6 +35,8 @@ import uuid as uuid_module
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from django.db import connection, transaction
+
+from TiBillet.identifiants_pour_les_logs import carte_courte
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +76,7 @@ def obtenir_contexte_cashless(carte):
         wallet_client = _obtenir_ou_creer_wallet(carte)
     except Exception as erreur:
         logger.warning(
-            f"Tireuse : wallet non résoluble pour la carte {carte.tag_id} "
+            f"Tireuse : wallet non résoluble pour la carte {carte_courte(carte.number)} "
             f"— refus propre. Détail : {erreur}"
         )
         return None
@@ -248,16 +250,17 @@ def carte_primaire_de_la_tireuse():
     LOCALISATION : controlvanne/billing.py
 
     L'ancien Fedow refuse un débit par la carte sans carte primaire du lieu
-    (`POST transaction/`, action SALE). La caisse utilise celle du caissier ; la tireuse
-    n'a pas de caissier, elle prend donc la plus ancienne du lieu, toujours la même.
+    (`POST transaction/`, action SALE). La caisse utilise celle du responsable ; la
+    tireuse n'a pas de responsable, elle prend donc la carte du plus ancien
+    responsable de caisse qui en a une, toujours la même.
     / The old Fedow refuses a card debit without a venue primary card; the tap has no
-    cashier, so it takes the venue's oldest one, always the same.
+    manager, so it takes the oldest manager's card, always the same.
 
-    :return: CartePrimaire ou None
+    :return: CarteCashless ou None
     """
-    from laboutik.models import CartePrimaire
+    from laboutik.models import carte_primaire_la_plus_ancienne_du_lieu
 
-    return CartePrimaire.objects.select_related("carte").order_by("datetime").first()
+    return carte_primaire_la_plus_ancienne_du_lieu()
 
 
 def lire_le_solde_de_l_ancien_fedow(carte):
@@ -271,7 +274,7 @@ def lire_le_solde_de_l_ancien_fedow(carte):
     de la caisse). Ce FED ne compte QUE si la tireuse pourra le débiter après le service,
     donc si sa carte primaire est confirmée par l'ancien Fedow
     (`_verifier_carte_primaire_aupres_de_l_ancien_fedow`, le contrôle de l'ouverture de
-    la caisse : une carte qui n'est plus primaire là-bas est supprimée ici). Sinon, ou si
+    la caisse par badge). Sinon, ou si
     l'ancien Fedow ne répond pas, le FED vaut 0 : la tireuse sert avec les monnaies
     locales seules. Un débit refusé APRÈS le service serait une bière non payée.
     / FED counts ONLY if the tap can debit it after pouring, i.e. if its primary card is
@@ -303,8 +306,8 @@ def lire_le_solde_de_l_ancien_fedow(carte):
     )
     if erreur_de_la_carte_primaire is not None:
         logger.error(
-            f"Tireuse : FED de la carte {carte.tag_id} ignoré, la carte primaire "
-            f"{carte_primaire.carte.tag_id} n'est pas confirmée par l'ancien Fedow : "
+            f"Tireuse : FED de la carte {carte_courte(carte.number)} ignoré, la carte primaire "
+            f"{carte_courte(carte_primaire.number)} n'est pas confirmée par l'ancien Fedow : "
             f"{erreur_de_la_carte_primaire}"
         )
         return 0
@@ -414,10 +417,11 @@ def facturer_tirage(
 
     LE VOLUME FACTURÉ (Q-H13) : le plus petit du volume servi et du volume autorisé au
     badge (`session.allowed_ml_session`, calculé depuis le solde et arrondi vers le bas
-    au millilitre par `calculer_volume_autorise_ml`). Le Raspberry Pi ne contrôle le
-    plafond qu'une fois par seconde : le débordement au-delà du volume autorisé n'est
-    pas facturé. Le poids pour le stock (`weight_quantity`) et le décrément du stock
-    gardent le volume RÉELLEMENT servi : l'inventaire reste juste.
+    au millilitre par `calculer_volume_autorise_ml`). Le Raspberry Pi contrôle le
+    plafond à chaque tour de sa boucle (100 ms), mais pas pendant un appel réseau en
+    cours : la vanne peut couler un peu au-delà. Ce débordement n'est pas facturé.
+    Le poids pour le stock (`weight_quantity`) et le décrément du stock gardent le
+    volume RÉELLEMENT servi : l'inventaire reste juste.
     / Billed volume: the smaller of the served volume and the volume authorised at the
     badge (rounded down to the ml); the overflow is not billed. The stock keeps the
     really served volume.
@@ -483,7 +487,6 @@ def facturer_tirage(
     from BaseBillet.models import (
         LigneArticle,
         PaymentMethod,
-        ProductSold,
         PriceSold,
         SaleOrigin,
     )
@@ -492,6 +495,7 @@ def facturer_tirage(
         ajouter_article,
         ajouter_reglement,
         encaisser_vente,
+        obtenir_ou_creer_produit_vendu,
         ouvrir_vente,
     )
 
@@ -515,7 +519,7 @@ def facturer_tirage(
     if volume_facture_ml < volume_servi_ml:
         logger.info(
             f"Débordement non facturé (tireuse={tireuse.nom_tireuse}, "
-            f"carte={carte.tag_id}) : servi {volume_servi_ml} ml, autorisé "
+            f"carte={carte_courte(carte.number)}) : servi {volume_servi_ml} ml, autorisé "
             f"{volume_autorise_ml} ml, facturé {volume_facture_ml} ml."
         )
 
@@ -592,7 +596,7 @@ def facturer_tirage(
                 carte_primaire = carte_primaire_de_la_tireuse()
                 transactions_de_l_ancien_fedow = _debiter_legacy(
                     carte,
-                    carte_primaire.carte.tag_id,
+                    carte_primaire.tag_id,
                     montant_demande_a_l_ancien_fedow,
                     uuid_transaction,
                 )
@@ -606,7 +610,7 @@ def facturer_tirage(
                 #   the warning below gives the uncollected amount.
                 logger.error(
                     f"Débit de l'ancien Fedow en échec au pour_end "
-                    f"(tireuse={tireuse.nom_tireuse}, carte={carte.tag_id}, "
+                    f"(tireuse={tireuse.nom_tireuse}, carte={carte_courte(carte.number)}, "
                     f"demandé {montant_demande_a_l_ancien_fedow} cts ; le serveur a "
                     f"pu débiter quand même) : {erreur_de_l_ancien_fedow}"
                 )
@@ -635,7 +639,7 @@ def facturer_tirage(
         # and a "received less" gap item carries the rest. The ONLY warning about it.
         logger.warning(
             f"Solde insuffisant au pour_end (tireuse={tireuse.nom_tireuse}, "
-            f"carte={carte.tag_id}) : demande {montant_centimes} cts, "
+            f"carte={carte_courte(carte.number)}) : demande {montant_centimes} cts, "
             f"debite {montant_debite_centimes} cts, "
             f"manque {restant_centimes} cts (non encaissé, écart reçu en moins)."
         )
@@ -690,14 +694,10 @@ def facturer_tirage(
         # / The tap bills in euros: a per-litre points/time price is never used.
         prix_obj = produit.prices.filter(poids_mesure=True, asset__isnull=True, archived=False).first()
 
+        product_sold = obtenir_ou_creer_produit_vendu(produit=produit, evenement=None)
+
         # _created et pas _ : « _ » masquerait gettext si on l'importe un jour
         # / _created, not _: "_" would shadow gettext if imported later
-        product_sold, _created = ProductSold.objects.get_or_create(
-            product=produit,
-            event=None,
-            defaults={"categorie_article": produit.categorie_article},
-        )
-
         price_sold, _created = PriceSold.objects.get_or_create(
             productsold=product_sold,
             price=prix_obj,
@@ -816,8 +816,9 @@ def facturer_tirage(
         # 7. Décrémenter le stock inventaire si le produit en a un
         # / Decrement inventory stock if the product has one
         #
-        # Pas de stock pour ce fût : rien à faire (cas normal). On le teste
-        # avec hasattr, sans try/except qui cacherait les vraies erreurs.
+        # Pas de stock suivi pour ce fût : rien à faire (cas normal). On le teste
+        # avec stock_suivi_du_produit_ou_none, sans try/except large qui cacherait
+        # les vraies erreurs. Un stock non suivi (actif=False) compte comme absent.
         # Stock présent : on le décrémente dans un SAVEPOINT (atomic imbriqué).
         # Si StockService échoue en base, seul le savepoint est annulé : la
         # facture (transactions, LigneArticle, session) reste valide, et
@@ -826,14 +827,16 @@ def facturer_tirage(
         # une erreur et TOUTE la facture était annulée (audit 2026-09-26, point 2.1).
         # / No stock: nothing to do. Stock: decrement inside a SAVEPOINT, so a
         # stock DB error only rolls back the savepoint; the bill stays valid.
-        le_produit_a_un_stock = hasattr(produit, "stock_inventaire")
-        if le_produit_a_un_stock:
+        from inventaire.models import stock_suivi_du_produit_ou_none
+
+        stock_suivi_du_fut = stock_suivi_du_produit_ou_none(produit)
+        if stock_suivi_du_fut is not None:
             from inventaire.services import StockService
 
             try:
                 with transaction.atomic():
                     StockService.decrementer_pour_vente(
-                        stock=produit.stock_inventaire,
+                        stock=stock_suivi_du_fut,
                         contenance=volume_cl,
                         qty=1,
                         ligne_article=ligne_du_tirage,
@@ -843,8 +846,7 @@ def facturer_tirage(
                 # après le commit de la facture. / Notify POS terminals after commit.
                 from wsocket.broadcast import broadcast_etat_stock
 
-                stock_du_fut = produit.stock_inventaire
-                transaction.on_commit(lambda: broadcast_etat_stock(stock_du_fut))
+                transaction.on_commit(lambda: broadcast_etat_stock(stock_suivi_du_fut))
             except Exception:
                 logger.exception(
                     f"Stock non décrémenté pour le tirage (tireuse={tireuse.nom_tireuse}, "

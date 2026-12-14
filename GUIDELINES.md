@@ -8,6 +8,59 @@ Fabrique par la Cooperative Code Commun, licence AGPLv3.
 
 Stack : Django 4.2, Python 3.11, Django REST Framework, PostgreSQL 13, Redis, Memcached, Celery, Poetry, Docker.
 
+## A lire d'abord — humains et agents IA
+
+Ce fichier est **le point d'entree unique** du projet, pour les humains comme pour les agents IA.
+Il n'y a pas de `AGENTS.md` ni de `CLAUDE.md` : tout est ici, ou dans les fichiers vers lesquels
+il renvoie.
+
+| Besoin | Ou regarder |
+|---|---|
+| Conventions de code, architecture, commandes | ce fichier |
+| API v2 (schema.org / JSON-LD) | `api_v2/GUIDELINES.md` |
+| Budget contributif (`crowds`) | `crowds/README.md` |
+| Lancer les tests | `tests/README.md` |
+| Mettre a jour la production | [Mettre a jour la production](#mettre-a-jour-la-production) |
+| Ecrire un test | `tests/PIEGES.md` — lire son sommaire, puis chercher par mot-cle |
+| Specs et plans des chantiers | `TECH_DOC/SESSIONS/` — voir [Specs et plans](#specs-et-plans--tech_docsessions) |
+| Journal des changements | `CHANGELOG/` — voir [CHANGELOG](#changelog--un-fichier-par-chantier) |
+| Skills pour agents IA | `TECH_DOC/SKILLS/` — voir [Agents IA](#agents-ia) |
+
+## Agents IA
+
+### Git — regle absolue
+
+> **Tu es un agent IA : ne realise jamais d'operation git sans poser la question a ton
+> superviseur humain.**
+>
+> **Surtout, jamais de `Co-Authored-By`**, ni aucune mention d'un agent ou d'une IA, dans un
+> commit ou une pull request. **On ne veut voir que des humains dans les contributeurs !**
+
+### Skills
+
+Le depot fournit des skills (format `SKILL.md`) dans `TECH_DOC/SKILLS/` :
+
+| Skill | Quand l'utiliser |
+|---|---|
+| `djc` | Avant d'ecrire du code applicatif : Django + HTMX, FALC, ViewSets, serializers, i18n, accessibilite, CHANGELOG |
+| `unfold` | Avant de toucher a l'admin (`Administration/`) |
+| `tibillet-test` | Pour lancer les tests et diagnostiquer un echec |
+| `tibillet-api` | Pour creer des ressources par l'API v2 |
+| `i18n-translate` | Pour les traductions `.po` |
+
+Installation (liens symboliques, une fois par poste) : `TECH_DOC/SKILLS/README.md`.
+Si ton agent ne sait pas charger un skill, **lis directement `TECH_DOC/SKILLS/djc/SKILL.md`**
+avant d'ecrire du code.
+
+### Conteneur et worktrees
+
+- `poetry`, `ruff` et `pytest` se lancent **toujours dans le conteneur**
+  (`docker exec lespass_django poetry run ...`). Voir la section Linter : depuis l'hote, ils
+  detruisent l'environnement du conteneur.
+- Le conteneur monte le **dossier principal** du depot. Dans un worktree git,
+  `docker exec ... pytest` teste le code du dossier principal, pas celui du worktree :
+  des tests verts y sont trompeurs.
+
 ## FALC — Principe fondamental
 
 **FALC = Facile A Lire et Comprendre.** C'est LA regle numero un du projet.
@@ -141,7 +194,7 @@ Base PostgreSQL unique avec isolation par schema. Chaque lieu/organisation a son
 | `ApiBillet` | API REST legacy (v1) |
 | `PaiementStripe` | Webhooks Stripe, paiements, abonnements, remboursements |
 | `fedow_connect` | Client API Fedow (tokens SSA, monnaie locale/temps) |
-| `crowds` | Financement participatif avec contribution adaptive/cascade (voir `crowds/GUIDELINES.md`) |
+| `crowds` | Financement participatif avec contribution adaptive/cascade (voir `crowds/README.md`) |
 | `Customers` | Modeles Client/Domain pour django-tenants |
 | `wsocket` | Django Channels / WebSocket |
 
@@ -265,38 +318,59 @@ poetry run celery -A TiBillet worker -l INFO -B --concurrency=6
 ## Tests
 
 **Source de verite : `tests/README.md`** (suites, commandes, politique Stripe,
-migration TS→Python). Pieges : `tests/PIEGES.md` — a lire avant d'ecrire un test.
+migration TS→Python).
 
-### Backend (pytest, ~246 tests, ~50 s)
+**Pieges : `tests/PIEGES.md` — a lire avant d'ecrire un test.** Le fichier est long (plusieurs
+milliers de lignes) : ne pas le lire d'une traite. Lire son **sommaire** (en tete du fichier),
+puis chercher par mot-cle et ne lire que la section utile :
 
 ```bash
-# Suite essentielle (smoke ~10 s) : wallet, adhesion, billetterie
-# Voir tests/README.md pour la liste des fichiers
-docker exec lespass_django poetry run pytest tests/pytest/test_api_v2_wallet_refill.py \
-  tests/pytest/test_membership_create.py tests/pytest/test_membership_by_wallet.py \
-  tests/pytest/test_reservation_create.py tests/pytest/test_event_create.py \
-  tests/pytest/test_events_list.py -q
+grep -n '^### ' tests/PIEGES.md            # tous les titres de section
+grep -n -i 'schema_context' tests/PIEGES.md  # un mot-cle
+```
 
-# Tous les tests backend (Stripe mocke inclus)
-docker exec lespass_django poetry run pytest tests/pytest/ -q
+Un piege nouveau se documente dans `tests/PIEGES.md` **et** s'ajoute a son sommaire.
 
-# Tests integration API v2 uniquement
-docker exec lespass_django poetry run pytest -m integration tests/pytest/
+### Lancer les suites : `make`
 
-# Un seul fichier
+La suite se lance via `make` (logique : `scripts/lancer_tests.sh`) ; `make help` liste
+toutes les commandes et les familles E2E. Les tests qui appellent le vrai Stripe (mode
+test) tournent a chaque fois : aucun test n'est ignore, ce qui ne peut pas tourner ECHOUE.
+
+```bash
+make test          # Python — modeles, vues, API, paiements Stripe reels compris
+make e2e           # E2E navigateur — Playwright, exige `stripe listen`
+make e2e-visible adhesion   # une famille E2E, dans un Chromium visible (liste : make help)
+make coverage      # pytest + couverture du code (total + rapport HTML dans htmlcov/)
+
+make test ARGS="tests/pytest/test_stripe_refund.py -k panier"   # cibler
+make e2e-visible LENTEUR=1500 ARGS="tests/e2e/test_panier_flow.py"   # suivre pas a pas (ms entre deux actions)
+make coverage FICHIERS="BaseBillet/services_panier.py"   # detail ligne a ligne de ces fichiers
+```
+
+Les deux suites exigent le serveur live (le script le verifie) : une partie des
+tests l'appelle en HTTP.
+
+**Prerequis de `make e2e` et `make e2e-visible`** : le serveur Django tourne derriere Traefik
+(alias `rsp` — `manage.py runserver` en mode daphne, requis
+pour les WebSockets), et Chromium est installe dans le conteneur :
+
+```bash
+# Le venv Poetry n'est pas /DjangoFiles/.venv : on demande son chemin a Poetry.
+VENV=$(docker exec lespass_django poetry env info -p)
+docker exec -u root lespass_django "$VENV/bin/playwright" install-deps chromium
+docker exec lespass_django poetry run playwright install chromium
+```
+
+**Ordre conseille** : lancer les E2E **avant** pytest. Les E2E creent de vraies
+ventes dans le tenant de developpement, qu'un test pytest comptant large peut
+ramasser.
+
+Un seul fichier, sans `make` :
+
+```bash
 docker exec lespass_django poetry run pytest tests/pytest/test_events_list.py -qs
 ```
-
-### E2E Playwright Python (~15 tests, ~1 min) — format cible
-
-```bash
-# Serveur Django actif requis (Traefik). Login instantane via force_login
-# (E2E_TEST_TOKEN dans .env, voir tests/README.md).
-docker exec lespass_django poetry run pytest tests/e2e/ -q
-```
-
-L'ancienne suite Playwright TypeScript a été entièrement migrée en Python
-puis supprimée (2026-06-11). Plus aucune dépendance Node/yarn pour les tests.
 
 Carte Stripe test : `4242 4242 4242 4242`, nom : Douglas Adams, exp : 12/42, CVC : 424.
 
@@ -395,12 +469,110 @@ configuration ruff**.
   (animations, transitions) — flaky en CI lent. Preferer les events natifs
   (`animationend`, `transitionend`, etc.) avec fallback timer reduit.
 
+## CHANGELOG — un fichier par chantier
+
+Chaque fonctionnalite, correction ou changement notable produit **un fichier** dans `CHANGELOG/`.
+Ce fichier sert deux lecteurs : le resume de ce qui a change, et la fiche « comment verifier a
+la main ».
+
+- **Nom :** `CHANGELOG/AAAA-MM-JJ-slug.md` — date du jour + slug court et parlant
+  (`newsletter-sommaire-ancres`). Un chantier sur plusieurs jours : on **edite le meme
+  fichier**, on ne le renomme pas.
+- **Quand :** en meme temps que le code, pas apres.
+- **Bilingue FR/EN** pour l'entete (titre, Quoi, Pourquoi). Les tests manuels peuvent rester
+  en francais.
+- **Migration :** toujours renseigner Oui ou Non.
+- **Refactoring sans impact utilisateur :** creer quand meme le fichier, avec la mention
+  « Refactoring interne / Internal refactoring ».
+- Pas de gros `CHANGELOG.md` unique : l'ordre chronologique vient du prefixe date et de
+  `git log`.
+
+Format :
+
+```markdown
+# Titre FR / Title EN
+
+**Date :** 2026-07-15
+**Migration :** Non   (si Oui : nom de la migration + commande)
+
+## Resume / Summary
+**Quoi / What :** description courte de ce qui a change.
+**Pourquoi / Why :** raison du changement.
+
+### Fichiers modifies / Modified files
+| Fichier / File | Changement / Change |
+|---|---|
+| `module/file.py` | Description courte |
+
+---
+
+## Comment tester (a la main) / Manual test
+### Test 1 — scenario nominal
+1. Etape 1
+2. Verification attendue
+
+### Test 2 — cas limites
+...
+```
+
+Le `---` separe les deux publics : au-dessus le resume, en dessous la verification a la main.
+
+## Specs et plans — `TECH_DOC/SESSIONS/`
+
+Les specs et plans d'implementation vivent dans `TECH_DOC/SESSIONS/<SUJET>/`.
+
+- **Un dossier par app Django ou par sujet transverse**, nom en MAJUSCULES
+  (`COMPTABILITE/`, `BOOKING/`, `MODE_EDITION_CAISSE/`).
+- C'est un **hub permanent** : il garde tous les chantiers passes et futurs du sujet. On ne
+  le jette pas a la fin d'une session.
+- **Avant de travailler sur un sujet, lire son `INDEX.md`** : il donne l'etat des chantiers,
+  les decisions prises et les liens vers les specs.
+
+Contenu d'un hub :
+
+| Fichier | Role |
+|---|---|
+| `INDEX.md` | Point d'entree : decisions, tableau des chantiers (numero, statut, spec) |
+| `SPEC.md` | Spec du chantier 01 (premier chantier du sujet) |
+| `CHANTIER-NN-slug.md` | Spec des chantiers suivants (`CHANTIER-02-imports-fec.md`) |
+
+Nouveau sujet : creer le dossier avec `INDEX.md` et `SPEC.md`. Nouveau chantier sur un sujet
+existant : ajouter `CHANTIER-NN-slug.md` et une ligne dans le tableau de l'`INDEX.md`.
+
+## Mettre a jour la production
+
+Le code arrive en production en deux temps : une **release** (l'image Docker du commit,
+construite sur la machine du mainteneur et poussee sur Docker Hub), puis la **mise a jour**
+du serveur, sans coupure : migration dans un conteneur jetable pendant que l'ancien code
+sert, puis workers gunicorn remplaces un par un. Sans migration a faire, `make update` prend
+la voie courte : pas besoin de release, une a deux minutes.
+
+```bash
+# Machine du mainteneur : main pousse, VERSION incremente sur main (docker login fait)
+make release                 # construit origin/main, quelle que soit la branche courante, et pousse :latest et :$VERSION
+REFAIRE_LA_BASE=1 make release   # idem en reconstruisant tout (systeme, venv)
+
+# Nouveau serveur, une fois : .env (secrets generes, valeurs A_REMPLIR), dossiers, controles
+make env                     # relancable : ne remplace jamais un .env existant, refait les controles
+
+# Serveur de production, dans byobu, a toute heure (attend la fin d'une sauvegarde en cours)
+make update                  # met la prod a jour sur le dernier commit pousse
+make update MIGRER=1         # force la migration (MIGRER=0 la saute ; EXECUTEUR=standard : un lieu apres l'autre)
+make update COMPLET=1        # sans migration, passe quand meme par l'image de la release
+make update_nuit             # programme make update a 02:05 avec at, cible figee maintenant (memes variables)
+```
+
+`make update` s'arrete avant de toucher a quoi que ce soit si les dependances, le
+`dockerfile`, le compose, supervisor ou nginx ont change : c'est alors une « grosse mise
+a jour », avec une coupure planifiee. Le journal de chaque passage est dans
+`logs/mise_a_jour_*.journal`. Detail (verrou avec la sauvegarde, grosse mise a jour, retour en
+arriere) : `TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md`.
+
 ## Docker
 
 | Conteneur | Role | Port |
 |-----------|------|------|
-| `lespass_django` | Django (Gunicorn) | 8002 |
-| `lespass_celery` | Celery worker + Beat | — |
+| `lespass_django` | Django : `runserver` lancé à la main (`rsp`) en dev, Gunicorn + Daphne en prod ; Celery worker + Beat sous supervisor (dev et prod) | 8002 |
 | `lespass_postgres` | PostgreSQL 13 | 5432 (interne) |
 | `lespass_redis` | Redis 7.2 (broker) | — |
 | `lespass_memcached` | Memcached 1.6 (cache) | — |
@@ -416,7 +588,11 @@ stripe listen --forward-to https://tibillet.localhost/api/webhook_stripe/ --skip
 
 ## Git
 
-**Ne jamais realiser d'operation git.** Pas de `git add`, `git commit`, `git push`, `git checkout`, `git branch`, etc. Le mainteneur s'en occupe.
+- **Humains :** avant d'ouvrir une pull request, venez en parler sur
+  [Discord](https://discord.gg/ecb5jtP7vY) : on construit ensemble.
+- **Agents IA :** voir [Git — regle absolue](#git--regle-absolue). Ne realise jamais
+  d'operation git sans poser la question a ton superviseur humain, et **jamais de
+  `Co-Authored-By`**.
 
 ## Check‑list avant merge
 

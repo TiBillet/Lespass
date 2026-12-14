@@ -551,9 +551,26 @@ def test_add_ticket_refuse_un_code_promo_inutilisable(lieu, defaut_du_code):
     elif defaut_du_code == "inactif":
         nom_du_code = creer_code_promo(concert.produit, is_active=False).name
     elif defaut_du_code == "epuise":
-        nom_du_code = creer_code_promo(
-            concert.produit, usage_limit=1, usage_count=1
-        ).name
+        # Limite de 1, et un billet déjà vendu avec le code : le compte vient des
+        # lignes de vente (PromotionalCode.nombre_d_utilisations).
+        # / Limit of 1, one ticket already sold with the code.
+        from BaseBillet.models import LigneArticle, PriceSold, ProductSold
+
+        code_epuise = creer_code_promo(concert.produit, usage_limit=1)
+        produit_vendu, _produit_vendu_cree = ProductSold.objects.get_or_create(
+            product=concert.produit, event=concert.evenement
+        )
+        tarif_vendu = PriceSold.objects.create(
+            productsold=produit_vendu, price=concert.tarif, prix=concert.tarif.prix
+        )
+        LigneArticle.objects.create(
+            pricesold=tarif_vendu,
+            qty=Decimal("1"),
+            amount=900,
+            status=LigneArticle.VALID,
+            promotional_code=code_epuise,
+        )
+        nom_du_code = code_epuise.name
     else:
         autre_billetterie = creer_evenement_avec_tarif(prix="5.00")
         nom_du_code = creer_code_promo(autre_billetterie.produit).name
@@ -843,12 +860,13 @@ def test_un_visiteur_anonyme_ne_recoit_pas_de_cookie_de_session(lieu):
     assert Session.objects.count() == sessions_avant
 
 
-def test_add_resource_arrondit_l_estimation_au_centime(lieu):
-    """Créneaux de 40 minutes pris trois fois, à 10 €/h : l'estimation vaut 20,00 €, arrondie
-    au centime comme le prix vendu à la facturation. Sans arrondi, la division par 60 donne un
-    nombre à 28 décimales, affiché tel quel dans le panier et tronqué dans le total.
-    / Three 40-minute slots at 10 €/h: the estimate is 20.00 €, rounded to the cent like the
-    sold price at checkout."""
+def test_add_resource_arrondit_l_estimation_au_centime_par_creneau(lieu):
+    """Créneaux de 40 minutes pris trois fois, à 10 €/h : un créneau vaut 6,666… €, arrondi
+    à 6,67 €, et trois créneaux valent 3 × 6,67 = 20,01 € (TECH_DOC/SESSIONS/BOOKING/CHANTIER-02-prix-par-creneau.md,
+    R1). Sans arrondi, la division par 60 donne un nombre à 28 décimales, affiché tel quel
+    dans le panier et tronqué dans le total.
+    / Three 40-minute slots at 10 €/h: one slot is 6.666… €, rounded to 6.67 €, so three
+    slots are 3 × 6.67 = 20.01 € (R1)."""
     from decimal import Decimal
 
     from BaseBillet.services_panier import PanierSession
@@ -864,9 +882,9 @@ def test_add_resource_arrondit_l_estimation_au_centime(lieu):
         slot_count="3",
     )
 
-    assert Decimal(item["total_estimation"]) == Decimal("20.00")
-    assert item["total_estimation"] == "20.00"
-    assert panier.calcul_total_centimes() == 2000
+    assert Decimal(item["total_estimation"]) == Decimal("20.01")
+    assert item["total_estimation"] == "20.01"
+    assert panier.calcul_total_centimes() == 2001
 
 
 def test_add_membership_refuse_la_meme_adhesion_deux_fois(lieu):

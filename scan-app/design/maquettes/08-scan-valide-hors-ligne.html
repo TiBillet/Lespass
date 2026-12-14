@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="color-scheme" content="light dark">
+  <title>Valide hors ligne · Scan TiBillet</title>
+  <link rel="stylesheet" href="../css/theme-tibillet.css">
+</head>
+<!--
+MAQUETTE 08 — RETOUR « VALIDE (HORS LIGNE) »
+/ Mockup 08 — "Valid (offline)" feedback
+
+Meme aplat vert que « Valide » : la personne peut entrer.
+La difference se voit et se lit : pastille encre « Hors ligne » sous le mot,
+et une phrase qui dit ce que le telephone n'a PAS pu verifier.
+Le billet est stocke « en attente » et sera envoye au retour du reseau.
+-->
+<body class="ecran" data-testid="ecran-scan">
+  <section class="retour-scan retour-scan--valide" role="alert" aria-labelledby="retour-scan-mot" data-testid="retour-scan" data-etat="valide-hors-ligne">
+    <div class="retour-scan__tete">
+      <span class="retour-scan__icone icone icone--valide" aria-hidden="true"></span>
+      <h1 class="retour-scan__mot" id="retour-scan-mot" data-testid="retour-scan-mot">Valide</h1>
+      <p class="retour-scan__mention" data-testid="retour-scan-hors-ligne">
+        <span class="icone icone--hors-ligne" aria-hidden="true"></span>
+        Hors ligne
+      </p>
+      <p class="retour-scan__raison" data-testid="retour-scan-raison">Signature du billet vérifiée sur ce téléphone</p>
+    </div>
+
+    <p class="retour-scan__note" data-testid="retour-scan-note">
+      Sans réseau, l'app ne voit ni les annulations, ni les impayés, ni les entrées scannées par un autre téléphone.
+    </p>
+
+    <dl class="retour-scan__details" data-testid="retour-scan-details">
+      <div class="retour-scan__ligne">
+        <dt class="retour-scan__libelle">Envoi au serveur</dt>
+        <dd class="retour-scan__valeur" data-testid="retour-scan-envoi">Dès le retour du réseau</dd>
+      </div>
+    </dl>
+
+    <div class="retour-scan__actions">
+      <button class="retour-scan__continuer" type="button" data-testid="retour-scan-continuer">
+        Continuer le scan
+      </button>
+    </div>
+  </section>
+</body>
+</html>

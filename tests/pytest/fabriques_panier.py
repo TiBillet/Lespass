@@ -194,20 +194,23 @@ def requete_avec_session(utilisateur=None):
     return requete
 
 
-def client_connecte(utilisateur=None):
+def client_connecte(utilisateur=None, langue="en"):
     """
     Client de test Django sur le tenant `lespass`, connecté si un utilisateur est donné.
     / Django test client on the `lespass` tenant, logged in when a user is given.
 
     Un client neuf par test : la session de `force_login` est écrite en base, et le rollback
     de fin de test l'efface. Un client partagé entre tests redeviendrait anonyme en silence.
-    `HTTP_ACCEPT_LANGUAGE="en"` : les messages sont rendus en anglais, comme les textes
-    source du panier.
     / A fresh client per test: the force_login session lives in the DB and is rolled back.
+
+    `langue` est envoyée dans l'en-tête Accept-Language : les messages de la réponse sont
+    rendus dans cette langue. Un test qui vérifie un texte français passe `langue="fr"`.
+    Avec "en", un texte qui a une traduction anglaise est rendu en anglais.
+    / `langue` is sent as Accept-Language. A test checking French text passes langue="fr".
     """
     from django.test import Client
 
-    client = Client(HTTP_HOST="lespass.tibillet.localhost", HTTP_ACCEPT_LANGUAGE="en")
+    client = Client(HTTP_HOST="lespass.tibillet.localhost", HTTP_ACCEPT_LANGUAGE=langue)
     if utilisateur is not None:
         client.force_login(utilisateur)
     return client
@@ -224,6 +227,7 @@ def creer_evenement_avec_tarif(
     categorie=None,
     jauge_max=100,
     jours_avant_l_evenement=7,
+    delai_d_annulation_en_jours=0,
     duree_en_heures=2,
     max_par_personne_evenement=None,
     max_par_personne_produit=None,
@@ -239,6 +243,10 @@ def creer_evenement_avec_tarif(
     Avec `Product.FREERES` (réservation gratuite), le tarif à 0 € est créé automatiquement
     par le signal post_save de Product : on le réutilise (piège 12.16).
     / Default category is paid tickets. With FREERES, the 0 € price is auto-created.
+
+    `delai_d_annulation_en_jours` : 0 par défaut, pour que le client puisse annuler même
+    un événement proche. Un test du délai d'annulation le fixe lui-même.
+    / Zero-day cancellation deadline by default; a deadline test sets its own.
 
     Rend un objet avec `evenement`, `produit`, `tarif`.
     """
@@ -256,6 +264,7 @@ def creer_evenement_avec_tarif(
         end_datetime=debut + timedelta(hours=duree_en_heures),
         jauge_max=jauge_max,
         max_per_user=max_par_personne_evenement,
+        refund_deadline=delai_d_annulation_en_jours,
     )
     produit = Product.objects.create(
         name=f"{PREFIXE_DE_TEST} billet {identifiant}",

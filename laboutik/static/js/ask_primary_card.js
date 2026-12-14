@@ -56,8 +56,12 @@ async function loadConfigFile(typeApp) {
     configFile = await cordovaReadConfFile()
   }
   state['configFile'] = configFile
-  // set type application
-  state['typeApp'] = state.configFile.type_app
+  // Pas de fichier de configuration (navigateur d'un admin, sans application
+  // Cordova ni serveur local) : on garde le type_app reçu du serveur.
+  // / No config file (admin browser): keep the type_app sent by the server.
+  if (configFile !== null) {
+    state['typeApp'] = configFile.type_app
+  }
 }
 
 /**

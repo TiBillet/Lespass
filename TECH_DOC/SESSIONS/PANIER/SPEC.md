@@ -266,8 +266,9 @@ dire que le défaut existe aussi sans panier.
 - **C4 — Code promo « global » du panier** : `set_promo_code()`, `clear_promo_code()`,
   `promo_code()`, les actions `/panier/promo_code/` : aucun gabarit ne les appelle et
   `materialiser()` les ignore.
-- **C6 — `usage_limit` d'un code promo jamais appliqué** : `usage_count` n'est incrémenté nulle
-  part (les deux parcours).
+- **C6 — corrigé le 2026-12-07** : le champ `usage_count` est supprimé. Le compte est calculé
+  à partir des lignes de vente (`PromotionalCode.nombre_d_utilisations()`), et `usage_limit` est
+  appliqué (CHANGELOG/2026-12-07-code-promo-nombre-d-utilisations.md).
 - **C7 — Code promo sur adhésion ou ressource** : noté sur la ligne, jamais déduit ; aucun
   formulaire ne le propose.
 - Détails : docstring d'`add_resource` copiée d'`add_membership` ; `add_resource` stocke la

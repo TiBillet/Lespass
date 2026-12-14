@@ -1,0 +1,15 @@
+{% comment %}
+MARQUEUR « ARTICLES MODIFIÉS » — message WebSocket du mode édition
+/ "Articles changed" marker — edit mode WebSocket message
+
+LOCALISATION : laboutik/templates/laboutik/partial/hx_articles_modifies.html
+
+Envoyé à toutes les caisses du lieu par
+wsocket/broadcast.py:prevenir_les_caisses_que_les_articles_ont_change().
+L'extension ws de htmx remplace hors bande le marqueur de l'écran de vente
+(même id, rendu sans data-en-attente par common_user_interface.html). articles.js
+lit data-en-attente="true" après le message et recharge la grille quand la caisse
+est libre. Le marqueur ne porte aucune donnée.
+/ OOB marker: articles.js reloads the grid once the POS is free.
+{% endcomment %}
+<div id="caisse-articles-modifies" hx-swap-oob="outerHTML" data-en-attente="true" hidden data-testid="caisse-articles-modifies"></div>

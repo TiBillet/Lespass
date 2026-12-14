@@ -10,10 +10,12 @@ Données créées :
 - Planning hebdomadaire "Salles de répét' weekend" (sam–dim, 3 créneaux × 180 min).
 - Planning hebdomadaire "Résidence et concert" (tous les jours, 10h–18h et 18h–minuit).
 - Produits communs : Coworking, Imprimante 3D, Petite salle, Grande salle,
-  Salle de résidence et concert.
+  Salle de résidence et concert, Atelier de réparation.
 - Ressources liées à ces produits : Coworking (capacité 3), Imprimante 3D (capacité 1),
   Petite salle, Grande salle et Salle de résidence et concert (groupe "Salle de répét'",
-  capacité 1 chacune).
+  capacité 1 chacune), Atelier de réparation (capacité 1, tarif à prix libre).
+- L'Atelier de réparation montre un tarif à prix libre sur des créneaux de 3 heures :
+  minimum 5 €/h, affiché « prix libre dès 15 € / créneau ».
 - La Salle de résidence et concert est bloquée par tous les événements du lieu
   (Event.ressource_bloquee), sauf ceux des tests.
 - Bénévolat (spec TECH_DOC/SESSIONS/TODO/BENEVOLAT-planning-besoins.md) :
@@ -21,7 +23,9 @@ Données créées :
     20h–22h, plus « Grand ménage » le mercredi 10h–13h ;
   - "Festival" : planning ponctuel, un jeudi dans 3 mois : installation (jeudi), soirées
     de vendredi et samedi en runs de 2h de 16h à 4h, désinstallation (lundi et mardi) ;
-  - des inscriptions de 6 bénévoles de démo, pour montrer tous les états d'un créneau.
+  - des inscriptions de 6 bénévoles de démo, pour montrer tous les états d'un créneau ;
+  - un historique du "Bar associatif" sur les 12 semaines passées, avec des inscriptions,
+    pour que le bilan des heures et le passé du planning aient quelque chose à montrer.
 
 La commande est idempotente — get_or_create / update_or_create à chaque appel.
 Elle s'appuie sur le contexte tenant de l'appelant (pas de schema_context interne).
@@ -40,17 +44,21 @@ schema_context remplace par un FakeTenant.
 / tenant_context, NOT schema_context: Event.save() reads connection.tenant.
 """
 import datetime
+import os
 
-import requests
-
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
 
 from dateutil.relativedelta import relativedelta
 
 from AuthBillet.utils import get_or_create_user
-from BaseBillet.models import Event, Price, Product
-from booking.benevolat import aujourd_hui_au_lieu, creer_les_besoins_de_la_semaine_type
+from BaseBillet.models import Configuration, Event, Price, Product
+from booking.benevolat import (
+    aujourd_hui_au_lieu,
+    creer_des_besoins_pour_ces_lignes,
+    creer_les_besoins_de_la_semaine_type,
+)
 from booking.models import (
     BesoinBenevole,
     Calendar,
@@ -63,6 +71,13 @@ from booking.models import (
     ResourceGroup,
     TacheBenevole,
     WeeklyOpening,
+)
+
+
+# Images de démo commitées dans le dépôt, partagées avec demo_data_v2.
+# / Demo images committed in the repo, shared with demo_data_v2.
+DOSSIER_DES_IMAGES_DE_DEMO = os.path.join(
+    settings.BASE_DIR, "Administration", "fixtures", "demo_events"
 )
 
 
@@ -84,7 +99,8 @@ class Command(BaseCommand):
         )
         self._bloquer_la_salle_de_concert_pendant_les_evenements(products_by_name)
         benevoles = self._create_benevoles()
-        self._create_planning_bar(calendrier, benevoles)
+        planning_du_bar = self._create_planning_bar(calendrier, benevoles)
+        self._create_historique_du_bar(planning_du_bar, benevoles)
         self._create_planning_festival(benevoles)
 
         self.stdout.write(self.style.SUCCESS("Données booking créées avec succès."))
@@ -241,13 +257,12 @@ class Command(BaseCommand):
 
         LOCALISATION : booking/management/commands/create_booking_fixtures.py
 
-        Les champs nom, descriptions et image sont sur le modèle Product.
+        Les champs nom et descriptions sont sur le modèle Product.
         Chaque ressource est ensuite liée à des tarifs via une ManyToMany.
-        / Name, descriptions and image live on the Product model.
+        L'image n'est pas posée ici : elle est sur la ressource (_create_resources).
+        / Name and descriptions live on the Product model.
         Each resource is then linked to prices through a ManyToMany.
-
-        Les images sont téléchargées depuis picsum.photos.
-        / Images are downloaded from picsum.photos.
+        The image is not set here: it lives on the resource (_create_resources).
         """
         products_data = [
             {
@@ -257,7 +272,6 @@ class Command(BaseCommand):
                     "Espace de travail partagé, 3 postes disponibles simultanément. "
                     "Prises, WiFi haut débit, café."
                 ),
-                "image_url": "https://picsum.photos/seed/coworking/800/400",
                 "price_name": "Créneau 1h",
                 "price": 5.00,
             },
@@ -268,7 +282,6 @@ class Command(BaseCommand):
                     "Imprimante FDM Prusa MK4. Filament PLA fourni. "
                     "Formation obligatoire avant première utilisation."
                 ),
-                "image_url": "https://picsum.photos/seed/imprimante3d/800/400",
                 "price_name": "Créneau 1h",
                 "price": 8.00,
             },
@@ -279,7 +292,6 @@ class Command(BaseCommand):
                     "Salle de répétition insonorisée, 20 m². "
                     "Batterie, amplis et câblage inclus. Capacité : 4 musiciens."
                 ),
-                "image_url": "https://picsum.photos/seed/petitesalle/800/400",
                 "price_name": "Répétition 1h",
                 "price": 12.00,
             },
@@ -290,7 +302,6 @@ class Command(BaseCommand):
                     "Grande salle de répétition, 40 m². Scène surélevée, sono complète. "
                     "Idéale pour les groupes de 6 personnes et plus."
                 ),
-                "image_url": "https://picsum.photos/seed/grandesalle/800/400",
                 "price_name": "Répétition 1h",
                 "price": 18.00,
             },
@@ -303,9 +314,21 @@ class Command(BaseCommand):
                     "elle est réservée aux concerts du lieu : ces créneaux sont bloqués "
                     "automatiquement par la programmation."
                 ),
-                "image_url": "https://picsum.photos/seed/residenceconcert/800/400",
                 "price_name": "Journée ou soirée",
                 "price": 60.00,
+            },
+            {
+                "name": "Atelier de réparation",
+                "short_description": "Atelier vélo et petit électroménager, à prix libre.",
+                "long_description": (
+                    "Établis, outillage et pièces de récupération. "
+                    "Chacun donne ce qu'il peut, à partir de 15 € les 3 heures."
+                ),
+                "price_name": "Participation libre",
+                # Tarif à prix libre : `price` est le minimum horaire.
+                # / Pay-what-you-want price: `price` is the hourly minimum.
+                "price": 5.00,
+                "free_price": True,
             },
         ]
 
@@ -321,27 +344,12 @@ class Command(BaseCommand):
                 },
             )
 
-            if data.get("image_url") and not product.img:
-                try:
-                    response = requests.get(data["image_url"], timeout=10)
-                    response.raise_for_status()
-                    product.img.save(
-                        f"resource_{data['name'].replace(' ', '_').lower()}.jpg",
-                        ContentFile(response.content),
-                        save=True,
-                    )
-                except requests.RequestException as erreur_telechargement:
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"Image non téléchargée pour {data['name']} : {erreur_telechargement}"
-                        )
-                    )
-
             Price.objects.update_or_create(
                 product=product,
                 name=data["price_name"],
                 defaults={
                     "prix": data["price"],
+                    "free_price": data.get("free_price", False),
                     "publish": True,
                 },
             )
@@ -359,9 +367,15 @@ class Command(BaseCommand):
         LOCALISATION : booking/management/commands/create_booking_fixtures.py
 
         Les champs spécifiques (calendrier, planning, capacité, groupe)
-        restent sur le modèle Resource. Le nom et l'image viennent du produit lié.
+        restent sur le modèle Resource. Les tarifs viennent du produit lié.
         / Specific fields (calendar, schedule, capacity, group) stay on Resource.
-        Name and image come from the linked product.
+        Prices come from the linked product.
+
+        L'image est posée sur la ressource : c'est Resource.img que les pages
+        /booking/ affichent. Elle est lue dans Administration/fixtures/demo_events/,
+        des fichiers commités : aucun appel réseau.
+        / The image is set on the resource: /booking/ pages show Resource.img.
+        It is read from committed files in Administration/fixtures/demo_events/.
 
         Le groupe est facultatif : il sert seulement à ranger l'affichage.
         / The group is optional: it only organises the display.
@@ -378,6 +392,8 @@ class Command(BaseCommand):
         - Salle de résidence et concert (capacité 1) — tous les jours, journée
           et soirée. Horizon de 90 jours : les événements de démo sont tirés
           entre +7 et +90 jours (demo_data_v2), leurs blocages doivent être visibles.
+        - Atelier de réparation (capacité 1, groupe "Ressource") — planning week-end,
+          créneaux de 3 heures, tarif à prix libre.
         """
         groupe_repet, _created = ResourceGroup.objects.get_or_create(
             name="Salle de répét'",
@@ -398,6 +414,7 @@ class Command(BaseCommand):
                 "weekly_opening": coworking_opening,
                 "capacity": 3,
                 "group": groupe_espace,
+                "image_file": "event-01.jpg",
             },
             {
                 "name": "Imprimante Bambu Lab",
@@ -407,6 +424,7 @@ class Command(BaseCommand):
                 "weekly_opening": coworking_opening,
                 "capacity": 1,
                 "group": groupe_ressource,
+                "image_file": "event-02.jpg",
             },
             {
                 "name": "Petite salle #1",
@@ -416,6 +434,7 @@ class Command(BaseCommand):
                 "weekly_opening": repet_opening,
                 "capacity": 1,
                 "group": groupe_repet,
+                "image_file": "event-03.jpg",
             },
             {
                 "name": "Grande salle #1",
@@ -425,6 +444,7 @@ class Command(BaseCommand):
                 "weekly_opening": repet_opening,
                 "capacity": 1,
                 "group": groupe_repet,
+                "image_file": "event-04.jpg",
             },
             {
                 "name": "Salle de résidence et concert",
@@ -435,6 +455,17 @@ class Command(BaseCommand):
                 "capacity": 1,
                 "group": groupe_repet,
                 "booking_horizon_days": 90,
+                "image_file": "event-05.jpg",
+            },
+            {
+                "name": "Atelier de réparation",
+                "description": "Un atelier partagé pour réparer plutôt que jeter.",
+                "product_name": "Atelier de réparation",
+                "calendar": calendrier,
+                "weekly_opening": repet_opening,
+                "capacity": 1,
+                "group": groupe_ressource,
+                "image_file": "event-06.jpg",
             },
         ]
 
@@ -451,10 +482,23 @@ class Command(BaseCommand):
             # / Horizon only when given: otherwise the model default (28 days).
             if "booking_horizon_days" in data:
                 champs_de_la_ressource["booking_horizon_days"] = data["booking_horizon_days"]
-            Resource.objects.update_or_create(
+            ressource, _created = Resource.objects.update_or_create(
                 product=products_by_name[data["product_name"]],
                 defaults=champs_de_la_ressource,
             )
+
+            # On ne remplace pas une image déjà posée (commande idempotente).
+            # / An existing image is kept (idempotent command).
+            if not ressource.img:
+                chemin_de_l_image = os.path.join(
+                    DOSSIER_DES_IMAGES_DE_DEMO, data["image_file"]
+                )
+                with open(chemin_de_l_image, "rb") as fichier_image:
+                    ressource.img.save(
+                        f"resource_{data['product_name'].replace(' ', '_').lower()}.jpg",
+                        ContentFile(fichier_image.read()),
+                        save=True,
+                    )
 
     def _bloquer_la_salle_de_concert_pendant_les_evenements(self, products_by_name):
         """
@@ -512,12 +556,12 @@ class Command(BaseCommand):
         :return: liste de comptes
         """
         personnes = [
-            ("arthur.dent@h2g2.org", "Arthur", "Dent"),
-            ("ford.prefect@h2g2.org", "Ford", "Prefect"),
-            ("trillian@h2g2.org", "Trillian", "Astra"),
-            ("zaphod@h2g2.org", "Zaphod", "Beeblebrox"),
-            ("marvin@h2g2.org", "Marvin", "Android"),
-            ("slartibartfast@h2g2.org", "Slartibartfast", "Magrathea"),
+            ("arthur.dent@example.org", "Arthur", "Dent"),
+            ("ford.prefect@example.org", "Ford", "Prefect"),
+            ("trillian@example.org", "Trillian", "Astra"),
+            ("zaphod@example.org", "Zaphod", "Beeblebrox"),
+            ("marvin@example.org", "Marvin", "Android"),
+            ("slartibartfast@example.org", "Slartibartfast", "Magrathea"),
         ]
         benevoles = []
         for email, prenom, nom in personnes:
@@ -610,6 +654,60 @@ class Command(BaseCommand):
         self._inscrire(creneaux_du_bar_20h[2], [slartibartfast])
         self._inscrire(creneaux_de_menage[0], [marvin, slartibartfast])
         return planning
+
+    def _create_historique_du_bar(self, planning, benevoles):
+        """
+        Les 12 semaines passées du bar, avec des inscriptions : de quoi remplir le bilan
+        des heures (admin, « Bilan des heures ») et le passé du planning.
+        / The bar's past 12 weeks, with sign-ups, to fill the hours report.
+
+        Les créneaux viennent de la semaine type du planning, jusqu'à hier (jours fermés
+        sautés). Le nombre d'inscrits suit un motif fixe, pour avoir des créneaux pleins,
+        à moitié, vides et avec un renfort. Pas de hasard : deux lancements donnent les
+        mêmes données.
+        / Slots come from the template week, up to yesterday. Fixed sign-up pattern.
+
+        Créé une seule fois : si le planning a déjà des créneaux passés, on n'y touche pas.
+        / Created once: left alone if the planning already has past slots.
+        """
+        aujourd_hui = aujourd_hui_au_lieu()
+        le_planning_a_deja_un_passe = planning.besoins.filter(date__lt=aujourd_hui).exists()
+        if le_planning_a_deja_un_passe:
+            return
+
+        lundi_de_cette_semaine = aujourd_hui - datetime.timedelta(days=aujourd_hui.weekday())
+        premier_jour_de_l_historique = lundi_de_cette_semaine - datetime.timedelta(weeks=12)
+        hier = aujourd_hui - datetime.timedelta(days=1)
+        lignes_de_la_semaine_type = list(planning.semaine_type.all())
+        creer_des_besoins_pour_ces_lignes(
+            planning, lignes_de_la_semaine_type, premier_jour_de_l_historique, hier,
+        )
+
+        # Nombre d'inscrits, créneau après créneau (2 postes souhaités) : 3 = un renfort.
+        # / Sign-ups per slot, in turn (2 wanted): 3 = one extra.
+        motif_du_nombre_d_inscrits = [2, 1, 2, 2, 0, 3, 1, 2]
+        besoins_passes = planning.besoins.filter(
+            date__gte=premier_jour_de_l_historique, date__lte=hier,
+        ).order_by("date", "heure_debut")
+
+        fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+        for numero_du_creneau, besoin in enumerate(besoins_passes):
+            nombre_d_inscrits = motif_du_nombre_d_inscrits[numero_du_creneau % len(motif_du_nombre_d_inscrits)]
+
+            # On tourne dans la liste des bénévoles : chacun tient des créneaux différents.
+            # / Rotate through the volunteers.
+            personnes_du_creneau = []
+            for rang in range(nombre_d_inscrits):
+                personnes_du_creneau.append(benevoles[(numero_du_creneau + rang) % len(benevoles)])
+            self._inscrire(besoin, personnes_du_creneau)
+
+            # L'inscription date de trois jours avant le créneau, comme une vraie : sinon
+            # le récap quotidien de demain les compterait toutes comme nouvelles.
+            # / Sign-up dated 3 days before the slot, so tomorrow's recap ignores it.
+            inscrit_le = datetime.datetime.combine(
+                besoin.date - datetime.timedelta(days=3), datetime.time(12), tzinfo=fuseau_du_lieu,
+            )
+            besoin.inscriptions.update(created_at=inscrit_le)
 
     def _create_planning_festival(self, benevoles):
         """

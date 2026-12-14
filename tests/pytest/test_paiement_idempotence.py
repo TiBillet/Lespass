@@ -15,6 +15,9 @@ Lancement / Run:
     docker exec lespass_django poetry run pytest tests/pytest/test_paiement_idempotence.py -v
 """
 
+from fabriques_responsable_caisse import (
+    ouvrir_la_caisse_pour_ce_compte,
+)
 import sys
 
 sys.path.insert(0, "/DjangoFiles")
@@ -97,6 +100,9 @@ class TestPaiementIdempotence(FastTenantTestCase):
 
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.admin)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.admin)
 
     def _poster_paiement_especes(self, cle_idempotence):
         """

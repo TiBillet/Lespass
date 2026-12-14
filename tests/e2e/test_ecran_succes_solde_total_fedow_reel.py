@@ -96,6 +96,7 @@ def _crediter_la_monnaie_locale(django_shell, email, montant_centimes):
 
 def _fabriquer_une_carte(
     page,
+    login_as,
     django_shell,
     local_centimes,
     fill_stripe_card=None,
@@ -110,7 +111,7 @@ def _fabriquer_une_carte(
     """
     carte = _creer_une_carte_neuve_chez_l_ancien_fedow_seulement(django_shell)
     email = f"e2e-solde-{uuid_module.uuid4().hex[:8]}@tibillet.test"
-    _lier_la_carte_par_son_qrcode(page, carte["qrcode_uuid"], email)
+    _lier_la_carte_par_son_qrcode(page, login_as, django_shell, carte["qrcode_uuid"], email)
 
     if fill_stripe_card is not None:
         recharge = _recharger_du_fed_en_ligne(
@@ -178,6 +179,7 @@ def _solde_total_a_l_ecran(page):
 def test_local_suffisant_le_total_compte_le_fed_reel(
     page,
     pos_page,
+    login_as,
     django_shell,
     fill_stripe_card,
     soumettre_paiement_stripe,
@@ -189,7 +191,7 @@ def test_local_suffisant_le_total_compte_le_fed_reel(
     / Local pays all. Screen: 1.50 € paid, 6.50 € total. Real FED stays at 3.00 €.
     """
     carte = _fabriquer_une_carte(
-        page, django_shell, 500, fill_stripe_card, soumettre_paiement_stripe
+        page, login_as, django_shell, 500, fill_stripe_card, soumettre_paiement_stripe
     )
 
     _vendre_des_cafes(page, pos_page, comptoir_du_cafe, carte["tag"], quantite=1)
@@ -207,6 +209,7 @@ def test_local_suffisant_le_total_compte_le_fed_reel(
 def test_local_partiel_et_fed_suffisant_contre_le_fed_reel(
     page,
     pos_page,
+    login_as,
     django_shell,
     fill_stripe_card,
     soumettre_paiement_stripe,
@@ -218,7 +221,7 @@ def test_local_partiel_et_fed_suffisant_contre_le_fed_reel(
     / 1.00 € local, 0.50 € FED. TiBillet row, total 2.50 €, as on the Fedow server.
     """
     carte = _fabriquer_une_carte(
-        page, django_shell, 100, fill_stripe_card, soumettre_paiement_stripe
+        page, login_as, django_shell, 100, fill_stripe_card, soumettre_paiement_stripe
     )
 
     _vendre_des_cafes(page, pos_page, comptoir_du_cafe, carte["tag"], quantite=1)
@@ -235,6 +238,7 @@ def test_local_partiel_et_fed_suffisant_contre_le_fed_reel(
 def test_local_et_fed_insuffisants_le_reste_en_especes_contre_le_fed_reel(
     page,
     pos_page,
+    login_as,
     django_shell,
     fill_stripe_card,
     soumettre_paiement_stripe,
@@ -246,7 +250,7 @@ def test_local_et_fed_insuffisants_le_reste_en_especes_contre_le_fed_reel(
     / Three coffees: 0.50 € in cash. Card emptied: 0.00 € on screen and on Fedow.
     """
     carte = _fabriquer_une_carte(
-        page, django_shell, 100, fill_stripe_card, soumettre_paiement_stripe
+        page, login_as, django_shell, 100, fill_stripe_card, soumettre_paiement_stripe
     )
 
     _vendre_des_cafes(page, pos_page, comptoir_du_cafe, carte["tag"], quantite=3)
@@ -259,6 +263,7 @@ def test_local_et_fed_insuffisants_le_reste_en_especes_contre_le_fed_reel(
 def test_local_insuffisant_sans_fed_le_reste_en_especes_contre_le_fed_reel(
     page,
     pos_page,
+    login_as,
     django_shell,
     comptoir_du_cafe,  # noqa: F811
 ):
@@ -267,7 +272,7 @@ def test_local_insuffisant_sans_fed_le_reste_en_especes_contre_le_fed_reel(
     caissier encaisse 0,50 € en espèces. Pas de ligne TiBillet, 0,00 € au total.
     / 1.00 € local, no FED, 0.50 € in cash. No TiBillet row, 0.00 € total.
     """
-    carte = _fabriquer_une_carte(page, django_shell, 100)
+    carte = _fabriquer_une_carte(page, login_as, django_shell, 100)
 
     _vendre_des_cafes(page, pos_page, comptoir_du_cafe, carte["tag"], quantite=1)
     _regler_le_reste_en_especes(page, "1,00", "0,50")

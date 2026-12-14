@@ -11,7 +11,8 @@ import argparse
 import json
 import uuid
 
-from BaseBillet.models import Product, ProductSold, Price, PriceSold, LigneArticle, PaymentMethod, SaleOrigin
+from BaseBillet.models import Product, Price, PriceSold, LigneArticle, PaymentMethod, SaleOrigin
+from BaseBillet.services_vente import obtenir_ou_creer_produit_vendu
 from BaseBillet.tasks import send_sale_to_laboutik, send_payment_success_admin, send_payment_success_user
 from fedow_connect.fedow_api import FedowAPI
 from fedow_connect.utils import dround
@@ -91,7 +92,7 @@ docker exec lespass_django poetry run python manage.py launch_payment user@examp
                 name=_('Sale via management command'), 
                 categorie_article=Product.QRCODE_MA
             )[0]
-            product_sold = ProductSold.objects.get_or_create(product=product)[0]
+            product_sold = obtenir_ou_creer_produit_vendu(produit=product, evenement=None)
             price_val = dround(Decimal(amount) / 100)
             price = Price.objects.get_or_create(
                 name=f"{price_val}€", 
