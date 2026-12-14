@@ -5619,8 +5619,8 @@ msgstr "including %(nombre)s to validate"
 #, python-format
 msgid "%(nombre)s contribution (%(montant)s)"
 msgid_plural "%(nombre)s contributions (%(montant)s)"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(nombre)s contribution (%(montant)s)"
+msgstr[1] "%(nombre)s contributions (%(montant)s)"
 
 #: Administration/recap_quotidien.py:980 Administration/recap_quotidien.py:1446
 #, python-format
@@ -5653,8 +5653,8 @@ msgstr "Cancellations and refunds"
 #, python-format
 msgid "%(libelle)s (%(nombre)s fois, la dernière le %(date)s)"
 msgid_plural "%(libelle)s (%(nombre)s fois, la dernière le %(date)s)"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(libelle)s (%(nombre)s time, last on %(date)s)"
+msgstr[1] "%(libelle)s (%(nombre)s times, last on %(date)s)"
 
 #: Administration/recap_quotidien.py:1266
 msgid "Alertes à régler"
@@ -6043,13 +6043,11 @@ msgid "Créneaux tenus"
 msgstr "Slots held"
 
 #: Administration/templates/admin/booking/bilan_benevolat.html:127
-#, fuzzy, python-format
-#| msgid "%(nombre)s vote"
-#| msgid_plural "%(nombre)s votes"
+#, python-format
 msgid "%(nombre)s personne"
 msgid_plural "%(nombre)s personnes"
-msgstr[0] "%(nombre)s vote"
-msgstr[1] "%(nombre)s votes"
+msgstr[0] "%(nombre)s person"
+msgstr[1] "%(nombre)s people"
 
 #: Administration/templates/admin/booking/bilan_benevolat.html:131
 #, python-format
@@ -6108,8 +6106,8 @@ msgstr "View preview"
 #, python-format
 msgid "Confirmer : créer %(nombre)s besoin"
 msgid_plural "Confirmer : créer %(nombre)s besoins"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Confirm: create %(nombre)s need"
+msgstr[1] "Confirm: create %(nombre)s needs"
 
 #: Administration/templates/admin/booking/planning_repeter.html:80
 msgid "Aperçu"
@@ -6630,8 +6628,8 @@ msgstr "Debit = credit"
 #, python-format
 msgid "Calculée sur %(nombre)s clôture journalière."
 msgid_plural "Calculée sur %(nombre)s clôtures journalières."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Calculated over %(nombre)s daily closure."
+msgstr[1] "Calculated over %(nombre)s daily closures."
 
 #: Administration/templates/admin/comptable/balance.html:191
 msgid ""
@@ -8009,12 +8007,11 @@ msgid "aucune clôture"
 msgstr "no closure"
 
 #: Administration/templates/admin/partials/dashboard_chiffres.html:183
-#, fuzzy, python-format
-#| msgid "Clôture n° %(numero)s"
+#, python-format
 msgid "Clôture : %(jours)s"
 msgid_plural "%(nombre)s clôtures : %(jours)s"
-msgstr[0] "Closure no. %(numero)s"
-msgstr[1] "Closure no. %(numero)s"
+msgstr[0] "Closure: %(jours)s"
+msgstr[1] "%(nombre)s closures: %(jours)s"
 
 #: Administration/templates/admin/partials/dashboard_chiffres.html:193
 msgid "identique au calcul"
@@ -12074,8 +12071,8 @@ msgid ""
 msgid_plural ""
 "Limite de %(max)s billets « %(produit)s » par personne. Demandés : "
 "%(demandes)s, déjà au panier : %(panier)s, déjà réservés : %(deja)s."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Limit of %(max)s “%(produit)s” ticket per person. Requested: %(demandes)s, already in cart: %(panier)s, already booked: %(deja)s."
+msgstr[1] "Limit of %(max)s “%(produit)s” tickets per person. Requested: %(demandes)s, already in cart: %(panier)s, already booked: %(deja)s."
 
 #: BaseBillet/services_panier.py:265
 #, python-format
@@ -12085,8 +12082,8 @@ msgid ""
 msgid_plural ""
 "Limite de %(max)s billets au tarif « %(tarif)s » par personne. Demandés : "
 "%(demandes)s, déjà au panier : %(panier)s, déjà réservés : %(deja)s."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Limit of %(max)s ticket at the “%(tarif)s” rate per person. Requested: %(demandes)s, already in cart: %(panier)s, already booked: %(deja)s."
+msgstr[1] "Limit of %(max)s tickets at the “%(tarif)s” rate per person. Requested: %(demandes)s, already in cart: %(panier)s, already booked: %(deja)s."
 
 #: BaseBillet/services_panier.py:282
 #, python-format
@@ -12096,8 +12093,8 @@ msgid ""
 msgid_plural ""
 "Limite de %(max)s billets par personne pour cet événement. Demandés : "
 "%(demandes)s, déjà au panier : %(panier)s, déjà réservés : %(deja)s."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Limit of %(max)s ticket per person for this event. Requested: %(demandes)s, already in cart: %(panier)s, already booked: %(deja)s."
+msgstr[1] "Limit of %(max)s tickets per person for this event. Requested: %(demandes)s, already in cart: %(panier)s, already booked: %(deja)s."
 
 #: BaseBillet/services_panier.py:302 BaseBillet/validators.py:808
 #: BaseBillet/validators.py:1066
@@ -12135,20 +12132,18 @@ msgid "Le tarif « %(tarif)s » est épuisé."
 msgstr "The rate \"%(tarif)s\" is sold out."
 
 #: BaseBillet/services_panier.py:385
-#, fuzzy, python-format
-#| msgid "Plus assez de places au tarif « %(tarif)s »."
+#, python-format
 msgid "Il ne reste qu'un pass au tarif « %(tarif)s »."
 msgid_plural "Il ne reste que %(n)s pass au tarif « %(tarif)s »."
-msgstr[0] "Not enough places left at the rate \"%(tarif)s\"."
-msgstr[1] "Not enough places left at the rate \"%(tarif)s\"."
+msgstr[0] "Only one pass left at the “%(tarif)s” rate."
+msgstr[1] "Only %(n)s passes left at the “%(tarif)s” rate."
 
 #: BaseBillet/services_panier.py:390
-#, fuzzy, python-format
-#| msgid "Plus assez de places au tarif « %(tarif)s »."
+#, python-format
 msgid "Il ne reste qu'un billet au tarif « %(tarif)s »."
 msgid_plural "Il ne reste que %(n)s billets au tarif « %(tarif)s »."
-msgstr[0] "Not enough places left at the rate \"%(tarif)s\"."
-msgstr[1] "Not enough places left at the rate \"%(tarif)s\"."
+msgstr[0] "Only one ticket left at the “%(tarif)s” rate."
+msgstr[1] "Only %(n)s tickets left at the “%(tarif)s” rate."
 
 #: BaseBillet/services_panier.py:619
 msgid "Quantity must be positive."
@@ -12781,7 +12776,11 @@ msgid_plural ""
 "Up to %(it)s\n"
 "                                                installments"
 msgstr[0] ""
+"Up to %(it)s\n"
+"                                                installment"
 msgstr[1] ""
+"Up to %(it)s\n"
+"                                                installments"
 
 #: BaseBillet/templates/commun/adhesion/form.html:152
 msgid " : This price will give you "
@@ -14345,8 +14344,8 @@ msgstr "code %(code)s (−%(taux)s %%)"
 #, python-format
 msgid "%(n)s ticket"
 msgid_plural "%(n)s tickets"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(n)s ticket"
+msgstr[1] "%(n)s tickets"
 
 #: BaseBillet/templates/htmx/components/panier_item.html:103
 #: booking/views.py:134
@@ -14610,8 +14609,8 @@ msgid ""
 msgid_plural ""
 "Limite de %(max)s billets « %(produit)s » par personne. Demandés : "
 "%(demandes)s, déjà réservés : %(deja)s."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Limit of %(max)s “%(produit)s” ticket per person. Requested: %(demandes)s, already booked: %(deja)s."
+msgstr[1] "Limit of %(max)s “%(produit)s” tickets per person. Requested: %(demandes)s, already booked: %(deja)s."
 
 #: BaseBillet/validators.py:985
 #, python-format
@@ -14635,8 +14634,8 @@ msgid ""
 msgid_plural ""
 "Limite de %(max)s billets au tarif « %(tarif)s » par personne. Demandés : "
 "%(demandes)s, déjà réservés : %(deja)s."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Limit of %(max)s ticket at the “%(tarif)s” rate per person. Requested: %(demandes)s, already booked: %(deja)s."
+msgstr[1] "Limit of %(max)s tickets at the “%(tarif)s” rate per person. Requested: %(demandes)s, already booked: %(deja)s."
 
 #: BaseBillet/validators.py:1030
 #, python-format
@@ -14652,8 +14651,8 @@ msgid ""
 msgid_plural ""
 "Limite de %(max)s billets par personne pour cet événement. Demandés : "
 "%(demandes)s, déjà réservés : %(deja)s."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Limit of %(max)s ticket per person for this event. Requested: %(demandes)s, already booked: %(deja)s."
+msgstr[1] "Limit of %(max)s tickets per person for this event. Requested: %(demandes)s, already booked: %(deja)s."
 
 #: BaseBillet/validators.py:1088
 msgid "Vous avez déjà une réservation sur ce créneau horaire."
@@ -15199,8 +15198,8 @@ msgstr ""
 #, python-format
 msgid "%(count)d ticket added to cart."
 msgid_plural "%(count)d tickets added to cart."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(count)d ticket added to cart."
+msgstr[1] "%(count)d tickets added to cart."
 
 #: BaseBillet/views.py:8641
 msgid "Resource not found."
@@ -15974,19 +15973,18 @@ msgid "Toi"
 msgstr "You"
 
 #: booking/benevolat.py:517
-#, fuzzy, python-format
-#| msgid "Demain : %(nombre)s créneaux. Merci !"
+#, python-format
 msgid "Terminé : %(nombre)s personne"
 msgid_plural "Terminé : %(nombre)s personnes"
-msgstr[0] "Tomorrow: %(nombre)s slots. Thank you!"
-msgstr[1] "Tomorrow: %(nombre)s slots. Thank you!"
+msgstr[0] "Complete: %(nombre)s person"
+msgstr[1] "Complete: %(nombre)s people"
 
 #: booking/benevolat.py:521
 #, python-format
 msgid "Il manque %(nombre)s personne"
 msgid_plural "Il manque %(nombre)s personnes"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(nombre)s more person needed"
+msgstr[1] "%(nombre)s more people needed"
 
 #: booking/benevolat.py:524
 #: booking/templates/booking/benevolat/partials/besoin.html:64
@@ -16801,8 +16799,8 @@ msgid ""
 "Il reste %(inscrits)s personne inscrite, pour %(souhaite)s souhaitée(s)."
 msgid_plural ""
 "Il reste %(inscrits)s personnes inscrites, pour %(souhaite)s souhaitée(s)."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(inscrits)s person still signed up, out of %(souhaite)s wanted."
+msgstr[1] "%(inscrits)s people still signed up, out of %(souhaite)s wanted."
 
 #: booking/templates/booking/benevolat/emails/desistement_equipe.html:33
 msgid ""
@@ -16931,8 +16929,8 @@ msgstr "Add a slot"
 #, python-format
 msgid "Ces prochains jours, on a besoin de remplir %(nombre)s créneau"
 msgid_plural "Ces prochains jours, on a besoin de remplir %(nombre)s créneaux"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "In the coming days, we need to fill %(nombre)s slot"
+msgstr[1] "In the coming days, we need to fill %(nombre)s slots"
 
 #: booking/templates/booking/benevolat/partials/cartes_accueil.html:38
 #: newsletter/templates/newsletter/email_evenements.html:70
@@ -17008,8 +17006,8 @@ msgstr "as backup"
 #: booking/templates/booking/benevolat/partials/compteur.html:19
 msgid "créneau encore vide"
 msgid_plural "créneaux encore vides"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "slot still empty"
+msgstr[1] "slots still empty"
 
 #: booking/templates/booking/benevolat/partials/evenements_du_jour.html:17
 #: booking/templates/booking/benevolat/partials/grille.html:39
@@ -17183,8 +17181,8 @@ msgstr "Open to any signed-in account"
 #, python-format
 msgid "Tu peux te retirer jusqu'à %(heures)s heure avant."
 msgid_plural "Tu peux te retirer jusqu'à %(heures)s heures avant."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "You can withdraw up to %(heures)s hour before."
+msgstr[1] "You can withdraw up to %(heures)s hours before."
 
 #: booking/templates/booking/benevolat/planning.html:78
 msgid "Ton prénom sera visible sur ce planning."
@@ -17331,8 +17329,8 @@ msgstr "Slot %(start)s - %(end)s, full"
 #, python-format
 msgid "%(n)s place"
 msgid_plural "%(n)s places"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(n)s seat"
+msgstr[1] "%(n)s seats"
 
 #: booking/templates/booking/partials/resource_semaine.html:157
 #: booking/templates/booking/partials/resource_semaine.html:277
@@ -18012,17 +18010,15 @@ msgid "Total perpétuel"
 msgstr "Perpetual total"
 
 #: comptabilite/presentation.py:639
-#, fuzzy, python-format
-#| msgid "%(nombre)s anomalie dans la chaîne des ventes."
-#| msgid_plural "%(nombre)s anomalies dans la chaîne des ventes."
+#, python-format
 msgid ""
 "Intégrité : %(nombre)s anomalie dans la chaîne des ventes. Voir l'annexe "
 "« Contrôle »."
 msgid_plural ""
 "Intégrité : %(nombre)s anomalies dans la chaîne des ventes. Voir l'annexe "
 "« Contrôle »."
-msgstr[0] "%(nombre)s anomaly in the sales chain."
-msgstr[1] "%(nombre)s anomalies in the sales chain."
+msgstr[0] "Integrity: %(nombre)s anomaly in the sales chain. See the “Control” appendix."
+msgstr[1] "Integrity: %(nombre)s anomalies in the sales chain. See the “Control” appendix."
 
 #: comptabilite/presentation.py:648
 msgid "En-tête"
@@ -18505,8 +18501,8 @@ msgstr ""
 #, python-format
 msgid "Marge incomplète : %(nombre)s article sans prix d'achat."
 msgid_plural "Marge incomplète : %(nombre)s articles sans prix d'achat."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Incomplete margin: %(nombre)s item without a purchase price."
+msgstr[1] "Incomplete margin: %(nombre)s items without a purchase price."
 
 #: comptabilite/presentation.py:1727 comptabilite/presentation.py:1736
 msgid "Marge brute (hors taxes)"
@@ -18588,13 +18584,11 @@ msgid "Ventes gratuites sur la période"
 msgstr "Free sales over the period"
 
 #: comptabilite/presentation.py:2196
-#, fuzzy, python-format
-#| msgid "%(nombre)s libre"
-#| msgid_plural "%(nombre)s libres"
+#, python-format
 msgid "%(nombre)s anomalie"
 msgid_plural "%(nombre)s anomalies"
-msgstr[0] "%(nombre)s free"
-msgstr[1] "%(nombre)s free"
+msgstr[0] "%(nombre)s anomaly"
+msgstr[1] "%(nombre)s anomalies"
 
 #: comptabilite/presentation.py:2204
 msgid "Intégrité de la chaîne des ventes"
@@ -23224,8 +23218,8 @@ msgid ""
 msgid_plural ""
 "%(nombre)s règlements sont au compte d'attente (471000), moyen de paiement "
 "inconnu : à reclasser."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(nombre)s payment is in the suspense account (471000), unknown payment method: to be reclassified."
+msgstr[1] "%(nombre)s payments are in the suspense account (471000), unknown payment method: to be reclassified."
 
 #: laboutik/printing/formatters.py:158
 #: laboutik/templates/laboutik/partial/hx_detail_vente.html:28
@@ -24299,13 +24293,11 @@ msgid "Catégorie %(nom)s"
 msgstr "Category %(nom)s"
 
 #: laboutik/templates/laboutik/partial/categorie_panel.html:61
-#, fuzzy, python-format
-#| msgid ""
-#| "TVA de %(taux)s %% appliquée aux %(nombre)s articles de la catégorie."
+#, python-format
 msgid "Appliquer ce taux à l'article de la catégorie"
 msgid_plural "Appliquer ce taux aux %(nombre)s articles de la catégorie"
-msgstr[0] "VAT of %(taux)s %% applied to the %(nombre)s items in the category."
-msgstr[1] "VAT of %(taux)s %% applied to the %(nombre)s items in the category."
+msgstr[0] "Apply this rate to the category's item"
+msgstr[1] "Apply this rate to the %(nombre)s items in the category"
 
 #: laboutik/templates/laboutik/partial/categorie_panel.html:83
 msgid ""
@@ -28246,8 +28238,8 @@ msgid ""
 msgid_plural ""
 "%(nombre)s blocs, affichés comme sur le site. Chaque bloc a sa barre "
 "d'actions."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(nombre)s block, displayed as on the site. Each block has its own action bar."
+msgstr[1] "%(nombre)s blocks, displayed as on the site. Each block has its own action bar."
 
 #: pages/templates/admin/pages/page/blocs_de_la_page.html:50
 msgid "Ajouter un bloc en premier"
@@ -29180,8 +29172,8 @@ msgstr "My calendar"
 #, python-format
 msgid "%(compteur)s réservation"
 msgid_plural "%(compteur)s réservations"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(compteur)s reservation"
+msgstr[1] "%(compteur)s reservations"
 
 #: pages/templates/pages/V2/vues/compte/index.html:335
 msgid "rien de prévu"
@@ -31676,8 +31668,8 @@ msgid ""
 "%(nombre)s instance, de %(premier)s à %(dernier)s (%(nombre_de_mois)s mois)."
 msgid_plural ""
 "%(nombre)s instances, de %(premier)s à %(dernier)s (%(nombre_de_mois)s mois)."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(nombre)s instance, from %(premier)s to %(dernier)s (%(nombre_de_mois)s month(s))."
+msgstr[1] "%(nombre)s instances, from %(premier)s to %(dernier)s (%(nombre_de_mois)s month(s))."
 
 #: seo/templates/seo/observatoire.html:57
 msgid "Dernier calcul"

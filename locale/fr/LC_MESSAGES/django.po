@@ -5897,13 +5897,11 @@ msgid "Créneaux tenus"
 msgstr "Créneaux tenus"
 
 #: Administration/templates/admin/booking/bilan_benevolat.html:127
-#, fuzzy, python-format
-#| msgid "%(nombre)s vote"
-#| msgid_plural "%(nombre)s votes"
+#, python-format
 msgid "%(nombre)s personne"
 msgid_plural "%(nombre)s personnes"
-msgstr[0] "%(nombre)s vote"
-msgstr[1] "%(nombre)s votes"
+msgstr[0] "%(nombre)s personne"
+msgstr[1] "%(nombre)s personnes"
 
 #: Administration/templates/admin/booking/bilan_benevolat.html:131
 #, python-format
@@ -7764,12 +7762,11 @@ msgid "aucune clôture"
 msgstr "aucune clôture"
 
 #: Administration/templates/admin/partials/dashboard_chiffres.html:183
-#, fuzzy, python-format
-#| msgid "Clôture n° %(numero)s"
+#, python-format
 msgid "Clôture : %(jours)s"
 msgid_plural "%(nombre)s clôtures : %(jours)s"
-msgstr[0] "Clôture n° %(numero)s"
-msgstr[1] "Clôture n° %(numero)s"
+msgstr[0] "Clôture : %(jours)s"
+msgstr[1] "%(nombre)s clôtures : %(jours)s"
 
 #: Administration/templates/admin/partials/dashboard_chiffres.html:193
 msgid "identique au calcul"
@@ -8557,8 +8554,8 @@ msgid_plural ""
 "\n"
 "                Found %(counter)s results in %(time)s seconds\n"
 "            "
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "\n                %(counter)s résultat trouvé en %(time)s secondes\n            "
+msgstr[1] "\n                %(counter)s résultats trouvés en %(time)s secondes\n            "
 
 #: Administration/traductions_unfold.py:154
 #, python-format
@@ -15706,12 +15703,11 @@ msgid "Toi"
 msgstr "Toi"
 
 #: booking/benevolat.py:517
-#, fuzzy, python-format
-#| msgid "Demain : %(nombre)s créneaux. Merci !"
+#, python-format
 msgid "Terminé : %(nombre)s personne"
 msgid_plural "Terminé : %(nombre)s personnes"
-msgstr[0] "Demain : %(nombre)s créneaux. Merci !"
-msgstr[1] "Demain : %(nombre)s créneaux. Merci !"
+msgstr[0] "Terminé : %(nombre)s personne"
+msgstr[1] "Terminé : %(nombre)s personnes"
 
 #: booking/benevolat.py:521
 #, python-format
@@ -17667,17 +17663,19 @@ msgid "Total perpétuel"
 msgstr "Total perpétuel"
 
 #: comptabilite/presentation.py:639
-#, fuzzy, python-format
-#| msgid "%(nombre)s anomalie dans la chaîne des ventes."
-#| msgid_plural "%(nombre)s anomalies dans la chaîne des ventes."
+#, python-format
 msgid ""
 "Intégrité : %(nombre)s anomalie dans la chaîne des ventes. Voir l'annexe "
 "« Contrôle »."
 msgid_plural ""
 "Intégrité : %(nombre)s anomalies dans la chaîne des ventes. Voir l'annexe "
 "« Contrôle »."
-msgstr[0] "%(nombre)s anomalie dans la chaîne des ventes."
-msgstr[1] "%(nombre)s anomalies dans la chaîne des ventes."
+msgstr[0] ""
+"Intégrité : %(nombre)s anomalie dans la chaîne des ventes. Voir l'annexe "
+"« Contrôle »."
+msgstr[1] ""
+"Intégrité : %(nombre)s anomalies dans la chaîne des ventes. Voir l'annexe "
+"« Contrôle »."
 
 #: comptabilite/presentation.py:648
 msgid "En-tête"
@@ -18183,13 +18181,11 @@ msgid "Ventes gratuites sur la période"
 msgstr "Ventes gratuites sur la période"
 
 #: comptabilite/presentation.py:2196
-#, fuzzy, python-format
-#| msgid "%(nombre)s libre"
-#| msgid_plural "%(nombre)s libres"
+#, python-format
 msgid "%(nombre)s anomalie"
 msgid_plural "%(nombre)s anomalies"
-msgstr[0] "%(nombre)s libre"
-msgstr[1] "%(nombre)s libres"
+msgstr[0] "%(nombre)s anomalie"
+msgstr[1] "%(nombre)s anomalies"
 
 #: comptabilite/presentation.py:2204
 msgid "Intégrité de la chaîne des ventes"
@@ -23776,12 +23772,11 @@ msgid "Catégorie %(nom)s"
 msgstr "Catégorie %(nom)s"
 
 #: laboutik/templates/laboutik/partial/categorie_panel.html:61
-#, fuzzy, python-format
-#| msgid "Aucune (couleur de la catégorie)"
+#, python-format
 msgid "Appliquer ce taux à l'article de la catégorie"
 msgid_plural "Appliquer ce taux aux %(nombre)s articles de la catégorie"
-msgstr[0] "Aucune (couleur de la catégorie)"
-msgstr[1] "Aucune (couleur de la catégorie)"
+msgstr[0] "Appliquer ce taux à l'article de la catégorie"
+msgstr[1] "Appliquer ce taux aux %(nombre)s articles de la catégorie"
 
 #: laboutik/templates/laboutik/partial/categorie_panel.html:83
 msgid ""
