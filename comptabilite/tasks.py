@@ -4,6 +4,20 @@ semaine, mois et année, et l'email de clôture.
 / The venue's closures: the sliding day (J), the automatic safety net, the week, month
 and year closures, and the closure email.
 
+LES EMAILS DE CLÔTURE
+Les réglages des envois sont dans `ConfigurationDesRapports` (comptabilite/models.py) :
+un booléen par envoi, une seule liste de destinataires.
+- J : aucun email séparé. Le ticket Z de chaque J part en pièce jointe du récap du
+  matin (`Administration/recap_quotidien.py`), appelé à la fin de la sous-tâche
+  horaire du lieu, après le filet, s'il est coché.
+- H, M, A : un email par clôture aux destinataires, si le rapport de ce niveau est
+  coché (`envoyer_email_cloture`).
+- Envoi demandé : l'email d'une clôture, tout de suite, coché ou non
+  (`envoyer_email_cloture_demande`).
+/ Closure e-mails: settings in ConfigurationDesRapports. No separate e-mail for a J
+(its Z goes in the morning recap); one e-mail per ticked H, M, A; the requested
+sending ignores the ticks.
+
 LOCALISATION : comptabilite/tasks.py
 
 LES RÈGLES (fiche F §3 ; tronc D19, D28)
@@ -45,8 +59,9 @@ LES RÈGLES (fiche F §3 ; tronc D19, D28)
 - La J « reprise » (fiche R §11) : créée une fois par lieu, la nuit de la bascule, par
   la commande `creer_la_cloture_de_reprise`. Elle couvre tout l'historique et porte
   `"reprise": true` dans l'en-tête de son rapport. Sa fin est la MISE EN SERVICE de la
-  comptabilité du lieu (`mise_en_service_du_lieu`) : aucun mail pour une clôture finie
-  avant ou à cette date.
+  comptabilité du lieu (`mise_en_service_du_lieu`) : aucun mail pour une H, M ou A
+  finie avant ou à cette date, et aucune J finie avant ou à cette date n'est jointe
+  au récap du matin.
 / Rules: sliding J under the venue lock; hourly net at closing time + 2 h, local
 time; calendar H / M / A computed on sales, none when empty, after the net of their
 last day, missing ones caught up (12 per run at most); stored report; perpetual
@@ -55,7 +70,9 @@ totals; one chain; the "reprise" J sets the go-live (no e-mail before it).
 FLUX :
 - `TiBillet/celery.py` `cron_clotures_automatiques` (chaque heure) →
   `generer_les_clotures_automatiques` → une sous-tâche Celery par lieu
-  `generer_les_clotures_automatiques_du_lieu.delay(schema)` ;
+  `generer_les_clotures_automatiques_du_lieu.delay(schema)` : filet J, H / M / A,
+  puis `Administration/recap_quotidien.py`
+  `envoyer_le_recap_du_lieu_si_c_est_l_heure` ;
 - la commande `generer_cloture` → `generer_cloture_pour_tenant`.
 
 Spécification : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-05-F-rapport-unique.md (§3).
@@ -68,7 +85,8 @@ from zoneinfo import ZoneInfo
 from celery import shared_task
 from django.db import connection, transaction
 from django.db.models import Min
-from django.utils import timezone
+from django.utils import timezone, translation
+from django.utils.translation import gettext
 from django_tenants.utils import tenant_context
 
 from BaseBillet.models import Configuration
@@ -79,7 +97,7 @@ from BaseBillet.models_vente import Vente
 # / Module-level import so tests can mock via patch("comptabilite.tasks.CeleryMailerClass").
 from BaseBillet.tasks import CeleryMailerClass
 from comptabilite.integrite import calculer_hmac_cloture
-from comptabilite.models import ClotureCaisse
+from comptabilite.models import ClotureCaisse, ConfigurationDesRapports
 from comptabilite.presentation import euros_a_la_francaise
 from comptabilite.rapport import RapportDesVentes
 from Customers.models import Client
@@ -528,10 +546,11 @@ def creer_la_cloture_journaliere_de_la_caisse(responsable, point_de_vente):
     """
     Le « Z de fin de service » demandé au bouton « Clôturer » de la caisse : crée la
     J du lieu courant, maintenant, avec l'opérateur et le point de vente. Ne parle
-    pas au broker : c'est la vue qui demande ensuite l'e-mail
-    (`demander_l_email_automatique_si_configure`), après les effets du bouton.
+    pas au broker. Aucun e-mail n'est demandé pour cette J : son ticket Z part dans
+    le récap du matin des admins (`Administration/recap_quotidien.py`).
     / The end-of-service Z requested by the register button: creates the current
-    venue's J now, with operator and point of sale. No broker call here.
+    venue's J now, with operator and point of sale. No broker call here; no e-mail
+    for this J, its Z goes in the admins' morning recap.
 
     LOCALISATION : comptabilite/tasks.py
 
@@ -679,8 +698,10 @@ def mise_en_service_du_lieu():
 
     C'est la SEULE lecture de la mise en service (fiche R §11).
     APPELÉE PAR : `demander_l_email_automatique_si_configure` (aucun mail pour une
-    clôture finie avant), `comptabilite/admin.py` `ClotureCaisseAdmin.exporter_fec`
-    (FEC refusé avant).
+    H, M ou A finie avant), `Administration/recap_quotidien.py`
+    `clotures_j_a_joindre` (aucune J finie avant n'est jointe au récap du matin),
+    `refus_du_fec_avant_la_mise_en_service` (FEC refusé avant, pour le bouton de
+    l'admin et pour l'API comptable).
     / The ONLY reader of the go-live.
 
     :return: un datetime avec fuseau, ou None
@@ -691,21 +712,121 @@ def mise_en_service_du_lieu():
     return j_de_reprise.datetime_fin
 
 
+def refus_du_fec_avant_la_mise_en_service(cloture):
+    """
+    La phrase du refus du FEC d'une clôture d'avant la mise en service, ou None si son
+    FEC est permis.
+    / The refusal sentence for the FEC of a closure before the go-live, or None.
+
+    LOCALISATION : comptabilite/tasks.py
+
+    Refusés (fiche R §11.4, Q-R3) : la J « reprise », et toute H / M / A qui commence
+    AVANT la mise en service. L'historique repris tient dans une seule J de plusieurs
+    années : son écriture serait fausse. Une période qui commence exactement à la mise
+    en service est acceptée. Un lieu sans J reprise n'a rien à refuser.
+    C'est la SEULE règle : le bouton FEC de l'admin et l'API comptable l'appellent
+    tous les deux (spec 06-A, A10).
+    / Refused: the "reprise" J, and any H / M / A starting before the go-live. The only
+    rule, shared by the admin FEC button and the accounting API.
+
+    APPELÉE PAR : `comptabilite/admin.py` `ClotureCaisseAdmin.exporter_fec`,
+    `api_v2/views.py` `ClosureViewSet`.
+
+    :param cloture: une `ClotureCaisse`
+    :return: la phrase du refus (texte traduit), ou None
+    """
+    mise_en_service = mise_en_service_du_lieu()
+    if mise_en_service is None:
+        return None
+
+    periode_commencee_avant_la_mise_en_service = (
+        cloture.niveau in NIVEAUX_CALENDAIRES
+        and cloture.datetime_debut < mise_en_service
+    )
+    if not est_la_j_de_reprise(cloture) and not periode_commencee_avant_la_mise_en_service:
+        return None
+
+    # La date est montrée en heure du lieu, comme tous les affichages.
+    # / The date is shown in the venue's time zone.
+    fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+    date_de_mise_en_service = timezone.localtime(mise_en_service, fuseau_du_lieu).strftime(
+        "%d/%m/%Y"
+    )
+    return gettext(
+        "Le FEC commence à la date de mise en service de la "
+        "comptabilité (%(date)s). Pour avant, utilisez les rapports "
+        "mensuels."
+    ) % {"date": date_de_mise_en_service}
+
+
+def journees_a_importer(apres_le_numero=None):
+    """
+    Les clôtures J qu'un logiciel comptable peut importer, dans l'ordre des numéros.
+    / The J closures an accounting software can import, by number.
+
+    LOCALISATION : comptabilite/tasks.py
+
+    Une J à importer (spec 06-A, A4) :
+    - a des ventes (sa plage de ventes est remplie) : une J sans vente n'a pas
+      d'écriture ;
+    - n'est pas la J « reprise » : elle n'a pas de FEC (Q-R3).
+    Les H / M / A ne sont jamais importées : leur FEC n'est que la suite de leurs J.
+    `apres_le_numero` garde les J de numéro PLUS GRAND (le curseur du logiciel, A11) :
+    les numéros ne font que monter, dans l'ordre de création des clôtures. Une J créée
+    en retard par le filet, mais datée d'avant le passage précédent du logiciel, est
+    donc quand même rendue.
+    / J with sales, without the "reprise" J; `apres_le_numero` keeps higher numbers.
+
+    APPELÉE PAR : `api_v2/views.py` `ClosureViewSet.list`.
+
+    :param apres_le_numero: entier ≥ 0, ou None pour toutes les J
+    :return: liste de `ClotureCaisse` J
+    """
+    journees_avec_ventes = ClotureCaisse.objects.filter(
+        niveau=ClotureCaisse.NIVEAU_JOURNALIER,
+        numero_premiere_vente__isnull=False,
+        numero_derniere_vente__isnull=False,
+    ).order_by("numero_sequentiel")
+    if apres_le_numero is not None:
+        journees_avec_ventes = journees_avec_ventes.filter(
+            numero_sequentiel__gt=apres_le_numero
+        )
+
+    # La J reprise est écartée par la même règle que partout (`est_la_j_de_reprise`).
+    # / The "reprise" J is removed by the same rule as everywhere.
+    journees = []
+    for journee in journees_avec_ventes:
+        if not est_la_j_de_reprise(journee):
+            journees.append(journee)
+    return journees
+
+
 def demander_l_email_automatique_si_configure(schema_name, cloture):
     """
-    Demande l'email de la clôture si le lieu a des destinataires et que la périodicité
-    du rapport est le niveau de cette clôture.
-    / Requests the closure email when configured for this level.
+    Demande l'email d'une clôture H, M ou A si le rapport de ce niveau est coché dans
+    les réglages des envois (`ConfigurationDesRapports`) et que la liste des
+    destinataires n'est pas vide.
+    / Requests the email of an H, M or A closure when its level is ticked and the
+    recipient list is not empty.
 
-    Aucun mail pour une clôture dont la fin est avant OU ÉGALE à la mise en service :
-    la période est tout entière dans l'historique repris (fiche R §11.3). La J reprise
-    elle-même finit à la mise en service : elle n'a donc pas de mail non plus.
-    / No e-mail for a closure ending at or before the go-live (history), the
-    "reprise" J included.
+    Une J ne demande jamais d'email séparé : son ticket Z part en pièce jointe du récap
+    du matin (`Administration/recap_quotidien.py`).
+    / A J never requests its own email: its Z goes in the admins' morning recap.
+
+    Aucun mail pour une H, M ou A dont la fin est avant OU ÉGALE à la mise en
+    service : la période est tout entière dans l'historique repris (fiche R §11.3).
+    Le récap du matin applique la même règle aux J qu'il joint.
+    / No e-mail for an H, M or A ending at or before the go-live (history); the
+    morning recap applies the same rule to the J it attaches.
 
     APPELÉE PAR : les tâches de clôture de ce module, et `laboutik/views.py`
     `CaisseViewSet.cloturer` (après les effets du bouton, dans un try/except).
     """
+    # Le Z journalier part dans le récap du matin : pas de mail séparé.
+    # / The daily Z goes in the morning recap: no separate mail.
+    if cloture.niveau == ClotureCaisse.NIVEAU_JOURNALIER:
+        return
+
     mise_en_service = mise_en_service_du_lieu()
     if mise_en_service is not None:
         cloture_finie_avant_la_mise_en_service = (
@@ -714,8 +835,11 @@ def demander_l_email_automatique_si_configure(schema_name, cloture):
         if cloture_finie_avant_la_mise_en_service:
             return
 
-    configuration = Configuration.get_solo()
-    if configuration.rapport_periodicite == cloture.niveau and configuration.rapport_emails:
+    reglages_des_envois = ConfigurationDesRapports.get_solo()
+    rapport_du_niveau_coche = reglages_des_envois.envoie_le_rapport_du_niveau(
+        cloture.niveau
+    )
+    if rapport_du_niveau_coche and reglages_des_envois.adresses_des_destinataires():
         envoyer_email_cloture.delay(schema_name, str(cloture.uuid))
 
 
@@ -871,16 +995,18 @@ def generer_les_clotures_automatiques_du_lieu(schema_name):
     """
     La sous-tâche horaire d'un lieu : le filet J, puis les semaines, les mois et les
     années finis qui ne sont pas encore clôturés, dans l'ordre chronologique, au plus
-    12 créés par passage (`PLAFOND_DES_CLOTURES_CALENDAIRES_PAR_PASSAGE`).
+    12 créés par passage (`PLAFOND_DES_CLOTURES_CALENDAIRES_PAR_PASSAGE`), puis le
+    récap du matin des admins (`Administration/recap_quotidien.py`).
     / The hourly sub-task of one venue: the J net, then the finished H, M, A not yet
-    closed, in chronological order, at most 12 created per run.
+    closed, in chronological order, at most 12 created per run, then the admins'
+    morning recap.
 
     LOCALISATION : comptabilite/tasks.py
 
     FLUX : `generer_les_clotures_automatiques` (chaque heure) → une sous-tâche Celery
     par lieu → CETTE FONCTION. La J d'abord : une période n'est clôturée qu'après le
     filet du jour où elle finit, et la J de ce filet porte les perpétuels qu'elle
-    reprend.
+    reprend. Le récap en dernier : la J du filet de ce matin y est jointe.
 
     Une erreur est journalisée avec le schéma du lieu, puis remontée : Celery note la
     sous-tâche en échec, les autres lieux ne sont pas touchés.
@@ -945,8 +1071,41 @@ def generer_les_clotures_automatiques_du_lieu(schema_name):
                         f"{cloture_de_la_periode.numero_sequentiel} créée."
                     )
                     demander_l_email_automatique_si_configure(schema_name, cloture_de_la_periode)
+
+            # Le récap du matin des admins, en dernier : la J du filet de ce matin est
+            # déjà faite, elle part dans le récap. Il reçoit les seuils du filet de la
+            # veille et d'aujourd'hui (les Z à joindre sont entre les deux). Il vérifie
+            # lui-même l'heure (7 h passées, seuil d'aujourd'hui passé) et s'il a déjà
+            # été traité aujourd'hui. Import local : le récap importe ce module.
+            # / The admins' morning recap, last: this morning's net J is done and goes
+            # in it. It checks the hour and its daily marker itself. Local import: the
+            # recap imports this module.
+            from Administration.recap_quotidien import (
+                envoyer_le_recap_du_lieu_si_c_est_l_heure,
+            )
+
+            aujourd_hui = maintenant_local.date()
+            seuil_d_aujourd_hui = _seuil_du_filet_d_un_jour(
+                aujourd_hui, fuseau_du_lieu, configuration.heure_de_fermeture
+            )
+            seuil_de_la_veille = _seuil_du_filet_d_un_jour(
+                aujourd_hui - timedelta(days=1),
+                fuseau_du_lieu,
+                configuration.heure_de_fermeture,
+            )
+            # Les clôtures sont faites : une erreur du récap est journalisée à part.
+            # / Closures are done: a recap error is logged separately.
+            try:
+                envoyer_le_recap_du_lieu_si_c_est_l_heure(
+                    seuil_de_la_veille, seuil_d_aujourd_hui
+                )
+            except Exception:
+                logger.exception(f"[{schema_name}] Échec du récap du matin.")
+                raise
     except Exception:
-        logger.exception(f"[{schema_name}] Échec des clôtures automatiques du lieu.")
+        logger.exception(
+            f"[{schema_name}] Échec des clôtures automatiques du lieu."
+        )
         raise
 
 
@@ -990,14 +1149,17 @@ def generer_les_clotures_automatiques():
 @shared_task
 def envoyer_email_cloture(schema_name, cloture_uuid):
     """
-    L'envoi AUTOMATIQUE de l'email d'une clôture (demandé à sa création) : seulement
-    si la périodicité du rapport du lieu est le niveau de la clôture.
-    / AUTOMATIC closure e-mail: only when the report periodicity is the closure level.
+    L'envoi AUTOMATIQUE de l'email d'une clôture H, M ou A (demandé à sa création par
+    `demander_l_email_automatique_si_configure`) : seulement si le rapport de ce niveau
+    est coché dans les réglages des envois. Une J n'a pas d'email séparé : son ticket Z
+    part dans le récap du matin (`Administration/recap_quotidien.py`).
+    / AUTOMATIC e-mail of an H, M or A closure: only when its level is ticked. A J has
+    no separate e-mail: its Z goes in the morning recap.
 
     :return: True si l'email est envoyé, False sinon
     """
     return _envoyer_l_email_de_la_cloture(
-        schema_name, cloture_uuid, respecter_la_periodicite=True
+        schema_name, cloture_uuid, respecter_les_reglages=True
     )
 
 
@@ -1005,30 +1167,30 @@ def envoyer_email_cloture(schema_name, cloture_uuid):
 def envoyer_email_cloture_demande(schema_name, cloture_uuid):
     """
     L'envoi DEMANDÉ de l'email d'une clôture (bouton « Envoyer par e-mail » de la
-    caisse) : c'est un clic explicite, la périodicité du rapport ne compte pas. Les
-    destinataires sont toujours ceux du lieu.
-    / REQUESTED closure e-mail (register button): the periodicity does not apply.
+    caisse) : c'est un clic explicite, les cases cochées ne comptent pas. Les
+    destinataires sont toujours ceux de la liste des réglages des envois.
+    / REQUESTED closure e-mail: the ticks do not apply, the recipients do.
 
     APPELÉE PAR : `laboutik/views.py`, `CaisseViewSet.envoyer_rapport`.
 
     :return: True si l'email est envoyé, False sinon
     """
     return _envoyer_l_email_de_la_cloture(
-        schema_name, cloture_uuid, respecter_la_periodicite=False
+        schema_name, cloture_uuid, respecter_les_reglages=False
     )
 
 
-def _envoyer_l_email_de_la_cloture(schema_name, cloture_uuid, respecter_la_periodicite):
+def _envoyer_l_email_de_la_cloture(schema_name, cloture_uuid, respecter_les_reglages):
     """
-    Envoie l'email d'une clôture aux destinataires de `Configuration.rapport_emails`,
-    avec le PDF de la clôture en pièce jointe. Rien n'est envoyé si la liste des
-    destinataires est vide ; ni, quand `respecter_la_periodicite` est vrai, si la
-    périodicité du rapport n'est pas le niveau de la clôture.
-    / Sends a closure email with its PDF to the venue's recipients. Nothing without
-    recipients; nor, for the automatic sending, for another level than the periodicity.
+    Envoie l'email d'une clôture aux destinataires des réglages des envois
+    (`ConfigurationDesRapports`), avec le PDF de la clôture en pièce jointe. Rien n'est
+    envoyé si la liste des destinataires est vide ; ni, quand `respecter_les_reglages`
+    est vrai, si le rapport de ce niveau n'est pas coché.
+    / Sends a closure email with its PDF to the settings' recipients. Nothing without
+    recipients; nor, for the automatic sending, when the level is not ticked.
 
-    :param respecter_la_periodicite: True pour l'envoi automatique, False pour l'envoi
-        demandé à la caisse
+    :param respecter_les_reglages: True pour l'envoi automatique, False pour l'envoi
+        demandé
     :return: True si l'email est envoyé, False sinon
     """
     tenant = Client.objects.get(schema_name=schema_name)
@@ -1045,67 +1207,89 @@ def _envoyer_l_email_de_la_cloture(schema_name, cloture_uuid, respecter_la_perio
             return False
 
         config = Configuration.get_solo()
+        reglages_des_envois = ConfigurationDesRapports.get_solo()
 
-        # Rien à envoyer sans destinataire, ou pour un autre niveau que la périodicité.
-        # / Nothing to send without recipients, or for another level.
-        if not config.rapport_emails or not config.rapport_emails.strip():
-            return False
-        niveau_hors_periodicite = config.rapport_periodicite != cloture.niveau
-        if respecter_la_periodicite and niveau_hors_periodicite:
-            return False
-
-        # Les destinataires : séparés par des virgules, sans les espaces autour.
-        # / Recipients: comma-separated, trimmed.
-        emails = []
-        for adresse_saisie in config.rapport_emails.split(","):
-            adresse_sans_espaces = adresse_saisie.strip()
-            if adresse_sans_espaces:
-                emails.append(adresse_sans_espaces)
+        # Rien à envoyer sans destinataire, ou pour un niveau décoché.
+        # / Nothing to send without recipients, or for an unticked level.
+        emails = reglages_des_envois.adresses_des_destinataires()
         if not emails:
+            return False
+        niveau_coche = reglages_des_envois.envoie_le_rapport_du_niveau(cloture.niveau)
+        if respecter_les_reglages and not niveau_coche:
             return False
 
         # Le PDF de la clôture, en pièce jointe.
         # / The closure PDF, attached.
         pdf_bytes, pdf_filename, _type_du_pdf = generer_pdf_cloture(cloture)
 
-        # Le sujet : le lieu, le niveau et le numéro de la clôture.
-        # / The subject: venue, level and closure number.
-        subject = (
-            f"[{config.organisation}] "
-            f"Clôture {cloture.get_niveau_display()} "
-            f"n° {cloture.numero_sequentiel}"
-        )
+        # Tout le mail est rendu dans la langue du lieu : sujet, gabarit, compteurs.
+        # Sans `override`, il partirait dans la langue laissée par la tâche Celery
+        # précédente du worker.
+        # / The whole mail is rendered in the venue's language.
+        with translation.override(config.language):
+            # Le sujet : le lieu, le niveau et le numéro de la clôture.
+            # / The subject: venue, level and closure number.
+            subject = (
+                f"[{config.organisation}] "
+                f"Clôture {cloture.get_niveau_display()} "
+                f"n° {cloture.numero_sequentiel}"
+            )
 
-        # Le total montré est le chiffre d'affaires TTC (`total_general`), écrit à la
-        # française par la même fonction que tous les lecteurs du rapport.
-        # / The total shown is the revenue incl. tax, written by the shared formatter.
-        chiffre_affaires_ttc_en_euros = euros_a_la_francaise(cloture.total_general)
+            # Les compteurs de l'activité, sans détail : seulement pour une H ou une M
+            # (le Z J part dans le récap du matin, l'A n'en porte pas). La période est
+            # celle de la clôture, [datetime_debut, datetime_fin[. Import local, comme
+            # l'import du récap dans `generer_les_clotures_automatiques_du_lieu`.
+            # / Activity counters: H and M only, over the closure's own period.
+            compteurs_de_l_activite = []
+            niveaux_avec_compteurs = [
+                ClotureCaisse.NIVEAU_HEBDOMADAIRE,
+                ClotureCaisse.NIVEAU_MENSUEL,
+            ]
+            if cloture.niveau in niveaux_avec_compteurs:
+                from Administration.recap_quotidien import compteurs_de_la_periode
 
-        # La période en heure du lieu, jamais celle du serveur (un lieu en Martinique
-        # lit ses heures à lui).
-        # / The period in the venue's time zone, never the server's.
-        fuseau_du_lieu = config.get_tzinfo()
-        debut_en_heure_du_lieu = timezone.localtime(
-            cloture.datetime_debut, fuseau_du_lieu
-        ).strftime("%d/%m/%Y %H:%M")
-        fin_en_heure_du_lieu = timezone.localtime(
-            cloture.datetime_fin, fuseau_du_lieu
-        ).strftime("%d/%m/%Y %H:%M")
+                compteurs_de_l_activite = compteurs_de_la_periode(
+                    cloture.datetime_debut, cloture.datetime_fin
+                )
 
-        mailer = CeleryMailerClass(
-            email=emails,
-            title=subject,
-            template="comptabilite/email/cloture_rapport_email.html",
-            context={
-                "config": config,
-                "cloture": cloture,
-                "chiffre_affaires_ttc_en_euros": chiffre_affaires_ttc_en_euros,
-                "debut_en_heure_du_lieu": debut_en_heure_du_lieu,
-                "fin_en_heure_du_lieu": fin_en_heure_du_lieu,
-            },
-            attached_files={pdf_filename: pdf_bytes},
-        )
-        result = mailer.send()
+            # Import local, même raison que ci-dessus.
+            # / Local import, same reason as above.
+            from Administration.recap_quotidien import lien_des_reglages_des_envois
+
+            # Le total montré est le chiffre d'affaires TTC (`total_general`), écrit à
+            # la française par la même fonction que tous les lecteurs du rapport.
+            # / The total shown is the revenue incl. tax, written by the shared formatter.
+            chiffre_affaires_ttc_en_euros = euros_a_la_francaise(cloture.total_general)
+
+            # La période en heure du lieu, jamais celle du serveur (un lieu en
+            # Martinique lit ses heures à lui).
+            # / The period in the venue's time zone, never the server's.
+            fuseau_du_lieu = config.get_tzinfo()
+            debut_en_heure_du_lieu = timezone.localtime(
+                cloture.datetime_debut, fuseau_du_lieu
+            ).strftime("%d/%m/%Y %H:%M")
+            fin_en_heure_du_lieu = timezone.localtime(
+                cloture.datetime_fin, fuseau_du_lieu
+            ).strftime("%d/%m/%Y %H:%M")
+
+            mailer = CeleryMailerClass(
+                email=emails,
+                title=subject,
+                template="comptabilite/email/cloture_rapport_email.html",
+                context={
+                    "config": config,
+                    "cloture": cloture,
+                    "chiffre_affaires_ttc_en_euros": chiffre_affaires_ttc_en_euros,
+                    "debut_en_heure_du_lieu": debut_en_heure_du_lieu,
+                    "fin_en_heure_du_lieu": fin_en_heure_du_lieu,
+                    "compteurs_de_l_activite": compteurs_de_l_activite,
+                    "lien_des_reglages_des_envois": lien_des_reglages_des_envois(
+                        tenant.get_primary_domain().domain
+                    ),
+                },
+                attached_files={pdf_filename: pdf_bytes},
+            )
+            result = mailer.send()
         logger.info(
             f"[{schema_name}] Email de la clôture n° {cloture.numero_sequentiel} "
             f"envoyé à {len(emails)} destinataire(s) : result={result}"

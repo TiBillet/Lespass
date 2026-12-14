@@ -2,11 +2,17 @@ from Administration.admin.dashboard import (  # noqa: F401
     dashboard_callback, environment_callback, get_sidebar_navigation,
     get_tabs, nom_du_lieu,
     MODULE_FIELDS, BETA_NOTICE, _build_modules_context, adhesion_badge_callback,
+    MODULES_EN_ATTENTE_D_ACTIVATION,
 )
 
 
 from Administration.admin.resources import (  # noqa: F401
     CalendarAdmin, WeeklyOpeningAdmin, BookingAdmin, ResourceGroupAdmin, ResourceAdmin
+)
+# IMPORT A EFFET DE BORD : enregistre les admins du planning des bénévoles.
+# / SIDE-EFFECT IMPORT: registers the volunteer planning admins.
+from Administration.admin.benevolat import (  # noqa: F401
+    TacheBenevoleAdmin, PlanningBenevoleAdmin, InscriptionBenevoleAdmin
 )
 from Administration.admin import (
     products,
@@ -80,6 +86,7 @@ from django.template.defaultfilters import floatformat, slugify
 from django.template.loader import render_to_string
 from django.urls import re_path
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.html import format_html, format_html_join
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.utils.safestring import mark_safe
@@ -201,9 +208,22 @@ logger = logging.getLogger(__name__)
 
 
 @admin.register(ExternalApiKey, site=staff_admin_site)
-class ExternalApiKeyAdmin(ModelAdmin):
+class ExternalApiKeyAdmin(HelpDisplayMixin, ModelAdmin):
     compressed_fields = True
     warn_unsaved_form = True
+
+    # Encart d'aide « Besoin d'aide ? » sur la liste et sur le formulaire : il
+    # donne les liens du contrat de l'API (.yaml) et du skill tibillet-api, a
+    # confier a un agent avec la cle. Textes et liens :
+    # Administration/admin/help_messages_dictionnary.py (cle "CLE_API").
+    # La liste a besoin de list_before_template ; le formulaire passe par le
+    # change_form_template pose par HelpDisplayMixin.
+    # / Help box on list and form: links to the API contract and the agent guide.
+    list_before_template = "admin/help/help_display_before_template.html"
+    list_help_text = HELP_MESSAGES_DICT["CLE_API"]["list_help_text"]
+    list_help_url = HELP_MESSAGES_DICT["CLE_API"]["list_help_url"]
+    changeform_help_text = HELP_MESSAGES_DICT["CLE_API"]["changeform_help_text"]
+    changeform_help_url = HELP_MESSAGES_DICT["CLE_API"]["changeform_help_url"]
 
     list_display = [
         'name',
@@ -216,6 +236,8 @@ class ExternalApiKeyAdmin(ModelAdmin):
         'wallet',
         'sale',
         'page',
+        'comptabilite',
+        'volunteering',
     ]
 
     fields = [
@@ -231,6 +253,12 @@ class ExternalApiKeyAdmin(ModelAdmin):
         ('membership', 'crowd'),
         # Droit API du site web (app pages) / Website API right (pages app)
         ('page',),
+        # Droit de lecture de la comptabilite (logiciel comptable du lieu)
+        # / Accounting read right (the venue's accounting software)
+        ('comptabilite',),
+        # Droit API du bénévolat (tâches, plannings, besoins, inscriptions)
+        # / Volunteering API right
+        ('volunteering',),
         # Recharge cadeau : asset TNF que cette cle peut crediter via l'API v2
         # / Gift refill: TNF asset this key may top-up via API v2
         'gift_asset',
@@ -533,6 +561,11 @@ class ConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
                 'membership_menu_name',
                 'description_membership_page',
                 'description_event_page',
+                'booking_menu_name',
+                'description_booking_page',
+                'benevolat_menu_name',
+                'description_benevolat_page',
+                'federation_menu_name',
                 'first_input_label_membership',
                 'second_input_label_membership',
                 'additional_text_in_membership_mail',
@@ -660,6 +693,23 @@ class ConfigurationAdmin(SingletonModelAdmin, ModelAdmin):
 
         configuration = Configuration.get_solo()
         current_value = getattr(configuration, field_name)
+
+        # Module en attente (MODULES_EN_ATTENTE_D_ACTIVATION) : aucun lieu ne l'allume.
+        # La carte n'a pas d'interrupteur, mais un POST direct arrive ici. L'eteindre
+        # reste permis. Le refus passe avant la bascule V2 d'un lieu legacy.
+        # / Pending module: nobody switches it on; switching it off stays allowed.
+        allumage_d_un_module_en_attente = (
+            field_name in MODULES_EN_ATTENTE_D_ACTIVATION and not current_value
+        )
+        if allumage_d_un_module_en_attente:
+            messages.add_message(
+                request,
+                messages.ERROR,
+                _("Ce module est en cours de développement : il ne peut pas encore être activé."),
+            )
+            response = HttpResponse("")
+            response["HX-Refresh"] = "true"
+            return response
 
         # Verrou de moteur : un lieu legacy qui allume un module V2 doit d'abord passer
         # au moteur V2. Le refus arrive avant toute ecriture : l'interrupteur cache ne
@@ -814,10 +864,17 @@ class CarrouselAdmin(ModelAdmin):
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
     ordering = ('order', 'name')
-    list_display = ('name', 'on_event_list_page', 'order', 'link', 'events_names')
-    list_editable = ('on_event_list_page', 'order')
+    # Le formulaire ne montre que l'image (obligatoire), le nom (texte alternatif,
+    # facultatif) et le poids. on_event_list_page et link ne servent plus : aucun
+    # gabarit ne les lit, ils restent en base.
+    # / The form shows only the image, the name (alt text) and the weight.
+    fields = ('img', 'name', 'order')
+    list_display = ('__str__', 'order', 'events_names')
+    list_editable = ('order',)
 
-    search_fields = ('name',)
+    # 'img' : une diapositive sans nom se retrouve par son nom de fichier.
+    # / 'img': an unnamed slide is found by its file name.
+    search_fields = ('name', 'img')
 
     @display(description=_("Included in events"))
     def events_names(self, instance: Carrousel):
@@ -1494,6 +1551,11 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
     est DEJA enregistree. Une exception ici donnerait une erreur 500 sur une adhesion
     reussie ; l'admin renverrait le formulaire et creerait une adhesion en double.
 
+    Si Fedow accepte, la copie LOCALE de la carte est mise d'accord : elle porte
+    l'adherent (`relier_la_copie_locale_de_la_carte`, fabriquee si elle manque).
+    Sans elle, la caisse V2 ne reconnait pas l'adherent au comptoir.
+    / If Fedow accepts, the LOCAL card copy is brought in line (built if missing).
+
     Si Fedow refuse, on lui redemande a qui appartient la carte :
     - au wallet de CET adherent : double envoi du formulaire, la premiere requete
       l'a deja liee. Simple warning.
@@ -1503,8 +1565,9 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
     warning; anyone else -> error (Sentry alert).
     """
     try:
-        fedow_api.NFCcard.linkwallet_card_number(user=utilisateur, card_number=numero_carte)
-        return
+        fiche_de_la_carte = fedow_api.NFCcard.linkwallet_card_number(
+            user=utilisateur, card_number=numero_carte
+        )
     except Exception as erreur_liaison:
         carte_chez_fedow = None
         try:
@@ -1528,6 +1591,20 @@ def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
         logger.error(
             f"Adhesion admin enregistree, mais carte {numero_carte} NON liee chez Fedow "
             f"pour {utilisateur.email} : {erreur_liaison}"
+        )
+        return
+
+    try:
+        from QrcodeCashless.services import relier_la_copie_locale_de_la_carte
+
+        relier_la_copie_locale_de_la_carte(fiche_de_la_carte, utilisateur)
+    except Exception as erreur_liaison_locale:
+        # Fedow a lie la carte, la base locale refuse : les deux divergent sur le
+        # proprietaire, et la caisse lit la version LOCALE. A traiter a la main.
+        # / Fedow linked the card, the local base refuses: they diverge. Manual fix.
+        logger.error(
+            f"Adhesion admin : carte {numero_carte} liee chez Fedow pour "
+            f"{utilisateur.email}, copie locale non mise d'accord : {erreur_liaison_locale}"
         )
 
 
@@ -3932,7 +4009,91 @@ class PostalAddressAdmin(ModelAdmin):
 ##### EVENT ADMIN
 
 
+class GalerieCarrouselWidget(forms.CheckboxSelectMultiple):
+    """
+    Miniatures des images de la galerie d'un évènement, chacune avec une case à cocher.
+    / Thumbnails of an event's gallery images, each with a checkbox.
+
+    LOCALISATION : Administration/admin_tenant.py
+    Gabarit : Administration/templates/admin/event/widget_galerie_carrousel.html
+
+    Utilisé par EventForm sur le champ « carrousel ». Le champ ne liste que les
+    images déjà liées à l'évènement. Décocher une image la retire de l'évènement :
+    la diapositive reste en base, dans l'admin Carrousel.
+    / Used by EventForm on the "carrousel" field. Unchecking removes the image from
+    the event; the slide stays in the Carrousel admin.
+    """
+    template_name = "admin/event/widget_galerie_carrousel.html"
+
+
+class PlusieursImagesInput(forms.FileInput):
+    """
+    Champ fichier natif qui accepte plusieurs fichiers d'un coup.
+    / Native file input accepting several files at once.
+
+    LOCALISATION : Administration/admin_tenant.py
+    """
+    allow_multiple_selected = True
+
+
+class PlusieursImagesField(forms.ImageField):
+    """
+    Champ de formulaire qui valide une LISTE d'images (Pillow vérifie chaque fichier).
+    Renvoie une liste vide si aucun fichier n'est envoyé.
+    / Form field validating a LIST of images. Returns an empty list when no file is sent.
+
+    LOCALISATION : Administration/admin_tenant.py
+    Utilisé par EventForm (« Ajouter des images »). Enregistrement : EventAdmin.save_related.
+
+    Plafond de NOMBRE_MAX_D_IMAGES fichiers par envoi : chaque image est validée puis
+    déclinée en variations PENDANT la requête. Trop de fichiers d'un coup dépasserait
+    le délai du serveur.
+    / At most NOMBRE_MAX_D_IMAGES files per upload: each one is processed in the request.
+    """
+    NOMBRE_MAX_D_IMAGES = 20
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("widget", PlusieursImagesInput(attrs={"accept": "image/*"}))
+        super().__init__(*args, **kwargs)
+
+    def clean(self, data, initial=None):
+        images_validees = []
+        if not data:
+            return images_validees
+
+        # Le widget multiple renvoie une liste ; on valide chaque fichier un par un.
+        # / The multiple widget returns a list; each file is validated one by one.
+        fichiers_envoyes = data if isinstance(data, (list, tuple)) else [data]
+        if len(fichiers_envoyes) > self.NOMBRE_MAX_D_IMAGES:
+            raise forms.ValidationError(
+                _("Au plus %(nombre)s images par envoi.") % {"nombre": self.NOMBRE_MAX_D_IMAGES}
+            )
+
+        for fichier_envoye in fichiers_envoyes:
+            try:
+                images_validees.append(super().clean(fichier_envoye, initial))
+            except forms.ValidationError as erreur_de_validation:
+                # Le nom du fichier fautif : sur dix images, il faut savoir laquelle.
+                # / The faulty file's name: among ten images, say which one.
+                raise forms.ValidationError(
+                    _("%(fichier)s : %(erreur)s") % {
+                        "fichier": fichier_envoye.name,
+                        "erreur": " ".join(erreur_de_validation.messages),
+                    }
+                )
+        return images_validees
+
+
 class EventForm(ModelForm):
+    # Envoi de nouvelles images pour la galerie (Event.carrousel).
+    # Chaque fichier devient une diapositive dans EventAdmin.save_related.
+    # / Upload of new gallery images; each file becomes a slide in EventAdmin.save_related.
+    galerie_nouvelles_images = PlusieursImagesField(
+        required=False,
+        label=_("Ajouter des images"),
+        help_text=_("Plusieurs fichiers possibles. Les images sont ajoutées à la galerie à l'enregistrement."),
+    )
+
     class Meta:
         model = Event
         fields = '__all__'
@@ -3944,6 +4105,23 @@ class EventForm(ModelForm):
         self.fields['products'].help_text = _("Leave empty to avoid reservations.")
         self.fields['short_description'].help_text = _("Used for social network descriptions.")
 
+        # Galerie : seulement les images déjà liées à cet évènement, en miniatures.
+        # Le widget est posé AVANT le queryset : c'est le setter du queryset qui
+        # transmet les choix au widget. Dans l'autre ordre, le widget reste vide.
+        # / Gallery: only this event's images. Widget BEFORE queryset: the queryset
+        # setter passes the choices to the widget.
+        # _state.adding et NON instance.pk : la clé UUID est remplie dès la création de
+        # l'objet, un évènement pas encore enregistré a donc déjà un pk.
+        # / _state.adding, NOT instance.pk: the UUID key is set at instantiation.
+        if self.instance._state.adding:
+            images_de_l_evenement = Carrousel.objects.none()
+        else:
+            images_de_l_evenement = self.instance.carrousel.all()
+        self.fields['carrousel'].widget = GalerieCarrouselWidget()
+        self.fields['carrousel'].queryset = images_de_l_evenement
+        self.fields['carrousel'].label = _("Galerie d'images")
+        self.fields['carrousel'].help_text = _("Décochez une image pour la retirer de l'évènement.")
+
         try:
             # On mets la valeur de la jauge réglée dans la config par default
             config = Configuration.get_solo()
@@ -3951,6 +4129,25 @@ class EventForm(ModelForm):
         except Exception as e:
             logger.error(f"set gauge max error : {e}")
             pass
+
+    def clean(self):
+        """
+        Une ressource bloquée exige une date de fin : sans elle, on ne sait pas
+        jusqu'à quand bloquer les créneaux de la ressource.
+        / A blocked resource requires an end date: otherwise we cannot know until
+        when to block the resource's slots.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        donnees_nettoyees = super().clean()
+        ressource_bloquee = donnees_nettoyees.get("ressource_bloquee")
+        date_de_fin = donnees_nettoyees.get("end_datetime")
+        if ressource_bloquee and not date_de_fin:
+            self.add_error(
+                "end_datetime",
+                _("Une date de fin est obligatoire pour bloquer une ressource."),
+            )
+        return donnees_nettoyees
 
 
 class EventPricesSummaryTable(TableSection):
@@ -4187,15 +4384,15 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         EventPricesSummaryTable,
         ChildActionsSummaryTable,
     ]
-    list_per_page = 20
+    list_per_page = 200
 
     change_form_template = 'admin/event/change_form.html'
 
     export_form_class = ExportForm
     import_form_class = ImportForm
 
-    actions_row = ["duplicate_day_plus_one", "duplicate_week_plus_one", "duplicate_week_plus_two",
-                   "duplicate_month_plus_one", "archive"]
+    actions_row = ["approuver_proposition", "duplicate_day_plus_one", "duplicate_week_plus_one",
+                   "duplicate_week_plus_two", "duplicate_month_plus_one", "archive"]
 
     fieldsets = (
         (None, {
@@ -4206,8 +4403,8 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 'end_datetime',
                 'show_time',
                 'img',
-                'sticker_img',
                 'carrousel',
+                'galerie_nouvelles_images',
                 'short_description',
                 'long_description',
                 'jauge_max',
@@ -4232,9 +4429,21 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 'published',
                 'private',
                 'archived',
+                'panier_desactive',
                 # Auteur de l'event (ex : proposeur via le wizard public), en lecture seule.
                 # / Event author (e.g. public-wizard proposer), read-only.
                 'display_created_by',
+            ),
+        }),
+        # Champs internes : jamais publiés. ressource_bloquee est retiré par
+        # get_fieldsets() quand le module réservation est éteint.
+        # / Internal fields, never published. ressource_bloquee is removed by
+        # get_fieldsets() when the booking module is off.
+        (_('Interne (non publié)'), {
+            'fields': (
+                'commentaire_interne',
+                'communication_envoyee',
+                'ressource_bloquee',
             ),
         }),
     )
@@ -4243,13 +4452,14 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         'name',
         # 'categorie',
         'display_valid_tickets_count',
-        'datetime',
-        'show_time',
+        'display_datetime_with_weekday',
         'published',
+        'communication_envoyee',
+        'display_ressource_utilisee',
         'event_detail_page_button',
     ]
 
-    list_editable = ['published', ]
+    list_editable = ['published', 'communication_envoyee', ]
     readonly_fields = (
         'display_valid_tickets_count',
         'event_detail_page_button',
@@ -4268,14 +4478,11 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
     ]
     list_filter_submit = True
 
-    actions = ["approuver_propositions"]
-
     autocomplete_fields = [
         "tag",
         "thematique",
         # "options_radio",
         # "options_checkbox",
-        "carrousel",
         "postal_address",
 
         # Le autocomplete fields + many2many ne permet pas de filtrage facile
@@ -4342,10 +4549,129 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         sanitize_textfields(obj)
 
         super().save_model(request, obj, form, change)
+        self._avertir_si_le_creneau_est_deja_occupe(request, obj)
+
+    def _avertir_si_le_creneau_est_deja_occupe(self, request, evenement: Event):
+        """
+        Après l'enregistrement, prévient l'admin si le créneau de l'événement
+        est déjà occupé. Ce sont des AVERTISSEMENTS : l'événement est enregistré
+        quoi qu'il arrive.
+        / After saving, warns the admin if the event's time slot is already taken.
+        Warnings only: the event is saved anyway.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        Trois avertissements possibles :
+        1. La ressource bloquée a déjà des réservations sur le créneau.
+        2. La ressource bloquée est déjà bloquée par un autre événement.
+        3. D'autres événements ont lieu sur le même créneau (hors ceux du point 2).
+
+        Les réservations sont lues avec le filtre du moteur de réservation
+        (get_existing_bookings_for_resource), les événements qui bloquent avec
+        le même filtre que get_event_intervals_blocking_resource() : l'admin est
+        prévenu des mêmes occupants que ceux qui bloquent vraiment la ressource.
+
+        La famille de l'événement (parent, enfants, frères et sœurs) est ignorée :
+        une action bénévole a lieu pendant son événement parent, par nature. Les
+        actions bénévoles des autres événements sont ignorées aussi (avertissement 3).
+
+        Un événement sans date de fin compte comme un instant : il chevauche un
+        autre événement s'il commence pendant celui-ci, ou à la même heure.
+        / An event without an end date is an instant: it overlaps another event
+        if it starts during it, or at the same time.
+        """
+        from django.db.models.functions import Coalesce
+        from booking.booking_engine import Interval, get_existing_bookings_for_resource
+
+        debut = evenement.datetime
+        fin = evenement.end_datetime or evenement.datetime
+
+        # 1 et 2. La ressource bloquée est-elle libre ?
+        # EventForm.clean impose une date de fin quand une ressource est bloquée.
+        # / 1 and 2. Is the blocked resource free? EventForm.clean requires an end date.
+        evenements_qui_bloquent_deja_la_ressource = []
+        ressource = evenement.ressource_bloquee
+        if ressource and evenement.end_datetime:
+            reservations_sur_le_creneau = get_existing_bookings_for_resource(
+                ressource, window=Interval(start=debut, end=fin),
+            ).select_related('user').order_by('start_datetime')
+
+            personnes_qui_ont_reserve = []
+            for reservation in reservations_sur_le_creneau:
+                # Le nom saisi à la réservation d'abord, sinon celui du compte, sinon l'e-mail.
+                # / The name typed when booking first, else the account's, else the email.
+                prenom = reservation.first_name or reservation.user.first_name or ""
+                nom = reservation.last_name or reservation.user.last_name or ""
+                prenom_et_nom = f"{prenom} {nom}".strip()
+                personnes_qui_ont_reserve.append(prenom_et_nom or reservation.user.email)
+
+            if personnes_qui_ont_reserve:
+                messages.warning(request, _(
+                    "La ressource « %(ressource)s » est déjà réservée sur ce créneau par : %(personnes)s."
+                ) % {'ressource': ressource.name, 'personnes': ", ".join(personnes_qui_ont_reserve)})
+
+            evenements_qui_bloquent_deja_la_ressource = list(
+                Event.objects.filter(
+                    ressource_bloquee=ressource,
+                    archived=False,
+                    end_datetime__isnull=False,
+                    datetime__lt=fin,
+                    end_datetime__gt=debut,
+                ).exclude(pk=evenement.pk).order_by('datetime')
+            )
+            if evenements_qui_bloquent_deja_la_ressource:
+                titres = []
+                for autre_evenement in evenements_qui_bloquent_deja_la_ressource:
+                    titres.append(f"« {autre_evenement.name} »")
+                messages.warning(request, _(
+                    "La ressource « %(ressource)s » est déjà bloquée sur ce créneau par : %(evenements)s."
+                ) % {'ressource': ressource.name, 'evenements': ", ".join(titres)})
+
+        # 3. D'autres événements ont-ils lieu sur le même créneau ?
+        # / 3. Do other events take place in the same time slot?
+        autres_evenements_sur_le_creneau = (
+            Event.objects.annotate(fin_ou_debut=Coalesce('end_datetime', 'datetime'))
+            .filter(archived=False)
+            .filter(Q(datetime__lt=fin, fin_ou_debut__gt=debut) | Q(datetime=debut))
+            .exclude(pk=evenement.pk)
+            .exclude(parent_id=evenement.pk)
+            # Les actions bénévoles des autres événements ne sont pas des événements
+            # à part : elles noieraient l'avertissement. / Volunteer actions are not
+            # standalone events: they would drown the warning.
+            .exclude(categorie=Event.ACTION)
+            .order_by('datetime')
+        )
+        if evenement.parent_id:
+            autres_evenements_sur_le_creneau = (
+                autres_evenements_sur_le_creneau
+                .exclude(pk=evenement.parent_id)
+                .exclude(parent_id=evenement.parent_id)
+            )
+
+        titres = []
+        for autre_evenement in autres_evenements_sur_le_creneau:
+            deja_signale_pour_la_ressource = autre_evenement in evenements_qui_bloquent_deja_la_ressource
+            if not deja_signale_pour_la_ressource:
+                titres.append(f"« {autre_evenement.name} »")
+        if titres:
+            messages.warning(request, _(
+                "D'autres événements ont lieu sur ce créneau : %(evenements)s."
+            ) % {'evenements': ", ".join(titres)})
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
         obj = form.instance
+
+        # Les images envoyées par « Ajouter des images » deviennent des diapositives
+        # rattachées à l'évènement. Forcément APRÈS super() : save_m2m y enregistre
+        # les cases cochées de la galerie et écraserait un add() fait avant.
+        # / Uploaded images become slides linked to the event. AFTER super(): save_m2m
+        # stores the checked boxes there and would overwrite an earlier add().
+        nouvelles_images_envoyees = form.cleaned_data.get("galerie_nouvelles_images", [])
+        for image_envoyee in nouvelles_images_envoyees:
+            nouvelle_diapositive = Carrousel.objects.create(img=image_envoyee)
+            obj.carrousel.add(nouvelle_diapositive)
+
         # Fabrication des pricesold event/prix pour pouvoir être selectionné sur le + billet
         # Doit être dans save_related (pas save_model) car les M2M products
         # ne sont disponibles qu'après que Django les a sauvées.
@@ -4375,6 +4701,71 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         if count is None:
             count = instance.valid_tickets_count()
         return f"{count} / {instance.jauge_max}"
+
+    @display(description=_("Ressource utilisée"), boolean=True, ordering="ressource_bloquee")
+    def display_ressource_utilisee(self, instance: Event):
+        # Vrai si l'événement bloque une ressource du module réservation.
+        # On lit l'identifiant de la clé étrangère : aucune requête en plus par ligne.
+        # / True if the event blocks a booking resource. Reads the FK id: no extra query.
+        return instance.ressource_bloquee_id is not None
+
+    def get_list_display(self, request):
+        """
+        Les colonnes de la liste des événements. Sans le module réservation,
+        la colonne « Ressource utilisée » n'a pas de sens : on la retire.
+        / Without the booking module, the "Resource used" column is removed.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        colonnes_de_la_liste = super().get_list_display(request)
+        module_reservation_actif = Configuration.get_solo().module_booking
+        if module_reservation_actif:
+            return colonnes_de_la_liste
+
+        colonnes_sans_ressource = []
+        for nom_de_la_colonne in colonnes_de_la_liste:
+            if nom_de_la_colonne != "display_ressource_utilisee":
+                colonnes_sans_ressource.append(nom_de_la_colonne)
+        return colonnes_sans_ressource
+
+    def get_fieldsets(self, request, obj=None):
+        """
+        Les blocs de la fiche événement. Sans le module réservation, le champ
+        « Ressource bloquée » n'a pas de sens : on le retire du bloc « Interne ».
+        / Without the booking module, the "Blocked resource" field is removed.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        fieldsets_de_la_fiche = super().get_fieldsets(request, obj)
+        module_reservation_actif = Configuration.get_solo().module_booking
+        if module_reservation_actif:
+            return fieldsets_de_la_fiche
+
+        # On reconstruit la liste : `fieldsets` est un attribut de la classe, il ne
+        # doit pas être modifié en place.
+        # / Rebuild the list: `fieldsets` is a class attribute, never mutate it.
+        fieldsets_sans_ressource = []
+        for titre_du_bloc, options_du_bloc in fieldsets_de_la_fiche:
+            champs_du_bloc = []
+            for nom_du_champ in options_du_bloc["fields"]:
+                if nom_du_champ != "ressource_bloquee":
+                    champs_du_bloc.append(nom_du_champ)
+            options_sans_ressource = dict(options_du_bloc)
+            options_sans_ressource["fields"] = tuple(champs_du_bloc)
+            fieldsets_sans_ressource.append((titre_du_bloc, options_sans_ressource))
+        return fieldsets_sans_ressource
+
+    @display(description=_("Event start"), ordering="datetime")
+    def display_datetime_with_weekday(self, instance: Event):
+        # Affiche la date de debut, precedee du jour de la semaine en abrege (« Lun », « Mar »...).
+        # Le format "D" de Django est traduit selon la langue active : rien a traduire a la main.
+        # On passe par localtime : sinon la date s'afficherait en UTC.
+        # ordering="datetime" garde le tri par clic sur l'en-tete de colonne.
+        # / Start date prefixed with the localised abbreviated weekday; sortable by datetime.
+        date_de_debut_locale = timezone.localtime(instance.datetime)
+        jour_de_la_semaine_abrege = date_format(date_de_debut_locale, "D").capitalize()
+        date_et_heure = date_format(date_de_debut_locale, "DATETIME_FORMAT")
+        return f"{jour_de_la_semaine_abrege} {date_et_heure}"
 
     @display(description=_("Détail"))
     def event_detail_page_button(self, instance: Event):
@@ -4578,35 +4969,38 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
 
         return duplicate
 
-    @admin.action(description=_("Approve and publish selected proposals"))
-    def approuver_propositions(self, request, queryset):
+    @action(
+        description=_("Approuver et publier la proposition"),
+        permissions=["custom_actions_row"],
+    )
+    def approuver_proposition(self, request, object_id):
         """
-        Action bulk : pour chaque event selectionne qui est une proposition
-        en attente, set is_proposal=False + published=True.
-        / Bulk action: approve and publish selected pending proposals.
+        Action de ligne (menu « ... ») : approuve et publie UNE proposition en attente.
+        / Row action ("..." menu): approves and publishes ONE pending proposal.
 
-        IMPORTANT (cf. CHANTIER-08) : on publie via save() par instance, et NON
-        via queryset.update() en masse. .update() ne declenche PAS le signal
-        post_save declencher_refresh_seo_cache -> sans lui, l'event approuve
-        n'apparait sur la carte reseau qu'au prochain beat 4h. save() declenche
-        le signal -> rebuild SEO debounce -> l'event apparait en ~15s.
-        / We publish with per-instance save(), NOT bulk queryset.update():
-        .update() does not fire the post_save signal that refreshes the SEO
-        cache, so the approved event would only appear on the network map at the
-        next 4h beat. save() fires the signal -> debounced SEO rebuild.
+        Seule une proposition en attente (is_proposal=True, non publiée) est modifiée.
+        Sur un événement ordinaire, l'action ne change rien et le dit.
+        / Only a pending proposal is changed; a regular event is left untouched.
+
+        IMPORTANT (cf. CHANTIER-08) : on publie via save(), et NON via
+        queryset.update(). .update() ne declenche PAS le signal post_save
+        declencher_refresh_seo_cache -> sans lui, l'event approuve n'apparait
+        sur la carte reseau qu'au prochain beat 4h.
+        / We publish with save(), NOT queryset.update(): only save() fires the
+        post_save signal that refreshes the SEO cache.
         """
-        propositions_en_attente = queryset.filter(is_proposal=True, published=False)
-        nb_approuvees = 0
-        for proposition in propositions_en_attente:
-            proposition.is_proposal = False
-            proposition.published = True
-            proposition.save(update_fields=["is_proposal", "published"])
-            nb_approuvees += 1
-        self.message_user(
-            request,
-            _("%(n)s proposal(s) approved.") % {"n": nb_approuvees},
-            messages.SUCCESS,
-        )
+        evenement = get_object_or_404(Event, pk=object_id)
+
+        est_une_proposition_en_attente = evenement.is_proposal and not evenement.published
+        if not est_une_proposition_en_attente:
+            messages.info(request, _("Cet événement n'est pas une proposition en attente."))
+            return redirect(request.META.get("HTTP_REFERER", "../.."))
+
+        evenement.is_proposal = False
+        evenement.published = True
+        evenement.save(update_fields=["is_proposal", "published"])
+        messages.success(request, _("Proposition approuvée et publiée."))
+        return redirect(request.META.get("HTTP_REFERER", "../.."))
 
 
 class ReservationValidFilter(admin.SimpleListFilter):

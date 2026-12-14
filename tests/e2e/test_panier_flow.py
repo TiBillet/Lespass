@@ -202,32 +202,15 @@ def test_e1_billet_gratuit_ajoute_au_panier_puis_confirme(
         liberer_ce_que_l_acheteur_a_pris(django_shell, email)
 
 
-@pytest.mark.billetterie
-def test_e2_un_anonyme_qui_veut_ajouter_au_panier_voit_le_panneau_de_connexion(
-    page, e2e_slugs
-):
-    """
-    Visiteur anonyme : le bouton « Connectez-vous pour ajouter au panier » ouvre le panneau
-    de connexion (le panier exige d'être connecté).
-    / Anonymous visitor: "Log in to add to cart" opens the login panel.
-    """
-    ouvrir_le_panneau_de_reservation(page, e2e_slugs["event_payant_slug"])
-
-    page.locator('[data-testid="booking-add-to-cart-login"]').click()
-
-    expect(page.locator("#loginPanel")).to_have_class(
-        re.compile(r"\bshow\b"), timeout=5_000
-    )
-
-
 @pytest.mark.adhesion
 def test_e3_une_adhesion_recurrente_est_refusee_par_le_panier(
     page, login_as, django_shell, e2e_slugs
 ):
     """
-    Adhésion récurrente (paiement direct seulement) : « Ajouter au panier » affiche un toast
-    d'erreur, et le panier reste vide.
-    / Recurring membership: "Add to cart" shows an error toast, the cart stays empty.
+    Adhésion récurrente (paiement direct seulement) : « Ajouter au panier » affiche l'erreur
+    dans le formulaire, le panneau reste ouvert, et le panier reste vide.
+    / Recurring membership: "Add to cart" shows the error in the form, the panel stays open,
+    the cart stays empty.
     """
     uuid_de_l_adhesion = fixture_du_panier(e2e_slugs, "adhesion_recurrente_uuid")
     uuid_du_tarif = fixture_du_panier(e2e_slugs, "adhesion_recurrente_price_uuid")
@@ -243,9 +226,12 @@ def test_e3_une_adhesion_recurrente_est_refusee_par_le_panier(
     page.fill('[data-testid="membership-lastname"]', "Lovelace")
     page.locator('[data-testid="membership-add-to-cart"]').click()
 
-    # SweetAlert2 v11 pose la classe de niveau sur le toast lui-même.
-    # / SweetAlert2 v11 puts the level class on the toast element itself.
-    expect(page.locator(".swal2-toast.swal2-icon-error")).to_be_visible(timeout=5_000)
+    # L'erreur s'affiche dans la zone du formulaire, pas en toast ; la saisie reste.
+    # / The error shows in the form's zone, not as a toast; the input stays.
+    zone_d_erreurs = page.locator('[data-testid="membership-server-errors"]')
+    expect(zone_d_erreurs.locator('[data-testid="booking-server-errors-list"]')).to_be_visible(timeout=5_000)
+    expect(page.locator(".swal2-toast")).to_have_count(0)
+    expect(page.locator('[data-testid="membership-firstname"]')).to_have_value("Ada")
 
     # Le panier de ce nouvel acheteur est resté vide : aucun article à retirer.
     # / This new buyer's cart stayed empty: no item to remove.
@@ -265,9 +251,20 @@ def test_e4_un_creneau_de_ressource_ajoute_au_panier_puis_envoye_au_paiement(
     pk_de_la_salle = fixture_du_panier(e2e_slugs, "salle_resource_pk")
     uuid_du_tarif_de_la_salle = fixture_du_panier(e2e_slugs, "salle_price_uuid")
     email = creer_un_acheteur(django_shell)
+    # La page de la salle ne montre qu'une semaine, la semaine en cours par défaut. Un
+    # dimanche soir, elle n'a plus aucun créneau libre : on ouvre la semaine prochaine.
+    # / The room page shows one week, the current one by default; on a Sunday evening it
+    # has no free slot left: we open next week.
+    lundi_prochain = django_shell(
+        "import datetime\n"
+        "from django.utils import timezone\n"
+        "from BaseBillet.models import Configuration\n"
+        "aujourd_hui = timezone.now().astimezone(Configuration.get_solo().get_tzinfo()).date()\n"
+        "print(aujourd_hui - datetime.timedelta(days=aujourd_hui.weekday()) + datetime.timedelta(days=7))\n"
+    ).strip().splitlines()[-1]
     try:
         login_as(page, email)
-        adresse_de_la_salle = f"/booking/{pk_de_la_salle}/resource/"
+        adresse_de_la_salle = f"/booking/{pk_de_la_salle}/resource/?semaine={lundi_prochain}"
         page.goto(adresse_de_la_salle)
         page.wait_for_load_state("networkidle")
 

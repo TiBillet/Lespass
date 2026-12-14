@@ -268,15 +268,6 @@ def _construire_sections_modules(request):
                     "link": _safe_rev("staff_admin:AuthBillet_humanuser_changelist"),
                     "permission": admin_permission,
                 },
-                # This menu option is here only for debug purpose
-                # {
-                #     "title": _("Produit"),
-                #     "icon": "sports_bar",
-                #     "link": _safe_rev(
-                #         "staff_admin:BaseBillet_product_changelist"
-                #     ),
-                #     "permission": admin_permission,
-                # }
             ],
         },
     ]
@@ -923,12 +914,6 @@ def _construire_sections_modules(request):
                         "permission": admin_permission,
                     },
                     {
-                        "title": _("Groupe de ressources"),
-                        "icon": "stacks",
-                        "link": _safe_rev("staff_admin:booking_resourcegroup_changelist"),
-                        "permission": admin_permission,
-                    },
-                    {
                         "title": _("Calendriers"),
                         "icon": "calendar_month",
                         "link": _safe_rev("staff_admin:booking_calendar_changelist"),
@@ -944,6 +929,41 @@ def _construire_sections_modules(request):
                         "title": _("Réservations de ressources"),
                         "icon": "event_available",
                         "link": _safe_rev("staff_admin:booking_booking_changelist"),
+                        "permission": admin_permission,
+                    },
+                ],
+            }
+        )
+
+    # --- module_benevolat : Plannings de bénévoles ---
+    # / --- module_benevolat: Volunteer plannings ---
+    if configuration.module_benevolat:
+        navigation.append(
+            {
+                "title": MODULE_FIELDS["module_benevolat"]["name"],
+                "_order": 3.5,  # rang dans le domaine, juste après les ressources / rank inside domain
+                "_domaine": MODULE_FIELDS["module_benevolat"]["domaine"],
+                "_icone": MODULE_FIELDS["module_benevolat"]["icone"],
+                "_slug": MODULE_FIELDS["module_benevolat"]["slug"],  # identifiant de la page de module
+                "separator": True,
+                "collapsible": True,
+                "items": [
+                    {
+                        "title": _("Plannings bénévoles"),
+                        "icon": "volunteer_activism",
+                        "link": _safe_rev("staff_admin:booking_planningbenevole_changelist"),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Besoins bénévoles"),
+                        "icon": "event_note",
+                        "link": _safe_rev("staff_admin:booking_besoinbenevole_changelist"),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Inscriptions bénévoles"),
+                        "icon": "how_to_reg",
+                        "link": _safe_rev("staff_admin:booking_inscriptionbenevole_changelist"),
                         "permission": admin_permission,
                     },
                 ],
@@ -984,6 +1004,17 @@ def _construire_sections_modules(request):
             "icon": "lock",
             "link": _safe_rev(
                 "staff_admin:comptabilite_cloturecaisse_changelist"
+            ),
+            "permission": admin_permission,
+        },
+        # Les réglages des envois : visibles par tous les lieux, avec ou sans caisse
+        # (le récap du matin concerne tout le monde).
+        # / Mail settings: every venue, with or without a register.
+        {
+            "title": _("Envoi des rapports"),
+            "icon": "forward_to_inbox",
+            "link": _safe_rev(
+                "staff_admin:comptabilite_configurationdesrapports_changelist"
             ),
             "permission": admin_permission,
         },
@@ -1146,6 +1177,15 @@ def _construire_sections_modules(request):
                     ),
                     "permission": root_permission,
                 },
+                # This menu option is here only for debug purpose
+                # {
+                #     "title": _("Produits"),
+                #     "icon": "sports_bar",
+                #     "link": _safe_rev(
+                #         "staff_admin:BaseBillet_product_changelist"
+                #     ),
+                #     "permission": admin_permission,
+                # },
                 # {
                 #     "title": _("Virements pot central"),
                 #     "icon": "account_balance",
@@ -1421,7 +1461,7 @@ DESCRIPTION_DES_PAGES = {
     "BaseBillet.ticket": _("Les billets émis."),
     "BaseBillet.ticketproduct": _("Les types de billets proposés."),
     "BaseBillet.promotionalcode": _("Les réductions ponctuelles."),
-    "BaseBillet.carrousel": _("Les visuels mis en avant sur l'agenda."),
+    "BaseBillet.carrousel": _("Les images des galeries d'évènements."),
     "BaseBillet.tag": _("Les étiquettes de classement."),
     "BaseBillet.postaladdress": _("Les lieux où se passent vos évènements."),
     "BaseBillet.scanapp": _("Le contrôle des billets à l'entrée."),
@@ -1470,9 +1510,11 @@ DESCRIPTION_DES_PAGES = {
     "booking.booking": _("Les réservations de salles et de matériel."),
     "BaseBillet.resourceproduct": _("Les ressources mises à la réservation."),
     "booking.resource": _("Ce qui peut être réservé."),
-    "booking.resourcegroup": _("Le rangement des ressources."),
     "booking.calendar": _("Les calendriers de disponibilité."),
     "booking.weeklyopening": _("Les horaires d'ouverture habituels."),
+    "booking.planningbenevole": _("Les jours où vous avez besoin de bénévoles."),
+    "booking.besoinbenevole": _("Tous les créneaux, à venir et passés."),
+    "booking.inscriptionbenevole": _("Qui vient, et sur quel créneau."),
     # --- Financement participatif ---
     "crowds.initiative": _("Les projets soumis au financement."),
     "crowds.crowdconfig": _("Les mots et les règles de vos campagnes."),
@@ -1544,9 +1586,11 @@ CATEGORIE_DES_PAGES = {
     "booking.booking": "gerer",
     "BaseBillet.resourceproduct": "configurer",
     "booking.resource": "configurer",
-    "booking.resourcegroup": "configurer",
     "booking.calendar": "configurer",
     "booking.weeklyopening": "configurer",
+    "booking.planningbenevole": "gerer",
+    "booking.besoinbenevole": "gerer",
+    "booking.inscriptionbenevole": "gerer",
     # --- Financement participatif ---
     "crowds.initiative": "gerer",
     "crowds.crowdconfig": "configurer",
@@ -2294,6 +2338,18 @@ BETA_NOTICE = _(
 )
 
 
+# Modules qu'aucun lieu ne peut allumer pour l'instant. Leur carte est grisee, sans
+# interrupteur, et module_toggle refuse de les allumer (un POST direct arrive aussi).
+# Un module deja allume garde son interrupteur, pour pouvoir l'eteindre.
+# - module_kiosk : la borne V2 envoie encore a Stripe les metadonnees que lit le webhook
+#   de la borne de l'ancien Fedow ; brancher un lecteur crediterait deux fois
+#   (TECH_DOC/SESSIONS/QRCODECASHLESS/CHANTIER-03-fed-invisible-en-caisse.md, §3 bis).
+#   Ses routes refusent aussi tout acces quand le module est eteint (kiosk/views.py).
+# / Modules no venue can switch on for now: greyed card, no switch, refused by
+# module_toggle. An already-on module keeps its switch, to turn it off.
+MODULES_EN_ATTENTE_D_ACTIVATION = ["module_kiosk"]
+
+
 # Ordre des cles = ordre d'affichage des cartes du dashboard.
 # La caisse (module_caisse) est a son rang : elle est rendue par la carte POS
 # unifiee, inseree a cette position par _build_modules_context.
@@ -2352,6 +2408,14 @@ MODULE_FIELDS = {
         "domaine": "lespass",  # groupe du tableau de bord / dashboard group
         "icone": "meeting_room",
         "slug": "ressources",  # module correspondant dans la sidebar
+    },
+    "module_benevolat": {
+        "name": _("Bénévolat"),
+        "description": _("Publier les jours où vous avez besoin de monde : chacun s'inscrit en un clic."),
+        "testid": "dashboard-card-benevolat",
+        "domaine": "lespass",  # groupe du tableau de bord / dashboard group
+        "icone": "diversity_3",
+        "slug": "benevolat",  # module correspondant dans la sidebar
     },
     "module_caisse": {
         "name": _("Caisse & Restaurant"),
@@ -2656,6 +2720,29 @@ def _build_modules_context(configuration):
             continue
 
         module_allume = getattr(configuration, nom_du_champ)
+
+        # Module en attente : carte grisee, sans interrupteur, tant qu'il est eteint.
+        # / Pending module: greyed card, no switch, while it is off.
+        module_en_attente_et_eteint = (
+            nom_du_champ in MODULES_EN_ATTENTE_D_ACTIVATION and not module_allume
+        )
+        if module_en_attente_et_eteint:
+            cartes.append(
+                {
+                    "type": "coming_soon",
+                    "field": nom_du_champ,
+                    "name": info["name"],
+                    "description": info["description"],
+                    "testid": info["testid"],
+                    "domaine": info["domaine"],
+                    "icone": info["icone"],
+                    "montre_interrupteur": False,
+                    "allume": False,
+                    "coming_soon_label": _("En cours de développement"),
+                }
+            )
+            continue
+
         carte_fermee_par_le_verrou = (
             lieu_retenu_sur_l_ancien_fedow
             and nom_du_champ in MODULES_V2_FERMES_AUX_LIEUX_LEGACY
@@ -2888,8 +2975,13 @@ def _build_pos_card_context(configuration):
 
 
 def _build_taches_referencement_context(configuration):
-    """Liste des informations manquantes qui penalisent le referencement du site.
-    / List of missing settings that hurt the website's search-engine visibility.
+    """Liste des informations manquantes dans la configuration du lieu.
+    / List of missing settings in the venue configuration.
+
+    Deux familles de taches : le compte Stripe (paiement en ligne) et les
+    informations qui penalisent le referencement du site.
+    / Two task families: the Stripe account (online payment) and the settings
+    that hurt the website's search-engine visibility.
 
     Chaque entree decrit UNE information a completer dans la page Configuration.
     La liste est vide quand tout est rempli : l'encart disparait alors du dashboard.
@@ -2914,6 +3006,24 @@ def _build_taches_referencement_context(configuration):
     )
 
     taches = []
+
+    # Compte Stripe : c'est lui qui encaisse les paiements en ligne. Meme
+    # condition que le bouton « Link your stripe account » de l'onglet
+    # « Paiement (Stripe) » de la Configuration (Configuration.onboard_stripe).
+    # / Stripe account: it collects online payments. Same condition as the
+    # onboarding button in the Configuration's Stripe tab.
+    if not configuration.stripe_payouts_enabled:
+        taches.append({
+            "testid": "tache-stripe",
+            "icone": "credit_card",
+            "titre": _("Connecter votre compte Stripe"),
+            "explication": _(
+                "Stripe n'est pas nécessaire pour tout ce qui est gratuit. "
+                "Il est indispensable pour vendre en ligne : billetterie, "
+                "adhésions et réservations de ressources. La caisse peut s'en "
+                "passer si vous n'utilisez pas le cashless."
+            ),
+        })
 
     # Image de partage : elle alimente la balise og:image (apercu sur les
     # reseaux sociaux et dans les messageries). Sans elle, aucune vignette.
@@ -2957,22 +3067,6 @@ def _build_taches_referencement_context(configuration):
             ),
         })
 
-    # Mentions legales / CGV : obligation legale des qu'on vend en ligne.
-    # On accepte DEUX sources : le lien externe historique (legal_documents)
-    # ou une page interne dediee. Si l'une des deux existe, la tache disparait.
-    # / Legal notice / T&C: accepts either the legacy external link or an
-    # internal page. Task disappears as soon as one of them exists.
-    if not configuration.legal_documents and not _page_legale_existe():
-        taches.append({
-            "testid": "tache-mentions-legales",
-            "icone": "gavel",
-            "titre": _("Renseigner vos mentions légales"),
-            "explication": _(
-                "Obligatoire dès que vous vendez en ligne. Renseignez le lien "
-                "vers vos conditions générales dans la configuration."
-            ),
-        })
-
     # Identite legale : necessaire pour generer des mentions legales completes
     # et pour les tickets de caisse.
     # / Legal identity: required for complete legal notices and POS receipts.
@@ -3005,26 +3099,6 @@ def _build_taches_referencement_context(configuration):
         "lien_configuration": lien_configuration,
         "taches": taches,
     }
-
-
-def _page_legale_existe():
-    """Vrai si une page interne de mentions legales est publiee sur ce tenant.
-    / True if an internal legal-notice page is published on this tenant.
-
-    Import local : l'app `pages` n'est pas toujours chargee au moment ou le
-    module admin est importe. On tolere son absence sans casser le dashboard.
-    / Local import: the `pages` app may not be loaded when this admin module is
-    imported. Tolerate its absence without breaking the dashboard.
-    """
-    try:
-        from pages.models import Page
-    except ImportError:
-        return False
-
-    return Page.objects.filter(
-        slug__in=["mentions-legales", "cgv", "cgu", "confidentialite"],
-        publie=True,
-    ).exists()
 
 
 def dashboard_callback(request, context):

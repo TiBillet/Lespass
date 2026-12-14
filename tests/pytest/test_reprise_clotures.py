@@ -150,6 +150,7 @@ from fabriques_panier import (  # noqa: E402
     taches_celery_enregistrees,
 )
 from fabriques_vente import (  # noqa: E402
+    abonner_aux_envois_des_rapports,
     creer_tarif_vendu,
     fabriquer_vente_encaissee,
     verifier_egalites,
@@ -260,8 +261,6 @@ class TestRepriseClotures(FastTenantTestCase):
         configuration = Configuration.get_solo()
         configuration.fuseau_horaire = "Europe/Paris"
         configuration.heure_de_fermeture = time(2, 0)
-        configuration.rapport_emails = ""
-        configuration.rapport_periodicite = Configuration.PERIODICITE_NONE
         configuration.save()
 
         # Une entrée (type « billet ») : le plan comptable par défaut lui donne son
@@ -286,16 +285,19 @@ class TestRepriseClotures(FastTenantTestCase):
         """
         return patch("django.utils.timezone.now", return_value=moment)
 
-    def _configurer_les_mails(self, periodicite):
+    def _configurer_les_mails(self, niveau):
         """
-        Donne au lieu un destinataire de rapport et une périodicité : une clôture de ce
-        niveau demande alors son mail.
-        / Gives the venue a report recipient and a periodicity.
+        Donne au lieu un destinataire de rapport et coche le seul rapport de ce niveau
+        (H, M ou A) : une clôture de ce niveau demande alors son mail, les autres non.
+        / Gives the venue a report recipient and ticks this level's report only.
         """
-        configuration = Configuration.get_solo()
-        configuration.rapport_emails = "compta-reprise@mock.test"
-        configuration.rapport_periodicite = periodicite
-        configuration.save()
+        abonner_aux_envois_des_rapports(
+            "compta-reprise@mock.test",
+            recap_quotidien=False,
+            hebdomadaire=niveau == ClotureCaisse.NIVEAU_HEBDOMADAIRE,
+            mensuel=niveau == ClotureCaisse.NIVEAU_MENSUEL,
+            annuel=niveau == ClotureCaisse.NIVEAU_ANNUEL,
+        )
 
     def _vendre_des_entrees_a(self, moment, quantite=1):
         """
@@ -517,14 +519,17 @@ class TestRepriseClotures(FastTenantTestCase):
 
     def test_j_reprise_n_envoie_aucun_mail(self):
         """
-        Le lieu demande le rapport de chaque J par mail. La J reprise n'en demande
-        aucun : ni tâche de mail, ni mailer appelé. Avec la même configuration, le Z
-        de fin de service suivant demande son mail : la configuration est bien celle
-        qui envoie.
-        / The venue mails every J. The "reprise" J requests none; the next end-of-service
-        Z, with the same configuration, does.
+        Le lieu demande le rapport de chaque semaine par mail. La J reprise (mardi
+        10 mars, 3 h) n'en demande aucun : ni tâche de mail, ni mailer appelé. Avec la
+        même configuration, la tâche horaire du lundi suivant à 4 h 10 clôture la
+        semaine du 9 mars, finie après la mise en service, et demande son mail : la
+        configuration est bien celle qui envoie. (Les J ne demandent pas de mail
+        séparé : la règle de la mise en service pour les J est testée dans
+        test_recap_quotidien.py, `test_une_cloture_finie_a_la_mise_en_service_n_est_pas_jointe`.)
+        / Weekly e-mails. The "reprise" J requests none; the next Monday's 4:10 hourly
+        run closes the week of March 9 (ended after the go-live) and requests its mail.
         """
-        self._configurer_les_mails(Configuration.PERIODICITE_JOURNALIER)
+        self._configurer_les_mails(ClotureCaisse.NIVEAU_HEBDOMADAIRE)
         self._vendre_des_entrees_a(heure_de_paris(2026, 1, 14, 12, 0))
 
         with (
@@ -540,17 +545,32 @@ class TestRepriseClotures(FastTenantTestCase):
         assert mails_de_cloture_demandes(taches_demandees) == []
         faux_mailer.assert_not_called()
 
-        # La preuve par la J suivante : une vente le soir, puis le Z de 23 h.
-        # / The proof by the next J: a sale in the evening, then the 11 pm Z.
+        # La preuve par la semaine suivante : une vente le soir de la reprise, puis la
+        # tâche horaire du lundi 16 mars à 4 h 10. La semaine du 12 janvier (finie
+        # avant la mise en service) est clôturée aussi, sans mail.
+        # / The proof by the next week: a sale that evening, then Monday's 4:10 hourly
+        # run. The January 12 week (ended before the go-live) is closed too, no mail.
         self._vendre_des_entrees_a(heure_de_paris(2026, 3, 10, 18, 0))
-        with taches_celery_enregistrees() as taches_du_z_suivant:
-            with self._heure_figee(heure_de_paris(2026, 3, 10, 23, 0)):
-                uuid_du_z_suivant = comptabilite.tasks.generer_cloture_pour_tenant(
-                    schema_name=self.tenant.schema_name,
-                    niveau=ClotureCaisse.NIVEAU_JOURNALIER,
-                )
-        assert mails_de_cloture_demandes(taches_du_z_suivant) == [
-            (TACHE_DU_MAIL_DE_CLOTURE, (self.tenant.schema_name, uuid_du_z_suivant)),
+        with taches_celery_enregistrees() as taches_du_lundi_suivant:
+            self._lancer_la_tache_horaire_a(heure_de_paris(2026, 3, 16, 4, 10))
+
+        # La semaine du 12 janvier existe : elle est clôturée, et ne demande aucun mail.
+        # / The January 12 week exists: closed, with no mail requested.
+        self._la_cloture_d_une_periode(
+            ClotureCaisse.NIVEAU_HEBDOMADAIRE,
+            heure_de_paris(2026, 1, 12, 0, 0),
+            heure_de_paris(2026, 1, 19, 0, 0),
+        )
+        semaine_du_9_mars = self._la_cloture_d_une_periode(
+            ClotureCaisse.NIVEAU_HEBDOMADAIRE,
+            heure_de_paris(2026, 3, 9, 0, 0),
+            heure_de_paris(2026, 3, 16, 0, 0),
+        )
+        assert mails_de_cloture_demandes(taches_du_lundi_suivant) == [
+            (
+                TACHE_DU_MAIL_DE_CLOTURE,
+                (self.tenant.schema_name, str(semaine_du_9_mars.uuid)),
+            ),
         ]
 
     # ------------------------------------------------------------------
@@ -637,7 +657,7 @@ class TestRepriseClotures(FastTenantTestCase):
         / Monthly e-mails: January (ended before the go-live) and February (ended exactly
         at it) send none; March, ended after, sends its own.
         """
-        self._configurer_les_mails(Configuration.PERIODICITE_MENSUEL)
+        self._configurer_les_mails(ClotureCaisse.NIVEAU_MENSUEL)
         self._vendre_des_entrees_a(heure_de_paris(2026, 1, 14, 12, 0))
         self._vendre_des_entrees_a(heure_de_paris(2026, 2, 11, 12, 0))
         self._creer_la_j_de_reprise_a(heure_de_paris(2026, 3, 1, 0, 0))

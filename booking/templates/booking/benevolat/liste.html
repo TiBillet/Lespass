@@ -1,0 +1,51 @@
+{% extends "booking/booking_base.html" %}
+{% load i18n pages_tags %}
+
+<!--
+LISTE DES PLANNINGS DE BÉNÉVOLES À VENIR
+/ Upcoming volunteer plannings list
+
+LOCALISATION : booking/templates/booking/benevolat/liste.html
+
+Vue : BenevolatViewSet.list (booking/views_benevolat.py), GET /booking/benevolat/.
+C'est la page de l'entrée « Bénévolat » du menu du site, quand le module est activé.
+Les cartes sont celles du bloc d'accueil « Coups de main » (partials/cartes_accueil.html,
+qui affiche aussi l'état vide). benevolat.css est chargé dans le <head> du shell.
+/ Target of the site menu entry; reuses the home block cards.
+-->
+
+{# PARTAGE ET MOTEURS : chaque bloc og_* a son jumeau twitter_* (un bloc Django ne #}
+{# se rend qu'une fois). Sans surcharge, le shell sert ceux de l'accueil. L'image #}
+{# reste celle du lieu (bloc og_image du shell). #}
+{# / SHARING: each og_* block has its twitter_* twin. The image stays the venue's. #}
+{% block title %}{% if config.benevolat_menu_name %}{{ config.benevolat_menu_name }}{% else %}{% translate "Bénévolat" %}{% endif %}{% endblock %}
+{% block meta_description %}{{ description_de_la_page_benevolat }}{% endblock %}
+{% block og_title %}{% if config.benevolat_menu_name %}{{ config.benevolat_menu_name }}{% else %}{% translate "Bénévolat" %}{% endif %} | {{ config.organisation }}{% endblock %}
+{% block twitter_title %}{% if config.benevolat_menu_name %}{{ config.benevolat_menu_name }}{% else %}{% translate "Bénévolat" %}{% endif %} | {{ config.organisation }}{% endblock %}
+{% block og_description %}{{ description_de_la_page_benevolat }}{% endblock %}
+{% block twitter_description %}{{ description_de_la_page_benevolat }}{% endblock %}
+
+{# Fil d'Ariane structuré (Accueil > Bénévolat), construit en Python. #}
+{# extra_meta n'existe que dans le <head> du shell : absent en navigation htmx. #}
+{# / Structured breadcrumb, built in Python; extra_meta only lives in the shell <head>. #}
+{% block extra_meta %}
+    {% url 'benevolat-liste' as adresse_de_la_liste %}
+    {% jsonld_fil_ariane config.benevolat_menu_name|default:_("Bénévolat") adresse_de_la_liste %}
+{% endblock %}
+
+{% block booking_content %}
+<div class="benevolat" data-testid="benevolat-liste">
+    <header class="bv-entete">
+        <h1 class="bv-titre">{% if config.benevolat_menu_name %}{{ config.benevolat_menu_name }}{% else %}{% translate "Bénévolat" %}{% endif %}</h1>
+        {# Texte d'introduction (Configuration.description_benevolat_page), sinon le texte par défaut. #}
+        {# |safe : nettoyé (clean_html) à l'enregistrement dans l'admin Configuration. #}
+        {# / Intro text or default; |safe because sanitized on admin save. #}
+        {% if config.description_benevolat_page %}
+            <div class="bv-chapo" data-testid="benevolat-description-page">{{ config.description_benevolat_page|safe }}</div>
+        {% else %}
+            <p class="bv-chapo">{% translate "Les coups de main dont le lieu a besoin. Choisis un planning, puis une case : c'est noté." %}</p>
+        {% endif %}
+    </header>
+    {% include "booking/benevolat/partials/cartes_accueil.html" with plannings=plannings %}
+</div>
+{% endblock booking_content %}

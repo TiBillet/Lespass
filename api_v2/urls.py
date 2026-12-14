@@ -12,6 +12,14 @@ from .views import (
     CrowdInitiativeViewSet,
     PageViewSet,
     BlocViewSet,
+    ClosureViewSet,
+    AccountViewSet,
+)
+from .views_benevolat import (
+    VolunteerNeedViewSet,
+    VolunteerPlanningViewSet,
+    VolunteerSignupViewSet,
+    VolunteerTaskViewSet,
 )
 
 router = DefaultRouter()
@@ -33,6 +41,17 @@ router.register(r"initiatives", CrowdInitiativeViewSet, basename="crowd")
 # basename = cle de api_permissions() (page / bloc)
 router.register(r"pages", PageViewSet, basename="page")
 router.register(r"blocs", BlocViewSet, basename="bloc")
+# Comptabilite (logiciels comptables) : basenames "closure" et "account", tous deux
+# ouverts par ExternalApiKey.comptabilite.
+# / Accounting (accounting software): both opened by ExternalApiKey.comptabilite.
+router.register(r"closures", ClosureViewSet, basename="closure")
+router.register(r"accounts", AccountViewSet, basename="account")
+# Bénévolat : quatre basenames, tous ouverts par ExternalApiKey.volunteering.
+# / Volunteering: four basenames, all opened by ExternalApiKey.volunteering.
+router.register(r"volunteer-tasks", VolunteerTaskViewSet, basename="volunteertask")
+router.register(r"volunteer-plannings", VolunteerPlanningViewSet, basename="volunteerplanning")
+router.register(r"volunteer-needs", VolunteerNeedViewSet, basename="volunteerneed")
+router.register(r"volunteer-signups", VolunteerSignupViewSet, basename="volunteersignup")
 urlpatterns = [
     path("", include(router.urls)),
 ]

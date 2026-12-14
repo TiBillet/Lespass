@@ -1,0 +1,68 @@
+{% load i18n static %}
+<!--
+BLOC D'ACCUEIL « COUPS DE MAIN » : une carte par planning de bénévoles à venir
+/ "Coups de main" home block: one card per upcoming volunteer planning
+
+LOCALISATION : booking/templates/booking/benevolat/partials/cartes_accueil.html
+
+Inclus par pages/{V2,classic}/partials/bloc_liste.html (bloc LISTE, source COUPS_DE_MAIN)
+et par pages/V2/vues/accueil.html (section « Coups de main »).
+Contexte : plannings = balise plannings_benevoles_a_venir (pages/templatetags/pages_tags.py).
+Le même gabarit sert aux deux skins : ses styles sont ceux du planning (benevolat.css,
+classes « bv- »), chargés dans le <head> du shell (pages/<skin>/shell.html).
+Chaque carte : nom, période et créneaux libres (« ces prochains jours… » pour un planning
+chaque semaine), et les 5 prochains jours colorés comme les
+en-têtes du planning (D20). La carte mène à la page du planning.
+/ Shared by both skins; styles come from benevolat.css, loaded in the shell <head>.
+-->
+
+<div class="benevolat bv-cartes" data-testid="bloc-liste-coups-de-main">
+    {% for resume in plannings %}
+        <article class="bv-carte" data-testid="carte-planning-benevole">
+            <h3 class="bv-carte__titre">{{ resume.planning.name }}</h3>
+            {# Chaque semaine : une phrase sur les prochains jours. Ponctuel : période · créneaux #}
+            {# libres. Un créneau = un besoin qui a encore une place (resume.creneaux_a_remplir, #}
+            {# booking/benevolat.py). La phrase est la même chaîne que dans la newsletter. #}
+            {# / Weekly: one sentence. Fixed dates: period · free slots. A slot = a need with a free place. #}
+            <p class="bv-carte__periode">
+                {% if resume.chaque_semaine %}
+                    {% if resume.creneaux_a_remplir %}
+                        <span class="bv-carte__libres">{% blocktranslate count nombre=resume.creneaux_a_remplir %}Ces prochains jours, on a besoin de remplir {{ nombre }} créneau{% plural %}Ces prochains jours, on a besoin de remplir {{ nombre }} créneaux{% endblocktranslate %}</span>
+                    {% else %}
+                        <span class="bv-carte__libres">{% translate "tout est couvert" %}</span>
+                    {% endif %}
+                {% else %}
+                    {% if resume.premier_jour == resume.dernier_jour %}
+                        {{ resume.premier_jour|date:"l j F" }}
+                    {% else %}
+                        {% blocktranslate with debut=resume.premier_jour|date:"j F" fin=resume.dernier_jour|date:"j F" %}du {{ debut }} au {{ fin }}{% endblocktranslate %}
+                    {% endif %}
+                    ·
+                    <span class="bv-carte__libres">
+                        {% if resume.creneaux_a_remplir %}
+                            {% blocktranslate count nombre=resume.creneaux_a_remplir %}{{ nombre }} créneau libre{% plural %}{{ nombre }} créneaux libres{% endblocktranslate %}
+                        {% else %}
+                            {% translate "tout est couvert" %}
+                        {% endif %}
+                    </span>
+                {% endif %}
+            </p>
+            <div class="bv-carte__jours" aria-hidden="true">
+                {% for jour in resume.jours %}
+                    <span class="bv-puce-jour bv-jour" style="--remplissage: {{ jour.remplissage }}">
+                        <span>{{ jour.date|date:"D" }}</span>
+                        <b>{{ jour.date|date:"j" }}</b>
+                        <small>{% if jour.places_libres %}{% blocktranslate count nombre=jour.places_libres %}{{ nombre }} libre{% plural %}{{ nombre }} libres{% endblocktranslate %}{% else %}{% translate "couvert" %}{% endif %}</small>
+                    </span>
+                {% endfor %}
+            </div>
+            <a class="bv-btn bv-btn--secondaire" href="{% url 'benevolat-planning' slug=resume.planning.slug %}">
+                {% translate "Voir le planning" %}<span class="bv-cache"> : {{ resume.planning.name }}</span>
+            </a>
+        </article>
+    {% empty %}
+        <p class="bv-vide" data-testid="bloc-liste-coups-de-main-vide">
+            {% translate "Aucun coup de main à prévoir pour le moment." %}
+        </p>
+    {% endfor %}
+</div>

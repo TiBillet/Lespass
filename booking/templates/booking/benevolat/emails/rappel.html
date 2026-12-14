@@ -1,0 +1,31 @@
+{% extends 'emails/base.html' %}
+{% load i18n %}
+{% comment %}
+MAIL DE RAPPEL LA VEILLE DES CRÉNEAUX BÉNÉVOLES (§5.9)
+/ Day-before volunteer reminder email
+
+LOCALISATION : booking/templates/booking/benevolat/emails/rappel.html
+Envoyé par booking/tasks.py, rappeler_les_benevoles_du_lendemain_du_lieu.
+UN mail par personne : il liste tous ses créneaux de demain, dans l'ordre des heures.
+Chaque créneau a son propre lien « Je ne peux plus venir ». Ce lien est signé : il marche
+sans être connecté·e, même après le délai de retrait. Il mène à une page de confirmation,
+jamais à une suppression directe.
+
+Variables : title, creneaux (liste de { besoin, plage, url_de_desistement }), url_de_mes_creneaux.
+/ One email per person listing all tomorrow's slots, each with its own signed withdrawal link.
+{% endcomment %}
+
+{% block texte_d_apercu %}{% for creneau in creneaux %}{{ creneau.besoin.tache.name }} · {{ creneau.plage }}{% if not forloop.last %} — {% endif %}{% endfor %}{% endblock %}
+
+{% block contenu %}
+    {% include "emails/composants/titre.html" with texte=title %}
+
+    {% for creneau in creneaux %}
+        {% include "booking/benevolat/emails/_creneau.html" with besoin=creneau.besoin plage=creneau.plage url_de_desistement=creneau.url_de_desistement avec_consignes=True %}
+    {% endfor %}
+
+    {% translate "Mes créneaux" as texte_du_bouton %}
+    {% include "emails/composants/bouton.html" with url=url_de_mes_creneaux texte=texte_du_bouton %}
+{% endblock %}
+
+{% block raison_du_mail %}{% blocktranslate trimmed %}Vous recevez ce mail car vous êtes inscrit·e comme bénévole auprès de {{ organisation }}.{% endblocktranslate %}{% endblock %}

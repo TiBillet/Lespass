@@ -103,37 +103,50 @@ Quelques exemples de ce que TiBillet rend possible aujourd'hui :
 
 ## Démarrage rapide
 
-TiBillet tourne dans Docker. Une seule commande pour lancer l'environnement de développement :
+TiBillet tourne dans Docker. Pour lancer l'environnement de développement :
 
 ```bash
 git clone https://github.com/TiBillet/Lespass.git
 cd Lespass
 cp env_example .env        # Configurer les variables d'environnement
+                           # (les valeurs par défaut conviennent pour le dev)
 
-# Créer le network
+# Certificat HTTPS de dev (mkcert) — cf. TLS_CERT_NAME dans le .env.
+# Une seule fois par machine : installer mkcert, puis sa CA locale
+sudo apt install libnss3-tools mkcert    # Fedora : sudo dnf install nss-tools mkcert
+mkcert -install
+# Dans le dépôt (guillemets simples OBLIGATOIRES autour du wildcard) :
+mkdir -p certs
+mkcert -cert-file certs/dev.pem -key-file certs/dev-key.pem 'tibillet.localhost' '*.tibillet.localhost'
+# Vérifier : la sortie doit contenir DNS:tibillet.localhost, DNS:*.tibillet.localhost
+openssl x509 -in certs/dev.pem -noout -ext subjectAltName
+
+# Créer le network (une seule fois par machine)
 docker network create frontend
 
-# Lespass uniquement :
+# Lancer la stack (le premier lancement build l'image : compter ~15 min) :
 docker compose up -d
-# Lespass + Laboutik
-docker compose -f docker-compose-laboutik-V1.yml up -d
 
-# pour les donnée de démo / dev
-docker exec -ti lespass_django bash
-./flush.sh # la première fois, ça installe toute les fixtures et lance le serveur
-rsp # Si l'installation a déja été réalisé, lance le serveur de dev'
+# Données de démo / dev (base remise à zéro, fixtures installées).
+# Arrêter Celery pendant le flush : sinon il crée la Configuration du lieu en même
+# temps que `install` -> IntegrityError "BaseBillet_configuration_pkey".
+docker compose stop lespass_celery
+docker exec lespass_django ./flush.sh --no-runserver
+docker compose start lespass_celery
 
-#idem pour Laboutik :
-docker exec -ti laboutik_django bash
-./flush.sh # la première fois, ça installe toute les fixtures et lance le serveur
-rsp # Si l'installation a déja été réalisé, lance le serveur de dev'
+# Lancer le serveur de dev (aussi pour les fois suivantes, sans refaire le flush)
+docker exec -ti lespass_django bash -ic rsp
+# Les e-mails (confirmation de compte, etc.) arrivent dans Mailpit :
+# https://mailpit.tibillet.localhost
 ```
 
 L'application est accessible sur 
 - `https://lespass.tibillet.localhost`
-- `https://laboutik.tibillet.localhost`
+- `https://lespass.tibillet.localhost/laboutik/caisse/` (caisse LaBoutik, intégrée à Lespass)
 
 > **Prérequis :** Docker, Docker Compose, et un reverse proxy Traefik (inclus dans le compose).
+
+> **Refaire un flush :** Fedow a sa propre base (volume `fedow_database`), que `flush.sh` ne vide pas. Un second flush échoue alors avec `Public pem not match`. Repartir de volumes vides, puis rejouer la séquence de flush : `docker compose down -v && docker compose up -d`.
 
 Pour les détails d'installation, de configuration et de déploiement en production : [→ Documentation complète](https://tibillet.coop)
 
@@ -141,22 +154,25 @@ Pour les détails d'installation, de configuration et de déploiement en product
 
 ## Tests
 
-Deux facons de lancer la suite, via `make` (logique : `scripts/lancer_tests.sh`).
-Les tests qui appellent le vrai Stripe (mode test) tournent a chaque fois : aucun
-test n'est ignore, ce qui ne peut pas tourner ECHOUE.
+La suite se lance via `make` (logique : `scripts/lancer_tests.sh`) ; `make help` liste
+toutes les commandes et les familles E2E. Les tests qui appellent le vrai Stripe (mode
+test) tournent a chaque fois : aucun test n'est ignore, ce qui ne peut pas tourner ECHOUE.
 
 ```bash
 make test          # Python (~11 min) — modeles, vues, API, paiements Stripe reels compris
 make e2e           # E2E navigateur (~14 min) — Playwright, exige `stripe listen` dans byobu
 make e2e-visible adhesion   # une famille E2E, dans un Chromium visible (liste : make help)
+make coverage      # pytest + couverture du code (total + rapport HTML dans htmlcov/)
 
 make test ARGS="tests/pytest/test_stripe_refund.py -k panier"   # cibler
+make e2e-visible LENTEUR=1500 ARGS="tests/e2e/test_panier_flow.py"   # suivre pas a pas (ms entre deux actions)
+make coverage FICHIERS="BaseBillet/services_panier.py"   # detail ligne a ligne de ces fichiers
 ```
 
 Les deux suites exigent le serveur live (le script le verifie) : une partie des
 tests l'appelle en HTTP.
 
-**Prerequis des modes E2E (3 et 4)** : le serveur Django tourne derriere Traefik
+**Prerequis de `make e2e` et `make e2e-visible`** : le serveur Django tourne derriere Traefik
 (alias `rsp` dans le pane byobu — `manage.py runserver` en mode daphne, requis
 pour les WebSockets), et Chromium est installe dans le conteneur :
 
@@ -175,6 +191,37 @@ Voir `tests/README.md` pour la documentation complete (architecture, pieges,
 variables d'environnement) et `tests/PIEGES.md` pour les pieges deja rencontres.
 
 Carte Stripe de test : `4242 4242 4242 4242`, exp `12/42`, CVC `424`.
+
+---
+
+## Mettre a jour la production
+
+Le code arrive en production en deux temps : une **release** (l'image Docker du commit,
+construite sur la machine du mainteneur et poussee sur Docker Hub), puis la **mise a jour**
+du serveur, sans coupure : migration dans un conteneur jetable pendant que l'ancien code
+sert, puis workers gunicorn remplaces un par un. Sans migration a faire, `make update` prend
+la voie courte : pas besoin de release, une a deux minutes.
+
+```bash
+# Machine du mainteneur : main pousse, VERSION incremente sur main (docker login fait)
+make release                 # construit origin/main, quelle que soit la branche courante, et pousse :latest et :$VERSION
+REFAIRE_LA_BASE=1 make release   # idem en reconstruisant tout (systeme, venv)
+
+# Nouveau serveur, une fois : .env (secrets generes, valeurs A_REMPLIR), dossiers, controles
+make env                     # relancable : ne remplace jamais un .env existant, refait les controles
+
+# Serveur de production, dans byobu, a toute heure (attend la fin d'une sauvegarde en cours)
+make update                  # met la prod a jour sur le dernier commit pousse
+make update MIGRER=1         # force la migration (MIGRER=0 la saute ; EXECUTEUR=standard : un lieu apres l'autre)
+make update COMPLET=1        # sans migration, passe quand meme par l'image de la release
+make update_nuit             # programme make update a 02:05 avec at, cible figee maintenant (memes variables)
+```
+
+`make update` s'arrete avant de toucher a quoi que ce soit si les dependances, le
+`dockerfile`, le compose, supervisor ou nginx ont change : c'est alors une « grosse mise
+a jour », avec une coupure planifiee. Le journal de chaque passage est dans
+`logs/mise_a_jour_*.journal`. Detail (verrou avec la sauvegarde, grosse mise a jour, retour en
+arriere) : `TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md`.
 
 ---
 

@@ -15,7 +15,7 @@ from faker import Faker
 from AuthBillet.models import TibilletUser
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Product, OptionGenerale, Price, Configuration, Event, Tag, PostalAddress, \
-    FormbricksConfig, FormbricksForms, ProductFormField, FederatedPlace, Membership
+    FormbricksConfig, FormbricksForms, ProductFormField, FederatedPlace, Membership, Tva
 from Customers.models import Client, Domain
 from fedow_connect.fedow_api import FedowAPI, AssetFedow
 from fedow_connect.models import FedowConfig
@@ -343,6 +343,20 @@ class Command(BaseCommand):
         # / 2bis. Demo kiosk: a SIMULATED Stripe reader + a KI device.
         self._seed_kiosk_demo(options)
 
+        # 2bis-2. Caisse de demonstration de l'admin : un Terminal LaBoutik lie au compte
+        # admin, equipe de l'imprimante mock. L'admin qui tient la caisse dans son
+        # navigateur voit alors ses tickets dans les logs Celery.
+        # / 2bis-2. Admin demo till: a LaBoutik Terminal linked to the admin account,
+        # with the mock printer. Tickets show up in the Celery logs.
+        self._seed_caisse_admin_demo(options)
+
+        # 2ter. Ventes d'hier par le vrai moteur + leur clôture J : de quoi tester
+        # l'export comptable (FEC, API, Dolibarr) juste après un flush. Après le seed
+        # POS : il faut le point de vente Bar, ses produits et leur TVA.
+        # / 2ter. Yesterday's sales through the real engine + their J closure.
+        if not no_sales:
+            self._seed_ventes_de_la_veille(options)
+
         # 3. Alignement des wallets clients sur Fedow : fusionne le wallet LOCAL de chaque
         # carte cliente dans son wallet Fedow (meme uuid), supprimant le doublon « wallet
         # interne fantome ». Demo REEL uniquement (Fedow joignable) ; no-op sinon.
@@ -389,6 +403,48 @@ class Command(BaseCommand):
         # / The three seeds above are guarded by try/except: a failure would
         # leave an EMPTY site with the flush reporting success. So we check.
         self._verifier_les_sites_de_demo()
+
+        # En dernier : le récap du matin de lespass, envoyé à son admin, avec la J
+        # créée plus haut. Sans les ventes (--no-sales), rien à résumer.
+        # / Last: lespass's morning recap, sent to its admin, with the J created above.
+        if not no_sales:
+            self._envoyer_le_recap_de_demo(options)
+
+    def _envoyer_le_recap_de_demo(self, options):
+        """
+        Envoie tout de suite le récap du matin de 'lespass' à ses admins : l'activité
+        d'hier et le PDF de la J du flush. Le marqueur du récap horaire n'est pas posé.
+        Une erreur d'envoi remonte et arrête le flush, comme
+        `_verifier_caisse_ouvrable_ou_planter`.
+        / Sends lespass's morning recap right away. The hourly marker is not set. A
+        sending error propagates and stops the flush.
+        """
+        from Customers.models import Client as TenantClient
+        from Administration.management.commands._demo_data_v2_recap import (
+            envoyer_le_recap_de_demo,
+        )
+
+        tenant = TenantClient.objects.filter(schema_name='lespass').first()
+        if tenant is None:
+            return
+
+        with tenant_context(tenant):
+            resultat = envoyer_le_recap_de_demo()
+
+        recap = resultat["recap"]
+        if recap is None:
+            self.stdout.write(self.style.WARNING("Récap du matin (lespass) : rien à envoyer."))
+            return
+        if not resultat["mail_envoye"]:
+            self.stdout.write(self.style.WARNING(
+                f"Récap du matin (lespass) : non envoyé "
+                f"(destinataires : {', '.join(recap['destinataires']) or 'aucun'})."
+            ))
+            return
+        self.stdout.write(self.style.SUCCESS(
+            f"Récap envoyé à {', '.join(recap['destinataires'])} : "
+            f"{len(recap['rubriques'])} rubrique(s), {len(recap['clotures'])} Z joint(s)."
+        ))
 
     def _seed_site_pages_lespass(self):
         """
@@ -687,6 +743,97 @@ class Command(BaseCommand):
                 f"Borne kiosk démo non créée (Stripe injoignable ?) : {e}"
             ))
 
+    def _seed_caisse_admin_demo(self, options):
+        """
+        Seede la caisse de demonstration de l'admin sur le tenant 'lespass' :
+        un Terminal LaBoutik dont le compte est l'admin humain (ADMIN_EMAIL), et dont
+        l'imprimante est la mock « Console (mock) » creee par create_test_pos_data.
+        / Seeds the admin's demo till on 'lespass': a LaBoutik Terminal whose account
+        is the human admin (ADMIN_EMAIL), with the mock printer.
+
+        LOCALISATION : Administration/management/commands/demo_data_v2.py
+
+        POURQUOI : une imprimante appartient a un TERMINAL (imprimante_du_terminal,
+        laboutik/views.py). Un humain en session admin n'en a pas, donc rien ne
+        s'imprime. Ici, l'admin DEVIENT le compte d'un terminal : la regle de prod
+        s'applique telle quelle, ticket de vente comme websocket d'impression.
+        L'admin garde tous ses droits : le garde des sessions terminal
+        (TerminalSessionGuardMiddleware) se base sur l'espece du compte, pas sur
+        l'existence d'un terminal.
+        / Why: a printer belongs to a TERMINAL. Here the admin BECOMES a terminal's
+        account, so the production rule applies unchanged. The admin keeps all rights.
+
+        ATTENTION : l'action admin « Générer un nouveau code PIN » sur ce terminal
+        desactive son compte (is_active=False), c'est-a-dire le compte admin.
+        / WARNING: "Generate a new PIN" on this terminal deactivates the admin account.
+
+        Doit tourner APRES create_test_pos_data (qui cree l'imprimante mock) et APRES
+        _handle_full / _handle_quick (qui creent le compte admin).
+        Idempotent (get_or_create) et non bloquant pour le flush.
+        / Must run AFTER create_test_pos_data and after the admin account exists.
+        Idempotent and non-blocking.
+        """
+        from Customers.models import Client as TenantClient
+        from django_tenants.utils import tenant_context
+
+        tenant = TenantClient.objects.filter(schema_name='lespass').first()
+        if tenant is None:
+            return
+
+        try:
+            with tenant_context(tenant):
+                from laboutik.models import Printer, Terminal
+
+                # 1. Le compte admin, cree plus tot par les fixtures.
+                # / 1. The admin account, created earlier by the fixtures.
+                admin_email = os.environ['ADMIN_EMAIL']
+                compte_admin = TibilletUser.objects.filter(email__iexact=admin_email).first()
+                if compte_admin is None:
+                    self.stdout.write(self.style.WARNING(
+                        f"Caisse admin démo non créée : compte {admin_email} introuvable."
+                    ))
+                    return
+
+                # 2. L'imprimante mock, creee par create_test_pos_data.
+                # / 2. The mock printer, created by create_test_pos_data.
+                imprimante_mock = Printer.objects.filter(
+                    printer_type=Printer.MOCK,
+                    active=True,
+                ).first()
+                if imprimante_mock is None:
+                    self.stdout.write(self.style.WARNING(
+                        "Caisse admin démo non créée : aucune imprimante mock active."
+                    ))
+                    return
+
+                # 3. Le terminal de caisse, lie au compte admin et a l'imprimante mock.
+                # / 3. The till terminal, linked to the admin account and the mock printer.
+                caisse_admin, _cree = Terminal.objects.get_or_create(
+                    name='Caisse admin (démo)',
+                    defaults={
+                        'terminal_role': TibilletUser.ROLE_LABOUTIK,
+                        'term_user': compte_admin,
+                        'printer': imprimante_mock,
+                    },
+                )
+                champs_a_completer = []
+                if caisse_admin.term_user_id is None:
+                    caisse_admin.term_user = compte_admin
+                    champs_a_completer.append('term_user')
+                if caisse_admin.printer_id is None:
+                    caisse_admin.printer = imprimante_mock
+                    champs_a_completer.append('printer')
+                if champs_a_completer:
+                    caisse_admin.save(update_fields=champs_a_completer)
+
+            self.stdout.write(self.style.SUCCESS(
+                "Caisse admin démo créée sur lespass (imprimante mock → logs Celery)."
+            ))
+        except Exception as e:
+            self.stdout.write(self.style.WARNING(
+                f"Caisse admin démo non créée : {e}"
+            ))
+
     def _seed_cartes_nfc_fedow(self, options):
         """
         Cree les cartes du simulateur NFC (settings.DEMO_TAGID_*) directement
@@ -891,6 +1038,47 @@ class Command(BaseCommand):
                 ))
 
         afficher_warning_cas_non_couverts(self.stdout)
+
+    def _seed_ventes_de_la_veille(self, options):
+        """
+        Ventes d'hier sur 'lespass', écrites par le vrai moteur de vente, puis la
+        clôture J créée par le vrai moteur des clôtures : l'API comptable la donne
+        tout de suite (journaux BAR et WEB, TVA 20 %, 10 %, 5,5 %).
+        / Yesterday's sales on 'lespass' through the real sales engine, then the J
+        closure through the real closure engine.
+        """
+        from Customers.models import Client as TenantClient
+        from Administration.management.commands._demo_data_v2_ventes import (
+            seed_ventes_de_la_veille_par_le_moteur,
+        )
+        from Administration.management.commands._demo_data_v2_recap import (
+            seed_activite_de_la_veille_pour_le_recap,
+        )
+        from comptabilite.tasks import generer_cloture_pour_tenant
+
+        tenant = TenantClient.objects.filter(schema_name='lespass').first()
+        if tenant is None:
+            return
+
+        self.stdout.write("\nVentes d'hier par le moteur de vente (lespass)...")
+        with tenant_context(tenant):
+            resultat = seed_ventes_de_la_veille_par_le_moteur()
+            # L'activité d'hier de quatre personnes, pour le récap du matin : avant
+            # la J, qui reprend ainsi leurs ventes.
+            # / Yesterday's activity of four people, for the morning recap: before
+            # the J, which then takes up their sales.
+            resultat_du_recap = seed_activite_de_la_veille_pour_le_recap()
+        for phrase in resultat["ecrites"] + resultat_du_recap["ecrites"]:
+            self.stdout.write(self.style.SUCCESS(f"  + {phrase}"))
+        for phrase in resultat["sautees"] + resultat_du_recap["sautees"]:
+            self.stdout.write(self.style.WARNING(f"  - {phrase}"))
+        if not resultat["ecrites"] and not resultat_du_recap["ecrites"]:
+            return
+
+        # Hors de tout tenant_context : la tâche pose le sien (verrous courts).
+        # / Outside any tenant_context: the task sets its own.
+        uuid_de_la_j = generer_cloture_pour_tenant(schema_name=tenant.schema_name, niveau="J")
+        self.stdout.write(self.style.SUCCESS(f"  + Clôture J : uuid={uuid_de_la_j}"))
 
     def _seed_e2e_fixtures(self, options):
         """Cree les fixtures dediees a la suite E2E (tests/e2e/).
@@ -2341,6 +2529,11 @@ class Command(BaseCommand):
                     admin_user.client_admin.add(tenant)
                     admin_user.is_staff = True
                     admin_user.save()
+                    # Comme l'onboarding : le premier admin reçoit le récap du matin et
+                    # les rapports. Ajout par pk (le M2M vise le proxy HumanUser).
+                    # / Like the onboarding: the first admin gets the mails.
+                    from comptabilite.models import ConfigurationDesRapports
+                    ConfigurationDesRapports.get_solo().destinataires.add(admin_user.pk)
                 except Exception as e:
                     logger.error(f"Impossible d'ajouter l'admin au tenant {name}: {e}")
                     raise e
@@ -2407,6 +2600,7 @@ class Command(BaseCommand):
                     config.module_federation = True
                     config.module_inventaire = True
                     config.module_booking = True
+                    config.module_benevolat = True
 
                     # Un lieu marque "caisse_v1_legacy" dans les fixtures accueille une
                     # caisse LaBoutik V1 (conteneur separe). Sa monnaie locale ne vit PAS
@@ -2489,8 +2683,8 @@ class Command(BaseCommand):
                                     currency_code=a.get('currency_code'),
                                     category=map_asset_category(a.get('category')),
                                 )
-                                created = fedow_asset.get_or_create_token_asset(payload)
-                                obj = AssetFedowPublic.objects.filter(uuid=created.get('uuid')).first()
+                                asset_data, _created = fedow_asset.get_or_create_token_asset(payload)
+                                obj = AssetFedowPublic.objects.filter(uuid=asset_data.get('uuid')).first()
                                 if obj:
                                     assets_by_name[obj.name] = obj
                             except Exception as e:
@@ -2592,16 +2786,21 @@ class Command(BaseCommand):
 
                 # Évènements
                 for ev in fx.get('events', []) or []:
-                    # FALC: Date aléatoire dans le futur (entre +6 et +18 mois)
+                    # FALC: Date aléatoire dans les semaines qui viennent (entre +7 et +90 jours).
+                    # La Salle de résidence et concert a un horizon de 90 jours
+                    # (booking/management/commands/create_booking_fixtures.py) : ses
+                    # créneaux bloqués par ces événements doivent être visibles.
+                    # / Random date in the coming weeks: within the concert room's
+                    # 90-day booking horizon, so its blocked slots are visible.
                     try:
                         when = fake.date_time_between(
-                            start_date="+180d",
-                            end_date="+540d",
+                            start_date="+7d",
+                            end_date="+90d",
                             tzinfo=timezone.get_current_timezone(),
                         )
                     except Exception:
-                        # Secours: +200 jours
-                        when = timezone.now() + timedelta(days=200)
+                        # Secours: +30 jours
+                        when = timezone.now() + timedelta(days=30)
                     # L'heure aussi est tirée au hasard par faker : sans cette
                     # remise à l'heure, la démo affiche « Journée apprenante,
                     # 03H47 » ou « Concert, 06H12 ». On garde la date tirée et
@@ -2615,10 +2814,15 @@ class Command(BaseCommand):
                         second=0,
                         microsecond=0,
                     )
+                    # Fin = début + 3 h. Indispensable pour la démo du blocage de
+                    # salle : un événement sans fin ne bloque aucun créneau
+                    # (booking_engine.get_event_intervals_blocking_resource).
+                    # / End = start + 3 h: an event without an end blocks no slot.
                     event_obj, created_event = Event.objects.get_or_create(
                         name=ev['name'],
                         defaults={
                             'datetime': when,
+                            'end_datetime': when + timedelta(hours=3),
                             'categorie': map_event_categorie(ev.get('categorie') or 'CONCERT'),
                             'postal_address': addr_obj,
                             'jauge_max': ev.get('jauge_max') or 50,
@@ -2664,6 +2868,11 @@ class Command(BaseCommand):
                                 'long_description': prod_def.get('long_description') or '',
                             }
                         )
+                        # Billet de spectacle : TVA 5,5 %. `update()` : aucun signal,
+                        # aucun appel Stripe. / Show ticket: 5.5 % VAT, no signal.
+                        if p.categorie_article == Product.BILLET:
+                            tva_des_billets, _ = Tva.objects.get_or_create(tva_rate=Decimal("5.50"))
+                            Product.objects.filter(pk=p.pk).update(tva=tva_des_billets)
                         # Tarifs du produit
                         for pr in prod_def.get('prices', []) or []:
                             defaults = {
@@ -2718,6 +2927,7 @@ class Command(BaseCommand):
                             name=child['name'],
                             defaults={
                                 'datetime': child_when,
+                                'end_datetime': child_when + timedelta(hours=3),
                                 'categorie': map_event_categorie(child.get('categorie') or 'ACTION'),
                                 'postal_address': addr_obj,
                                 'jauge_max': child.get('jauge_max') or 10,

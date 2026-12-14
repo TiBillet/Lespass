@@ -102,6 +102,13 @@ def vente_monnaie_locale_et_carte_bancaire(django_shell, ensure_pos_data):
         " active=True, archive=False).first()\n"
         "jus, _c = Product.objects.get_or_create(name='Jus liste ventes E2E',"
         " defaults={'methode_caisse': Product.VENTE})\n"
+        # Vendu pour de vrai (sans annulation) : le produit a un compte, sinon la
+        # vraie journée du lieu ne s'exporte plus (FEC, Dolibarr).
+        # / Really sold: the product needs an account.
+        "import sys\n"
+        "sys.path.insert(0, '/DjangoFiles/tests/pytest')\n"
+        "from fabriques_vente import donner_un_compte_au_produit\n"
+        "donner_un_compte_au_produit(jus)\n"
         "tarif, _c = Price.objects.get_or_create(product=jus, name='Verre',"
         " defaults={'prix': Decimal('3.50')})\n"
         "tarif_vendu = PriceSold.objects.create(productsold=ProductSold.objects.create("
@@ -210,9 +217,11 @@ def test_le_bouton_reimprimer_envoie_l_uuid_de_la_vente(
 
     donnees_envoyees = requete_d_impression.value.post_data or ""
     assert f"uuid_vente={vente['uuid']}" in donnees_envoyees, donnees_envoyees
-    # Une session admin n'est pas un terminal : il n'a pas d'imprimante. La route
-    # le dit, dans la zone de retour sous les boutons.
-    # / An admin session is not a terminal: no printer; the route says so.
+    # Le compte admin est celui du terminal « Caisse admin (démo) », seede par
+    # demo_data_v2 avec l'imprimante mock : l'impression part, et la route le dit
+    # dans la zone de retour sous les boutons.
+    # / The admin account owns the "Caisse admin (démo)" terminal, seeded with the
+    # mock printer: printing starts and the route says so.
     expect(detail.locator('[data-testid="reimpression-feedback"]')).to_contain_text(
-        "Aucune imprimante configurée pour ce terminal"
+        "Impression lancée"
     )

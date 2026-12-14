@@ -5,9 +5,11 @@ Enregistrements de l'administration Django pour le module booking.
 LOCALISATION : booking/admin.py
 """
 from django.contrib import admin
+from django.db import connection, models
 from django.db.models import Q, Sum
 from django.db.models.functions import Coalesce
 from django.forms import ModelForm
+from django.utils import timezone
 from django import forms
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tire de search_fields.
@@ -25,9 +27,10 @@ from unfold.widgets import (
 )
 from import_export.admin import ExportActionModelAdmin
 from unfold.contrib.import_export.forms import ExportForm
+from unfold.contrib.forms.widgets import WysiwygWidget
 from Administration.admin.mixins import ExportCsvLisibleParExcelMixin
 from Administration.importers.resources_bookings_exporters import BookingExportResource
-from Administration.admin.site import staff_admin_site
+from Administration.admin.site import staff_admin_site, sanitize_textfields
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
 from AuthBillet.models import TibilletUser
 from AuthBillet.utils import get_or_create_user
@@ -176,7 +179,56 @@ class BookingAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ExportActionModelA
     # des autres lieux visibles par l'admin.
     # / user MUST stay read-only: users are shared across all tenants. Editable, it
     # renders a select of every account of the instance (slow, leaks other venues' emails).
-    readonly_fields = ["user"]
+    # motif_du_refus : écrit par le bouton « Refuser » du panneau, jamais à la main.
+    # / motif_du_refus: written by the panel's "Refuse" button, never by hand.
+    readonly_fields = ["user", "motif_du_refus"]
+
+    # Panneau « Valider / Refuser » d'une demande à validation manuelle, affiché AVANT
+    # le formulaire. Les boutons appellent booking/views.py (admin_accept, admin_refuse).
+    # / "Accept / Refuse" panel for a manual validation request, shown BEFORE the form.
+    change_form_before_template = "admin/booking/actions_panel.html"
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        """
+        Donne au panneau d'actions le booking et ce qu'il doit afficher.
+        / Gives the action panel the booking and what it must show.
+
+        LOCALISATION : Administration/admin/resources.py
+
+        Contexte du panneau (admin/booking/actions_panel.html) :
+        - booking_du_panneau : le booking, seulement si c'est une demande non payée
+          (en attente, ou validée sans paiement). Sinon le panneau ne s'affiche pas.
+        - tarif_de_la_demande : le tarif du créneau, pour l'information « adhésion ».
+        - lien_de_paiement : l'adresse envoyée par mail (BookingViewSet.pay).
+        """
+        extra_context = extra_context or {}
+        if object_id:
+            booking = Booking.objects.select_related("user", "resource").filter(pk=object_id).first()
+            if booking is not None and booking.est_une_demande_non_payee():
+                extra_context["booking_du_panneau"] = booking
+
+                ligne_du_creneau = booking.lignearticles.select_related("pricesold__price").first()
+                if ligne_du_creneau is not None:
+                    extra_context["tarif_de_la_demande"] = ligne_du_creneau.pricesold.price
+
+                domaine_du_lieu = connection.tenant.get_primary_domain().domain
+                extra_context["lien_de_paiement"] = f"https://{domaine_du_lieu}/booking/{booking.pk}/pay/"
+
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
+    def save_model(self, request, obj, form, change):
+        """
+        Pose la date d'annulation quand l'admin passe le statut à annulé.
+        La date d'annulation sert au récap du matin.
+        / Sets the cancellation date when the admin switches the status to cancelled.
+
+        LOCALISATION : Administration/admin/resources.py
+        """
+        statut_change = "status" in form.changed_data
+        statut_annule = obj.status in (Booking.ADMIN_CANCELED, Booking.USER_CANCELED)
+        if change and statut_change and statut_annule and obj.annulee_le is None:
+            obj.annulee_le = timezone.now()
+        super().save_model(request, obj, form, change)
 
     def has_delete_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
@@ -205,8 +257,14 @@ class ResourceInline(TabularInline):
     def has_delete_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 
+    # INDISPENSABLE : on ne crée jamais une ressource depuis la fiche d'un groupe.
+    # Une ressource exige un produit, absent de cet inline : la ligne partirait en
+    # base sans produit et la page planterait. On crée la ressource dans l'admin
+    # Ressources, et on y choisit son groupe.
+    # / A resource is never created from a group page: it needs a product, which
+    # this inline does not show. Create it from the Resource admin.
     def has_add_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
+        return False
 
     def has_change_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
@@ -215,6 +273,12 @@ class ResourceInline(TabularInline):
         return TenantAdminPermissionWithRequest(request)
 
 
+# Pas d'entrée dans le menu latéral : on gère les groupes depuis le formulaire
+# d'une ressource. Le menu « ⋮ » à côté du champ « Groupe » ouvre cet admin en
+# fenêtre pour ajouter ou modifier un groupe. INDISPENSABLE : sans cet
+# enregistrement, ce menu disparaît.
+# / Not in the sidebar: groups are managed from the resource form, whose "Group"
+# field menu opens this admin in a popup. Keep it registered.
 @admin.register(ResourceGroup, site=staff_admin_site)
 class ResourceGroupAdmin(ModelAdmin):
     inlines = [ResourceInline]
@@ -280,9 +344,24 @@ class ResourceAdmin(ModelAdmin):
         "product",
     ]
 
+    # La description est du texte riche : éditeur WYSIWYG d'Unfold.
+    # / The description is rich text: Unfold WYSIWYG editor.
+    formfield_overrides = {
+        models.TextField: {
+            "widget": WysiwygWidget,
+        }
+    }
+
     @admin.display(description=_('Product Name'))
     def get_product_name(self, obj):
         return obj.product.name
+
+    def save_model(self, request, obj, form, change):
+        # INDISPENSABLE : la description est rendue avec |safe sur la page publique.
+        # On nettoie tous les TextField (clean_html) avant d'enregistrer, contre le XSS.
+        # / REQUIRED: the description is rendered with |safe. Sanitize against XSS.
+        sanitize_textfields(obj)
+        super().save_model(request, obj, form, change)
 
     def has_delete_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)

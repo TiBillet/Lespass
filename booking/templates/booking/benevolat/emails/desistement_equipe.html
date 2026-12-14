@@ -1,0 +1,33 @@
+{% extends 'emails/base.html' %}
+{% load i18n %}
+{% comment %}
+MAIL « UNE PERSONNE NE POURRA PAS VENIR »
+/ "Someone can't come" email
+
+LOCALISATION : booking/templates/booking/benevolat/emails/desistement_equipe.html
+Envoyé par booking/tasks.py, prevenir_l_equipe_d_un_desistement : à l'adresse du lieu
+(nom complet) et à chaque personne encore inscrite sur le créneau (prénom seul).
+
+Variables : nom_de_la_personne, besoin, plage, nombre_inscrits, url_du_planning.
+/ Sent to the venue (full name) and to the remaining volunteers (first name only).
+{% endcomment %}
+
+{% block texte_d_apercu %}{{ besoin.tache.name }} · {{ besoin.date|date:"l j F" }} · {{ plage }}{% endblock %}
+
+{% block contenu %}
+    {% blocktranslate asvar titre with nom=nom_de_la_personne %}{{ nom }} ne pourra pas venir{% endblocktranslate %}
+    {% include "emails/composants/titre.html" with texte=titre %}
+
+    {% include "booking/benevolat/emails/_creneau.html" with besoin=besoin plage=plage %}
+
+    <tr>
+        <td style="padding:0 0 16px; font:400 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#17141a;">
+            {% blocktranslate count inscrits=nombre_inscrits with souhaite=besoin.nombre_souhaite %}Il reste {{ inscrits }} personne inscrite, pour {{ souhaite }} souhaitée(s).{% plural %}Il reste {{ inscrits }} personnes inscrites, pour {{ souhaite }} souhaitée(s).{% endblocktranslate %}
+        </td>
+    </tr>
+
+    {% translate "Voir le planning" as texte_du_bouton %}
+    {% include "emails/composants/bouton.html" with url=url_du_planning texte=texte_du_bouton %}
+{% endblock %}
+
+{% block raison_du_mail %}{% translate "Vous recevez ce mail car vous êtes admin du lieu, ou parce que vous vous êtes inscrit·e sur le même créneau." %}{% endblock %}

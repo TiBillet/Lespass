@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://codecommun.coop">Code Commun Cooperative</a> ·
-  <a href="https://tibillet.org">Documentation</a> ·
+  <a href="https://tibillet.coop">Documentation</a> ·
   <a href="https://codecommun.tibillet.coop/contrib">Contributory budget</a> ·
   <a href="https://discord.gg/ecb5jtP7vY">Discord</a> ·
   <a href="./README.md">🇫🇷 Français</a>
@@ -82,7 +82,7 @@ Optional but impactful:
 
 ---
 
-Documentation being written collaboratively and available in French at: https://tibillet.org/
+Documentation being written collaboratively and available in French at: https://tibillet.coop/
 
 The old EN/FR documentation is still available here: https://tibillet.github.io/documentation_v2/
 
@@ -103,60 +103,76 @@ A few examples of what TiBillet makes possible today:
 
 ## Quick start
 
-TiBillet runs in Docker. A single command to launch the development environment:
+TiBillet runs in Docker. To launch the development environment:
 
 ```bash
 git clone https://github.com/TiBillet/Lespass.git
 cd Lespass
 cp env_example .env        # Configure environment variables
+                           # (defaults are fine for dev)
 
-# network
+# Dev HTTPS certificate (mkcert) — see TLS_CERT_NAME in .env.
+# Once per machine: install mkcert, then its local CA
+sudo apt install libnss3-tools mkcert    # Fedora: sudo dnf install nss-tools mkcert
+mkcert -install
+# In the repo (single quotes around the wildcard are REQUIRED):
+mkdir -p certs
+mkcert -cert-file certs/dev.pem -key-file certs/dev-key.pem 'tibillet.localhost' '*.tibillet.localhost'
+# Check: output must contain DNS:tibillet.localhost, DNS:*.tibillet.localhost
+openssl x509 -in certs/dev.pem -noout -ext subjectAltName
+
+# network (once per machine)
 docker network create frontend
 
-# Lespass only:
+# Start the stack (first run builds the image: expect ~15 min):
 docker compose up -d
-# Lespass + Laboutik
-docker compose -f docker-compose-laboutik-V1.yml up -d
 
-# for demo / dev data
-docker exec -ti lespass_django bash
-./flush.sh # the first time, it installs all the fixtures and starts the server
-rsp # If the install has already been done, starts the dev server
+# Demo / dev data (database reset, fixtures installed).
+# Stop Celery during the flush: otherwise it creates the venue Configuration at the
+# same time as `install` -> IntegrityError "BaseBillet_configuration_pkey".
+docker compose stop lespass_celery
+docker exec lespass_django ./flush.sh --no-runserver
+docker compose start lespass_celery
 
-# same for Laboutik:
-docker exec -ti laboutik_django bash
-./flush.sh # the first time, it installs all the fixtures and starts the server
-rsp # If the install has already been done, starts the dev server
+# Start the dev server (also on later runs, without flushing again)
+docker exec -ti lespass_django bash -ic rsp
+# E-mails (account confirmation, etc.) land in Mailpit:
+# https://mailpit.tibillet.localhost
 ```
 
 The application is accessible at 
 - `https://lespass.tibillet.localhost`
-- `https://laboutik.tibillet.localhost`
+- `https://lespass.tibillet.localhost/laboutik/caisse/` (LaBoutik POS, built into Lespass)
 
 > **Prerequisites:** Docker, Docker Compose, and a Traefik reverse proxy (included in the compose).
 
-For installation, configuration and production deployment details: [→ Full documentation](https://tibillet.org)
+> **Flushing again:** Fedow has its own database (`fedow_database` volume), which `flush.sh` does not reset. A second flush then fails with `Public pem not match`. Start from empty volumes, then replay the flush sequence: `docker compose down -v && docker compose up -d`.
+
+For installation, configuration and production deployment details: [→ Full documentation](https://tibillet.coop)
 
 ---
 
 ## Tests
 
-Two ways to run the suite, through `make` (logic: `scripts/lancer_tests.sh`).
-Tests calling the real Stripe (test mode) run every time: no test is skipped,
-whatever cannot run FAILS.
+The suite runs through `make` (logic: `scripts/lancer_tests.sh`); `make help` lists
+every command and the E2E families. Tests calling the real Stripe (test mode) run every
+time: no test is skipped, whatever cannot run FAILS.
 
 ```bash
 make test          # Python (~11 min) — models, views, API, real Stripe payments included
 make e2e           # Browser E2E (~14 min) — Playwright, requires `stripe listen` in byobu
 make e2e-visible adhesion   # one E2E family, in a visible Chromium (list: make help)
+make coverage      # pytest + code coverage (total + HTML report in htmlcov/)
 
 make test ARGS="tests/pytest/test_stripe_refund.py -k panier"   # target
+make e2e-visible LENTEUR=1500 ARGS="tests/e2e/test_panier_flow.py"   # follow step by step (ms between actions)
+make coverage FICHIERS="BaseBillet/services_panier.py"   # line-by-line detail for these files
 ```
 
 Both suites need the live server (the script checks it): part of the tests call
 it over HTTP.
 
-**Prerequisites for the E2E modes (3 and 4)**: the Django server runs behind Traefik
+**Prerequisites for `make e2e` and `make e2e-visible`**: the Django server runs behind Traefik
 (alias `rsp` in the byobu pane — `manage.py runserver` in daphne mode, required
 for WebSockets), and Chromium is installed in the container:
 
@@ -174,6 +190,36 @@ See `tests/README.md` for the full documentation (architecture, pitfalls,
 environment variables) and `tests/PIEGES.md` for known traps.
 
 Test Stripe card: `4242 4242 4242 4242`, exp `12/42`, CVC `424`.
+
+---
+
+## Updating production
+
+Code reaches production in two steps: a **release** (the commit's Docker image, built on
+the maintainer's machine and pushed to Docker Hub), then the server **update**, with no
+downtime: migration in a throwaway container while the old code serves, then gunicorn
+workers replaced one by one. With no migration to run, `make update` takes the short path:
+no release needed, one to two minutes.
+
+```bash
+# Maintainer's machine: main pushed, VERSION bumped on main (docker login done)
+make release                 # builds origin/main, whatever the current branch, pushes :latest and :$VERSION
+REFAIRE_LA_BASE=1 make release   # same, rebuilding everything (system, venv)
+
+# New server, once: .env (generated secrets, A_REMPLIR values), folders, checks
+make env                     # can be rerun: never overwrites an existing .env, redoes the checks
+
+# Production server, in byobu, at any time (waits for a running backup to finish)
+make update                  # updates production to the last pushed commit
+make update MIGRER=1         # forces the migration (MIGRER=0 skips it; EXECUTEUR=standard: one venue at a time)
+make update COMPLET=1        # no migration, but still goes through the release image
+make update_nuit             # schedules make update at 02:05 with at, target pinned now (same variables)
+```
+
+`make update` stops before touching anything if dependencies, the `dockerfile`, the
+compose file, supervisor or nginx changed: that is a "big update", with a planned
+outage. Each run is logged in `logs/mise_a_jour_*.journal`. Details (lock shared with the backup, big
+update, rollback): `TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md`.
 
 ---
 
@@ -276,5 +322,5 @@ TiBillet is driven by the [Code Commun Cooperative](https://codecommun.coop), a 
 - **Discord**: [discord.gg/ecb5jtP7vY](https://discord.gg/ecb5jtP7vY)
 - **Matrix**: https://matrix.to/#/#tibillet:tiers-lieux.org
 - **Email**: [contact@tibillet.re](mailto:contact@tibillet.re)
-- **Site**: [tibillet.org](https://tibillet.org)
+- **Site**: [tibillet.coop](https://tibillet.coop)
 - **Cooperative**: [codecommun.coop](https://codecommun.coop)

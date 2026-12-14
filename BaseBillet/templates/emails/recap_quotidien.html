@@ -1,0 +1,73 @@
+{% extends 'emails/base.html' %}
+{% load i18n %}
+{% comment %}
+MAIL : LE RÉCAP DU MATIN DES ADMINS / Admins' morning recap
+LOCALISATION : BaseBillet/templates/emails/recap_quotidien.html
+
+Une section par rubrique, un bloc par ticket Z.
+Rendu par Administration/recap_quotidien.py (envoyer_le_recap).
+Contexte : config, date_de_la_veille, rubriques, clotures, lien_admin, lien_des_reglages_des_envois.
+/ One section per heading, one block per Z ticket.
+{% endcomment %}
+
+{% block texte_d_apercu %}{% blocktranslate with lieu=config.organisation trimmed %}Voici ce qui s'est passé hier chez {{ lieu }}.{% endblocktranslate %}{% endblock %}
+
+{% block contenu %}
+    {% blocktranslate asvar titre %}Le récap du {{ date_de_la_veille }}{% endblocktranslate %}
+    {% include "emails/composants/titre.html" with texte=titre %}
+    <tr>
+        <td style="padding:0 0 24px; font:400 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#584854;">
+            {% blocktranslate with lieu=config.organisation %}Voici ce qui s'est passé hier chez {{ lieu }}.{% endblocktranslate %}
+        </td>
+    </tr>
+
+    {% comment %}
+    Le titre de la rubrique est le lien vers sa liste dans l'admin.
+    / The section title is the link to its admin list.
+    {% endcomment %}
+    {% for rubrique in rubriques %}
+    <tr>
+        <td style="padding:0 0 24px; font:400 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#584854;">
+            <h2 style="margin:0 0 4px; font:700 17px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#17141a;">
+                <a href="{{ rubrique.lien }}" target="_blank" style="color:#1f5172;">{{ rubrique.titre }} ({{ rubrique.nombre }})</a>
+            </h2>
+            {% for ligne in rubrique.lignes %}{{ ligne }}{% if not forloop.last %}<br/>{% endif %}{% endfor %}
+            {% if rubrique.nombre_de_lignes_cachees > 0 %}
+            <br/>{% blocktranslate count nombre=rubrique.nombre_de_lignes_cachees %}et {{ nombre }} autre{% plural %}et {{ nombre }} autres{% endblocktranslate %}
+            {% endif %}
+        </td>
+    </tr>
+    {% endfor %}
+
+    {% for cloture in clotures %}
+    <tr>
+        <td style="padding:0 0 24px;">
+            <h2 style="margin:0 0 4px; font:700 17px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#17141a;">
+                {% blocktranslate with numero=cloture.numero_sequentiel %}Ticket Z n° {{ numero }}{% endblocktranslate %}
+            </h2>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                {% translate "Chiffre d'affaires TTC" as libelle %}{% include "emails/composants/ligne.html" with libelle=libelle valeur=cloture.chiffre_affaires_ttc_en_euros %}
+                {% translate "Nombre de ventes" as libelle %}{% include "emails/composants/ligne.html" with libelle=libelle valeur=cloture.nombre_transactions %}
+                {% translate "Fin de la période" as libelle %}{% include "emails/composants/ligne.html" with libelle=libelle valeur=cloture.fin_en_heure_du_lieu %}
+            </table>
+        </td>
+    </tr>
+    {% endfor %}
+    {% if clotures %}
+    <tr>
+        <td style="padding:0 0 24px; font:400 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#584854;">
+            {% translate "Les tickets Z sont en pièce jointe (PDF)." %}
+        </td>
+    </tr>
+    {% endif %}
+
+    {% translate "Ouvrir l’administration" as texte_du_bouton %}
+    {% include "emails/composants/bouton.html" with url=lien_admin texte=texte_du_bouton %}
+{% endblock %}
+
+{% comment %}
+Désabonnement : la page des réglages des envois, réservée aux admins du lieu.
+/ Unsubscribe: the mail settings page, for the venue's admins.
+{% endcomment %}
+{% block raison_du_mail %}<span data-testid="recap-desabonnement">{% translate "Vous pouvez vous désabonner de cette lettre d'information :" %}
+    <a href="{{ lien_des_reglages_des_envois }}" target="_blank" style="color:#584854;">{% translate "réglages des envois" %}</a></span>{% endblock %}

@@ -1,16 +1,19 @@
+import hashlib
+import json
 import re
 import uuid as uuid_module
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import connection, transaction
 from django.db import connection, IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 from rest_framework import viewsets, status, serializers
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
@@ -20,12 +23,17 @@ from ApiBillet.permissions import TenantAdminApiPermission
 from ApiBillet.views import get_permission_Api_ALL_Admin
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import Event, PostalAddress, LigneArticle, Product, Reservation, Membership, SaleOrigin, logger
+from BaseBillet.models import Configuration, Event, PostalAddress, LigneArticle, Price, Product, Reservation, Membership, logger
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_vente import ajouter_article, ouvrir_vente
 from crowds.models import Initiative, BudgetItem, Participation, Vote
 from laboutik.views import _taux_tva_de_la_ligne_de_caisse
-from .permissions import SemanticApiKeyPermission
+from laboutik.plan_comptable import comptes_du_plan_par_defaut_du_lieu
+from .permissions import CleAvecLeDroitDesVentes, SemanticApiKeyPermission
 from .serializers import (
+    ClotureAImporterSerializer,
+    CompteComptableSerializer,
+    EcritureComptableSerializer,
     EventSchemaSerializer,
     EventCreateSerializer,
     PostalAddressAsSchemaSerializer,
@@ -33,6 +41,7 @@ from .serializers import (
     ProductCreateSerializer,
     ProductSchemaSerializer,
     ReservationCreateSerializer,
+    VenteAFacturerSerializer,
     ReservationSchemaSerializer,
     MembershipCreateSerializer,
     MembershipSchemaSerializer,
@@ -48,12 +57,14 @@ from .serializers import (
     PageCreateSerializer,
     BlocSchemaSerializer,
     BlocCreateSerializer,
+    ImageDeGalerieCreateSerializer,
+    MESSAGE_IMAGES_EN_FICHIER,
     CHAMPS_PAGE_AUTORISES,
     CHAMPS_BLOC_AUTORISES,
     CHAMPS_TEXTE_RICHE,
     CHAMPS_FICHIER,
+    CHAMPS_IMAGE_URL,
     CHAMPS_URL_A_NEUTRALISER,
-    _validate_uploaded_image,
 )
 from pages.models import Page, Bloc, valider_slug_non_reserve
 from Administration.utils import clean_html, url_a_schema_dangereux
@@ -142,6 +153,27 @@ def get_event_par_identifiant_ou_404(identifiant):
     return event
 
 
+def get_page_par_uuid_ou_slug_ou_404(identifiant):
+    """
+    Trouve une Page par son uuid OU son slug, ou leve Http404.
+    / Find a Page by its uuid OR its slug, or raise Http404.
+
+    LOCALISATION : api_v2/views.py
+
+    Toutes les routes /api/v2/pages/{x}/ acceptent les deux formes, comme le GET.
+    Un texte qui n'est pas un uuid est cherche comme slug : jamais de 500.
+    La recherche elle-meme est dans api_v2/serializers.py:_resoudre_page,
+    deja utilisee pour la page parente (isPartOf).
+    / Every /api/v2/pages/{x}/ route accepts both forms. Lookup is done by
+    _resoudre_page, also used for the parent page (isPartOf).
+    """
+    from api_v2.serializers import _resoudre_page
+    page = _resoudre_page(identifiant)
+    if page is None:
+        raise Http404("Page not found")
+    return page
+
+
 def _ressemble_uuid(valeur) -> bool:
     """True si la chaine est un UUID valide. / True if the string is a valid UUID."""
     try:
@@ -162,7 +194,7 @@ def _appliquer_fichiers_multipart(request, bloc):
     """
     if not hasattr(request, "FILES"):
         return
-    from api_v2.serializers import _validate_uploaded_image
+    from api_v2.serializers import nommer_le_fichier_image_cote_serveur
     # Upload de fichiers IMAGE uniquement (image principale, secondaire, photo d'auteur).
     # L'upload de fichiers VIDEO est volontairement retire : pour une video, utiliser le
     # bloc EMBED (embed_url YouTube/Vimeo/PeerTube, rendu en iframe). Cela evite d'heberger
@@ -171,8 +203,32 @@ def _appliquer_fichiers_multipart(request, bloc):
     for nom_fichier in ("image", "image_secondaire", "auteur_photo"):
         fichier = request.FILES.get(nom_fichier)
         if fichier:
-            _validate_uploaded_image(fichier)
+            # Valide l'image et la renomme : le nom envoye par le client n'est
+            # jamais garde. / Validates and renames: the client's name is never kept.
+            nommer_le_fichier_image_cote_serveur(fichier)
             setattr(bloc, nom_fichier, fichier)
+
+
+def _refuser_les_images_envoyees_sans_fichier(request):
+    """Refuse (400) un champ image present dans la requete sans fichier joint.
+    / Refuses (400) an image field present in the request without an attached file.
+
+    LOCALISATION : api_v2/views.py
+
+    Une image s'envoie en fichier (multipart). Une URL, une liste, null ou un
+    texte a la place du fichier est refuse : sinon la valeur serait ignoree et
+    la reponse ferait croire que l'image a change. Le serveur ne telecharge
+    aucune URL.
+    Appelants : BlocViewSet.partial_update (JSON ou multipart) et
+    PageViewSet.ajouter_bloc (multipart seulement : en JSON, c'est
+    BlocCreateSerializer.validate qui decide).
+    """
+    for nom_du_champ_image in CHAMPS_IMAGE_URL:
+        champ_present = nom_du_champ_image in request.data
+        fichier_joint = nom_du_champ_image in request.FILES
+        if champ_present and not fichier_joint:
+            raise serializers.ValidationError(
+                {nom_du_champ_image: [MESSAGE_IMAGES_EN_FICHIER]})
 
 
 class CrowdInitiativeViewSet(viewsets.ViewSet):
@@ -193,7 +249,7 @@ class CrowdInitiativeViewSet(viewsets.ViewSet):
         return Response({"results": serializer.data})
 
     def retrieve(self, request, uuid=None):
-        initiative = get_object_or_404(Initiative, uuid=uuid, archived=False)
+        initiative = get_objet_par_uuid_ou_404(Initiative, uuid, archived=False)
         serializer = InitiativeSchemaSerializer(initiative)
         return Response(serializer.data)
 
@@ -205,13 +261,13 @@ class CrowdInitiativeViewSet(viewsets.ViewSet):
         return Response(output_serializer.data, status=status.HTTP_201_CREATED)
 
     def destroy(self, request, uuid=None):
-        initiative = get_object_or_404(Initiative, uuid=uuid)
+        initiative = get_objet_par_uuid_ou_404(Initiative, uuid)
         initiative.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["get", "post"], url_path="budget-items")
     def budget_items(self, request, uuid=None):
-        initiative = get_object_or_404(Initiative, uuid=uuid)
+        initiative = get_objet_par_uuid_ou_404(Initiative, uuid)
         if request.method.lower() == "get":
             items = initiative.budget_items.all().order_by("-created_at")
             serializer = BudgetItemSchemaSerializer(items, many=True)
@@ -236,7 +292,7 @@ class CrowdInitiativeViewSet(viewsets.ViewSet):
 
     @action(detail=True, methods=["get", "post"], url_path="votes")
     def votes(self, request, uuid=None):
-        initiative = get_object_or_404(Initiative, uuid=uuid, archived=False)
+        initiative = get_objet_par_uuid_ou_404(Initiative, uuid, archived=False)
         if request.method.lower() == "post":
             obj, created = Vote.objects.get_or_create(initiative=initiative, user=request.user)
             count = Vote.objects.filter(initiative=initiative).count()
@@ -246,7 +302,7 @@ class CrowdInitiativeViewSet(viewsets.ViewSet):
 
     @action(detail=True, methods=["get", "post"], url_path="participations")
     def participations(self, request, uuid=None):
-        initiative = get_object_or_404(Initiative, uuid=uuid, archived=False)
+        initiative = get_objet_par_uuid_ou_404(Initiative, uuid, archived=False)
         if request.method.lower() == "post":
             input_serializer = ParticipationCreateSerializer(data=request.data, context={"request": request})
             input_serializer.is_valid(raise_exception=True)
@@ -589,12 +645,88 @@ class ProductViewSet(viewsets.ViewSet):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def list(self, request):
+        # `?accounting=true` : le catalogue d'un logiciel comptable (fiche 06-C §5.2).
+        # / `?accounting=true`: the catalogue of an accounting software.
+        if request.query_params.get("accounting") == "true":
+            return self._catalogue_pour_la_comptabilite(request)
+
         queryset = Product.objects.filter(archive=False, publish=True)
         serializer = ProductSchemaSerializer(queryset, many=True)
         return Response({"results": serializer.data})
 
+    def _catalogue_pour_la_comptabilite(self, request):
+        """
+        Tout le catalogue du lieu, pour un logiciel comptable qui le recopie chaque nuit
+        (Dolibarr en mode « articles et ventes ») : tous les produits, publiés ou non,
+        archivés ou non, tous leurs tarifs, et leurs propriétés comptables.
+        / The venue's whole catalogue, for an accounting software copying it nightly.
+
+        LOCALISATION : api_v2/views.py
+
+        L'ETAG : l'empreinte (sha256) du JSON rendu, clés triées. Le logiciel renvoie
+        celle de son dernier passage dans `If-None-Match` : si rien n'a changé, la
+        réponse est un 304 sans corps, et il ne touche à rien.
+        - Le catalogue est rendu EN FRANÇAIS, quelle que soit la langue du client : il
+          contient des libellés traduits, et l'empreinte doit rester la même.
+        - Un proxy qui compresse rend l'ETag « faible » (`W/"…"`) : le préfixe `W/` est
+          ignoré dans la comparaison.
+        / The ETag is the sha256 of the rendered JSON; 304 when unchanged. Rendered in
+        French whatever the client language; the weak `W/` prefix is ignored.
+
+        Les produits sont triés par nom puis uuid : le même catalogue donne toujours le
+        même JSON.
+        / Sorted by name then uuid: the same catalogue always gives the same JSON.
+        """
+        tous_les_produits = (
+            Product.objects.all()
+            .select_related(
+                "tva",
+                "categorie_pos__compte_comptable",
+                "consigne_remboursee__tva",
+                "consigne_remboursee__categorie_pos__compte_comptable",
+            )
+            .prefetch_related(
+                Prefetch(
+                    "prices",
+                    queryset=Price.objects.select_related("asset")
+                    .prefetch_related("adhesions_obligatoires")
+                    .order_by("order", "uuid"),
+                    to_attr="tous_les_tarifs",
+                )
+            )
+            .order_by("name", "uuid")
+        )
+        contexte_du_catalogue = {
+            "pour_la_comptabilite": True,
+            "taux_de_tva_du_lieu": Configuration.get_solo().vat_taxe,
+            "comptes_du_plan_par_defaut": comptes_du_plan_par_defaut_du_lieu(),
+        }
+        with translation.override("fr"):
+            serializer = ProductSchemaSerializer(
+                tous_les_produits, many=True, context=contexte_du_catalogue
+            )
+            donnees_du_catalogue = {"results": serializer.data}
+            texte_du_catalogue = json.dumps(
+                donnees_du_catalogue, sort_keys=True, ensure_ascii=False, default=str
+            )
+
+        empreinte = hashlib.sha256(texte_du_catalogue.encode("utf-8")).hexdigest()
+        etag_du_catalogue = f'"{empreinte}"'
+
+        etags_du_client = request.headers.get("If-None-Match", "")
+        for etag_du_client in etags_du_client.split(","):
+            etag_du_client_sans_prefixe = etag_du_client.strip().removeprefix("W/")
+            if etag_du_client_sans_prefixe == etag_du_catalogue:
+                reponse_inchangee = Response(status=status.HTTP_304_NOT_MODIFIED)
+                reponse_inchangee["ETag"] = etag_du_catalogue
+                return reponse_inchangee
+
+        reponse = Response(donnees_du_catalogue)
+        reponse["ETag"] = etag_du_catalogue
+        return reponse
+
     def retrieve(self, request, uuid=None):
-        product = get_object_or_404(Product, uuid=uuid, archive=False)
+        product = get_objet_par_uuid_ou_404(Product, uuid, archive=False)
         serializer = ProductSchemaSerializer(product)
         return Response(serializer.data)
 
@@ -609,13 +741,48 @@ class ProductViewSet(viewsets.ViewSet):
 
 class ReservationViewSet(viewsets.ViewSet):
     """
-    Semantic Reservation API (create + retrieve).
-    API Reservation semantique (creation + detail).
+    Semantic Reservation API (list + create + retrieve).
+    API Reservation semantique (liste + creation + detail).
     """
 
     permission_classes = [SemanticApiKeyPermission]
     parser_classes = (MultiPartParser, FormParser, JSONParser)
     lookup_field = "uuid"
+
+    def list(self, request):
+        """
+        Liste les reservations du lieu, les plus recentes d'abord.
+        / Lists the venue's reservations, most recent first.
+
+        Parametre facultatif : `event=<uuid>` pour ne garder que les reservations
+        d'un evenement. C'est la liste des inscrits a cet evenement.
+        / Optional `event=<uuid>`: only the reservations of one event.
+
+        Toutes les reservations sont renvoyees, annulees comprises : leur
+        `reservationStatus` permet de les trier.
+        / Every reservation is returned, cancelled ones included.
+        """
+        reservations = Reservation.objects.select_related(
+            "event", "user_commande",
+        ).prefetch_related(
+            "tickets__pricesold__price",
+        ).order_by("-datetime")
+
+        uuid_de_l_evenement = request.GET.get("event", None)
+        if uuid_de_l_evenement:
+            if not _ressemble_uuid(uuid_de_l_evenement):
+                return Response(
+                    {"detail": f"Invalid event identifier: {uuid_de_l_evenement}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            reservations = reservations.filter(event__uuid=uuid_de_l_evenement)
+
+        # TODO : totalPrice relit en base les lignes de vente de chaque reservation
+        # (Reservation.total_paid). A optimiser si un evenement depasse quelques
+        # centaines de reservations.
+        # / totalPrice queries each reservation's sale lines (N+1).
+        serializer = ReservationSchemaSerializer(reservations, many=True)
+        return Response({"results": serializer.data})
 
     def create(self, request):
         input_serializer = ReservationCreateSerializer(data=request.data, context={"request": request})
@@ -642,7 +809,7 @@ class ReservationViewSet(viewsets.ViewSet):
         return Response(output_serializer.data, status=status.HTTP_201_CREATED)
 
     def retrieve(self, request, uuid=None):
-        reservation = get_object_or_404(Reservation, uuid=uuid)
+        reservation = get_objet_par_uuid_ou_404(Reservation, uuid)
         serializer = ReservationSchemaSerializer(reservation)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -665,7 +832,7 @@ class MembershipViewSet(viewsets.ViewSet):
         return Response(output_serializer.data, status=status.HTTP_201_CREATED)
 
     def retrieve(self, request, uuid=None):
-        membership = get_object_or_404(Membership, uuid=uuid)
+        membership = get_objet_par_uuid_ou_404(Membership, uuid)
         serializer = MembershipSchemaSerializer(membership)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -1262,7 +1429,7 @@ class PageViewSet(viewsets.ViewSet):
         return Response(PageSchemaSerializer(page).data, status=status.HTTP_201_CREATED)
 
     def partial_update(self, request, uuid=None):
-        page = get_object_or_404(Page, uuid=uuid)
+        page = get_page_par_uuid_ou_slug_ou_404(uuid)
         # PATCH meta seulement. / PATCH meta only.
         meta = {}
         for prop in (request.data.get("additionalProperty") or []):
@@ -1299,7 +1466,7 @@ class PageViewSet(viewsets.ViewSet):
         return Response(PageSchemaSerializer(page).data)
 
     def destroy(self, request, uuid=None):
-        page = get_object_or_404(Page, uuid=uuid)
+        page = get_page_par_uuid_ou_slug_ou_404(uuid)
         page.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -1317,7 +1484,7 @@ class PageViewSet(viewsets.ViewSet):
 
     @action(detail=True, methods=["post"], url_path="blocs")
     def ajouter_bloc(self, request, uuid=None):
-        page = get_object_or_404(Page, uuid=uuid)
+        page = get_page_par_uuid_ou_slug_ou_404(uuid)
         # JSON -> dict normal ; multipart -> QueryDict (on aplatit en scalaires).
         # / JSON -> plain dict; multipart -> QueryDict (flatten to scalars).
         # Note : en DRF, request.data = _full_data qui inclut les fichiers uploadés.
@@ -1328,6 +1495,7 @@ class PageViewSet(viewsets.ViewSet):
         # We use .dict() to flatten scalars, then remove file fields (File objects, not strings).
         # These files are applied after the serializer save via _appliquer_fichiers_multipart.
         if hasattr(request.data, "dict"):
+            _refuser_les_images_envoyees_sans_fichier(request)
             donnees = request.data.dict()
             # Retire les champs fichier : ce sont des objets File, pas des scalaires.
             # / Remove file fields: they are File objects, not scalars.
@@ -1338,9 +1506,14 @@ class PageViewSet(viewsets.ViewSet):
         donnees.setdefault("position", page.blocs.count())
         ser = BlocCreateSerializer(data=donnees, context={"page": page})
         ser.is_valid(raise_exception=True)
-        bloc = ser.save()
-        _appliquer_fichiers_multipart(request, bloc)
-        bloc.save()
+        # Tout ou rien : si le fichier est refuse (format, pixels), le bloc deja
+        # cree par ser.save() est annule. Sans cette transaction, un 400 laisserait
+        # un bloc orphelin en base (ATOMIC_REQUESTS n'est pas active).
+        # / All or nothing: a refused file rolls back the block created by save().
+        with transaction.atomic():
+            bloc = ser.save()
+            _appliquer_fichiers_multipart(request, bloc)
+            bloc.save()
         return Response(BlocSchemaSerializer(bloc).data, status=status.HTTP_201_CREATED)
 
 
@@ -1351,11 +1524,18 @@ class BlocViewSet(viewsets.ViewSet):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def retrieve(self, request, uuid=None):
-        bloc = get_object_or_404(Bloc, uuid=uuid)
+        bloc = get_objet_par_uuid_ou_404(Bloc, uuid)
         return Response(BlocSchemaSerializer(bloc).data)
 
     def partial_update(self, request, uuid=None):
-        bloc = get_object_or_404(Bloc, uuid=uuid)
+        bloc = get_objet_par_uuid_ou_404(Bloc, uuid)
+
+        # Une image s'envoie en fichier (multipart) : une URL, une liste ou
+        # toute autre valeur est refusee par un 400, jamais ignoree.
+        # La galerie d'un bloc ne se modifie pas ici : voir ajouter_image.
+        # / An image is sent as a file: anything else is a 400, never ignored.
+        _refuser_les_images_envoyees_sans_fichier(request)
+
         if "headline" in request.data:
             bloc.titre = request.data["headline"] or ""
         if "alternativeHeadline" in request.data:
@@ -1369,6 +1549,21 @@ class BlocViewSet(viewsets.ViewSet):
                 bloc.texte = request.data["text"] or ""
             else:
                 bloc.texte = clean_html(request.data["text"] or "")
+        # Position du bloc dans sa page. Cle de premier niveau, comme a la creation :
+        # `position` n'est PAS dans additionalProperty (CHAMPS_BLOC_AUTORISES l'ignore).
+        # En multipart, la valeur arrive en texte ("3") : int() la convertit.
+        # / Block position in its page. Top-level key, as on creation. In multipart
+        # the value arrives as a string: int() converts it.
+        if "position" in request.data:
+            try:
+                position_demandee = int(request.data["position"])
+            except (TypeError, ValueError):
+                raise serializers.ValidationError(
+                    {"position": _("La position doit être un nombre entier.")})
+            if position_demandee < 0:
+                raise serializers.ValidationError(
+                    {"position": _("La position doit être positive ou nulle.")})
+            bloc.position = position_demandee
         # En multipart, additionalProperty est absent ou une string brute (pas une liste).
         # On protege la boucle pour n'iterer que sur de vraies listes.
         # / In multipart, additionalProperty is absent or a raw string (not a list).
@@ -1379,6 +1574,11 @@ class BlocViewSet(viewsets.ViewSet):
                 nom = prop.get("name")
                 if nom not in CHAMPS_BLOC_AUTORISES:
                     continue  # securite : jamais setattr hors whitelist
+                # Image secondaire ou photo d'auteur en JSON : refus explicite,
+                # pour la meme raison que `image` plus haut (multipart uniquement).
+                # / Secondary image or author photo in JSON: explicit refusal.
+                if nom in CHAMPS_IMAGE_URL:
+                    raise serializers.ValidationError({nom: [MESSAGE_IMAGES_EN_FICHIER]})
                 if nom in CHAMPS_FICHIER:
                     continue  # securite : les fichiers ne se settent jamais via string
                 valeur = prop.get("value")
@@ -1412,6 +1612,433 @@ class BlocViewSet(viewsets.ViewSet):
         return Response(BlocSchemaSerializer(bloc).data)
 
     def destroy(self, request, uuid=None):
-        bloc = get_object_or_404(Bloc, uuid=uuid)
+        bloc = get_objet_par_uuid_ou_404(Bloc, uuid)
         bloc.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["post"], url_path="images")
+    def ajouter_image(self, request, uuid=None):
+        """
+        Ajoute UNE image a la fin de la galerie d'un bloc (multipart).
+        / Adds ONE image at the end of a block's gallery (multipart).
+
+        LOCALISATION : api_v2/views.py
+        Route : POST /api/v2/blocs/{uuid}/images/ (droit de cle `page`,
+        basename `bloc`, comme le reste de ce viewset).
+
+        C'est le seul moyen de remplir par l'API une galerie (IMAGES en grille
+        ou en bande de logos), les photos d'une Equipe, les vignettes de
+        Ressources, et les images d'un bloc TEXTE (![legende](galerie:N)).
+        Regles et reponse : api_v2/serializers.py:ImageDeGalerieCreateSerializer.
+        """
+        bloc = get_objet_par_uuid_ou_404(Bloc, uuid)
+        serializer_de_l_image = ImageDeGalerieCreateSerializer(
+            data=request.data, context={"bloc": bloc})
+        serializer_de_l_image.is_valid(raise_exception=True)
+        serializer_de_l_image.save()
+        return Response(serializer_de_l_image.data, status=status.HTTP_201_CREATED)
+
+
+# --------------------------------------------------------------------------- #
+#  Comptabilite : l'API lue par les logiciels comptables (spec 06-A)          #
+#  / Accounting: the API read by accounting software                          #
+# --------------------------------------------------------------------------- #
+#
+# Chaque nuit, le logiciel comptable du lieu (Dolibarr, Paheko...) :
+# 1. demande la liste des clotures J apres la derniere qu'il a importee
+#    (GET /api/v2/closures/?after_number=12) ;
+# 2. pour chacune, lit ses ecritures (GET /api/v2/closures/<uuid>/entries/) ;
+# 3. les ecrit dans son grand livre, sans les verrouiller.
+# Il peut aussi lire le fichier FEC (.../fec/) et le plan comptable du lieu
+# (GET /api/v2/accounts/) pour creer les comptes qui lui manquent.
+# L'API ne calcule rien : elle rend ce que calcule la comptabilite
+# (`ecritures_de_l_export`, `generer_fec_cloture`), recalcule a chaque appel avec le
+# plan comptable du moment.
+# Droit : `ExternalApiKey.comptabilite` (basenames "closure" et "account"). La cle
+# seule suffit : le logiciel tourne la nuit, sans humain (A2).
+# Refus : 404 `not_exportable` = cette cloture n'est pas a importer (jamais) ;
+# 409 = pas maintenant, le logiciel reessaie plus tard.
+# / Accounting API: closures list, entries (JSON), FEC file, chart of accounts.
+
+
+CODE_DU_REFUS_CLOTURE_NON_EXPORTABLE = "not_exportable"
+CODE_DU_REFUS_COMPTE_MANQUANT = "missing_account"
+CODE_DU_REFUS_ECRITURE_DESEQUILIBREE = "unbalanced_entry"
+
+
+class RenduTexteDuFec(BaseRenderer):
+    """
+    Permet a un logiciel de demander le fichier FEC en texte (`Accept: text/plain`).
+    Sans lui, DRF repond 406 avant meme d'appeler la vue : seuls le JSON et la page
+    navigable existent. Le fichier lui-meme est une HttpResponse (deja du texte) ; ce
+    rendu ne sert qu'aux refus (dict), ecrits alors en JSON.
+    / Lets a client ask the FEC file as text; refusals (dict) are written as JSON.
+    """
+
+    media_type = "text/plain"
+    format = "txt"
+    charset = "utf-8"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if isinstance(data, (bytes, str)):
+            return data
+        return json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
+
+
+def _reponse_de_refus(phrase, code, statut_http):
+    """
+    Une reponse de refus de l'API comptable : la phrase pour un humain, le code pour
+    le logiciel.
+    / A refusal response: the sentence for a human, the code for the software.
+    """
+    return Response({"detail": phrase, "code": code}, status=statut_http)
+
+
+class ClosureViewSet(viewsets.ViewSet):
+    """
+    Les clotures J du lieu, pour un logiciel comptable. Lecture seule.
+    / The venue's J closures, for an accounting software. Read only.
+
+    - GET /api/v2/closures/?after_number=<n> : les J a importer (avec des ventes, sans
+      la J « reprise »), de numero plus grand que n, dans l'ordre des numeros.
+    - GET /api/v2/closures/<uuid>/entries/ : les ecritures de la J en JSON (noms des
+      colonnes du FEC, centimes, sans ValidDate).
+    - GET /api/v2/closures/<uuid>/fec/ : le fichier FEC, le meme que le bouton de
+      l'admin.
+    - GET /api/v2/closures/<uuid>/sales/?after_number=<n>&limit=<m> : les ventes de la
+      J decoupees pour un logiciel de facturation (fiche 06-D), page par page ; la cle
+      doit aussi avoir le droit « ventes ».
+
+    FALC :
+    - La liste n'est pas decoupee en pages : chaque nuit, elle ne contient que
+      quelques J.
+    - Le logiciel retient le numero de la derniere J importee et le repasse dans
+      `after_number` la nuit suivante.
+    """
+
+    permission_classes = [SemanticApiKeyPermission]
+    lookup_field = "uuid"
+
+    def list(self, request):
+        # Import ici, comme le bouton FEC de l'admin : `comptabilite.tasks` est le
+        # module des taches Celery.
+        # / Imported here, like the admin FEC button: the Celery tasks module.
+        from comptabilite.tasks import journees_a_importer
+
+        texte_du_curseur = request.query_params.get("after_number")
+        apres_le_numero = None
+        if texte_du_curseur is not None:
+            # Seulement des chiffres, 18 au plus : refuse « -1 », « 1.5 », « douze »,
+            # et un nombre démesuré (au-delà de 4300 chiffres, int() lève une erreur).
+            # / Digits only, at most 18.
+            if not re.fullmatch(r"[0-9]{1,18}", texte_du_curseur):
+                return Response(
+                    {
+                        "detail": _(
+                            "Le paramètre « after_number » doit être un nombre entier "
+                            "positif : le numéro de la dernière clôture importée."
+                        ),
+                        "exemple": "?after_number=12",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            apres_le_numero = int(texte_du_curseur)
+
+        journees = journees_a_importer(apres_le_numero=apres_le_numero)
+        serializer = ClotureAImporterSerializer(
+            journees, many=True, context={"request": request}
+        )
+        return Response({"results": serializer.data})
+
+    @action(detail=True, methods=["get"])
+    def entries(self, request, uuid=None):
+        from comptabilite.ventilation import EcritureDesequilibree, ecritures_de_l_export
+        from laboutik.plan_comptable import (
+            CompteComptableManquant,
+            s_assurer_que_le_plan_existe,
+        )
+
+        cloture, reponse_de_refus = self._cloture_a_exporter(uuid)
+        if reponse_de_refus is not None:
+            return reponse_de_refus
+
+        # Le filet : un lieu sans aucun compte recoit le plan par defaut, comme avant
+        # le FEC de l'admin.
+        # / The safety net, like before the admin FEC.
+        s_assurer_que_le_plan_existe()
+        try:
+            export = ecritures_de_l_export(cloture)
+        except CompteComptableManquant as compte_manquant:
+            return _reponse_de_refus(
+                str(compte_manquant),
+                CODE_DU_REFUS_COMPTE_MANQUANT,
+                status.HTTP_409_CONFLICT,
+            )
+        except EcritureDesequilibree as ecriture_desequilibree:
+            # Une donnee alteree apres l'encaissement : on alerte (Sentry, par les
+            # logs), le logiciel reessaiera.
+            # / Data altered after settlement: alert, the software will retry.
+            logger.exception(
+                f"API comptable : écriture déséquilibrée, clôture {cloture.uuid}"
+            )
+            return _reponse_de_refus(
+                str(ecriture_desequilibree),
+                CODE_DU_REFUS_ECRITURE_DESEQUILIBREE,
+                status.HTTP_409_CONFLICT,
+            )
+
+        ecritures = EcritureComptableSerializer(export["ecritures"], many=True).data
+        return Response(
+            {
+                "closure": str(cloture.uuid),
+                "number": cloture.numero_sequentiel,
+                "accountingDate": export["date_du_nom_du_fichier"].isoformat(),
+                "currency": "EUR",
+                "amountUnit": "cent",
+                "entries": ecritures,
+            }
+        )
+
+    @action(
+        detail=True,
+        methods=["get"],
+        permission_classes=[SemanticApiKeyPermission, CleAvecLeDroitDesVentes],
+    )
+    def sales(self, request, uuid=None):
+        """
+        Les ventes de la J, decoupees pour un logiciel de facturation : lignes de
+        facture, paiements, virements internes, paiements divers (fiche 06-D).
+        / The J's sales, split for an invoicing software.
+
+        FLUX :
+        1. Memes refus que `entries` (`_cloture_a_exporter`).
+        2. `after_number` (numero de vente) et `limit` (1 a 1000, 500 par defaut) lus.
+        3. Les ventes lues par `ventes_a_facturer_de_la_cloture`, au plus `limit`.
+           `nextAfterNumber` = numero de la derniere vente LUE si la page est pleine,
+           sinon null : le logiciel repasse ce numero pour la page suivante.
+        4. Un compte manquant ou des reglements qui ne couvrent pas les articles :
+           409, la phrase nomme la vente.
+        """
+        from comptabilite.ventes_a_facturer import (
+            RepartitionImpossible,
+            ventes_a_facturer_de_la_cloture,
+        )
+        from comptabilite.ventilation import date_de_debut_de_service
+        from laboutik.plan_comptable import (
+            CompteComptableManquant,
+            s_assurer_que_le_plan_existe,
+        )
+
+        cloture, reponse_de_refus = self._cloture_a_exporter(uuid)
+        if reponse_de_refus is not None:
+            return reponse_de_refus
+
+        texte_du_curseur = request.query_params.get("after_number")
+        apres_le_numero = None
+        if texte_du_curseur is not None:
+            if not re.fullmatch(r"[0-9]{1,18}", texte_du_curseur):
+                return Response(
+                    {
+                        "detail": _(
+                            "Le paramètre « after_number » doit être un nombre entier "
+                            "positif : le numéro de la dernière vente importée."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            apres_le_numero = int(texte_du_curseur)
+
+        texte_de_la_limite = request.query_params.get("limit", "500")
+        limite_valide = re.fullmatch(r"[0-9]{1,4}", texte_de_la_limite) is not None
+        if limite_valide:
+            limite = int(texte_de_la_limite)
+            limite_valide = 1 <= limite <= 1000
+        if not limite_valide:
+            return Response(
+                {
+                    "detail": _(
+                        "Le paramètre « limit » doit être un nombre entier de 1 à 1000."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Le filet : un lieu sans aucun compte recoit le plan par defaut, comme
+        # `entries`.
+        # / The safety net, like entries.
+        s_assurer_que_le_plan_existe()
+        try:
+            with translation.override("fr"):
+                ventes_decoupees, numero_de_la_derniere_vente_lue = (
+                    ventes_a_facturer_de_la_cloture(
+                        cloture, apres_le_numero=apres_le_numero, nombre_au_plus=limite
+                    )
+                )
+                ventes_publiees = VenteAFacturerSerializer(
+                    ventes_decoupees, many=True
+                ).data
+        except CompteComptableManquant as compte_manquant:
+            return _reponse_de_refus(
+                str(compte_manquant),
+                CODE_DU_REFUS_COMPTE_MANQUANT,
+                status.HTTP_409_CONFLICT,
+            )
+        except RepartitionImpossible as repartition_impossible:
+            # Une vente dont les reglements ne couvrent pas les articles : une donnee
+            # alteree apres l'encaissement. On alerte (Sentry, par les logs).
+            # / A sale whose payments do not cover its items: alert.
+            logger.exception(
+                f"API comptable : répartition impossible, clôture {cloture.uuid}"
+            )
+            return _reponse_de_refus(
+                str(repartition_impossible),
+                CODE_DU_REFUS_ECRITURE_DESEQUILIBREE,
+                status.HTTP_409_CONFLICT,
+            )
+
+        # Il reste des ventes dans la J si la derniere vente lue n'est pas la derniere
+        # de sa plage. Une page suivante peut alors etre vide (ventes de la fin de la
+        # plage sans montant, en points ou de correction) : elle rend null.
+        # / More sales remain if the last read sale is not the last of the J's range.
+        prochain_numero = None
+        il_reste_des_ventes = (
+            numero_de_la_derniere_vente_lue is not None
+            and numero_de_la_derniere_vente_lue < cloture.numero_derniere_vente
+        )
+        if il_reste_des_ventes:
+            prochain_numero = numero_de_la_derniere_vente_lue
+
+        return Response(
+            {
+                "closure": str(cloture.uuid),
+                "number": cloture.numero_sequentiel,
+                "accountingDate": date_de_debut_de_service(cloture).isoformat(),
+                "currency": "EUR",
+                "amountUnit": "cent",
+                "results": ventes_publiees,
+                "nextAfterNumber": prochain_numero,
+            }
+        )
+
+    @action(
+        detail=True,
+        methods=["get"],
+        renderer_classes=[JSONRenderer, RenduTexteDuFec],
+    )
+    def fec(self, request, uuid=None):
+        from django.http import HttpResponse
+
+        from comptabilite.fec import generer_fec_cloture
+        from comptabilite.ventilation import EcritureDesequilibree
+        from laboutik.plan_comptable import CompteComptableManquant
+
+        cloture, reponse_de_refus = self._cloture_a_exporter(uuid)
+        if reponse_de_refus is not None:
+            return reponse_de_refus
+
+        try:
+            contenu, nom_du_fichier, type_du_contenu = generer_fec_cloture(cloture)
+        except CompteComptableManquant as compte_manquant:
+            return _reponse_de_refus(
+                str(compte_manquant),
+                CODE_DU_REFUS_COMPTE_MANQUANT,
+                status.HTTP_409_CONFLICT,
+            )
+        except EcritureDesequilibree as ecriture_desequilibree:
+            logger.exception(
+                f"API comptable : écriture déséquilibrée, clôture {cloture.uuid}"
+            )
+            return _reponse_de_refus(
+                str(ecriture_desequilibree),
+                CODE_DU_REFUS_ECRITURE_DESEQUILIBREE,
+                status.HTTP_409_CONFLICT,
+            )
+
+        # Un fichier, pas du JSON : une HttpResponse Django, comme le bouton de
+        # l'admin (`comptabilite/admin.py` `_telecharger`).
+        # / A file, not JSON: a Django HttpResponse, like the admin button.
+        reponse = HttpResponse(contenu, content_type=type_du_contenu)
+        reponse["Content-Disposition"] = f'attachment; filename="{nom_du_fichier}"'
+        return reponse
+
+    def _cloture_a_exporter(self, uuid_de_la_cloture):
+        """
+        La cloture demandee si elle est a importer, sinon la reponse 404 du refus.
+        Une cloture a importer est une J avec des ventes, que la regle de mise en
+        service ne refuse pas (la J « reprise » est refusee, spec 06-A A10).
+        / The requested closure if importable, else the 404 refusal response.
+
+        :return: (cloture, None) ou (None, reponse de refus)
+        """
+        from comptabilite.models import ClotureCaisse
+        from comptabilite.tasks import refus_du_fec_avant_la_mise_en_service
+
+        phrase_de_la_cloture_absente = _(
+            "Cette clôture n'a pas d'écritures à importer : seules les clôtures "
+            "journalières qui ont des ventes en ont."
+        )
+        refus_cloture_absente = _reponse_de_refus(
+            phrase_de_la_cloture_absente,
+            CODE_DU_REFUS_CLOTURE_NON_EXPORTABLE,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        try:
+            uuid_lu = uuid_module.UUID(str(uuid_de_la_cloture))
+        except ValueError:
+            return None, refus_cloture_absente
+
+        cloture = ClotureCaisse.objects.filter(uuid=uuid_lu).first()
+        if cloture is None:
+            return None, refus_cloture_absente
+
+        la_cloture_est_une_j = cloture.niveau == ClotureCaisse.NIVEAU_JOURNALIER
+        la_j_a_des_ventes = (
+            cloture.numero_premiere_vente is not None
+            and cloture.numero_derniere_vente is not None
+        )
+        if not la_cloture_est_une_j or not la_j_a_des_ventes:
+            return None, refus_cloture_absente
+
+        phrase_du_refus_de_mise_en_service = refus_du_fec_avant_la_mise_en_service(cloture)
+        if phrase_du_refus_de_mise_en_service is not None:
+            return None, _reponse_de_refus(
+                phrase_du_refus_de_mise_en_service,
+                CODE_DU_REFUS_CLOTURE_NON_EXPORTABLE,
+                status.HTTP_404_NOT_FOUND,
+            )
+
+        return cloture, None
+
+
+class AccountViewSet(viewsets.ViewSet):
+    """
+    Le plan comptable du lieu, pour un logiciel comptable. Lecture seule.
+    GET /api/v2/accounts/ : tous les comptes (actifs ou non), tries par numero.
+    / The venue's chart of accounts, for an accounting software. Read only.
+
+    FALC : le logiciel cree chez lui les comptes qui lui manquent, avec ce numero et
+    ce libelle, avant d'ecrire les ecritures. Un compte inactif est seulement cache
+    des menus : il sert encore aux exports, il est donc rendu.
+    """
+
+    permission_classes = [SemanticApiKeyPermission]
+
+    def list(self, request):
+        from laboutik.models import CompteComptable
+        from laboutik.plan_comptable import (
+            numeros_des_comptes_de_tresorerie,
+            s_assurer_que_le_plan_existe,
+        )
+
+        # Le filet : un lieu sans aucun compte recoit le plan par defaut.
+        # / The safety net: a venue without any account gets the default chart.
+        s_assurer_que_le_plan_existe()
+
+        comptes = CompteComptable.objects.order_by("numero_de_compte")
+        serializer = CompteComptableSerializer(
+            comptes,
+            many=True,
+            context={"numeros_de_tresorerie": numeros_des_comptes_de_tresorerie()},
+        )
+        return Response({"results": serializer.data})

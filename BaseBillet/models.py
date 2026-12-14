@@ -16,7 +16,7 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from dateutil.relativedelta import relativedelta
 from django.core.cache import cache
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import connection
 from django.db import models
 from django.db.models import JSONField, SET_NULL
@@ -394,9 +394,14 @@ def poids_option_generale(sender, instance: OptionGenerale, created, **kwargs):
 
 
 class Carrousel(models.Model):
-    name = models.CharField(max_length=50, verbose_name=_("Slide name"))
+    # Le nom sert de texte alternatif (alt) de l'image dans les carrousels.
+    # / The name is used as the image alt text in carousels.
+    name = models.CharField(max_length=50, blank=True, default="", verbose_name=_("Slide name"),
+                            help_text=_("Texte alternatif de l'image, lu par les lecteurs d'écran. Facultatif."))
+    # Pas de taille minimale : la galerie V2 affiche une petite image à sa taille
+    # naturelle, sur un fond flouté (pages/V2/partials/evenement_galerie.html).
+    # / No minimum size: the V2 gallery shows a small image at natural size on a blurred background.
     img = StdImageField(upload_to='images/',
-                        validators=[MinSizeValidator(720, 135)],
                         variations={
                             'fhd': (1920, 1920),
                             'hdr': (720, 720),
@@ -407,12 +412,16 @@ class Carrousel(models.Model):
                         )
 
     # publish = models.BooleanField(default=True, verbose_name=_("Publier"))
-    on_event_list_page = models.BooleanField(default=True, verbose_name=_("Add to event list carousel"))
+    on_event_list_page = models.BooleanField(default=False, verbose_name=_("Add to event list carousel"))
     link = models.URLField(blank=True, null=True, verbose_name=_("Link URL"))
     order = models.PositiveSmallIntegerField(verbose_name=_("Weight"), default=1000, )
 
     def __str__(self):
-        return self.name
+        # Sans nom, on affiche le nom du fichier image (le champ img est obligatoire).
+        # / Without a name, show the image file name (img is required).
+        if self.name:
+            return self.name
+        return self.img.name.split("/")[-1]
 
 
 # Domaines du projet TiBillet lui-meme. Ce n'est jamais le site web d'un lieu :
@@ -651,10 +660,10 @@ class Configuration(SingletonModel):
     def logo_variations(self):
         if self.logo:
             return {
-                'fhd': self.img.fhd.url,
-                'hdr': self.img.hdr.url,
-                'med': self.img.med.url,
-                'thumbnail': self.img.thumbnail.url,
+                'fhd': self.logo.fhd.url,
+                'hdr': self.logo.hdr.url,
+                'med': self.logo.med.url,
+                'thumbnail': self.logo.thumbnail.url,
             }
         else:
             return []
@@ -731,36 +740,19 @@ class Configuration(SingletonModel):
     # auto tag) now lives on FederationConfiguration. Enabled in the "Federation
     # options" admin, no longer in the modules dashboard.
 
-    ######### COMPTABILITE — RAPPORTS PERIODIQUES #########
-    # / Periodic reports — accounting app
+    ######### COMPTABILITE — RÉCAP DU MATIN #########
+    # / Morning recap — accounting app
+    # Les réglages des envois (récap du matin, rapports H/M/A, destinataires) sont
+    # dans comptabilite.models.ConfigurationDesRapports.
+    # / The mail settings live in comptabilite.models.ConfigurationDesRapports.
 
-    PERIODICITE_NONE = "NONE"
-    PERIODICITE_JOURNALIER = "J"
-    PERIODICITE_HEBDOMADAIRE = "H"
-    PERIODICITE_MENSUEL = "M"
-    PERIODICITE_ANNUEL = "A"
-    PERIODICITE_CHOICES = [
-        (PERIODICITE_NONE, _("No email")),
-        (PERIODICITE_JOURNALIER, _("Daily")),
-        (PERIODICITE_HEBDOMADAIRE, _("Weekly")),
-        (PERIODICITE_MENSUEL, _("Monthly")),
-        (PERIODICITE_ANNUEL, _("Yearly")),
-    ]
-
-    rapport_emails = models.TextField(
+    # Le dernier jour (en heure locale du lieu) dont le récap du matin a été traité.
+    # / Last local day whose morning recap was processed.
+    recap_quotidien_traite_le = models.DateField(
+        null=True,
         blank=True,
-        default="",
-        verbose_name=_("Recipient emails for closure reports"),
-        help_text=_(
-            "Comma-separated emails. Leave empty to disable automatic sending."
-        ),
-    )
-
-    rapport_periodicite = models.CharField(
-        max_length=4,
-        choices=PERIODICITE_CHOICES,
-        default=PERIODICITE_NONE,
-        verbose_name=_("Closure report sending frequency"),
+        editable=False,
+        verbose_name=_("Récap du matin traité le"),
     )
 
     # FROM V2 : UNUSED
@@ -788,6 +780,15 @@ class Configuration(SingletonModel):
         default=False,
         verbose_name=_("Booking module"),
         help_text=_("Enable resource booking (rooms, equipment, coworking desks)."),
+    )
+    # Module bénévolat : plannings de besoins en bénévoles (app booking, spec BENEVOLAT).
+    # Il ne règle que les menus (admin, « Mon compte ») : comme /booking/, les pages
+    # publiques ne vérifient pas le module.
+    # / Volunteering module: volunteer needs plannings. Menus only, like /booking/.
+    module_benevolat = models.BooleanField(
+        default=False,
+        verbose_name=_("Module bénévolat"),
+        help_text=_("Active les plannings de bénévoles : besoins, inscriptions, rappels."),
     )
     # Module kiosk / borne libre-service — bornes de paiement en autonomie (Stripe Terminal)
     # / Kiosk / self-service module — unattended payment terminals (Stripe Terminal)
@@ -840,6 +841,33 @@ class Configuration(SingletonModel):
 
     description_event_page = models.TextField(blank=True, verbose_name=_("Description on the event page"),
                                               help_text=_("Displayed above the search field."))
+
+    # Nom dans le menu et texte d'introduction des pages Ressources, Bénévolat et Réseau.
+    # Vide : le libellé par défaut s'affiche (BaseBillet/views.py, get_context).
+    # / Menu name and intro text of the Resources, Volunteering and Network pages.
+    booking_menu_name = models.CharField(max_length=200,
+                                         blank=True, null=True,
+                                         verbose_name=_("Nom de la page Ressources"),
+                                         help_text=_("« Ressources » si vide."))
+
+    benevolat_menu_name = models.CharField(max_length=200,
+                                           blank=True, null=True,
+                                           verbose_name=_("Nom de la page Bénévolat"),
+                                           help_text=_("« Bénévolat » si vide."))
+
+    federation_menu_name = models.CharField(max_length=200,
+                                            blank=True, null=True,
+                                            verbose_name=_("Nom de la page Réseau"),
+                                            help_text=_(
+                                                "« Autour de nous » si vide. Le texte d'introduction de cette "
+                                                "page se règle dans Fédération › Options, section « Présentation »."))
+
+    description_booking_page = models.TextField(blank=True, verbose_name=_("Description de la page Ressources"),
+                                                help_text=_("Affichée au-dessus des ressources."))
+
+    description_benevolat_page = models.TextField(blank=True, verbose_name=_("Description de la page Bénévolat"),
+                                                  help_text=_("Affichée au-dessus des plannings. "
+                                                              "Remplace le texte par défaut."))
 
     """
     ######### CASHLESS #########
@@ -1918,9 +1946,9 @@ for _proxy_product in PROXYS_PRODUCT:
 
 
 """
-Un autre post save existe dans .signals.py : send_membership_and_badge_product_to_fedow
+Un autre post save existe dans .signals.py : send_membership_product_to_fedow
 Dans fichier signals pour éviter les doubles imports
-Il vérifie l'existante du produit Adhésion et Badge dans Fedow et le créé si besoin
+Il vérifie l'existence du produit Adhésion dans Fedow et le crée si besoin (lieux avec LaBoutik V1 seulement)
 Les proxys de Product y sont connectes aussi (voir PROXYS_PRODUCT ci-dessus).
 """
 
@@ -2274,6 +2302,7 @@ class Event(models.Model):
                                         help_text=_("Second date / time optional"))
 
     created = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True, null=True, verbose_name=_("Créé le"))
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
                                    verbose_name=_("Created by"))
 
@@ -2305,6 +2334,41 @@ class Event(models.Model):
     archived = models.BooleanField(default=False, verbose_name=_("Archive"))
     private = models.BooleanField(default=False, verbose_name=_("Non-federable event"),
                                   help_text=_("Will not be displayed on shared calendars."))
+
+    # Champs INTERNES : affichés seulement dans l'admin, jamais publiés.
+    # Les serializers d'API et l'export CSV listent leurs champs un par un :
+    # ne pas ajouter ces deux champs à ces listes.
+    # / INTERNAL fields: admin only, never published. API serializers and the
+    # CSV export list their fields explicitly: do not add these two there.
+    commentaire_interne = models.TextField(
+        blank=True,
+        default="",
+        verbose_name=_("Commentaire interne"),
+        help_text=_("Notes pour l'équipe. Jamais publiées : visibles seulement dans l'administration."),
+    )
+    communication_envoyee = models.BooleanField(
+        default=False,
+        verbose_name=_("Comm' envoyée"),
+        help_text=_("Cocher quand la communication de l'événement est partie."),
+    )
+
+    # Ressource du module réservation occupée par l'événement (ex : la salle de
+    # répétition pendant un concert). Ses créneaux qui chevauchent l'événement
+    # deviennent complets : voir booking/booking_engine.py, compute_slots().
+    # La date de fin est alors obligatoire (EventForm.clean, admin).
+    # / Booking resource occupied by the event: overlapping slots become full.
+    ressource_bloquee = models.ForeignKey(
+        "booking.Resource",
+        on_delete=SET_NULL,
+        blank=True,
+        null=True,
+        related_name="evenements_qui_bloquent",
+        verbose_name=_("Ressource bloquée"),
+        help_text=_(
+            "Les créneaux de cette ressource qui chevauchent l'événement ne sont plus réservables. "
+            "La date de fin devient obligatoire."
+        ),
+    )
 
     # Reste vers Product, pas vers le proxy TicketProduct : pour un M2M, le proxy
     # renommerait la colonne product_id de la table de liaison dans chaque tenant.
@@ -2346,6 +2410,16 @@ class Event(models.Model):
     reservation_button_name = models.CharField(max_length=150, blank=True, null=True,
                                                verbose_name=_("Button name for reservation"),
                                                help_text=_("If empty : I want to reserve one or more seats."))
+
+    # Faux par défaut : le panier est proposé sur tous les événements.
+    # Vrai : les billets de cet événement se réservent seulement en direct.
+    # Le refus est aussi fait côté serveur (PanierSession.add_ticket).
+    # / False by default: the cart is offered. True: direct booking only, enforced server-side.
+    panier_desactive = models.BooleanField(
+        default=False,
+        verbose_name=_("Désactiver le panier"),
+        help_text=_("Les billets de cet événement ne peuvent pas être ajoutés au panier : réservation directe uniquement."),
+    )
 
     img = StdImageField(upload_to='images/',
                         blank=True, null=True,
@@ -2801,6 +2875,45 @@ class Event(models.Model):
                 "end_datetime": _("La fin de l'évènement doit être après son début."),
             })
 
+    def full_clean(self, exclude=None, validate_unique=True, validate_constraints=True):
+        """
+        Valide l'evenement. Deplace l'erreur de date de fin en erreur generale
+        quand le champ de fin n'est pas dans le formulaire.
+        / Validates the event. Moves the end date error to a non-field error
+        when the end field is not in the form.
+
+        LOCALISATION : BaseBillet/models.py
+
+        INDISPENSABLE : un ModelForm leve ValueError (« has no field named
+        'end_datetime' ») si clean() rattache une erreur a un champ absent du
+        formulaire. C'est le cas de la liste admin des evenements : la case
+        « publie » est modifiable (list_editable), et son formulaire ne contient
+        que `published`. Un evenement deja en base avec une fin avant le debut
+        ferait planter la page en 500 au lieu d'afficher l'erreur.
+        Les champs absents du formulaire sont ceux de `exclude`.
+        """
+        try:
+            super().full_clean(
+                exclude=exclude,
+                validate_unique=validate_unique,
+                validate_constraints=validate_constraints,
+            )
+        except ValidationError as erreurs_du_modele:
+            le_champ_de_fin_est_hors_du_formulaire = (
+                exclude is not None and "end_datetime" in exclude
+            )
+            il_y_a_une_erreur_sur_la_fin = "end_datetime" in erreurs_du_modele.error_dict
+            if not le_champ_de_fin_est_hors_du_formulaire or not il_y_a_une_erreur_sur_la_fin:
+                raise
+
+            # L'erreur de fin devient une erreur generale, affichee sur la ligne.
+            # / The end error becomes a non-field error, shown on the row.
+            erreurs_par_champ = dict(erreurs_du_modele.error_dict)
+            erreurs_sur_la_fin = erreurs_par_champ.pop("end_datetime")
+            erreurs_generales = erreurs_par_champ.get(NON_FIELD_ERRORS, [])
+            erreurs_par_champ[NON_FIELD_ERRORS] = erreurs_generales + erreurs_sur_la_fin
+            raise ValidationError(erreurs_par_champ)
+
     def save(self, *args, **kwargs):
         """
         Transforme le titre de l'evenemennt en slug, pour en faire une url lisible
@@ -3093,6 +3206,8 @@ class PriceSold(models.Model):
 class Reservation(models.Model):
     uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, unique=True, db_index=True)
     datetime = models.DateTimeField(auto_now=True, verbose_name=_("Date et heure"))
+    created_at = models.DateTimeField(auto_now_add=True, null=True, verbose_name=_("Créée le"))
+    annulee_le = models.DateTimeField(null=True, blank=True, editable=False, verbose_name=_("Annulée le"))
 
     user_commande: AuthBillet.models.TibilletUser = models.ForeignKey(settings.AUTH_USER_MODEL,
                                                                       on_delete=models.PROTECT,
@@ -3525,6 +3640,9 @@ class Reservation(models.Model):
             if montant_paye_par_stripe > 0 and not remboursement_stripe_effectue:
                 raise Exception(_("Aucun paiement remboursable n'a été trouvé. Rien n'a été annulé."))
 
+        # La date d'annulation sert au récap du matin.
+        # / The cancellation date feeds the morning recap.
+        self.annulee_le = timezone.now()
         self.status = Reservation.CANCELED
         for ticket in self.tickets.all():
             ticket.status = Ticket.CANCELED
@@ -3699,8 +3817,11 @@ class Reservation(models.Model):
         # / No uncancelled ticket left: the whole reservation is cancelled.
         # update_fields: rewrites neither `datetime` (auto_now) nor `mail_send`, which may have changed.
         if not self.tickets.exclude(status=Ticket.CANCELED).exists():
+            # La date d'annulation sert au récap du matin.
+            # / The cancellation date feeds the morning recap.
+            self.annulee_le = timezone.now()
             self.status = Reservation.CANCELED
-            self.save(update_fields=["status"])
+            self.save(update_fields=["status", "annulee_le"])
 
         # L'utilisateur qui annule un billet réglé sur place en ARGENT ne reçoit rien :
         # le message le lui dit. La vue écrit déjà « … has been cancelled. » devant :
@@ -4854,6 +4975,7 @@ class Membership(models.Model):
     uuid = models.UUIDField(default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
                              related_name='memberships', blank=True, null=True)
+    annulee_le = models.DateTimeField(null=True, blank=True, editable=False, verbose_name=_("Annulée le"))
     price = models.ForeignKey(Price, on_delete=models.PROTECT, related_name='membership',
                               verbose_name=_('Product / price'),
                               null=True, blank=True)
@@ -5305,6 +5427,18 @@ class ExternalApiKey(models.Model):
     # / Website API right (pages app): opens create/edit of Pages AND Blocs.
     page = models.BooleanField(default=False, verbose_name=_("Pages / Site web"))
 
+    # Droit de lecture de la comptabilite : la liste des clotures, leurs ecritures
+    # (JSON et fichier FEC) et le plan comptable du lieu. C'est la cle d'un logiciel
+    # comptable (Dolibarr, Paheko...) qui vient chercher les clotures chaque nuit.
+    # / Accounting read right: closures, their entries (JSON and FEC file) and the
+    # venue's chart of accounts. The key of an accounting software.
+    comptabilite = models.BooleanField(default=False, verbose_name=_("Comptabilité (lecture)"))
+
+    # Bénévolat : tâches, plannings, besoins et inscriptions (/api/v2/volunteer-*).
+    # Un seul droit pour les quatre routes, comme « page » pour pages et blocs.
+    # / Volunteering: one right for the four /api/v2/volunteer-* routes.
+    volunteering = models.BooleanField(default=False, verbose_name=_("Bénévolat"))
+
     # Asset cadeau (TNF) que cette cle peut recharger via /api/v2/wallet-refills/.
     # La presence de cet asset sert a la fois d'interrupteur du droit "walletrefill"
     # et de restriction : la cle ne peut recharger QUE cet asset.
@@ -5345,6 +5479,16 @@ class ExternalApiKey(models.Model):
             # / Website (pages app): same right for pages and blocs.
             "page": self.page,
             "bloc": self.page,
+            # Comptabilite : meme droit pour les clotures et le plan comptable.
+            # / Accounting: same right for closures and the chart of accounts.
+            "closure": self.comptabilite,
+            "account": self.comptabilite,
+            # Bénévolat : meme droit pour les quatre routes.
+            # / Volunteering: same right for the four routes.
+            "volunteertask": self.volunteering,
+            "volunteerplanning": self.volunteering,
+            "volunteerneed": self.volunteering,
+            "volunteersignup": self.volunteering,
             # Recharge cadeau : autorisee seulement si un asset cadeau est defini
             # / Gift refill: allowed only if a gift asset is set
             "walletrefill": bool(self.gift_asset_id),

@@ -744,7 +744,12 @@ img { max-width: 100%; display: block; }
   font-size: var(--text-md);
   color: var(--color-text-muted);
 }
+/* Le site web passe à la ligne, sous l'adresse. fit-content : seul le
+   texte est cliquable, pas toute la largeur de la carte.
+   / Website on its own line; only the text is clickable. */
 .place-id__site {
+  display: block;
+  width: fit-content;
   color: var(--color-link);
   font-weight: 700;
 }
@@ -910,6 +915,23 @@ img { max-width: 100%; display: block; }
    débordaient d'un écran de 375px. / Wraps under the card on narrow screens. */
 .me-card { flex-wrap: wrap; justify-content: space-around; }
 .me-card__info { flex: 1 1 12.5rem; min-width: 0; }
+
+/* Pas encore de carte liée : la même carte, grisée, avec l'invitation à la place du
+   numéro. / No linked card yet: the same card, greyed, with the invitation. */
+.tcard--vide { filter: grayscale(1); opacity: .6; }
+/* width:0 + min-width:100% : le texte ne compte pas dans la largeur de la carte. Elle
+   garde la taille d'une vraie carte, et le texte passe à la ligne dans cette largeur.
+   / The text does not widen the card: same size as a real one, the text wraps. */
+.tcard__invite {
+  width: 0;
+  min-width: 100%;
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+}
 
 /* -----------------------------------------------------------------
    RACCOURCIS — les lieux où l'on retourne le plus. Dans le bloc de
@@ -1791,6 +1813,11 @@ img { max-width: 100%; display: block; }
   border-radius: var(--radius-l);
   overflow: hidden;
   box-shadow: var(--shadow-card);
+  /* Quand htmx fait défiler jusqu'ici (show:.event-hero:top, depuis
+     « En savoir plus »), la banniere s'arrete sous la .user-bar collante
+     au lieu de passer dessous. 5rem : meme marge que les titres du socle.
+     / Keeps the banner below the sticky .user-bar when scrolled into view. */
+  scroll-margin-top: 5rem;
 }
 .event-hero__cover {
   height: 220px;
@@ -1936,6 +1963,25 @@ img { max-width: 100%; display: block; }
     height: auto;
   }
   #explorer-root .explorer-list { width: auto; overflow: visible; padding: 0; gap: var(--space-4); }
+  /* Le panneau carte tient dans l'écran et reste collé pendant que la liste
+     défile. Sans ce bloc, le `height: 100%` de .map-panel prend la hauteur de
+     la ligne de grille, donc celle de la liste : la carte s'étire sur toute la
+     page.
+     top: 5rem = sous la .user-bar collante (~65px), même valeur que
+     --tb-sticky-top (déclarée sur .tb-page, absente de cette page).
+     `position: sticky` marche ici car body et html sont en `overflow: clip`,
+     qui ne crée pas de conteneur de défilement.
+     / The map panel fits the screen and sticks while the list scrolls.
+     top: 5rem clears the sticky .user-bar. */
+  #explorer-root .map-panel {
+    position: sticky;
+    top: 5rem;
+    height: calc(100vh - 5rem - var(--space-6));
+    /* dvh : suit la barre d'adresse qui apparaît et disparaît. vh reste le repli. */
+    /* / dvh follows the address bar; vh stays as fallback. */
+    height: calc(100dvh - 5rem - var(--space-6));
+    min-height: 400px;
+  }
   /* La carte remplit le map-panel (position relative + min-height). */
   /* / The map fills the map-panel (position relative + min-height). */
   #explorer-root .explorer-map { position: absolute; inset: 0; width: auto; height: auto; border-left: none; }
@@ -2449,75 +2495,126 @@ img { max-width: 100%; display: block; }
   margin-top: var(--space-5);
 }
 .event-hero__etat { white-space: normal; }
-/* Talon au-dessus du bouton. Le bloc prend la largeur de son bouton (jamais
-   plus que le bandeau) et le talon s'étire à cette même largeur. Ne pas le
-   brider à une largeur fixe : à 30rem, le libellé par défaut (~650px en 28px)
-   passait sur deux lignes même en desktop.
-   / The block is as wide as its button (never wider than the hero) and the
-   stub stretches to match. No fixed width: at 30rem the default label wrapped
-   even on desktop. */
-.reservation-declencheur { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); max-width: 100%; }
-/* Le libellé traduit est long (« Je veux réserver une ou plusieurs places ») :
-   en 28px sur une seule ligne il faisait ~650px et était coupé net par le
-   bandeau (overflow: hidden) sur mobile ET tablette. Taille fluide, retour à
-   la ligne autorisé, jamais plus large que le bandeau.
-   / Long translated label: fluid size, wrapping allowed, never wider than the hero. */
-.reservation-declencheur > .btn--primary {
-  font-size: clamp(1.125rem, 0.9rem + 1.5vw, var(--text-2xl));
+
+/* Galerie d'images de la fiche événement (V2/partials/evenement_galerie.html).
+   Aucune image n'est rognée : la scène a un ratio fixe (la page ne saute pas
+   d'une image à l'autre), l'image tient entière dedans (contain), et les
+   bandes vides montrent la même image floutée (--galerie-fond, posée en
+   style inline sur chaque slide).
+   / No image is cropped: fixed-ratio stage, contained image, blurred copy
+   of the same image behind it. */
+.event-hero__galerie { margin: var(--space-4) 0 var(--space-5); }
+.galerie {
+  border-radius: var(--radius-m);
+  overflow: hidden;
+  background: var(--color-border);
+}
+.galerie__scene {
+  aspect-ratio: 3 / 2;
+  max-height: 70vh;
+  width: 100%;
+}
+/* Sur téléphone, scène un peu plus haute : une affiche en portrait resterait
+   minuscule dans une scène 3/2 de 230 px de haut.
+   / On phones, a taller stage so portrait posters stay readable. */
+@media (max-width: 575.98px) {
+  .galerie__scene { aspect-ratio: 4 / 3; }
+}
+.galerie__slide {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+}
+/* Copie floutée de l'image, agrandie pour que le flou ne laisse pas de bord clair.
+   / Blurred copy, scaled up so the blur leaves no light edge. */
+.galerie__slide::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--galerie-fond) center / cover no-repeat;
+  filter: blur(28px) saturate(1.1) brightness(0.85);
+  transform: scale(1.15);
+}
+.galerie__image {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* scale-down : une grande image est réduite pour tenir dans la scène, une petite
+     garde sa taille naturelle (jamais agrandie, donc jamais pixelisée).
+     / scale-down: large images shrink to fit, small ones keep their natural size. */
+  object-fit: scale-down;
+  outline: 1px solid rgba(0, 0, 0, 0.08);
+  outline-offset: -1px;
+}
+/* Flèches : pastille ronde sur l'image, lisible quel que soit le fond.
+   / Arrows: round chip, readable on any image. */
+.galerie__fleche {
+  width: auto;
+  padding: 0 var(--space-3);
+  opacity: 1;
+}
+.galerie__fleche span[aria-hidden="true"] {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-pill);
+  background-color: rgba(32, 31, 28, 0.55);
+  background-size: 45%;
+  transition: background-color 150ms ease-out;
+}
+.galerie__fleche:hover span[aria-hidden="true"],
+.galerie__fleche:focus-visible span[aria-hidden="true"] {
+  background-color: rgba(32, 31, 28, 0.8);
+}
+.galerie__fleche:focus-visible { outline: 2px solid var(--color-surface); outline-offset: -6px; }
+/* Pastilles de position : petits points regroupés sur une pastille sombre,
+   lisibles sur n'importe quelle image. La courante est pleine et un peu plus grosse.
+   / Position dots on a dark chip; the current one is solid and slightly larger. */
+.galerie__pastilles {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  margin: 0 0 var(--space-3);
+  padding: 6px 10px;
+  gap: 8px;
+  border-radius: var(--radius-pill);
+  background-color: rgba(32, 31, 28, 0.45);
+}
+.galerie__pastilles .galerie__pastille {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background-color: var(--color-surface);
+  opacity: 0.5;
+  transition: opacity 200ms ease-out, transform 200ms ease-out;
+}
+.galerie__pastilles .galerie__pastille.active { opacity: 1; transform: scale(1.25); }
+.galerie__pastilles .galerie__pastille:focus-visible { outline: 2px solid var(--color-surface); outline-offset: 2px; }
+/* Le bloc prend la largeur de son bouton, jamais plus que le bandeau. Ne pas
+   le brider à une largeur fixe : à 30rem, le libellé par défaut (~650px en
+   28px) passe sur deux lignes même en desktop.
+   / The block is as wide as its button (never wider than the hero). No fixed
+   width: at 30rem the default label wraps even on desktop.
+   margin-inline: auto le centre dans .event-hero__actions (conteneur flex).
+   / margin-inline: auto centres it inside the flex .event-hero__actions. */
+.reservation-declencheur { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); max-width: 100%; margin-inline: auto; }
+/* Bouton de réservation : plus grand que les autres boutons, c'est le geste
+   principal de la page. Le libellé est long (« Je veux réserver une ou
+   plusieurs places », ou le texte du lieu) : sur une seule ligne il serait
+   coupé net par le bandeau (overflow: hidden) sur mobile. Taille fluide,
+   retour à la ligne autorisé, jamais plus large que le bandeau.
+   / Booking button: larger than other buttons. Fluid size, wrapping allowed,
+   never wider than the hero. */
+.reservation-declencheur > .reservation-declencheur__bouton {
+  padding: var(--space-4) var(--space-6);
+  font-size: clamp(var(--text-lg), 0.9rem + 1vw, var(--text-xl));
   line-height: 1.2;
   white-space: normal;
   text-align: center;
   max-width: 100%;
-}
-/* Talon de billet : prix et places restantes de part et d'autre d'une
-   perforation. Contenu du lieu, donc encre et papier ; Unbounded seulement
-   pour les deux chiffres, comme le montant du solde. La pastille zanana
-   (alerte) signale une jauge presque pleine, jamais sous du texte.
-   Une ou deux cases : chaque case prend une colonne égale.
-   / Ticket stub: price and seats left on either side of a perforation. Ink and
-   paper; Unbounded only for the two figures. Zanana dot = nearly full. */
-.talon {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  margin: 0;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-m);
-  background: var(--color-bg);
-}
-.talon__case { position: relative; display: grid; gap: 2px; align-content: start; padding: var(--space-4); min-width: 0; }
-/* Perforation : pointillé rentré de 12px en haut et en bas. / Inset dashed perforation. */
-.talon__case + .talon__case::before {
-  content: "";
-  position: absolute;
-  inset-block: var(--space-3);
-  inset-inline-start: -1px;
-  border-inline-start: 2px dashed var(--color-border-strong);
-}
-.talon__libelle { margin: 0; font-size: var(--text-sm); font-weight: 400; color: var(--color-text-muted); }
-.talon__chiffre {
-  margin: 0;
-  font-family: var(--font-display);
-  font-weight: 600;
-  font-size: clamp(1.25rem, 1rem + 1.2vw, var(--text-2xl));
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.talon__alerte {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-inline-end: 6px;
-  border-radius: 50%;
-  background: var(--zanana);
-  vertical-align: 1px;
-}
-/* Petit téléphone : les cases s'empilent, la perforation devient horizontale.
-   / Small phones: cells stack, the perforation turns horizontal. */
-@media (max-width: 26rem) {
-  .talon { grid-auto-flow: row; }
-  .talon__case + .talon__case::before { inset-block: -1px auto; inset-inline: var(--space-3); border-inline-start: 0; border-block-start: 2px dashed var(--color-border-strong); }
 }
 /* Texte long saisi par le lieu (HTML riche) : largeur de lecture. */
 /* / Long rich text from the venue: reading width. */
@@ -2808,6 +2905,32 @@ details.module + details.module { margin-top: var(--space-4); }
 }
 .tb-page .tb-fil-ariane a { color: var(--color-link); }
 .tb-page .tb-markdown { font-size: var(--text-base); }
+/* BLOC TEXTE : la colonne de lecture (72 caractères, posée par le socle) est
+   centrée dans la page, avec son titre. Sans ça, elle restait collée à gauche
+   et laissait le tiers droit de la page vide.
+   Les paragraphes sont justifiés, avec césure : `hyphens: auto` coupe les mots
+   selon la langue de <html lang>, ce qui évite les grands blancs entre les mots.
+   Un texte fait d'UN SEUL paragraphe (une phrase d'introduction sous un titre)
+   finit sa dernière ligne au centre, comme le titre au-dessus.
+   Écran étroit : pas de justification, les blancs entre les mots y seraient
+   trop grands.
+   / TEXT block: the 72ch reading column is centered with its title. Justified,
+   hyphenated paragraphs; a single-paragraph text ends its last line centered.
+   Narrow screens: no justification. */
+.tb-page .tb-bloc--markdown .tb-bloc__contenu {
+  max-width: 72ch;
+  margin-inline: auto;
+}
+.tb-page .tb-bloc--markdown .tb-bloc__titre { text-align: center; }
+.tb-page .tb-markdown p {
+  text-align: justify;
+  hyphens: auto;
+}
+.tb-page .tb-markdown > p:only-child { text-align-last: center; }
+@media (max-width: 36rem) {
+  .tb-page .tb-markdown p { text-align: start; }
+  .tb-page .tb-markdown > p:only-child { text-align-last: auto; }
+}
 /* Listes du texte libre : le reset global `ul { list-style: none }` (haut de ce
    fichier) retire les puces partout. Dans un texte rédigé, une liste sans puce
    se lit comme des lignes décalées sans raison : on les rend ici.
@@ -3004,8 +3127,27 @@ details.module + details.module { margin-top: var(--space-4); }
 }
 .team-card__name, .team-card__role { display: block; }
 .equipe-grille__badge { margin-top: var(--space-2); }
+/* Photo d'une personne : la variation garde ses proportions, object-fit la
+   recadre au centre pour remplir le rond de .avatar.
+   aspect-ratio est INDISPENSABLE : `.tb-bloc img { height: auto }`
+   (tb-blocs.css) est plus specifique que .avatar--md et ecrase sa hauteur.
+   Avec un ratio carre, height: auto redonne la meme hauteur que la largeur.
+   / A person's photo, cropped to fill the .avatar circle. aspect-ratio is
+   REQUIRED: `.tb-bloc img { height: auto }` overrides the avatar height. */
+.avatar__photo { object-fit: cover; aspect-ratio: 1 / 1; padding: 0; }
+.equipe-grille__tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
 .tb-bloc--frise .timeline { list-style: none; margin: var(--space-5) 0 0; }
 .ressources-grille__lien { font-size: inherit; }
+/* Vignette d'une ressource, a la place de l'icone document. Carree et
+   recadree au centre. aspect-ratio est INDISPENSABLE : `.tb-bloc img
+   { height: auto }` (tb-blocs.css) ecrase la hauteur.
+   / A resource thumbnail, replacing the document icon. Square, centre-cropped.
+   aspect-ratio is REQUIRED: `.tb-bloc img { height: auto }` overrides height. */
+.resource-card__vignette {
+  width: 64px; aspect-ratio: 1 / 1; flex-shrink: 0;
+  object-fit: cover; border-radius: var(--radius-s);
+}
+.ressources-grille__tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
 
 /* =================================================================
    PAGE CMS : SOMMAIRE À GAUCHE, SECTIONS NUMÉROTÉES
@@ -3447,6 +3589,24 @@ details.module + details.module { margin-top: var(--space-4); }
 }
 .tb-page .tb-bloc--cta .tb-bloc__texte { margin-top: var(--space-2); }
 .tb-page .tb-bloc--cta .tb-bloc__boutons { margin-top: var(--space-5); }
+/* APPEL À L'ACTION centré : titre, texte et boutons au milieu du cadre. Les
+   boutons ont une largeur minimale commune, pour que deux libellés de
+   longueurs différentes donnent deux boutons de même taille. Une liste du
+   texte reste alignée à gauche (des puces centrées se lisent mal), mais le
+   bloc de la liste est centré.
+   / Centered CTA: shared minimum button width so two buttons match. A text
+   list stays left-aligned inside a centered box. */
+.tb-page .tb-bloc--cta .tb-bloc__contenu { text-align: center; }
+.tb-page .tb-bloc--cta .tb-bloc__boutons { justify-content: center; }
+.tb-page .tb-bloc--cta .tb-bloc__bouton { min-width: 14rem; }
+/* Un appel à l'action sans titre ni texte : les boutons sont seuls dans le
+   cadre, leur marge du haut le décentrerait. / Buttons alone in the frame. */
+.tb-page .tb-bloc--cta .tb-bloc__boutons:first-child { margin-top: 0; }
+.tb-page .tb-bloc--cta .tb-bloc__texte ul,
+.tb-page .tb-bloc--cta .tb-bloc__texte ol {
+  display: inline-block;
+  text-align: start;
+}
 .tb-page .tb-bloc--cta .tb-bloc__contenu > :last-child,
 .tb-page .tb-bloc--newsletter .tb-bloc__contenu > :last-child { margin-bottom: 0; }
 /* Le formulaire Ghost en variante minimale (champ + bouton) : on retire la
