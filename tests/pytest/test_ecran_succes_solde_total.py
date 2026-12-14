@@ -284,7 +284,11 @@ def test_local_insuffisant_sans_fed_le_reste_en_especes(lieu, comptoir):
         )
 
     contenu = reponse.content.decode()
-    assert "TiBillet" not in contenu
+    # Pas de ligne FED (nommée « TiBillet ») dans le cadre de la carte. On ne lit que
+    # ce cadre : le libellé du paiement, ailleurs sur l'écran, dit « carte TiBillet ».
+    # / No FED row ("TiBillet") in the card frame. Only this frame is read: the payment
+    # label, elsewhere on the screen, says "carte TiBillet".
+    assert "TiBillet" not in texte_de_l_element(contenu, "succes-carte-1")
     assert "1,00 €" in texte_de_l_element(contenu, "paiement-carte1-debite")
     assert texte_de_l_element(contenu, "paiement-carte1-solde-total") == "0,00 €"
 

@@ -22,8 +22,7 @@ from django.core.cache import cache
 from ApiBillet.permissions import TenantAdminApiPermission
 from ApiBillet.views import get_permission_Api_ALL_Admin
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import Event, PostalAddress, LigneArticle, Product, Reservation, Membership, SaleOrigin, logger
-from BaseBillet.models import Configuration, Event, PostalAddress, LigneArticle, Price, Product, Reservation, Membership, logger
+from BaseBillet.models import Configuration, Event, PostalAddress, LigneArticle, Price, Product, Reservation, Membership, SaleOrigin, logger
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_vente import ajouter_article, ouvrir_vente
 from crowds.models import Initiative, BudgetItem, Participation, Vote

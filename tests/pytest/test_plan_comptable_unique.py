@@ -317,7 +317,7 @@ def _lancer_la_fonction_de_migration(nom_de_la_migration, nom_de_la_fonction):
 
     # Le schema du lieu de test est celui de la DERNIERE migration, pas celui d'avant
     # cette migration. Un champ supprime plus tard (ex : CategorieProduct.printer,
-    # retire par BaseBillet 0230) n'a plus de colonne : le modele historique la
+    # retire par BaseBillet 0239) n'a plus de colonne : le modele historique la
     # demanderait quand meme, et chaque requete planterait. On retire donc ces
     # champs de l'etat historique, avant de construire ses modeles (`.apps`).
     # / The test schema is at the LATEST migration: drop from the historical state

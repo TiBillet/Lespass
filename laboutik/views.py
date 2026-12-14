@@ -9950,14 +9950,20 @@ def _total_de_l_addition_lu(articles_panier):
 
     Compare sous verrou par services_table.reprendre_la_vente_de_l_addition.
 
+    Le total passe par `_calculer_total_panier_centimes`, jamais par un calcul
+    « prix × quantité » écrit ici : la garde test_garde_aucun_amount_fois_qty.py
+    refuse tout nouveau calcul de ce type dans le code.
+    / The total goes through `_calculer_total_panier_centimes`: the guard test refuses
+    any new "price × quantity" computation.
+
     :param articles_panier: liste de `_articles_du_panier_et_de_l_addition`
     :return: total en centimes (int)
     """
-    total_de_l_addition_en_centimes = 0
+    articles_deja_commandes_sur_l_addition = []
     for article in articles_panier:
         if article.get("deja_commande", False):
-            total_de_l_addition_en_centimes += article["prix_centimes"] * article["quantite"]
-    return total_de_l_addition_en_centimes
+            articles_deja_commandes_sur_l_addition.append(article)
+    return _calculer_total_panier_centimes(articles_deja_commandes_sur_l_addition)
 
 
 def _reponse_addition_modifiee(request):
@@ -13924,7 +13930,8 @@ class PaiementViewSet(viewsets.ViewSet):
                     # Le client est l'adhérent s'il y en a un, sinon le titulaire de la
                     # carte 1.
                     # / 6.0) Open the payment's sale: one sale for the whole payment. The
-                    #   payment id is its idempotency key. Always in euros.
+                    #   payment id is its idempotency key. Always in euros. The customer
+                    #   is the member if there is one, else card 1's holder.
                     # Table avec une addition : on encaisse la vente de l'addition.
                     # / Table with a bill: settle the bill's sale.
                     table_de_l_addition, vente_de_l_addition = _addition_de_table_postee(
@@ -14765,8 +14772,8 @@ class PaiementViewSet(viewsets.ViewSet):
                     # carte 1. Le client est l'adhérent s'il y en a un, sinon le
                     # titulaire de la carte 1.
                     # / Open the payment's sale: one sale for the whole payment. The
-                    #   payment id is its idempotency key. Always in euros. Card 1 gives
-                    #   the sale's customer and card.
+                    #   payment id is its idempotency key. Always in euros. The sale's
+                    #   card is card 1; the customer is the member, else card 1's holder.
                     # Table avec une addition : on encaisse la vente de l'addition.
                     # / Table with a bill: settle the bill's sale.
                     table_de_l_addition, vente_de_l_addition = _addition_de_table_postee(

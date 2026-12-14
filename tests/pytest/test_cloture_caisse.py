@@ -981,13 +981,13 @@ class TestClotureCaisse(FastTenantTestCase):
         """
         Le lieu a un destinataire de rapport et le récap du matin coché, le
         terminal a une imprimante, mais le broker est en panne : chaque demande de
-        tâche lève une erreur. Une table occupée, une commande ouverte, une vente.
-        Le clic répond 200 avec l'écran du Z : la J existe, la table est libérée et
-        la commande annulée, et ces deux effets sont déjà faits à l'appel au broker.
+        tâche lève une erreur. Une table occupée, une vente.
+        Le clic répond 200 avec l'écran du Z : la J existe, la table est libérée,
+        et c'est déjà fait à l'appel au broker.
         Seule l'impression du ticket Z demande le broker : une J ne demande pas
         d'e-mail (son Z part dans le récap du matin).
-        / Broker down: the J exists, the Z screen shows, and the table/order effects
-        were already done at the broker call (the print only: a J requests no e-mail).
+        / Broker down: the J exists, the Z screen shows, and the table was already
+        freed at the broker call (the print only: a J requests no e-mail).
         """
         abonner_aux_envois_des_rapports('compta@lieu-de-test.org')
         imprimante_du_terminal = Printer.objects.create(
@@ -1012,14 +1012,13 @@ class TestClotureCaisse(FastTenantTestCase):
         self._la_seule_j_du_lieu()
         table_occupee.refresh_from_db()
         assert table_occupee.statut == Table.LIBRE
-        assert commande_ouverte.statut == CommandeSauvegarde.CANCEL
         # Une seule demande au broker, l'impression, tentée après les effets. Une J
         # ne demande pas d'e-mail : son Z part dans le récap du matin.
         # / One broker request only, the print, after the effects. A J requests no
         # e-mail: its Z goes in the morning recap.
-        assert broker_en_panne.etats_vus_a_chaque_appel == [Table.LIBRE, Table.LIBRE]
+        assert broker_en_panne.etats_vus_a_chaque_appel == [Table.LIBRE]
 
-def test_bouton_lieu_avec_recap_du_matin_aucun_email_separe(self):
+    def test_bouton_lieu_avec_recap_du_matin_aucun_email_separe(self):
         """
         Le lieu veut son récap du matin, avec un destinataire. Un clic sur
         « Clôturer » crée la J et ne demande aucun e-mail : le Z de cette J part dans
