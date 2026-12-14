@@ -919,7 +919,6 @@ class TestVenteEnPoints(FastTenantTestCase):
             data={
                 "uuid_pv": str(self.point_de_vente.uuid),
                 "id_table": str(table.uuid),
-                "tag_id_cm": "",
                 "type_app": "unknown",
                 f"repid-{produit.uuid}--{tarif.uuid}": "1",
             },

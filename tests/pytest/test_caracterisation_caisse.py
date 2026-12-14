@@ -448,7 +448,6 @@ def test_paiement_table_nfc_libere_la_table(lieu, django_capture_on_commit_callb
     champs_de_la_table = {
         "uuid_pv": str(point_de_vente.uuid),
         "id_table": str(table.uuid),
-        "tag_id_cm": "",
         "type_app": "unknown",
     }
     envoi = client_du_caissier.post(

@@ -17881,7 +17881,7 @@ class PartageViewSet(viewsets.ViewSet):
         / Pays one part, in a single transaction.
 
         FLUX :
-        1. Point de vente, carte primaire, addition, refus du partage.
+        1. Point de vente, responsable de caisse en session, addition, refus du partage.
         2. Serializer : facon, moyen, montants annonces. Moyen accepte par le PV.
         3. Service direct, 1re part : verification du stock du panier.
         4. Transaction :

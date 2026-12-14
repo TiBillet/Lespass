@@ -51,23 +51,17 @@ s'encaisse avec le bouton de son bandeau (partial/_addition_de_table.html).
   {% if afficher_la_grille_des_tables %}
     <c-tables-definition />
   {% endif %}
-  {# Panneau de l'appui long sur un article et indicateur WebSocket :         #}
+  {# Panneau article (mode edition) et indicateur WebSocket :                  #}
   {# les memes que views/common_user_interface.html.                          #}
-  {# / Long-press article panel and WebSocket indicator, as on the sales view. #}
+  {# longpress.js sert seulement au bouton « moins » du ticket (addition.js).  #}
+  {# Les tuiles n'ont pas d'appui long : le mode edition les remplace.         #}
+  {# / Article panel and WebSocket indicator, as on the sales view.           #}
+  {# / longpress.js only serves the ticket "-" button, tiles have no long press. #}
   <div id="article-panel"></div>
   <div id="article-panel-backdrop"></div>
   <script src="{% static 'js/longpress.js' %}"></script>
   <script>
     document.addEventListener('DOMContentLoaded', () => {
-      // Appui long sur une tuile article : ouvre le panneau contextuel
-      // / Long press on an article tile: opens the contextual panel
-      initLongPress({
-        container: document.querySelector('#products'),
-        selector: '.article-container',
-        delay: 600,
-        moveThreshold: 10
-      })
-
       // Toucher le fond ferme le panneau / Tapping the backdrop closes the panel
       document.getElementById('article-panel-backdrop').addEventListener('click', function () {
         document.getElementById('article-panel').innerHTML = ''

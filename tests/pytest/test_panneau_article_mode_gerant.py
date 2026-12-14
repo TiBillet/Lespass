@@ -141,6 +141,29 @@ def test_sans_mode_gerant_la_caisse_ne_propose_pas_le_mode_edition(lieu):
     assert "initLongPress(" not in contenu
 
 
+def test_l_ecran_restaurant_n_a_pas_d_appui_long_sur_les_tuiles(lieu):
+    """Un point de vente avec tables affiche l'écran restaurant. Ses tuiles n'ont
+    pas d'appui long non plus : aucun initLongPress( dans la page.
+    Sinon longpress.js avalerait le clic, et un appui long n'ajouterait rien.
+    / The restaurant screen (tables) has no long press on tiles either."""
+    point_de_vente = creer_un_point_de_vente("restaurant")
+    point_de_vente.service_direct = False
+    point_de_vente.save(update_fields=["service_direct"])
+    client = client_de_caisse(lieu, mode_gerant=True, points_de_vente=[point_de_vente])
+
+    reponse = client.get(
+        f"/laboutik/caisse/point_de_vente/?uuid_pv={point_de_vente.uuid}"
+    )
+
+    contenu = reponse.content.decode()
+    assert reponse.status_code == 200
+    # La grille des tables prouve que c'est bien l'écran restaurant.
+    # / The table grid proves this is the restaurant screen.
+    assert 'data-testid="resto-tables-screen"' in contenu
+    assert "js/longpress.js" in contenu
+    assert "initLongPress(" not in contenu
+
+
 def test_en_mode_gerant_la_caisse_propose_le_mode_edition(lieu):
     """En mode gérant, la page de caisse a le bouton « Modifier » (grand et petit
     écran), le bandeau, SortableJS et mode_edition.js. Le clic long n'existe plus.

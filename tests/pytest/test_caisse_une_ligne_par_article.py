@@ -1733,6 +1733,43 @@ def test_addition_de_table_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
     assert not Vente.objects.filter(table=table).exists()
 
 
+@pytest.mark.parametrize("sorte_de_tarif", ["au_poids", "prix_libre"])
+def test_ajout_a_une_addition_ouverte_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
+    """
+    Une table a une addition ouverte avec un jus. Y ajouter un tarif au poids (ou un
+    prix libre, sans montant) : refus (400). L'envoi ne connaît ni le poids ni le
+    montant. Rien n'est ajouté, le jus reste seul dans l'addition.
+    / Adding a weight (or free) price to an open table bill: refused (400), nothing
+    added.
+    """
+    jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
+    if sorte_de_tarif == "au_poids":
+        article = creer_un_comte_au_kilo()
+    else:
+        article = creer_un_article_de_caisse(
+            "don libre", prix_en_euros="1.00", taux_tva="0.00", prix_libre=True
+        )
+    point_de_vente = creer_un_point_de_vente([jus.produit, article.produit])
+    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(jus, 1)]
+    )
+
+    reponse = client_du_caissier.post(
+        "/laboutik/commande/ajouter_a_la_table/",
+        {
+            "uuid_pv": str(point_de_vente.uuid),
+            "id_table": str(table_et_addition.table.uuid),
+            "type_app": "unknown",
+            f"repid-{article.produit.uuid}--{article.tarif.uuid}": "1",
+        },
+    )
+
+    assert reponse.status_code == 400, reponse.content.decode()[:400]
+    assert not LigneArticle.objects.filter(pricesold__price=article.tarif).exists()
+    assert LigneArticle.objects.filter(vente=table_et_addition.vente).count() == 1
+
+
 # --------------------------------------------------------------------------
 # 21 bis — Recharge : seule une caisse ouverte avec le droit de recharger recharge
 # / 21 bis — Top-up: only a register opened with the top-up right can top up

@@ -187,7 +187,7 @@ def _mettre_en_pause(page):
 def _ouvrir_l_ecran_ventes(page, caisse_pause):
     page.goto(
         f"/laboutik/caisse/recap-en-cours/"
-        f"?uuid_pv={caisse_pause['pv']}&tag_id_cm={TAG_DE_LA_CARTE_PRIMAIRE}"
+        f"?uuid_pv={caisse_pause['pv']}"
     )
     page.wait_for_load_state("networkidle")
 

@@ -46,6 +46,17 @@ pas repris : les commandes sont supprimées.
 | `tests/pytest/test_plan_comptable_unique.py` | Commentaire : `printer` est retiré par BaseBillet 0258 |
 | `laboutik/migrations/0010_imprimante_de_categorie_et_suppression_des_commandes.py` | Nouvelle migration (schéma + reprise des imprimantes) |
 | `BaseBillet/migrations/0258_table_de_la_vente_et_part_des_articles.py` | Nouvelle migration |
+| `laboutik/models.py` | Import de `CategorieProduct` rétabli (le module ne se chargeait plus) |
+| `laboutik/validation_des_lignes.py` | Stock suivi lu avec `stock_suivi_du_produit_ou_none`, filtre `afficher_en_caisse` (règles de `main`) |
+| `laboutik/templates/...` (7 gabarits) | Plus de `tag_id_cm` / `card.tag_id` : le responsable de caisse est en session |
+| `laboutik/templates/laboutik/views/common_user_interface.html` | `longpress.js` rechargé : il sert à l'appui long sur « moins » (`addition.js`) |
+| `laboutik/templates/laboutik/views/restaurant_interface.html` | Plus d'appui long sur les tuiles : plus rien ne l'écoutait, et `longpress.js` avalait le clic (un appui de 600 ms n'ajoutait rien) |
+| `Administration/admin/dashboard.py` | Clé `laboutik.carteprimaire` retirée. `laboutik.pointdevente` reste dans « Gérer », comme sur `main` |
+| `tests/pytest/test_admin_commande_restaurant_visible.py` | Supprimé : `CommandeSauvegarde` et son admin n'existent plus |
+| `tests/pytest/test_caisse_une_ligne_par_article.py` | Tests des commandes portés vers `ajouter_a_la_table` ; nouveau test : ajouter un tarif au poids ou un prix libre à une addition ouverte est refusé |
+| `tests/pytest/test_panneau_article_mode_gerant.py` | Nouveau test : l'écran restaurant n'a pas d'`initLongPress(` sur les tuiles |
+| `tests/pytest/test_caracterisation_caisse.py`, `test_vente_en_points.py`, `tests/e2e/test_caisse_ventes_en_pause.py` | Paramètre `tag_id_cm` retiré des envois |
+| `laboutik/views.py`, `laboutik/templates/cotton/tables_definition.html` | Commentaires : plus de « carte primaire » ni `card.tag_id` |
 
 ---
 
