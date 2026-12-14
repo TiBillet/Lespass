@@ -135,7 +135,10 @@ def test_sans_mode_gerant_la_caisse_ne_propose_pas_le_mode_edition(lieu):
     assert 'data-testid="caisse-bouton-modifier"' not in contenu
     assert "Sortable.min.js" not in contenu
     assert "mode_edition.js" not in contenu
-    assert "longpress.js" not in contenu
+    # longpress.js sert seulement au bouton « moins » du ticket (addition.js).
+    # Les tuiles n'ont pas d'appui long : aucun initLongPress( dans la page.
+    # / longpress.js only serves the ticket "-" button; tiles have no long press.
+    assert "initLongPress(" not in contenu
 
 
 def test_en_mode_gerant_la_caisse_propose_le_mode_edition(lieu):
@@ -155,7 +158,8 @@ def test_en_mode_gerant_la_caisse_propose_le_mode_edition(lieu):
     assert 'data-testid="caisse-bandeau-mode-edition"' in contenu
     assert "js/ext/Sortable.min.js" in contenu
     assert "js/mode_edition.js" in contenu
-    assert "longpress.js" not in contenu
+    # Appui long seulement sur le bouton « moins » (addition.js), pas sur les tuiles.
+    # / Long press only on the ticket "-" button, not on tiles.
     assert "initLongPress(" not in contenu
 
 

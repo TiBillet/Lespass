@@ -35,6 +35,7 @@ from django_tenants.test.cases import FastTenantTestCase
 from django_tenants.test.client import TenantClient
 
 from AuthBillet.models import TibilletUser
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte  # noqa: E402
 from BaseBillet.models import CategorieProduct, Configuration, Price, Product
 from laboutik.models import CategorieTable, PointDeVente, Table
 
@@ -101,6 +102,10 @@ class TestRestoTouchesEtTables(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # A appeler APRES la creation des points de vente du test.
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.caissier)
 
     def _poster_le_panier(self, moyen_prefere):
         """Poste un article a moyens_paiement, avec le moyen choisi d'avance.
@@ -197,7 +202,7 @@ class TestRestoTouchesEtTables(FastTenantTestCase):
 
         self.assertEqual(reponse.status_code, 200)
         self.assertTemplateUsed(reponse, "laboutik/views/restaurant_interface.html")
-        lien_de_la_grille = f"/laboutik/caisse/point_de_vente/?uuid_pv={self.point_de_vente.uuid}&tag_id_cm="
+        lien_de_la_grille = f"/laboutik/caisse/point_de_vente/?uuid_pv={self.point_de_vente.uuid}&type_app="
         for data_testid in ["header-tables", "menu-tables"]:
             position_testid = html.index(f'data-testid="{data_testid}"')
             debut_de_balise = max(html.rfind("<button", 0, position_testid), html.rfind("<a ", 0, position_testid))
@@ -217,8 +222,7 @@ class TestRestoTouchesEtTables(FastTenantTestCase):
             "/laboutik/caisse/ajouter_table/",
             data={
                 "uuid_pv": str(self.point_de_vente.uuid),
-                "tag_id_cm": "",
-                "type_app": "unknown",
+                    "type_app": "unknown",
                 "nouvelle_table": nom,
             },
         )

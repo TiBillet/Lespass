@@ -165,6 +165,13 @@ Structure en 3 colonnes sur desktop :
     <script src="{% static 'js/ext/Sortable.min.js' %}"></script>
     <script src="{% static 'js/mode_edition.js' %}"></script>
     {% endif %}
+    {% comment %}
+    longpress.js definit la fonction d'appui long, sans rien brancher tout seul.
+    addition.js s'en sert pour l'appui long sur « moins » : il supprime la ligne.
+    Les tuiles n'ont pas d'appui long : le mode edition les remplace.
+    / Long-press helper, used only by addition.js for the "-" button.
+    {% endcomment %}
+    <script src="{% static 'js/longpress.js' %}"></script>
     <script>
 			// ajoute dans state les data du fichier de conf stoké dans localStorage
 			const configFile = localStorage.getItem("configFile")

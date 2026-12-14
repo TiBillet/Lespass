@@ -39,10 +39,10 @@ from django_tenants.utils import tenant_context
 from BaseBillet.models import LigneArticle, PaymentMethod
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_vente import appliquer_le_paiement_a_un_article
-from QrcodeCashless.models import CarteCashless
 from fabriques_panier import configuration_modifiee, taches_celery_enregistrees
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte
 from fabriques_vente import verifier_egalites
-from laboutik.models import CartePrimaire, PointDeVente, Table
+from laboutik.models import PointDeVente, Table
 from laboutik.services_table import vente_de_l_addition_de_la_table
 from test_caisse_ecrit_la_vente import (
     ajouter_un_solde_sur_la_carte,
@@ -91,23 +91,27 @@ def salle(lieu):
     )
     point_de_vente.refresh_from_db()
     table = Table.objects.create(name=f"Table NFC {uuid_module.uuid4().hex[:6]}")
+    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # Le responsable est en mode gerant : il peut offrir.
+    # / Opens the register with this account as manager (manager mode: may gift).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     return SimpleNamespace(
         lieu=lieu,
         biere=biere,
         jus=jus,
         point_de_vente=point_de_vente,
         table=table,
-        caissier=creer_un_administrateur_du_lieu(lieu),
+        caissier=client_du_caissier,
     )
 
 
-def formulaire_de_la_table(salle, articles=(), tag_id_cm=""):
+def formulaire_de_la_table(salle, articles=()):
     """Les champs de #addition-form avec la table. articles = [(article, quantite)].
     / The #addition-form fields with the table."""
     donnees = {
         "uuid_pv": str(salle.point_de_vente.uuid),
         "id_table": str(salle.table.uuid),
-        "tag_id_cm": tag_id_cm,
         "type_app": "unknown",
     }
     for article, quantite in articles:
@@ -297,18 +301,6 @@ def test_une_addition_en_points_ne_se_paie_pas_en_nfc(salle):
 # --------------------------------------------------------------------------
 
 
-def carte_primaire_en_mode_gerant(salle):
-    """La carte du caissier, en mode gerant, avec acces a la salle.
-    / The cashier's card, manager mode, with access to the room."""
-    tag_id = uuid_module.uuid4().hex[:8].upper()
-    carte_du_caissier = CarteCashless.objects.create(tag_id=tag_id, number=tag_id)
-    carte_primaire = CartePrimaire.objects.create(
-        carte=carte_du_caissier, edit_mode=True
-    )
-    carte_primaire.points_de_vente.add(salle.point_de_vente)
-    return carte_du_caissier
-
-
 def test_une_table_s_offre(salle):
     """
     2 bieres offertes par le gerant : la ligne deja ecrite devient entierement offerte
@@ -317,11 +309,10 @@ def test_une_table_s_offre(salle):
     """
     envoyer_a_la_table(salle, [(salle.biere, 2)])
     vente = vente_de_l_addition_de_la_table(salle.table)
-    carte_du_gerant = carte_primaire_en_mode_gerant(salle)
 
-    reponse = payer_la_table(
-        salle, "gift", 1000, autres_champs={"tag_id_cm": carte_du_gerant.tag_id}
-    )
+    # Le responsable de la session est en mode gerant (fixture `salle`).
+    # / The session manager is in manager mode (`salle` fixture).
+    reponse = payer_la_table(salle, "gift", 1000)
 
     assert reponse.status_code == 200, reponse.content.decode()[:400]
     vente.refresh_from_db()
@@ -338,14 +329,13 @@ def test_une_table_s_offre(salle):
 
 
 def test_la_tuile_offrir_est_proposee_pour_une_table(salle):
-    """Carte en mode gerant : l'ecran des moyens d'une table propose OFFRIR et le
-    cashless. / Manager card: the table's payment screen offers GIFT and cashless."""
+    """Responsable en mode gerant : l'ecran des moyens d'une table propose OFFRIR et
+    le cashless. / Manager mode: the table's payment screen offers GIFT and cashless."""
     envoyer_a_la_table(salle, [(salle.biere, 1)])
-    carte_du_gerant = carte_primaire_en_mode_gerant(salle)
 
     reponse = salle.caissier.post(
         "/laboutik/paiement/moyens_paiement/",
-        formulaire_de_la_table(salle, tag_id_cm=carte_du_gerant.tag_id),
+        formulaire_de_la_table(salle),
     )
 
     contenu = reponse.content.decode()

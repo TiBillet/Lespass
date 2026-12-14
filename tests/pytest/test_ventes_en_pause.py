@@ -36,6 +36,7 @@ from django_tenants.test.cases import FastTenantTestCase
 from django_tenants.test.client import TenantClient
 
 from AuthBillet.models import TibilletUser
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte  # noqa: E402
 from BaseBillet.models import (
     CategorieProduct,
     Configuration,
@@ -156,6 +157,10 @@ class TestVentesEnPause(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # A appeler APRES la creation des points de vente du test.
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.caissier)
 
     # ------------------------------------------------------------------ #
     #  Outils / Helpers
@@ -167,7 +172,6 @@ class TestVentesEnPause(FastTenantTestCase):
         donnees = {
             "uuid_pv": str((point_de_vente or self.comptoir).uuid),
             "id_table": id_table,
-            "tag_id_cm": "",
             "type_app": "unknown",
         }
         for cle_du_panier, quantite in lignes:
@@ -195,8 +199,7 @@ class TestVentesEnPause(FastTenantTestCase):
             data={
                 "uuid_pv": str(self.comptoir.uuid),
                 "id_table": "",
-                "tag_id_cm": "",
-                "moyen_paiement": "espece",
+                    "moyen_paiement": "espece",
                 "given_sum": "",
                 f"repid-{self.biere.uuid}": "1",
             },
@@ -321,8 +324,7 @@ class TestVentesEnPause(FastTenantTestCase):
             "/laboutik/partage/payer_une_part/",
             data={
                 "uuid_pv": str(self.comptoir.uuid),
-                "tag_id_cm": "",
-                "type_app": "unknown",
+                    "type_app": "unknown",
                 "id_table": "",
                 "uuid_addition": "",
                 "reste_annonce_centimes": "700",
@@ -524,26 +526,29 @@ class TestVentesEnPause(FastTenantTestCase):
     #  Supprimer / Delete
     # ------------------------------------------------------------------ #
 
-    def test_supprimer_verifie_la_carte_primaire_sur_le_point_de_vente(self):
+    def test_supprimer_verifie_l_acces_du_responsable_au_point_de_vente(self):
         """
-        La carte primaire n'a pas acces au point de vente de la vente en pause :
-        403, la vente en pause reste.
-        / The primary card has no access to the sale's POS: 403, nothing deleted.
+        Le responsable de la session n'a pas acces au point de vente de la vente en
+        pause : 403, la vente en pause reste.
+        / The session manager has no access to the sale's POS: 403, nothing deleted.
         """
         commande = self._une_vente_en_pause()
 
         with mock.patch(
-            "laboutik.views._valider_carte_primaire_pour_pv",
+            "laboutik.views._valider_acces_au_point_de_vente",
             side_effect=PermissionDenied("refus"),
-        ) as validation_de_la_carte:
+        ) as validation_de_l_acces:
             reponse = self.client_http.post(
-                "/laboutik/pause/supprimer/?tag_id_cm=CARTE01",
+                "/laboutik/pause/supprimer/",
                 {"uuid_vente": str(commande.uuid)},
             )
 
         self.assertEqual(reponse.status_code, 403)
-        validation_de_la_carte.assert_called_once_with(
-            "CARTE01", str(self.comptoir.uuid)
+        # Le premier argument est la requete : on verifie le point de vente.
+        # / The first argument is the request: check the point of sale.
+        validation_de_l_acces.assert_called_once()
+        self.assertEqual(
+            validation_de_l_acces.call_args.args[1], str(self.comptoir.uuid)
         )
         self.assertTrue(Vente.objects.filter(pk=commande.pk).exists())
 
@@ -614,8 +619,7 @@ class TestVentesEnPause(FastTenantTestCase):
             data={
                 "uuid_pv": str(self.salle.uuid),
                 "id_table": str(self.table.uuid),
-                "tag_id_cm": "",
-                f"repid-{self.biere.uuid}": "1",
+                    f"repid-{self.biere.uuid}": "1",
             },
         )
         vente_de_la_table = Vente.objects.filter(table=self.table).first()

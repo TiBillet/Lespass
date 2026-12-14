@@ -64,7 +64,7 @@ def caisse_pause(django_shell, ensure_pos_data):
         "import json\n"
         "from decimal import Decimal\n"
         "from BaseBillet.models import Price, Product\n"
-        "from laboutik.models import CartePrimaire, PointDeVente\n"
+        "from laboutik.models import ResponsableCaisse, PointDeVente\n"
         f"pv, _c = PointDeVente.objects.get_or_create(name='{NOM_DU_POINT_DE_VENTE}',"
         " defaults={'comportement': PointDeVente.DIRECT, 'service_direct': True,"
         " 'afficher_les_prix': True, 'accepte_especes': True,"
@@ -84,7 +84,10 @@ def caisse_pause(django_shell, ensure_pos_data):
         "grande, _c = Price.objects.get_or_create(product=planche, name='Grande',"
         " defaults={'prix': Decimal('12.00'), 'order': 2})\n"
         "pv.products.add(limonade, planche)\n"
-        f"primaire = CartePrimaire.objects.filter(carte__tag_id='{TAG_DE_LA_CARTE_PRIMAIRE}').first()\n"
+        # Le responsable de caisse de la carte primaire seedee : on lui donne
+        # l'acces a ce point de vente (sinon la caisse le refuse, 403).
+        # / The seeded primary card's manager gets access to this POS.
+        f"primaire = ResponsableCaisse.objects.filter(user__cartecashless__tag_id='{TAG_DE_LA_CARTE_PRIMAIRE}').first()\n"
         "if primaire is not None:\n"
         "    primaire.points_de_vente.add(pv)\n"
         "print('CAISSE_PAUSE_JSON=' + json.dumps({\n"
@@ -97,7 +100,9 @@ def caisse_pause(django_shell, ensure_pos_data):
     )
     donnees = _lire_json_marque(sortie, "CAISSE_PAUSE_JSON=")
     if not donnees["primaire"]:
-        pytest.fail(f"Carte primaire {TAG_DE_LA_CARTE_PRIMAIRE} introuvable (seed).")
+        pytest.fail(
+            f"Responsable de la carte {TAG_DE_LA_CARTE_PRIMAIRE} introuvable (seed)."
+        )
     return donnees
 
 

@@ -17,7 +17,7 @@ choisit :
   est supprimee (rien n'avait ete vendu), puis le Z est fait.
 
 CONTEXTE : additions (liste de {table, vente, reste_centimes}), ventes_en_pause
-(services_ventes_en_pause.ventes_en_pause), uuid_pv, tag_id_cm.
+(services_ventes_en_pause.ventes_en_pause), uuid_pv.
 {% endcomment %}
 <div id="messages">
   <div class="card-modal"
@@ -79,7 +79,7 @@ CONTEXTE : additions (liste de {table, vente, reste_centimes}), ventes_en_pause
         <button type="button"
                 class="card-valider cloture-forcer"
                 hx-post="{% url 'laboutik-caisse-cloturer' %}"
-                hx-vals='{"uuid_pv": "{{ uuid_pv }}", "tag_id_cm": "{{ tag_id_cm }}", "forcer": "1"}'
+                hx-vals='{"uuid_pv": "{{ uuid_pv }}", "forcer": "1"}'
                 hx-target="#ventes-zone"
                 hx-swap="innerHTML"
                 hx-on::after-request="hideAndEmptyElement('#messages')"

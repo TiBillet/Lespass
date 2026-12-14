@@ -39,6 +39,7 @@ from django_tenants.test.cases import FastTenantTestCase
 from django_tenants.test.client import TenantClient
 
 from AuthBillet.models import TibilletUser
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte  # noqa: E402
 from BaseBillet.models import (
     CategorieProduct,
     Configuration,
@@ -149,10 +150,23 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # A appeler APRES la creation des points de vente du test.
+        # / Opens the register with this account as manager (client session).
+        self.responsable_de_la_caisse = ouvrir_la_caisse_pour_ce_compte(
+            self.client_http, self.caissier
+        )
 
     # ------------------------------------------------------------------ #
     #  Outils / Helpers
     # ------------------------------------------------------------------ #
+
+    def _sortir_du_mode_gerant(self):
+        """Le responsable de la caisse quitte le mode gerant : plus d'OFFRIR.
+        Le mode gerant est lu en base a chaque requete.
+        / The register's manager leaves manager mode (read from the database)."""
+        self.responsable_de_la_caisse.edit_mode = False
+        self.responsable_de_la_caisse.save(update_fields=["edit_mode"])
 
     def _formulaire(self, articles, avec_table=True):
         """Les champs de #addition-form. articles = [(produit, prix, quantite)].
@@ -160,7 +174,6 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         donnees = {
             "uuid_pv": str(self.salle.uuid if avec_table else self.comptoir.uuid),
             "id_table": str(self.table.uuid) if avec_table else "",
-            "tag_id_cm": "",
             "type_app": "unknown",
         }
         for produit, prix, quantite in articles:
@@ -453,9 +466,10 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         self.assertEqual(self.stock_du_burger.quantite, 8)
 
     def test_une_table_ne_s_offre_pas_sans_mode_gerant(self):
-        """OFFRIR (gift) sans carte primaire en mode gerant : refuse, la vente reste en
+        """OFFRIR (gift) sans responsable en mode gerant : refuse, la vente reste en
         attente. Avec le mode gerant, voir test_addition_payee_en_nfc_et_offerte.py.
-        / GIFT without a manager-mode primary card is refused."""
+        / GIFT without a manager in manager mode is refused."""
+        self._sortir_du_mode_gerant()
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
 
         reponse = self._payer_la_table("gift", [], 1400)
@@ -466,8 +480,9 @@ class TestLignesDesLaCommande(FastTenantTestCase):
 
     def test_l_ecran_des_moyens_d_une_table_propose_le_cashless(self):
         """La tuile cashless est proposee pour une table ; OFFRIR seulement en mode
-        gerant (absent ici, sans carte primaire).
+        gerant (absent ici).
         / The cashless tile is offered for a table; GIFT only in manager mode."""
+        self._sortir_du_mode_gerant()
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
 
         reponse = self.client_http.post(
@@ -526,7 +541,6 @@ class TestLignesDesLaCommande(FastTenantTestCase):
             data={
                 "uuid_pv": str(self.salle.uuid),
                 "id_table": str(self.table.uuid),
-                "tag_id_cm": "",
                 "reste_annonce_centimes": "2800",
                 "cle_idempotence_paiement": str(uuid_module.uuid4()),
                 "facon": "montant",

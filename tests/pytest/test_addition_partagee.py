@@ -36,6 +36,7 @@ from django_tenants.test.cases import FastTenantTestCase
 from django_tenants.test.client import TenantClient
 
 from AuthBillet.models import TibilletUser
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte  # noqa: E402
 from BaseBillet.models import (
     CategorieProduct,
     Configuration,
@@ -152,6 +153,10 @@ class TestAdditionPartagee(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # A appeler APRES la creation des points de vente du test.
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.caissier)
 
         self.cle_du_burger = cle_d_article(self.prix_du_burger.uuid, 1400)
         self.cle_du_cafe = cle_d_article(self.prix_du_cafe.uuid, 200)
@@ -166,7 +171,6 @@ class TestAdditionPartagee(FastTenantTestCase):
         donnees = {
             "uuid_pv": str(self.salle.uuid),
             "id_table": str(self.table.uuid),
-            "tag_id_cm": "",
             "type_app": "unknown",
         }
         for produit, prix, quantite in articles:
@@ -197,7 +201,6 @@ class TestAdditionPartagee(FastTenantTestCase):
         """POST d'une part (#partage-form). / POST of one part."""
         donnees = {
             "uuid_pv": str(self.salle.uuid if avec_table else self.comptoir.uuid),
-            "tag_id_cm": "",
             "type_app": "unknown",
             "id_table": str(self.table.uuid) if avec_table else "",
             "uuid_addition": uuid_addition,

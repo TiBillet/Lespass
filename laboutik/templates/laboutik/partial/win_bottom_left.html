@@ -43,7 +43,7 @@ TODO : « CB / Espèces » (hx_currency_swap) pointe vers une URL qui n'existe p
     {# / Full reload without id_table: the view renders the table grid.       #}
     <button type="button"
             class="wbld-bt bc-table-ephemeral"
-            onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}'"
+            onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}'"
             data-nav-spinner
             data-testid="resto-action-table">
       <span class="material-symbols-outlined" aria-hidden="true">table_restaurant</span>

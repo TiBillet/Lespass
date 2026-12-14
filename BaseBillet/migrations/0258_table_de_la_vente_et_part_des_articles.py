@@ -3,7 +3,7 @@ Caisse LaBoutik : table de la vente, part des articles, fin de l'imprimante par
 categorie.
 / LaBoutik register: sale's table, articles share, end of the per-category printer.
 
-LOCALISATION : BaseBillet/migrations/0239_table_de_la_vente_et_part_des_articles.py
+LOCALISATION : BaseBillet/migrations/0258_table_de_la_vente_et_part_des_articles.py
 
 1. CategorieProduct.printer est supprime. L'imprimante de preparation se regle
    maintenant par categorie ET par point de vente (laboutik.ImprimanteDeCategorie).
@@ -11,9 +11,9 @@ LOCALISATION : BaseBillet/migrations/0239_table_de_la_vente_et_part_des_articles
 3. Nouveau modele PartDesArticles : quels articles d'une vente en pause un
    reglement a payes, et en quelle quantite.
 
-ORDRE OBLIGATOIRE : cette migration passe APRES laboutik 0003. laboutik 0003 recopie
+ORDRE OBLIGATOIRE : cette migration passe APRES laboutik 0010. laboutik 0010 recopie
 CategorieProduct.printer dans ImprimanteDeCategorie : le champ doit encore exister.
-/ MANDATORY ORDER: runs AFTER laboutik 0003, which copies CategorieProduct.printer.
+/ MANDATORY ORDER: runs AFTER laboutik 0010, which copies CategorieProduct.printer.
 """
 
 import uuid
@@ -24,10 +24,10 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("BaseBillet", "0238_retrait_des_champs_rapport"),
+        ("BaseBillet", "0257_event_invitation_benevolat"),
         # La copie des imprimantes lit CategorieProduct.printer : elle passe avant.
         # / The printer copy reads CategorieProduct.printer: it runs first.
-        ("laboutik", "0003_imprimante_de_categorie_et_suppression_des_commandes"),
+        ("laboutik", "0010_imprimante_de_categorie_et_suppression_des_commandes"),
     ]
 
     operations = [

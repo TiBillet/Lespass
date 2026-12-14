@@ -118,7 +118,7 @@ ACCROCHES JS A NE PAS RENOMMER :
         {% for table in onglet.tables %}
           <li>
             <a class="table-tile{% if table.statut == 'L' %} table-statut--libre{% elif table.statut == 'O' %} table-statut--occupee{% elif table.statut == 'S' %} table-statut--servie{% endif %}"
-               href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&id_table={{ table.id }}"
+               href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&id_table={{ table.id }}"
                data-nav-spinner
                data-testid="resto-table-tile-{{ table.id }}">
               <span class="table-tile-name">{{ table.name }}</span>
@@ -171,7 +171,6 @@ ACCROCHES JS A NE PAS RENOMMER :
         action="{% url 'laboutik-caisse-ajouter_table' %}">
     {% csrf_token %}
     <input type="hidden" name="uuid_pv" value="{{ pv.id }}">
-    <input type="hidden" name="tag_id_cm" value="{{ card.tag_id }}">
     <input type="hidden" name="type_app" value="{{ type_app }}">
   </form>
   <c-modal id="add-table" style="display:none;" width="420px" height="auto" mode="hide">

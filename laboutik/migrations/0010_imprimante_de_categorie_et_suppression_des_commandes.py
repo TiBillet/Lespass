@@ -4,17 +4,17 @@ anciennes commandes de table.
 / Preparation printer per category AND per point of sale. Removal of the old table
 orders.
 
-LOCALISATION : laboutik/migrations/0003_imprimante_de_categorie_et_suppression_des_commandes.py
+LOCALISATION : laboutik/migrations/0010_imprimante_de_categorie_et_suppression_des_commandes.py
 
 1. Nouveau modele ImprimanteDeCategorie (categorie, point de vente, imprimante).
 2. Reprise des donnees : chaque categorie qui avait une imprimante
    (CategorieProduct.printer) la garde, pour chaque point de vente qui propose cette
    categorie.
 3. Suppression de CommandeSauvegarde et ArticleCommandeSauvegarde. Les ventes en
-   pause utilisent maintenant Vente.table et PartDesArticles (BaseBillet 0239).
+   pause utilisent maintenant Vente.table et PartDesArticles (BaseBillet 0258).
 
-CategorieProduct.printer est supprime ensuite, par BaseBillet 0239.
-/ CategorieProduct.printer is removed afterwards, by BaseBillet 0239.
+CategorieProduct.printer est supprime ensuite, par BaseBillet 0258.
+/ CategorieProduct.printer is removed afterwards, by BaseBillet 0258.
 """
 
 import uuid
@@ -32,11 +32,12 @@ def recopier_les_imprimantes_par_point_de_vente(apps, schema_editor):
     public. On ne fait rien dans public.
     / TENANT_APPS tables: nothing to do in the public schema.
 
-    Un point de vente « propose » une categorie si :
-    - la categorie est dans ses categories, OU
-    - un de ses produits est dans cette categorie.
+    Un point de vente « propose » une categorie si un de ses produits est dans
+    cette categorie. C'est la meme regle que les boutons de categorie de la caisse
+    (laboutik/views.py, _construire_donnees_categories).
     Les autres points de vente n'ont pas de ligne : rien ne change pour eux, puisque
     leurs articles ne viennent pas de cette categorie.
+    / A point of sale offers a category when one of its products is in it.
     """
     schema_courant = connection.schema_name
     if schema_courant == "public":
@@ -52,7 +53,7 @@ def recopier_les_imprimantes_par_point_de_vente(apps, schema_editor):
     categories_avec_imprimante = CategorieProduct.objects.filter(printer__isnull=False)
     for categorie in categories_avec_imprimante:
         points_de_vente_qui_proposent_la_categorie = PointDeVente.objects.filter(
-            models.Q(categories=categorie) | models.Q(products__categorie_pos=categorie)
+            products__categorie_pos=categorie
         ).distinct()
         for point_de_vente in points_de_vente_qui_proposent_la_categorie:
             _ligne, ligne_creee = ImprimanteDeCategorie.objects.get_or_create(
@@ -72,11 +73,11 @@ def recopier_les_imprimantes_par_point_de_vente(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        # CategorieProduct.printer existe encore a 0238 : la reprise le lit.
-        # BaseBillet 0239 le supprime APRES cette migration.
-        # / CategorieProduct.printer still exists at 0238: the copy reads it.
-        ("BaseBillet", "0238_retrait_des_champs_rapport"),
-        ("laboutik", "0002_preparer_chaque_lieu"),
+        # CategorieProduct.printer existe encore a 0257 : la reprise le lit.
+        # BaseBillet 0258 le supprime APRES cette migration.
+        # / CategorieProduct.printer still exists at 0257: the copy reads it.
+        ("BaseBillet", "0257_event_invitation_benevolat"),
+        ("laboutik", "0009_cacher_les_points_de_vente_cashless"),
     ]
 
     operations = [

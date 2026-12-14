@@ -464,7 +464,7 @@ def test_retour_carte_avec_pv_cashless_mais_sans_mode_recharge_masque_la_recharg
     contenu = reponse.content.decode()
 
     assert reponse.status_code == 200
-    assert 'data-testid="recharge-produit-1"' in contenu
+    assert 'data-testid="recharge-produit-1"' not in contenu
 
 
 def test_retour_carte_sans_responsable_renvoie_vers_l_ecran_d_ouverture(

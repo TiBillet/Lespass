@@ -49,6 +49,7 @@ from django_tenants.test.cases import FastTenantTestCase
 from django_tenants.test.client import TenantClient
 
 from AuthBillet.models import TibilletUser
+from fabriques_responsable_caisse import ouvrir_la_caisse_pour_ce_compte  # noqa: E402
 from BaseBillet.models import (
     CategorieProduct,
     Configuration,
@@ -162,6 +163,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.caissier.client_admin.add(self.tenant)
         self.client_http = TenantClient(self.tenant)
         self.client_http.force_login(self.caissier)
+        # Ouvre la caisse avec ce compte comme responsable (session du client).
+        # A appeler APRES la creation des points de vente du test.
+        # / Opens the register with this account as manager (client session).
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.caissier)
 
     # ------------------------------------------------------------------ #
     #  Outils / Helpers
@@ -173,7 +178,6 @@ class TestRestoAdditionTable(FastTenantTestCase):
         donnees = {
             "uuid_pv": str(self.point_de_vente.uuid),
             "id_table": str(self.table.uuid),
-            "tag_id_cm": "",
             "type_app": "unknown",
         }
         for produit, prix, quantite in articles:
@@ -212,6 +216,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
             accepte_cheque=True,
         )
         terrasse.products.add(self.burger, self.cafe)
+        # Rouvre la caisse : le responsable n'a acces qu'aux points de vente qui
+        # existaient a l'ouverture. La terrasse est creee apres.
+        # / Reopen the register: the manager only gets the POS that existed then.
+        ouvrir_la_caisse_pour_ce_compte(self.client_http, self.caissier)
         return terrasse
 
     def _creer_une_boisson(self):

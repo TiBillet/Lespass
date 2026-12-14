@@ -227,7 +227,7 @@ function succesNouvelleVente() {
   hideAndEmptyElement('#messages')
   {% if request.POST.id_table %}
     {% url 'laboutik-caisse-point_de_vente' as url_du_point_de_vente %}
-    window.location = '{{ url_du_point_de_vente }}?uuid_pv={{ request.POST.uuid_pv|urlencode }}&tag_id_cm={{ request.POST.tag_id_cm|urlencode }}&type_app={{ request.POST.type_app|default:"unknown"|urlencode }}'
+    window.location = '{{ url_du_point_de_vente }}?uuid_pv={{ request.POST.uuid_pv|urlencode }}&type_app={{ request.POST.type_app|default:"unknown"|urlencode }}'
   {% else %}
     manageReset()
   {% endif %}

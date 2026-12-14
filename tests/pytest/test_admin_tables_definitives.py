@@ -83,14 +83,17 @@ def test_une_table_creee_dans_l_admin_est_definitive(admin_client, tenant):
 
 def test_les_pages_de_la_caisse_sont_rangees_dans_gerer_et_configurer():
     """
-    Produits et categories de caisse : « Gérer ».
-    Points de vente, cartes primaires, tables : « Configurer ».
-    / POS products and categories in "Manage"; the rest in "Configure".
+    Produits, categories de caisse et points de vente : « Gérer ».
+    Tables et categories de tables : « Configurer ».
+    Les cartes primaires n'ont plus de page : les responsables de caisse les
+    remplacent (« Gérer »).
+    / POS products, categories and points of sale in "Manage"; tables in "Configure".
     """
     assert CATEGORIE_DES_PAGES["BaseBillet.posproduct"] == "gerer"
     assert CATEGORIE_DES_PAGES["BaseBillet.categorieproduct"] == "gerer"
-    assert CATEGORIE_DES_PAGES["laboutik.pointdevente"] == "configurer"
-    assert CATEGORIE_DES_PAGES["laboutik.carteprimaire"] == "configurer"
+    assert CATEGORIE_DES_PAGES["laboutik.pointdevente"] == "gerer"
+    assert CATEGORIE_DES_PAGES["laboutik.responsablecaisse"] == "gerer"
+    assert "laboutik.carteprimaire" not in CATEGORIE_DES_PAGES
     assert CATEGORIE_DES_PAGES["laboutik.table"] == "configurer"
     assert CATEGORIE_DES_PAGES["laboutik.categorietable"] == "configurer"
 

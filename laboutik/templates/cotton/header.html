@@ -84,7 +84,7 @@
               class="hdr-nav-btn{% if not id_table %} is-missing{% endif %}"
               data-id-table="{{ id_table }}"
               data-dest="tables"
-              onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}'"
+              onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}'"
               data-nav-spinner
               data-testid="header-tables">
         <span class="material-symbols-outlined" aria-hidden="true">chair</span>
@@ -179,7 +179,7 @@
 {#    </div>#}
     {% if not pv.service_direct %}
       <a class="menu-burger-item menu-burger-item-content"
-         href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&tag_id_cm={{ card.tag_id }}&type_app={{ type_app }}"
+         href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}"
          data-nav-spinner
          data-testid="menu-tables">
         <span class="material-symbols-outlined menu-burger-item-content" aria-hidden="true">chair</span>

@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from solo.models import SingletonModel
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import Price, Product
+from BaseBillet.models import CategorieProduct, Price, Product
 from QrcodeCashless.models import CarteCashless
 from root_billet.utils import fernet_encrypt, fernet_decrypt
 

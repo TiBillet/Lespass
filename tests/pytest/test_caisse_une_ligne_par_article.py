@@ -1723,7 +1723,6 @@ def test_addition_de_table_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
         {
             "uuid_pv": str(point_de_vente.uuid),
             "id_table": str(table.uuid),
-            "tag_id_cm": "",
             "type_app": "unknown",
             f"repid-{article.produit.uuid}--{article.tarif.uuid}": "1",
         },
@@ -1732,42 +1731,6 @@ def test_addition_de_table_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
     assert reponse.status_code == 400, reponse.content.decode()[:400]
     assert not LigneArticle.objects.filter(pricesold__price=article.tarif).exists()
     assert not Vente.objects.filter(table=table).exists()
-@pytest.mark.parametrize("sorte_de_tarif", ["au_poids", "prix_libre"])
-def test_ajout_a_une_commande_ouverte_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
-    """
-    Une table a une commande ouverte avec un jus (article ordinaire). Y ajouter un
-    tarif au poids (ou un prix libre, sans montant) est refusé (400) : la commande ne
-    connaît ni le poids ni le montant. Rien n'est ajouté, le jus reste seul.
-    / Adding a weight (or free) price to an open order: refused (400), nothing added.
-    """
-    jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(jus, quantite=1)
-    if sorte_de_tarif == "au_poids":
-        article = creer_un_comte_au_kilo()
-    else:
-        article = creer_un_article_de_caisse(
-            "don libre", prix_en_euros="1.00", taux_tva="0.00", prix_libre=True
-        )
-    client_du_caissier = creer_un_administrateur_du_lieu(lieu)
-    # Ouvre la caisse avec ce compte comme responsable (session du client).
-    # / Opens the register with this account as manager (client session).
-    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
-
-    reponse = client_du_caissier.post(
-        f"/laboutik/commande/ajouter/{table_et_commande.commande.uuid}/",
-        data=[
-            {
-                "product_uuid": str(article.produit.uuid),
-                "price_uuid": str(article.tarif.uuid),
-                "qty": 1,
-            }
-        ],
-        content_type="application/json",
-    )
-
-    assert reponse.status_code == 400, reponse.content.decode()[:400]
-    assert not ArticleCommandeSauvegarde.objects.filter(price=article.tarif).exists()
-    assert table_et_commande.commande.articles.count() == 1
 
 
 # --------------------------------------------------------------------------
@@ -1825,12 +1788,12 @@ def test_recharge_sans_mode_recharge_refusee_par_le_panier(lieu):
         )
 
 
-def test_commande_de_table_refuse_une_recharge(lieu):
+def test_addition_de_table_refuse_une_recharge(lieu):
     """
-    Ouvrir une commande de table avec une recharge : refus (400). Une recharge se
-    fait au comptoir : la carte du client n'est pas là quand on prend la commande.
-    Rien n'est écrit.
-    / Opening a table order with a top-up: refused (400), nothing written.
+    « Ajouter à la table » avec une recharge : refus (400). Une recharge se fait au
+    comptoir : la carte du client n'est pas là quand on prend la commande.
+    Aucune vente ni ligne n'est écrite.
+    / "Add to table" with a top-up: refused (400), nothing written.
     """
     recharge = creer_une_recharge_en_euros(lieu)
     point_de_vente = creer_un_point_de_vente([recharge.produit])
@@ -1838,56 +1801,50 @@ def test_commande_de_table_refuse_une_recharge(lieu):
     # Ouvre la caisse avec ce compte comme responsable (session du client).
     # / Opens the register with this account as manager (client session).
     ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+    table = Table.objects.create(name=f"TEST table recharge {uuid_module.uuid4()}")
 
     reponse = client_du_caissier.post(
-        "/laboutik/commande/ouvrir/",
-        data={
+        "/laboutik/commande/ajouter_a_la_table/",
+        {
             "uuid_pv": str(point_de_vente.uuid),
-            "articles": [
-                {
-                    "product_uuid": str(recharge.produit.uuid),
-                    "price_uuid": str(recharge.tarif.uuid),
-                    "qty": 1,
-                }
-            ],
+            "id_table": str(table.uuid),
+            "type_app": "unknown",
+            f"repid-{recharge.produit.uuid}--{recharge.tarif.uuid}": "1",
         },
-        content_type="application/json",
     )
 
     assert reponse.status_code == 400, reponse.content.decode()[:400]
-    assert not ArticleCommandeSauvegarde.objects.filter(price=recharge.tarif).exists()
+    assert not LigneArticle.objects.filter(pricesold__price=recharge.tarif).exists()
+    assert not Vente.objects.filter(table=table).exists()
 
 
-def test_ajout_a_une_commande_ouverte_refuse_une_recharge(lieu):
+def test_ajout_a_une_addition_ouverte_refuse_une_recharge(lieu):
     """
-    Une table a une commande ouverte avec un jus. Y ajouter une recharge : refus
-    (400). Rien n'est ajouté, le jus reste seul.
-    / Adding a top-up to an open order: refused (400), nothing added.
+    Une table a une addition ouverte avec un jus. Y ajouter une recharge : refus
+    (400). Rien n'est ajouté, le jus reste seul dans l'addition.
+    / Adding a top-up to an open table bill: refused (400), nothing added.
     """
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(jus, quantite=1)
     recharge = creer_une_recharge_en_euros(lieu)
+    point_de_vente = creer_un_point_de_vente([jus.produit, recharge.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
-    # Ouvre la caisse avec ce compte comme responsable (session du client).
-    # / Opens the register with this account as manager (client session).
-    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(jus, 1)]
+    )
 
     reponse = client_du_caissier.post(
-        f"/laboutik/commande/ajouter/{table_et_commande.commande.uuid}/",
-        data=[
-            {
-                "product_uuid": str(recharge.produit.uuid),
-                "price_uuid": str(recharge.tarif.uuid),
-                "qty": 1,
-            }
-        ],
-        content_type="application/json",
+        "/laboutik/commande/ajouter_a_la_table/",
+        {
+            "uuid_pv": str(point_de_vente.uuid),
+            "id_table": str(table_et_addition.table.uuid),
+            "type_app": "unknown",
+            f"repid-{recharge.produit.uuid}--{recharge.tarif.uuid}": "1",
+        },
     )
 
     assert reponse.status_code == 400, reponse.content.decode()[:400]
-    assert not ArticleCommandeSauvegarde.objects.filter(price=recharge.tarif).exists()
-    assert table_et_commande.commande.articles.count() == 1
-
+    assert not LigneArticle.objects.filter(pricesold__price=recharge.tarif).exists()
+    assert LigneArticle.objects.filter(vente=table_et_addition.vente).count() == 1
 
 # --------------------------------------------------------------------------
 # 22 — Imprimante Sunmi intégrée : le prix au kilo d'une pesée

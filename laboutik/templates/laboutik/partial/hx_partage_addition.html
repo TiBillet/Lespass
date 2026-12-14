@@ -20,7 +20,7 @@ Le serveur fait tous les calculs. Le script ne fait que : remplir les champs cac
 (facon, quantites, montant), afficher la somme de la selection et
 activer les boutons. Apres chaque part, le serveur renvoie la page entiere.
 
-CONTEXTE : titre, uuid_pv, tag_id_cm, type_app, id_table, uuid_addition,
+CONTEXTE : titre, uuid_pv, type_app, id_table, uuid_addition,
 articles_du_partage, montants (total, deja paye, reste, en centimes), parts, moyens,
 partage_commence, avec_table, currency_data, message,
 cle_idempotence_paiement.
@@ -69,7 +69,6 @@ Les data-testid sont lus par les tests : ne pas les renommer.
           hx-swap="outerHTML"
           {% if not id_table and not uuid_addition %}hx-include="#addition-form input[name^='repid-']"{% endif %}>
       <input type="hidden" name="uuid_pv" value="{{ uuid_pv }}">
-      <input type="hidden" name="tag_id_cm" value="{{ tag_id_cm }}">
       <input type="hidden" name="type_app" value="{{ type_app }}">
       <input type="hidden" name="id_table" value="{{ id_table }}">
       <input type="hidden" name="uuid_addition" value="{{ uuid_addition }}">

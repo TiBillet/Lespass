@@ -4435,11 +4435,14 @@ def creer_une_table_avec_son_addition(client_du_caissier, point_de_vente, articl
     `articles` = liste de (article, quantité). Rend un objet avec `table` et `vente`.
     / STARTING STATE: a table and its bill, sent through "Add to table".
     """
+    # Ouvre la caisse avec ce compte comme responsable (session du client).
+    # Le point de vente du test existe deja : il est dans la liste du responsable.
+    # / Opens the register with this account as manager (client session).
+    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     table = Table.objects.create(name=f"{PREFIXE_DES_TESTS} table {identifiant_unique()}")
     donnees_du_formulaire = {
         "uuid_pv": str(point_de_vente.uuid),
         "id_table": str(table.uuid),
-        "tag_id_cm": "",
         "type_app": "unknown",
     }
     for article, quantite in articles:
@@ -4475,7 +4478,6 @@ def payer_l_addition_de_la_table(
     donnees_du_formulaire = {
         "uuid_pv": str(point_de_vente.uuid),
         "id_table": str(table.uuid),
-        "tag_id_cm": "",
         "type_app": "unknown",
         "moyen_paiement": moyen_de_paiement,
         "total": "",

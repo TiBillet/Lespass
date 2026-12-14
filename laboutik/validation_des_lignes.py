@@ -38,7 +38,7 @@ from django.db import transaction
 from BaseBillet.models import LigneArticle, Product, SaleOrigin
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_vente import encaisser_vente
-from inventaire.models import Stock
+from inventaire.models import Stock, stock_suivi_du_produit_ou_none
 from inventaire.services import StockService
 from laboutik.integrity import calculer_hmac
 from laboutik.models import LaboutikConfiguration
@@ -198,6 +198,9 @@ def prevenir_les_caisses_du_stock_reserve(produits):
         return
 
     def envoyer_les_pastilles():
+        # Un stock non suivi (actif=False) envoie un badge vide :
+        # donnees_badge_stock() s'en charge (wsocket/broadcast.py).
+        # / An untracked stock sends an empty badge (donnees_badge_stock).
         stocks = list(Stock.objects.filter(product__uuid__in=uuids_des_produits))
         if not stocks:
             return
@@ -271,13 +274,12 @@ def valider_les_lignes_de_la_vente(vente):
         produit = ligne.pricesold.productsold.product
 
         # --- Sortie du stock ---
-        # / Taking the stock out
+        # Seul un stock SUIVI sort (actif=True). Un stock non suivi garde seulement
+        # son unite (kg ou L) pour la vente au poids : il ne decompte rien.
+        # / Taking the stock out. Only a tracked stock (actif=True) is decremented.
         stock_du_produit = None
         if produit.methode_caisse != Product.RETOUR_CONSIGNE:
-            try:
-                stock_du_produit = produit.stock_inventaire
-            except Stock.DoesNotExist:
-                stock_du_produit = None
+            stock_du_produit = stock_suivi_du_produit_ou_none(produit)
 
         if stock_du_produit is not None:
             quantite_a_sortir = quantite_de_stock_d_une_ligne(
@@ -290,7 +292,9 @@ def valider_les_lignes_de_la_vente(vente):
                 ligne_article=ligne,
             )
             stock_du_produit.refresh_from_db()
-            if stock_devenu_negatif:
+            # Pas d'alerte « stock negatif » si le stock est masque en caisse.
+            # / No negative-stock alert when the stock is hidden at the register.
+            if stock_devenu_negatif and stock_du_produit.afficher_en_caisse:
                 produits_stock_negatif.append(
                     {
                         "name": produit.name,

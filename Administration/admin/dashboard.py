@@ -1664,7 +1664,6 @@ CATEGORIE_DES_PAGES = {
     "laboutik.responsablecaisse": "gerer",
     "BaseBillet.posproduct": "gerer",
     "BaseBillet.categorieproduct": "gerer",
-    "laboutik.carteprimaire": "configurer",
     "laboutik.table": "configurer",
     "laboutik.categorietable": "configurer",
     "laboutik.laboutikconfiguration": "configurer",
