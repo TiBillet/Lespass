@@ -727,7 +727,7 @@ Cette valeur n'est pas une preference : elle se **mesure** sur chaque Pi (servic
 vanne sans pression : `pigs w 18 1` puis `pigs w 18 0`, observer quel niveau ouvre).
 Une valeur fausse **inverse** le comportement — la « fermeture de securite » du demarrage
 ouvre alors la vanne. Un re-appairage (`make claim`) garde la valeur deja ecrite dans le
-`.env`. Seul un **premier** appairage (pas de `.env`) pose la valeur par defaut (`True`) :
+`.env`. Seul un **premier** appairage (pas de `.env`) pose la valeur par defaut (`False`) :
 la mesurer apres l'installation. Voir `Pi/tireuses-FAQ.md`.
 
 **Securite — ce que le code garantit** :

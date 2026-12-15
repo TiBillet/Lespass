@@ -193,7 +193,7 @@ Variables principales :
 | `RFID_TYPE` | `RC522`, `VMA405` ou `ACR122U` |
 | `GPIO_VANNE` | Pin GPIO de l'électrovanne (défaut : 18) |
 | `GPIO_FLOW_SENSOR` | Pin GPIO du débitmètre (défaut : 23) |
-| `VALVE_ACTIVE_HIGH` | `True` si GPIO HIGH = vanne ouverte (défaut : `True`) |
+| `VALVE_ACTIVE_HIGH` | `True` si GPIO HIGH = vanne ouverte (défaut : `False`, relais actif-bas) |
 | `SSL_VERIFY` | `True` pour vérifier le certificat TLS (défaut : `True`, mettre `False` en dev local) |
 
 La branche git n'est pas dans le `.env` : c'est celle du clone, choisie à l'installation par `install_pi.sh`.

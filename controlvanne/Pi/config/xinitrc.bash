@@ -80,6 +80,19 @@ echo "IP publique : $IP_PUBLIQUE" >> /tmp/tibeer_demarrage.txt
 # / The text comes from error messages: escape & < > before inserting it in HTML.
 LIGNES_ETAT_EN_HTML="$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' /tmp/tibeer_demarrage.txt)"
 
+# Bandeau du haut : vert si le code est à jour et intact, rouge sinon.
+# git-update.sh écrit « ok » ou « erreur » dans /tmp/tibeer_maj_code.txt.
+# Fichier absent (git-update.sh n'a pas tourné) : rouge.
+# / Top banner: green if the code is up to date and intact, red otherwise.
+ETAT_MAJ_CODE="$(cat /tmp/tibeer_maj_code.txt 2>/dev/null)"
+if [ "$ETAT_MAJ_CODE" = "ok" ]; then
+    CLASSE_BANDEAU_MAJ="bandeau bandeau--ok"
+    TEXTE_BANDEAU_MAJ="Code à jour"
+else
+    CLASSE_BANDEAU_MAJ="bandeau bandeau--erreur"
+    TEXTE_BANDEAU_MAJ="Code PAS à jour — voir les lignes ci-dessous"
+fi
+
 cat > /tmp/tibeer_demarrage.html <<FIN_PAGE_ETAT
 <!DOCTYPE html>
 <html lang="fr">
@@ -92,11 +105,16 @@ cat > /tmp/tibeer_demarrage.html <<FIN_PAGE_ETAT
   h1   { font-size: 6vmin; margin: 0 0 3vmin; }
   pre  { font-size: 4vmin; line-height: 1.5; white-space: pre-wrap; }
   p    { font-size: 3vmin; color: #aaa; }
+  .bandeau         { font-size: 5vmin; font-weight: bold; padding: 2vmin 3vmin; margin: 0 0 3vmin; border-radius: 1vmin; }
+  .bandeau--ok     { background: #1e7a34; color: #fff; }
+  .bandeau--erreur { background: #b3261e; color: #fff; }
 </style>
 </head>
 <body>
 <h1>Tireuse — démarrage</h1>
+<p class="${CLASSE_BANDEAU_MAJ}" role="status" data-testid="tireuse-bandeau-maj">${TEXTE_BANDEAU_MAJ}</p>
 <pre data-testid="tireuse-etat-demarrage">${LIGNES_ETAT_EN_HTML}</pre>
+<p data-testid="tireuse-mode-emploi-maj">Pour mettre à jour : redémarrer la tireuse. Le code se met à jour et se répare seul à chaque démarrage. Si le bandeau reste rouge : vérifier le réseau, puis en SSH <code>cd /home/sysop/tibeer &amp;&amp; git status</code>.</p>
 <p>Ouverture de la tireuse dans ${DELAI_PAGE_ETAT} s…</p>
 </body>
 </html>

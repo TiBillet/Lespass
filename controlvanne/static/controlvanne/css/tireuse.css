@@ -788,6 +788,68 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 .card-chip__offert { display: none; font-weight: 700; }
 [data-mode="OFFERT"] .card-chip__offert { display: block; }
 
+/* Service offert : la case « Reste » affiche OFFERT et une phrase à la place
+   du solde. La rangée grandit pour que la phrase tienne sur plusieurs lignes.
+   / Free service: the "Reste" cell shows OFFERT and a sentence instead of
+   the balance. The row grows so the sentence can wrap. */
+.account-row__offert { display: none; }
+[data-mode="OFFERT"] .account-row--reste { flex-grow: 2; }
+[data-mode="OFFERT"] .account-row--reste [data-champ="solde"] { display: none; }
+[data-mode="OFFERT"] .account-row__offert {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--tireuse-s-1);
+  white-space: normal;
+  text-align: right;
+}
+.account-row__offert-titre {
+  display: inline-block;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: var(--tireuse-fs-account-value);
+  letter-spacing: .08em;
+  animation: offert-dandine 1.2s ease-in-out infinite;
+}
+.account-row__offert-texte {
+  font-size: var(--tireuse-fs-account-label);
+  line-height: 1.25;
+}
+
+/* Service offert : fond arc-en-ciel qui défile sur la carte de l'écran.
+   Le dégradé est peint UNE fois sur un calque trois fois plus large, puis
+   seulement déplacé (transform). Le Pi affiche sans carte graphique
+   (--disable-gpu) : déplacer un calque coûte bien moins cher que repeindre
+   un dégradé à chaque image. Couleurs foncées : le texte blanc reste lisible.
+   / Free service: scrolling rainbow behind the screen card. The gradient is
+   painted once on a 3x wide layer, then only moved (transform): the Pi renders
+   without GPU, moving a layer is much cheaper than repainting. Dark hues keep
+   white text readable. */
+[data-mode="OFFERT"] .stage--service .screen {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+[data-mode="OFFERT"] .stage--service .screen::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 300%;
+  z-index: -1;
+  background: linear-gradient(90deg,
+    #b3261e, #c4570a, #9a7d0a, #1e8449, #1f618d, #5b2c8f,
+    #b3261e, #c4570a, #9a7d0a, #1e8449, #1f618d, #5b2c8f, #b3261e);
+  animation: offert-arc-en-ciel 8s linear infinite;
+}
+@keyframes offert-arc-en-ciel {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+@keyframes offert-dandine {
+  0%, 100% { transform: rotate(-5deg) scale(1); }
+  50%      { transform: rotate(5deg) scale(1.12); }
+}
+
 /* Refus : un large liseré rouge autour de la carte, pour qu'on le distingue
    du bilan d'un coup d'œil, même de loin et quelle que soit la couleur du fût.
    / Refusal: a wide red border around the card, visible from afar. */
@@ -1279,4 +1341,6 @@ body:has(#ws-status-banner:not([hidden])) main { opacity: .5; }
 @media (prefers-reduced-motion: reduce) {
   .present-hint__icon { animation: none; }
   .niveau-fut__barre { transition: none; }
+  .account-row__offert-titre,
+  [data-mode="OFFERT"] .stage--service .screen::before { animation: none; }
 }

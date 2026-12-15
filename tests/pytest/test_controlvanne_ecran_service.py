@@ -50,6 +50,7 @@ def test_ecran_de_la_tireuse_rend_la_nouvelle_mise_en_page(tireuse_billing, tena
         "tireuse-servi-cl",
         "tireuse-servi-prix",
         "tireuse-reste",
+        "tireuse-reste-offert",
         "tireuse-sante",
     ):
         assert f'data-testid="{identifiant}"' in html, identifiant

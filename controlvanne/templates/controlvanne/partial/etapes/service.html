@@ -96,9 +96,16 @@ Variable attendue : {{ bec }} — instance de TireuseBec
             <span class="account-row__value account-group__cell" data-testid="tireuse-servi-cl"><span data-champ="volume-cl">0</span>&nbsp;cl</span>
             <span class="account-row__value account-group__cell" data-champ="prix-servi" data-testid="tireuse-servi-prix">—</span>
           </div>
-          <div class="account-row">
+          <div class="account-row account-row--reste">
             <span class="account-row__label">{% translate "Reste" %}</span>
             <span class="account-row__value" data-champ="solde" data-testid="tireuse-reste">—</span>
+            {# Carte gérant : pas de solde. « OFFERT » prend la place du solde #}
+            {# (visible si data-mode="OFFERT", voir tireuse.css). #}
+            {# / Manager card: no balance. "OFFERT" replaces it (data-mode="OFFERT"). #}
+            <span class="account-row__offert" data-testid="tireuse-reste-offert">
+              <strong class="account-row__offert-titre">{% translate "OFFERT" %}</strong>
+              <span class="account-row__offert-texte">{% translate "Une vente sera comptabilisée avec un moyen de paiement offert." %}</span>
+            </span>
           </div>
         </div>
 

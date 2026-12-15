@@ -12,7 +12,11 @@ class Valve:
 
     def __init__(self):
         self.gpio_pin = int(os.getenv("GPIO_VANNE", "18"))
-        self.active_high = os.getenv("VALVE_ACTIVE_HIGH", "True").lower() == "true"
+        # Defaut False : les modules relais courants pour Pi collent quand la broche
+        # est a 0 (actif-bas). La vraie valeur depend du cablage et se mesure sur
+        # chaque Pi (voir tireuses-FAQ.md).
+        # / Default False: common Pi relay modules are active-low. Measure per Pi.
+        self.active_high = os.getenv("VALVE_ACTIVE_HIGH", "False").lower() == "true"
         self.is_open = False
 
         self.pi = pigpio.pi()
