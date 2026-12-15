@@ -32,6 +32,47 @@ En mode DEMO : panneau simulateur du Pi (simu_pi.js).
     {% include "controlvanne/partial/tireuse_ecran.html" with bec=tireuse %}
   </div>
 
+  {# LICORNE DU SERVICE OFFERT — décorative, rebondit sur tout l'écran. #}
+  {# Cachée par défaut ; tireuse.css la montre quand la tireuse est en mode #}
+  {# OFFERT (data-mode posé par ecran_tireuse.js). Hors de .tireuse__frame : #}
+  {# le cadre est un conteneur CSS, il enfermerait l'élément « fixed ». #}
+  {# 4 couches, une animation chacune : gauche-droite, haut-bas, saut, demi-tour. #}
+  {# / Free-service unicorn: decorative, bounces over the whole screen. Shown by #}
+  {# / tireuse.css in OFFERT mode. Outside the frame (a CSS container would trap it). #}
+  <div class="licorne-offert" aria-hidden="true" data-testid="tireuse-licorne-offert">
+    <div class="licorne-offert__haut-bas">
+      <div class="licorne-offert__saut">
+        <svg class="licorne-offert__dessin" viewBox="0 0 120 100" width="100%" height="100%">
+          {# Queue arc-en-ciel / Rainbow tail #}
+          <path d="M26 52 q-16 -2 -20 16" fill="none" stroke="#ff0000" stroke-width="5" stroke-linecap="round"/>
+          <path d="M26 56 q-14 0 -16 16" fill="none" stroke="#ffff00" stroke-width="5" stroke-linecap="round"/>
+          <path d="M27 60 q-10 2 -10 16" fill="none" stroke="#0000ff" stroke-width="5" stroke-linecap="round"/>
+          {# Pattes / Legs #}
+          <rect x="32" y="66" width="8" height="26" rx="3" fill="#fff" stroke="#333" stroke-width="3"/>
+          <rect x="45" y="66" width="8" height="26" rx="3" fill="#fff" stroke="#333" stroke-width="3"/>
+          <rect x="62" y="66" width="8" height="26" rx="3" fill="#fff" stroke="#333" stroke-width="3"/>
+          <rect x="75" y="66" width="8" height="26" rx="3" fill="#fff" stroke="#333" stroke-width="3"/>
+          {# Corps et cou / Body and neck #}
+          <ellipse cx="56" cy="58" rx="33" ry="17" fill="#fff" stroke="#333" stroke-width="3"/>
+          <path d="M74 52 L86 22 L100 28 L90 58 Z" fill="#fff" stroke="#333" stroke-width="3" stroke-linejoin="round"/>
+          {# Tête / Head #}
+          <ellipse cx="100" cy="30" rx="15" ry="9" transform="rotate(22 100 30)" fill="#fff" stroke="#333" stroke-width="3"/>
+          {# Corne dorée / Golden horn #}
+          <path d="M95 20 L104 0 L102 23 Z" fill="#ffd700" stroke="#333" stroke-width="2" stroke-linejoin="round"/>
+          {# Crinière arc-en-ciel / Rainbow mane #}
+          <circle cx="85" cy="20" r="5" fill="#ff0000"/>
+          <circle cx="82" cy="27" r="5" fill="#ff8000"/>
+          <circle cx="80" cy="34" r="5" fill="#ffff00"/>
+          <circle cx="78" cy="41" r="5" fill="#00ff00"/>
+          <circle cx="76" cy="48" r="5" fill="#0000ff"/>
+          <circle cx="74" cy="55" r="5" fill="#8f00ff"/>
+          {# Œil / Eye #}
+          <circle cx="101" cy="27" r="2.5" fill="#333"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+
   {# Simulateur du Pi, mode DEMO uniquement / Pi simulator, DEMO mode only #}
   {% if demo_tags %}
     {% include "controlvanne/partial/simulateur_pi.html" %}

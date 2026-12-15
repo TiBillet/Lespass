@@ -373,6 +373,32 @@ class TestComptage:
             _evenement(entetes, tireuse, carte, "pour_update", "120.00")
         lecture.assert_not_called()
 
+    def test_21_service_offert_envoie_la_valeur_servie_a_l_ecran(
+        self, tenant, tireuse, entetes
+    ):
+        """
+        Service offert : l'écran reçoit le prix du volume servi, affiché comme
+        « Valeur offerte ». Fût à 5 €/L : 200 ml = 1,00 €, 400 ml = 2,00 €.
+        / Free service: the screen gets the served value (5 €/L keg).
+        """
+        carte = _carte_de_responsable(tenant, edit_mode=True)
+        messages_envoyes = []
+
+        def capturer(uuid_tireuse, payload, uuid_du_lieu):
+            messages_envoyes.append(payload)
+
+        with mock.patch(
+            "controlvanne.viewsets.pousser_aux_kiosks", side_effect=capturer
+        ):
+            _badger(entetes, tireuse, carte)
+            _evenement(entetes, tireuse, carte, "pour_update", "200.00")
+            _evenement(entetes, tireuse, carte, "pour_end", "400.00")
+
+        message_versement, message_fin = messages_envoyes[-2:]
+        assert message_versement["mode"] == "OFFERT"
+        assert message_versement["prix_servi_centimes"] == 100
+        assert message_fin["prix_servi_centimes"] == 200
+
 
 # ─────────────────────────────────────────────────────────────────────
 # Étalonnage / Calibration

@@ -347,9 +347,16 @@ def _construire_payload_session(
     # / Selector state and current calibration, read from the database
     payload.update(champs_de_l_etat_de_la_tireuse(tireuse))
 
-    # Prix du volume servi : seulement pour un client qui paie
-    # / Price of the served volume: only for a paying customer
-    if session and session.mode == RfidSession.MODE_CLIENT:
+    # Prix du volume servi : pour un client qui paie, et pour un service offert
+    # par la carte gérant. En offert, c'est la valeur de ce qui est offert
+    # (même formule, rien n'est débité) : l'écran l'affiche comme « Valeur offerte ».
+    # / Price of the served volume: for a paying customer, and for a manager's
+    # free service (the value given away, nothing is charged).
+    session_avec_un_prix = session and session.mode in (
+        RfidSession.MODE_CLIENT,
+        RfidSession.MODE_OFFERT,
+    )
+    if session_avec_un_prix:
         if montant_servi_centimes is None:
             montant_servi_centimes = calculer_montant_centimes(
                 payload["volume_ml"], prix_litre

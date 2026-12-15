@@ -104,6 +104,9 @@ Variable attendue : {{ bec }} — instance de TireuseBec
             {# / Manager card: no balance. "OFFERT" replaces it (data-mode="OFFERT"). #}
             <span class="account-row__offert" data-testid="tireuse-reste-offert">
               <strong class="account-row__offert-titre">{% translate "OFFERT" %}</strong>
+              {# Même champ que la case « Servi » : ecran_tireuse.js remplit les deux. #}
+              {# / Same field as the "Servi" cell: ecran_tireuse.js fills both. #}
+              <span class="account-row__offert-valeur" data-testid="tireuse-valeur-offerte">{% translate "Valeur offerte :" %} <span data-champ="prix-servi">—</span></span>
               <span class="account-row__offert-texte">{% translate "Une vente sera comptabilisée avec un moyen de paiement offert." %}</span>
             </span>
           </div>

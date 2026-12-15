@@ -709,6 +709,19 @@ class TestKioskView:
         content = response.content.decode()
         assert 'data-testid="kiosk-cards-grid"' in content
 
+    def test_15_bis_kiosk_contient_la_licorne_du_service_offert(
+        self, admin_client, test_tireuse
+    ):
+        """La page d'une tireuse contient la licorne du service offert, cachée
+        aux lecteurs d'écran (décorative). Le CSS ne la montre qu'en mode OFFERT.
+        / The tap page holds the free-service unicorn, hidden from screen readers."""
+        response = admin_client.get(
+            f"/controlvanne/kiosk/{test_tireuse.uuid}/",
+        )
+        content = response.content.decode()
+        assert 'data-testid="tireuse-licorne-offert"' in content
+        assert 'class="licorne-offert" aria-hidden="true"' in content
+
     def test_16_kiosk_uuid_inexistant(self, admin_client):
         """Kiosk avec UUID inexistant → 404.
         / Kiosk with nonexistent UUID → 404."""
