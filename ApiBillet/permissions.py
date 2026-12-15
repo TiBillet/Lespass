@@ -34,6 +34,24 @@ def get_apikey_valid(view: ViewSet) -> AbstractAPIKey or None:
         ))
     key = parties_authorization[1]
 
+    return verify_api_key(view, key)
+
+
+def verify_api_key(view: ViewSet, key: str) -> AbstractAPIKey or None:
+    """
+    Vérifie une clé d'API déjà lue : elle existe dans le lieu, l'IP est la bonne
+    (si la clé en déclare une), et la clé a le droit de la route (`view.basename`).
+    Rend la clé du lieu (`ExternalApiKey`) si tout est bon, sinon `None` ou `False`.
+    / Checks an API key already read: it exists in the venue, the IP matches (if
+    the key sets one), and the key has the route's right. Returns the venue key, or
+    None / False.
+
+    LOCALISATION : ApiBillet/permissions.py
+
+    Appelée par `get_apikey_valid` (clé lue dans l'en-tête `Authorization`) et par
+    `CleApiDansLAdresse` (api_v2/permissions.py, clé lue dans l'adresse).
+    / Called with the key from the header, or from the address.
+    """
     try:
         # Vérification que la clé existe pour le tenant
         api_key = APIKey.objects.get_from_key(key)
@@ -59,7 +77,7 @@ def get_apikey_valid(view: ViewSet) -> AbstractAPIKey or None:
             return tenant_apikey
 
     except Exception as e:
-        logger.error(f"get_apikey_valid : {e}")
+        logger.error(f"verify_api_key : {e}")
         return None
 
 

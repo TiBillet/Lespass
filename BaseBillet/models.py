@@ -833,20 +833,6 @@ class Configuration(SingletonModel):
     # NEW V2 END
     currency_code = models.CharField(max_length=3, default="EUR", verbose_name=_("Code devise"))
 
-    # Jeton secret placé dans l'adresse du webhook OFN (CoopCircuit) :
-    # api/webhooks/ofn/<jeton>/. OFN ne signe pas ses webhooks, c'est donc ce jeton
-    # qui prouve que l'appel vient bien du compte OFN du lieu.
-    # Vide = le webhook est désactivé pour ce lieu.
-    # / Secret token in the OFN webhook address. OFN does not sign its webhooks,
-    # so this token proves the call comes from the venue's OFN account.
-    # Empty = the webhook is off for this venue.
-    jeton_webhook_ofn = models.UUIDField(
-        null=True,
-        blank=True,
-        verbose_name=_("Jeton du webhook OFN"),
-        help_text=_("Vide = webhook OFN désactivé pour ce lieu."),
-    )
-
     additional_text_in_membership_mail = models.TextField(
         blank=True,
         null=True,
@@ -6625,6 +6611,11 @@ class ExternalApiKey(models.Model):
     # / Volunteering: one right for the four /api/v2/volunteer-* routes.
     volunteering = models.BooleanField(default=False, verbose_name=_("Bénévolat"))
 
+    # Demandes de paiement (/api/v2/payment-requests/) : un outil extérieur (par
+    # exemple CoopCircuit) demande au lieu d'encaisser un montant auprès d'un client.
+    # / Payment requests: an outside tool asks the venue to collect an amount.
+    payment_request = models.BooleanField(default=False, verbose_name=_("Demandes de paiement"))
+
     # Asset cadeau (TNF) que cette cle peut recharger via /api/v2/wallet-refills/.
     # La presence de cet asset sert a la fois d'interrupteur du droit "walletrefill"
     # et de restriction : la cle ne peut recharger QUE cet asset.
@@ -6675,6 +6666,10 @@ class ExternalApiKey(models.Model):
             "volunteerplanning": self.volunteering,
             "volunteerneed": self.volunteering,
             "volunteersignup": self.volunteering,
+            # Demandes de paiement : les deux adresses (clé dans l'en-tête ou dans
+            # l'adresse) partagent ce basename.
+            # / Payment requests: both addresses share this basename.
+            "paymentrequest": self.payment_request,
             # Recharge cadeau : autorisee seulement si un asset cadeau est defini
             # / Gift refill: allowed only if a gift asset is set
             "walletrefill": bool(self.gift_asset_id),
@@ -7061,57 +7056,73 @@ class ProductFormField(models.Model):
         super().save(*args, **kwargs)
 
 
-class LienPaiementOFN(models.Model):
+class DemandeDePaiement(models.Model):
     """
-    Lien de paiement envoyé à un client de CoopCircuit (OpenFoodNetwork).
-    Un lien par commande OFN : le numéro de commande est unique, ce qui évite les
-    doublons quand OFN renvoie le même webhook.
-    Le lien est créé par la vue du webhook (BaseBillet/views_ofn.py), sans
-    utilisateur. La tâche Celery trouve ou crée l'utilisateur, puis envoie le lien.
-    / Payment link sent to a CoopCircuit (OpenFoodNetwork) customer. One link per
-    OFN order: the order number is unique, which blocks duplicates when OFN resends
-    the same webhook. Created by the webhook view without a user; the Celery task
-    finds or creates the user, then sends the link.
+    Une demande d'encaisser un montant auprès d'un client, envoyée par un outil
+    extérieur (par exemple CoopCircuit / OpenFoodNetwork) à l'API v2.
+    / A request to collect an amount from a customer, sent by an outside tool
+    (e.g. CoopCircuit / OpenFoodNetwork) to the API v2.
+
+    FLUX :
+    1. La vue api_v2/views_payment_requests.py crée la demande, sans utilisateur.
+       Elle répond avec le lien de paiement.
+    2. Optionnel : Pour OFN, une tâche Celery `envoyer_la_demande_de_paiement`
+       trouve ou crée l'utilisateur à partir de l'e-mail, puis lui envoie le lien.
+       Elle remplit alors `date_envoi`.
+    3. Le client paie depuis le lien : `statut` passe à PaymentComplete.
+
+    Une seule demande par référence dans le lieu : la contrainte d'unicité bloque les
+    doublons, même si deux requêtes arrivent en même temps.
+    / One request per reference in the venue: the unique constraint blocks
+    duplicates, even when two requests arrive at the same time.
     """
 
-    # Les étapes de la vie d'un lien.
-    # / The steps in a link's life.
-    A_ENVOYER = "A_ENVOYER"
-    ENVOYE = "ENVOYE"
-    PAYE = "PAYE"
+    # Le statut du paiement. Les valeurs sont celles de schema.org/PaymentStatusType,
+    # telles quelles : l'API v2 les renvoie sans les traduire dans `paymentStatus`.
+    # Ne pas les renommer : les outils extérieurs lisent ces valeurs.
+    # / Payment status: schema.org PaymentStatusType values, as is. The API v2 returns
+    # them unchanged in `paymentStatus`. Do not rename: outside tools read them.
+    PAYMENT_DUE = "PaymentDue"
+    PAYMENT_COMPLETE = "PaymentComplete"
     STATUTS = [
-        (A_ENVOYER, _("À envoyer")),
-        (ENVOYE, _("Envoyé")),
-        (PAYE, _("Payé")),
+        (PAYMENT_DUE, _("À payer")),
+        (PAYMENT_COMPLETE, _("Payé")),
     ]
 
+    # L'uuid sert aussi dans le lien de paiement : il est aléatoire et impossible
+    # à deviner.
+    # / The uuid is also used in the payment link: random and unguessable.
     uuid = models.UUIDField(primary_key=True, default=uuid4, editable=False)
 
-    # Le numéro de la commande dans OFN, par exemple "R555555555".
-    # / The order number in OFN, e.g. "R555555555".
-    numero_de_commande = models.CharField(
+    # La référence donnée par l'outil : le numéro de commande pour OFN, par exemple
+    # "R555555555". Unique dans le lieu, et non par clé : si une clé est remplacée,
+    # les demandes renvoyées avec la nouvelle clé restent des doublons.
+    # / The tool's reference (the order number for OFN). Unique in the venue, not
+    # per key: requests resent with a new key are still duplicates.
+    reference = models.CharField(
         max_length=50,
         unique=True,
-        verbose_name=_("Numéro de commande OFN"),
+        verbose_name=_("Référence"),
     )
 
-    # Le reste à payer de la commande (outstanding_balance), au plus 9 999,99.
-    # / The order's outstanding balance, at most 9,999.99.
+    # Le montant à encaisser, au plus 9 999,99 (la limite de PriceSold.prix).
+    # / The amount to collect, at most 9,999.99 (the PriceSold.prix limit).
     montant = models.DecimalField(
         max_digits=6,
         decimal_places=2,
         verbose_name=_("Montant"),
     )
 
-    # L'adresse e-mail de la commande OFN : c'est là que le lien est envoyé.
-    # / The OFN order's e-mail address: the link is sent there.
+    # L'adresse e-mail du client : c'est là que le lien est envoyé.
+    # / The customer's e-mail address: the link is sent there.
     email = models.EmailField(verbose_name=_("E-mail"))
 
-    # Le producteur ou la boutique qui vend, pour que le client sache ce qu'il paie.
-    # / The seller, so the customer knows what they are paying for.
-    nom_entreprise = models.CharField(
+    # Ce que le client paie, repris dans l'e-mail. Pour OFN :
+    # « Votre commande chez <entreprise> ».
+    # / What the customer pays for, shown in the e-mail.
+    libelle = models.CharField(
         max_length=255,
-        verbose_name=_("Nom de l'entreprise"),
+        verbose_name=_("Libellé"),
     )
 
     # Vide à la création : la tâche Celery le remplit.
@@ -7123,15 +7134,37 @@ class LienPaiementOFN(models.Model):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="liens_paiement_ofn",
+        related_name="demandes_de_paiement",
         verbose_name=_("Utilisateur·ice"),
     )
 
     statut = models.CharField(
-        max_length=10,
+        max_length=20,
         choices=STATUTS,
-        default=A_ENVOYER,
+        default=PAYMENT_DUE,
         verbose_name=_("Statut"),
+    )
+
+    # Vide tant que l'e-mail avec le lien n'est pas parti. La tâche Celery le
+    # remplit. Elle le lit aussi pour ne pas renvoyer l'e-mail si elle est relancée.
+    # / Empty until the e-mail with the link is sent. The Celery task fills it, and
+    # reads it so a retried task does not send the e-mail twice.
+    date_envoi = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("Date d'envoi de l'e-mail"),
+    )
+
+    # La clé d'API qui a créé la demande, pour savoir d'où elle vient.
+    # SET_NULL : supprimer une clé (par exemple après une fuite) garde la demande.
+    # / The API key that created the request. SET_NULL: deleting a key keeps it.
+    cle_api = models.ForeignKey(
+        ExternalApiKey,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="demandes_de_paiement",
+        verbose_name=_("Clé d'API"),
     )
 
     date_creation = models.DateTimeField(
@@ -7140,11 +7173,11 @@ class LienPaiementOFN(models.Model):
     )
 
     class Meta:
-        verbose_name = _("Lien de paiement OFN")
-        verbose_name_plural = _("Liens de paiement OFN")
+        verbose_name = _("Demande de paiement")
+        verbose_name_plural = _("Demandes de paiement")
 
     def __str__(self):
-        return f"{self.numero_de_commande} - {self.montant} - {self.get_statut_display()}"
+        return f"{self.reference} - {self.montant} - {self.get_statut_display()}"
 
 
 # Les modèles `Vente` et `Reglement` vivent dans BaseBillet/models_vente.py (ce fichier

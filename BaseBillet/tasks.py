@@ -2615,22 +2615,26 @@ def send_ticket_cancellation_user(ticket_uuid: str, montant_rembourse_en_centime
 
 
 @app.task
-def envoyer_le_lien_de_paiement_ofn(uuid_du_lien):
+def envoyer_la_demande_de_paiement(uuid_de_la_demande):
     """
-    Envoie le lien de paiement d'une commande OFN (CoopCircuit) à son client.
-    Lancée par la vue du webhook (BaseBillet/views_ofn.py) une fois le lien créé.
-    Elle reçoit seulement l'uuid du lien et relit le reste en base : la valeur lue
-    est toujours la plus récente.
-    / Sends an OFN (CoopCircuit) order's payment link to its customer. Started by
-    the webhook view once the link exists. It only gets the link's uuid and reads
-    the rest from the database, so it always sees the latest values.
+    Envoie le lien de paiement d'une demande de paiement à son client.
+    / Sends a payment request's link to its customer.
 
-    COQUILLE VIDE : trouver ou créer l'utilisateur à partir de
-    l'e-mail, créer le paiement, envoyer l'e-mail, passer le lien à ENVOYE.
-    / EMPTY SHELL: get or create the user from the e-mail, create
-    the payment, send the e-mail, set the link to ENVOYE.
+    LOCALISATION : BaseBillet/tasks.py
+
+    Lancée par api_v2/views_payment_requests.py une fois la demande créée. Elle
+    reçoit seulement l'uuid de la demande et relit le reste en base : la valeur lue
+    est toujours la plus récente.
+    / Started by the API view once the request exists. It only gets the uuid and
+    reads the rest from the database.
+
+    COQUILLE VIDE (lot 2) : trouver ou créer l'utilisateur à partir de l'e-mail,
+    envoyer l'e-mail avec le lien, puis remplir `date_envoi`. Si `date_envoi` est
+    déjà remplie, ne rien renvoyer : la tâche a pu être relancée.
+    / EMPTY SHELL (lot 2): get or create the user, send the e-mail, fill
+    `date_envoi`. If it is already filled, send nothing (the task may be retried).
     """
     logger.info(
-        f"envoyer_le_lien_de_paiement_ofn : lien {uuid_du_lien}, "
+        f"envoyer_la_demande_de_paiement : demande {uuid_de_la_demande}, "
         f"envoi pas encore codé (lot 2)"
     )

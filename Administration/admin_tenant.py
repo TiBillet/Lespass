@@ -261,6 +261,7 @@ class ExternalApiKeyAdmin(HelpDisplayMixin, ModelAdmin):
         'page',
         'comptabilite',
         'volunteering',
+        'payment_request',
     ]
 
     fields = [
@@ -282,6 +283,9 @@ class ExternalApiKeyAdmin(HelpDisplayMixin, ModelAdmin):
         # Droit API du bénévolat (tâches, plannings, besoins, inscriptions)
         # / Volunteering API right
         ('volunteering',),
+        # Droit API des demandes de paiement (/api/v2/payment-requests/), par
+        # exemple pour CoopCircuit / Payment requests API right
+        ('payment_request',),
         # Recharge cadeau : asset TNF que cette cle peut crediter via l'API v2
         # / Gift refill: TNF asset this key may top-up via API v2
         'gift_asset',

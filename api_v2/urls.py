@@ -15,6 +15,7 @@ from .views import (
     ClosureViewSet,
     AccountViewSet,
 )
+from .views_payment_requests import PaymentRequestViewSet
 from .views_benevolat import (
     VolunteerNeedViewSet,
     VolunteerPlanningViewSet,
@@ -52,6 +53,11 @@ router.register(r"volunteer-tasks", VolunteerTaskViewSet, basename="volunteertas
 router.register(r"volunteer-plannings", VolunteerPlanningViewSet, basename="volunteerplanning")
 router.register(r"volunteer-needs", VolunteerNeedViewSet, basename="volunteerneed")
 router.register(r"volunteer-signups", VolunteerSignupViewSet, basename="volunteersignup")
+# Demandes de paiement : basename "paymentrequest" -> ExternalApiKey.payment_request.
+# Deux adresses : payment-requests/ (cle dans l'en-tete) et
+# payment-requests/<cle>/key/ (cle dans l'adresse, action `key`).
+# / Payment requests: header key, or key in the address (`key` action).
+router.register(r"payment-requests", PaymentRequestViewSet, basename="paymentrequest")
 urlpatterns = [
     path("", include(router.urls)),
 ]
