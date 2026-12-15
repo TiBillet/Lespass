@@ -10,7 +10,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
-        ('BaseBillet', '0248_tarif_instruction_au_scan'),
+        ('BaseBillet', '0257_event_invitation_benevolat'),
     ]
 
     operations = [
