@@ -66,20 +66,7 @@ from BaseBillet.tasks import envoyer_la_demande_de_paiement
 logger = logging.getLogger(__name__)
 
 
-def lien_de_paiement_provisoire(demande, request):
-    """
-    Le lien que le client ouvre pour payer. Il se calcule à partir de l'uuid de la
-    demande : rien n'est stocké.
-    / The link the customer opens to pay, computed from the request's uuid.
-
-    TODO : remplacer par la vraie route de la page de paiement. Cette page
-    n'existe pas encore : le lien répond 404 en attendant.
-    / TODO : use the real payment page route. It does not exist yet (404).
-    """
-    return request.build_absolute_uri(f"/payer/{demande.uuid}/")
-
-
-def corps_de_la_reponse(demande, request, devise_du_lieu):
+def corps_de_la_reponse(demande, devise_du_lieu):
     """
     La réponse à une demande créée ou à un doublon : un `Invoice` schema.org, comme
     le contenu générique reçu. Elle reprend ce que Lespass a enregistré, et ajoute
@@ -108,7 +95,9 @@ def corps_de_la_reponse(demande, request, devise_du_lieu):
             "email": demande.email,
         },
         "paymentStatus": demande.statut,
-        "url": lien_de_paiement_provisoire(demande, request),
+        # Le même lien que dans l'e-mail : une seule fonction le fabrique.
+        # / Same link as in the e-mail: one function builds it.
+        "url": demande.lien_de_paiement(),
     }
 
 
@@ -238,7 +227,7 @@ class PaymentRequestViewSet(viewsets.ViewSet):
                     f"e-mail. Demande inchangée."
                 )
             return Response(
-                corps_de_la_reponse(demande, request, devise_du_lieu),
+                corps_de_la_reponse(demande, devise_du_lieu),
                 status=status.HTTP_200_OK,
             )
 
@@ -263,7 +252,7 @@ class PaymentRequestViewSet(viewsets.ViewSet):
                 f"{reference}. Pas d'e-mail demandé : l'outil transmet le lien."
             )
         return Response(
-            corps_de_la_reponse(demande, request, devise_du_lieu),
+            corps_de_la_reponse(demande, devise_du_lieu),
             status=status.HTTP_201_CREATED,
         )
 

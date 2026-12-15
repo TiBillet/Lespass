@@ -7179,6 +7179,32 @@ class DemandeDePaiement(models.Model):
     def __str__(self):
         return f"{self.reference} - {self.montant} - {self.get_statut_display()}"
 
+    def lien_de_paiement(self):
+        """
+        Le lien que le client ouvre pour payer. Il se calcule à partir de l'uuid :
+        rien n'est stocké.
+        / The link the customer opens to pay, computed from the uuid.
+
+        LOCALISATION : BaseBillet/models.py
+
+        Utilisé par la réponse de l'API (api_v2/views_payment_requests.py) et par
+        l'e-mail de la tâche Celery `envoyer_la_demande_de_paiement`. La tâche n'a
+        pas de requête HTTP : le domaine vient donc du lieu (tenant), comme pour
+        les liens de paiement des adhésions.
+        / Used by the API response and the Celery e-mail. The task has no request,
+        so the domain comes from the tenant.
+
+        Doit tourner dans le contexte du lieu (`connection.tenant` réel, pas un
+        FakeTenant de `schema_context`).
+        / Must run in the tenant context.
+
+        TODO : remplacer `/payer/` par la vraie route de la page de paiement (lot 3).
+        Cette page n'existe pas encore : le lien répond 404 en attendant.
+        / TODO: use the real payment page route (lot 3). It does not exist yet (404).
+        """
+        domaine_du_lieu = connection.tenant.get_primary_domain().domain
+        return f"https://{domaine_du_lieu}/payer/{self.uuid}/"
+
 
 # Les modèles `Vente` et `Reglement` vivent dans BaseBillet/models_vente.py (ce fichier
 # dépasse 4 000 lignes). Cet import les fait connaître à Django. Il reste à la TOUTE FIN
