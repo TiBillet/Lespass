@@ -2,9 +2,10 @@
 
 **Date :** 2026-12-13
 **Migration :** Non
+**Documentation :** https://doc.tibillet.coop/docs/bilan-des-heures-de-benevolat
 
 ## Resume / Summary
-**Quoi / What :** Une page d'admin « Bilan des heures » dans le module Bénévolat (onglet « Analyser ») : pour une année, les heures données par les bénévoles, par mois et par tâche, avec le nombre de personnes. Un bouton télécharge les mêmes chiffres en CSV. / A "Hours report" admin page in the Volunteering module ("Analyse" tab): one year's volunteering hours per month and task, with head counts, plus a CSV download of the same figures.
+**Quoi / What :** Une page d'admin « Bilan des heures » dans le module Bénévolat (dernière ligne de la page du module) : pour une année, les heures données par les bénévoles, par mois et par tâche, avec le nombre de personnes. Un bouton télécharge les mêmes chiffres en CSV. / A "Hours report" admin page in the Volunteering module (last row of the module page): one year's volunteering hours per month and task, with head counts, plus a CSV download of the same figures.
 
 **Pourquoi / Why :** Les lieux doivent rendre compte du bénévolat (subventions, rapport d'activité) sans exposer de données personnelles. Aucun nom ni e-mail n'apparaît : seulement des totaux. / Venues need to report volunteering (grants, activity reports) without exposing personal data.
 
@@ -25,12 +26,24 @@
 | `tests/pytest/test_benevolat_module.py` | Le module a maintenant quatre pages |
 | `booking/management/commands/create_booking_fixtures.py` | Historique du « Bar associatif » : 12 semaines passées avec inscriptions, pour que le bilan ait des données en démo |
 
+### Captures / Screenshots
+![Le bilan du bénévolat 2026 : trois cartes de totaux, puis un tableau par mois et par tâche](images/2026-12-13-bilan-benevolat/02-bilan-de-l-annee.jpg)
+![La page du module Bénévolat, avec la ligne « Bilan des heures » en bas](images/2026-12-13-bilan-benevolat/01-module-benevolat.jpg)
+![L'aide « Comment ces chiffres sont-ils calculés ? » dépliée](images/2026-12-13-bilan-benevolat/03-comment-on-compte.jpg)
+
+### Documentation
+
+Nouvelle page « Bilan des heures de bénévolat » dans le Guide des lieux : où trouver le bilan, comment lire les cartes et les tableaux, comment les heures et les personnes sont comptées, et ce que contient le fichier CSV.
+/ New "Volunteering hours report" page in the venue guide: where to find it, how to read it, how hours and people are counted, and what the CSV holds.
+
+C'est la première page de la doc sur le bénévolat : le module lui-même (plannings, tâches, inscriptions) n'a pas encore de page. Captures prises sur les données de démo du « Bar associatif » (`create_booking_fixtures`).
+
 ---
 
 ## Comment tester (a la main) / Manual test
 
 ### Test 1 — la page
-1. Admin → module Bénévolat → onglet « Analyser » → « Bilan des heures ».
+1. Admin → Bénévolat → « Bilan des heures » (dernière ligne de la page du module).
 2. L'année en cours s'affiche. Les flèches mènent à l'année précédente ; pas de flèche au-delà de l'année en cours.
 3. Vérifier : trois cartes (heures, personnes différentes, créneaux tenus), puis un tableau par mois, du plus récent au plus ancien, avec une ligne « Toutes les tâches ».
 4. Aucun nom, prénom ni e-mail sur la page.

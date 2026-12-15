@@ -93,11 +93,23 @@ un même `.env`, la dernière ligne gagne).
 Chaque cadre et chaque ligne des notes reprennent aussi « ce qui a changé dans la doc » : le
 premier paragraphe de la section `### Documentation` du CHANGELOG (ligne « 📖 »).
 
+8. Propose la mise en prod (ajout du 2026-12-15) : « Programmer la mise en prod de <VERSION>
+   cette nuit (02:05) ? [ok/N] », seulement dans un vrai terminal. Sur `ok`, `o` ou `oui`,
+   un script part par `ssh … bash -s` vers `PROD_SSH` (environnement, sinon `.env` ; forme
+   `ssh://utilisateur@serveur:port/dossier` ou `alias:/dossier`). Il annule une mise à jour
+   déjà programmée (tâche `at` reconnue comme dans `update_nuit`), puis lance
+   `make update_nuit`. L'annulation est dans le script envoyé, pas dans une option de
+   `update_nuit` : le serveur exécute SON Makefile, celui d'avant la mise à jour. Si l'ssh
+   échoue, la release reste publiée et la commande à relancer est affichée. Un échec de
+   l'annonce Discord n'empêche pas l'invite.
+
 **`make check-release`** fait les mêmes calculs (fetch, `VERSION`, contrôles, notes, message)
 et **affiche** les notes GitHub et le message Discord dans le terminal, en couleurs, avec les
 captures dessinées en demi-blocs (ImageMagick), sans rien construire, pousser, publier ni
 envoyer. Les contrôles qui bloqueraient une release (version déjà publiée, webhook absent) y
-deviennent des avertissements. `DEPUIS=<tag>` marche aussi : `make check-release DEPUIS=v2.5.4`.
+deviennent des avertissements. Il contrôle aussi le serveur de prod, **en lecture seule** :
+connexion, dossier, cible `update_nuit`, `at` installé, mises à jour déjà programmées.
+`DEPUIS=<tag>` marche aussi : `make check-release DEPUIS=v2.5.4`.
 
 `REFAIRE_LA_BASE=1 make release` ajoute `--pull --no-cache` : `python:3.11` retéléchargé,
 système et venv reconstruits. Réservé aux grosses mises à jour : sinon chaque release repousse et

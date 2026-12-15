@@ -28,6 +28,12 @@
 #    .env a la racine). C'est l'URL d'un webhook Discord NORMAL, sans « /github » a la fin :
 #    le suffixe « /github » impose le format GitHub, sans texte ni image.
 #
+# 7. Propose la mise en prod : « Programmer la mise en prod cette nuit (02:05) ? [ok/N] ».
+#    Sur « ok », ssh vers PROD_SSH : une mise a jour deja programmee (tache at) est
+#    annulee, puis `make update_nuit` la reprogramme. PROD_SSH (environnement, sinon .env)
+#    a la forme ssh://utilisateur@serveur:port/dossier (port facultatif, 22 par defaut), ou
+#    alias:/dossier (alias de ~/.ssh/config). PROD_SSH vide : pas d'invite.
+#
 # make check-release (option --verification) : fait les etapes 1, 2 et les controles, puis
 # AFFICHE les notes GitHub et le message Discord, et s'arrete. Rien n'est construit, pousse,
 # publie ni envoye. Les controles qui bloquent une release deviennent des avertissements.
@@ -128,6 +134,78 @@ elif [[ "$webhook_discord" = */github || "$webhook_discord" = */slack ]]; then
   arreter_ou_signaler "DISCORD_WEBHOOK_RELEASE finit par /github ou /slack : retirer ce suffixe (il impose un format sans texte ni image)."
 fi
 
+# Le serveur de prod, pour l'invite de fin (etape 7). Facultatif : vide, pas d'invite.
+# Deux formes : ssh://utilisateur@serveur:port/dossier, ou alias:/dossier (alias ssh).
+# / The prod server for the final prompt (step 7). Optional.
+prod_ssh="${PROD_SSH:-}"
+if [[ -z "$prod_ssh" && -f .env ]]; then
+  prod_ssh=$(sed -n "s/^PROD_SSH=['\"]\{0,1\}\([^'\" ]*\)['\"]\{0,1\} *$/\1/p" .env | tail -n 1)
+fi
+machine_de_prod=""
+port_de_prod="22"
+dossier_de_prod=""
+if [[ "$prod_ssh" == ssh://* ]]; then
+  adresse_de_prod="${prod_ssh#ssh://}"
+  if [[ "$adresse_de_prod" == */* ]]; then
+    destination_de_prod="${adresse_de_prod%%/*}"
+    dossier_de_prod="/${adresse_de_prod#*/}"
+    machine_de_prod="$destination_de_prod"
+    if [[ "$destination_de_prod" == *:* ]]; then
+      machine_de_prod="${destination_de_prod%:*}"
+      port_de_prod="${destination_de_prod##*:}"
+    fi
+  fi
+elif [[ "$prod_ssh" == *:/* ]]; then
+  machine_de_prod="${prod_ssh%%:*}"
+  dossier_de_prod="${prod_ssh#*:}"
+fi
+if [[ -n "$prod_ssh" ]]; then
+  if [[ -z "$machine_de_prod" || "$dossier_de_prod" = "/" || ! "$port_de_prod" =~ ^[0-9]+$ ]]; then
+    arreter_ou_signaler "PROD_SSH mal forme. Attendu : ssh://utilisateur@serveur:port/dossier (ou alias:/dossier)."
+    machine_de_prod=""
+  fi
+fi
+
+# Le script lance SUR le serveur de prod, par ssh (bash -s). Le serveur execute SON
+# Makefile, celui d'avant la mise a jour : l'annulation d'une mise a jour deja programmee
+# est donc ici, pas dans une option de update_nuit qu'il ne connaitrait pas encore.
+# Les taches de mise a jour se reconnaissent comme dans update_nuit : at -c, ligne
+# « ... COMPLET=... make update ».
+# $1 : le dossier Lespass. $2 : « controle » (lecture seule) ou « programmer ».
+# / The script run ON the prod server over ssh. $2: "controle" (read-only) or "programmer".
+read -r -d '' SCRIPT_DE_LA_PROD <<'FIN_DU_SCRIPT' || true
+cd "$1" || exit 1
+test -f Makefile || { echo "Pas de Makefile dans $1." >&2; exit 1; }
+grep -q '^update_nuit:' Makefile || { echo "Le Makefile de $1 n'a pas de cible update_nuit." >&2; exit 1; }
+command -v at >/dev/null || { echo "at n'est pas installe sur le serveur (apt install at)." >&2; exit 1; }
+echo "Serveur $(hostname) : $1, branche $(git rev-parse --abbrev-ref HEAD) a $(git rev-parse --short HEAD)."
+aucune_tache=1
+for numero_de_tache in $(atq | awk '{print $1}'); do
+  if at -c "$numero_de_tache" | grep -q 'COMPLET=.* make update$'; then
+    aucune_tache=0
+    description_de_la_tache=$(atq | awk -v n="$numero_de_tache" '$1 == n')
+    if [ "$2" = "programmer" ]; then
+      echo "Annulee et remplacee : $description_de_la_tache"
+      atrm "$numero_de_tache"
+    else
+      echo "Mise a jour deja programmee : $description_de_la_tache"
+    fi
+  fi
+done
+if [ "$aucune_tache" = 1 ]; then
+  echo "Aucune mise a jour deja programmee."
+fi
+if [ "$2" = "programmer" ]; then
+  make update_nuit
+fi
+FIN_DU_SCRIPT
+
+lancer_sur_la_prod() {
+  # $1 : « controle » ou « programmer ». / $1: "controle" or "programmer".
+  ssh -p "$port_de_prod" -o ConnectTimeout=10 "$machine_de_prod" \
+    bash -s -- "$dossier_de_prod" "$1" <<< "$SCRIPT_DE_LA_PROD"
+}
+
 # Point de depart des notes : DEPUIS s'il est donne, sinon le dernier tag v* contenu dans ce
 # commit. Aucun des deux (premiere release) : arret, pour ne pas lister 500 changelogs.
 # / Notes start point: DEPUIS if given, else the latest v* tag contained in this commit.
@@ -175,7 +253,18 @@ python3 scripts/notes_de_release.py \
 
 if [[ "$MODE_VERIFICATION" = "1" ]]; then
   rm -f "$fichier_du_message_discord"
-  echo "Verification seulement : rien n'a ete construit, pousse, publie ni envoye."
+  echo "===== Mise en prod (etape 7) ====="
+  if [[ -z "$machine_de_prod" ]]; then
+    echo "PROD_SSH vide ou mal forme : make release ne proposera pas de mise en prod."
+  else
+    echo "Serveur : $machine_de_prod, port $port_de_prod, dossier $dossier_de_prod"
+    echo "Controle en lecture seule (rien n'est programme) :"
+    if ! lancer_sur_la_prod controle; then
+      echo "Attention : le controle du serveur de prod a echoue (voir ci-dessus)."
+    fi
+  fi
+  echo ""
+  echo "Verification seulement : rien n'a ete construit, pousse, publie, envoye ni programme."
   exit 0
 fi
 
@@ -228,5 +317,29 @@ if curl --fail-with-body --silent --show-error \
 else
   echo "L'annonce Discord n'est pas partie. Pour la renvoyer :" >&2
   echo "  curl -H 'Content-Type: application/json' --data-binary @$fichier_du_message_discord \"\$DISCORD_WEBHOOK_RELEASE\"" >&2
-  exit 1
+  code_de_sortie=1
 fi
+
+# 7. Mise en prod, seulement sur « ok » tape au clavier. Sans terminal (script, CI) : pas
+# d'invite. Si l'ssh echoue, la release reste publiee : relancer la commande affichee.
+# / 7. Prod update, only on a typed "ok". No terminal: no prompt.
+if [[ -n "$machine_de_prod" && -t 0 ]]; then
+  echo ""
+  echo "Mise en prod : $machine_de_prod, port $port_de_prod, dossier $dossier_de_prod."
+  echo "Une mise a jour deja programmee sur ce serveur sera annulee et remplacee."
+  read -r -p "Programmer la mise en prod de $VERSION cette nuit (02:05) ? [ok/N] " reponse_du_mainteneur
+  case "${reponse_du_mainteneur,,}" in
+    ok|o|oui)
+      if ! lancer_sur_la_prod programmer; then
+        echo "La mise en prod n'est PAS programmee. A la main :" >&2
+        echo "  ssh -p $port_de_prod $machine_de_prod \"cd $dossier_de_prod && make update_nuit\"" >&2
+        code_de_sortie=1
+      fi
+      ;;
+    *)
+      echo "Pas de mise en prod programmee."
+      ;;
+  esac
+fi
+
+exit "${code_de_sortie:-0}"

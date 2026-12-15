@@ -60,12 +60,29 @@ COULEUR_D_UN_CHANGEMENT = 0x2E7D32
 COULEUR_D_UNE_MIGRATION = 0xD97706
 
 
+def partie_francaise(texte_bilingue):
+    """
+    « Texte FR / Text EN » → « Texte FR ». Un texte sans « / » reste entier.
+    / "FR text / EN text" → "FR text".
+
+    Le français peut lui-même contenir « / » (« boutons +1 / +5 / +10 »), et l'anglais
+    le reprend : il y a alors un nombre IMPAIR de « / ». Le séparateur est celui du
+    milieu. Avec un nombre pair, on ne peut pas savoir : on coupe au premier.
+    / French may contain " / " too, mirrored in English: with an odd count, the middle
+    one is the separator. With an even count, cut at the first one.
+    """
+    morceaux = texte_bilingue.split(" / ")
+    nombre_de_separateurs = len(morceaux) - 1
+    if nombre_de_separateurs % 2 == 1:
+        nombre_de_morceaux_francais = len(morceaux) // 2
+    else:
+        nombre_de_morceaux_francais = 1
+    return " / ".join(morceaux[:nombre_de_morceaux_francais]).strip()
+
+
 def titre_en_francais(titre_complet):
-    """
-    « Titre FR / Title EN » → « Titre FR ». Un titre sans « / » reste entier.
-    / "FR title / EN title" → "FR title".
-    """
-    return titre_complet.split(" / ")[0].strip()
+    """Le titre français d'un CHANGELOG. / The French title of a CHANGELOG."""
+    return partie_francaise(titre_complet)
 
 
 def couper(texte, longueur_maximum):
@@ -132,7 +149,7 @@ def lire_un_changelog(contenu):
             else:
                 quoi += " " + ligne_suivante
         break
-    quoi = quoi.split(" / ")[0].strip()
+    quoi = partie_francaise(quoi)
 
     url_documentation = ""
     for ligne in lignes:
@@ -162,7 +179,7 @@ def lire_un_changelog(contenu):
                 break
             changement_de_la_doc = (changement_de_la_doc + " " + ligne_suivante).strip()
         break
-    changement_de_la_doc = changement_de_la_doc.split(" / ")[0].strip()
+    changement_de_la_doc = partie_francaise(changement_de_la_doc)
 
     # La première image du fichier rangée dans CHANGELOG/images/ (chemin relatif au fichier).
     # / The file's first image stored in CHANGELOG/images/ (path relative to the file).

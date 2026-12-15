@@ -139,3 +139,7 @@ STRIPE_TEST_CONNECT_ACCOUNT_ID=""
 # URL d'un webhook Discord NORMAL : sans « /github » a la fin.
 # / Release announcement webhook (maintainer's machine only). No "/github" suffix.
 DISCORD_WEBHOOK_RELEASE=
+# Serveur de prod pour l'invite de fin de make release (« Programmer la mise en prod
+# cette nuit ? »). Forme : ssh://utilisateur@serveur:port/dossier (ou alias:/dossier).
+# Vide : pas d'invite. / Prod server for the end-of-release prompt. Empty: no prompt.
+PROD_SSH=

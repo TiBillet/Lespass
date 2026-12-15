@@ -334,3 +334,19 @@ def test_une_coupure_au_milieu_d_un_gras_ne_laisse_pas_d_asterisques():
 
     assert "**" not in texte_coupe
     assert texte_coupe == "Le mode édition : toucher u…"
+
+
+def test_un_titre_francais_qui_contient_lui_meme_une_barre_reste_entier():
+    titre = (
+        "Recharge au check carte : boutons « +1 / +5 / +10 » qui s'additionnent"
+        ' / Check card top-up: adding "+1 / +5 / +10" buttons'
+    )
+
+    assert notes_de_release.titre_en_francais(titre) == (
+        "Recharge au check carte : boutons « +1 / +5 / +10 » qui s'additionnent"
+    )
+    assert (
+        notes_de_release.titre_en_francais("Titre simple / Simple title")
+        == "Titre simple"
+    )
+    assert notes_de_release.titre_en_francais("Sans anglais") == "Sans anglais"
