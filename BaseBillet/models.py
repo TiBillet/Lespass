@@ -3629,6 +3629,16 @@ class ProductSold(models.Model):
         self.save()
 
 
+# Montant maximum d'un prix vendu, en euros.
+# La colonne PriceSold.prix a 6 chiffres, dont 2 après la virgule : 9 999,99 euros au plus.
+# Au-delà, PostgreSQL refuse l'écriture (« numeric field overflow ») et la requête plante.
+# Tout montant choisi librement (prix libre, API) est comparé à cette borne AVANT l'écriture.
+# Si une migration élargit PriceSold.prix, cette borne doit monter en même temps.
+# Les gabarits écrivent la même valeur en dur dans leur attribut max.
+# / Maximum sold price, in euros. PriceSold.prix is numeric(6, 2): anything above overflows.
+PRIX_VENDU_MAXIMUM = Decimal("9999.99")
+
+
 class PriceSold(models.Model):
     '''
     Un objet article vendu. Ne change pas si l'article original change.
@@ -6914,41 +6924,6 @@ class GhostConfig(SingletonModel):
 #         return f"{prefix}:{cls.__module__.lower()}:{cls.__name__.lower()}"
 
 #     dokos_id = models.CharField(max_length=100, blank=True, null=True, editable=False)
-
-class FormbricksForms(models.Model):
-    uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    environmentId = models.CharField(max_length=30, help_text="Formbricks environment ID", verbose_name=_("Identifiant d'environnement"))
-    trigger_name = models.CharField(max_length=30, help_text="Form trigger name")
-    # Formulaire à l'achat d'une adhésion ou d'un billet d'evènement
-    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="formbricksform", verbose_name=_("Produit"))
-
-    class Meta:
-        verbose_name = _('Formbricks form')
-        verbose_name_plural = _('Formbricks forms')
-
-    def __str__(self):
-        return f"{self.product.name} : {self.trigger_name}"
-
-
-class FormbricksConfig(SingletonModel):
-    """
-    Configuration de Formbricks pour les fomulaires sur mesures
-    """
-
-    api_key = models.CharField(max_length=200, blank=True, null=True)
-    api_host = models.CharField(max_length=220, default="", blank=True)
-
-    def get_api_key(self):
-        return fernet_decrypt(self.api_key) if self.api_key else None
-
-    def set_api_key(self, string):
-        self.api_key = fernet_encrypt(string)
-        self.save()
-        return True
-
-    class Meta:
-        verbose_name = _('Formbrick settings')
-        verbose_name_plural = _('Formbrick settings')
 
 
 class BrevoConfig(SingletonModel):

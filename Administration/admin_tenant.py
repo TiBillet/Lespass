@@ -41,13 +41,17 @@ from Administration.admin import (  # noqa: F401
     openbadge,
     alertes,
 )
-# L'onglet « Badges » des fiches utilisateur et événement (get_inlines).
-# / The "Badges" tab of the user and event pages (get_inlines).
+# L'onglet « Badges » des fiches utilisateur et événement (get_inlines), et le filtre
+# « Groupe » + l'action groupée de la liste des personnes (HumanUserAdmin).
+# / The "Badges" tab of the user and event pages, and the people list filter + bulk action.
 from Administration.admin.openbadge import (
     AttributionDeBadgeInline,
     BadgesDeLEvenementInline,
+    GroupeDeLaPersonneFilter,
+    afficher_ou_appliquer_le_choix_du_groupe,
     inlines_avec_l_onglet_badges,
 )
+from openbadge.services import le_module_openbadge_est_actif
 # L'onglet « Réseaux sociaux » de la fiche événement (EventAdmin.get_inlines).
 # / The event page's "Réseaux sociaux" tab (EventAdmin.get_inlines).
 from Administration.admin.reseaux_sociaux import PreparationCommunicationInline
@@ -161,7 +165,7 @@ from AuthBillet.models import HumanUser, TibilletUser, Wallet
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Configuration, Product, Price, Paiement_stripe, Membership, Webhook, Tag, \
     LigneArticle, PaymentMethod, Reservation, ExternalApiKey, GhostConfig, Event, Ticket, PriceSold, SaleOrigin, \
-    FormbricksConfig, FormbricksForms, FederatedPlace, PostalAddress, Carrousel, BrevoConfig, ScanApp, MembershipProduct, FederationConfiguration, ProductSold
+    FederatedPlace, PostalAddress, Carrousel, BrevoConfig, ScanApp, MembershipProduct, FederationConfiguration, ProductSold
 from BaseBillet.tasks import webhook_reservation, \
     webhook_membership, create_ticket_pdf, ticket_celery_mailer, send_ticket_cancellation_user, \
     send_reservation_cancellation_user, forge_connexion_url, send_sale_to_laboutik
@@ -1441,6 +1445,46 @@ class HumanUserAdmin(ModelAdmin):
         can_init_paiement_filter,
         "email_valid",
     ]
+
+    def get_list_filter(self, request):
+        """
+        Ajoute le filtre « Groupe » (app openbadge), seulement si le module est actif.
+        / Adds the "Groupe" filter (openbadge app), only when the module is on.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        filtres_de_la_liste = list(super().get_list_filter(request))
+        if le_module_openbadge_est_actif():
+            filtres_de_la_liste.append(GroupeDeLaPersonneFilter)
+        return filtres_de_la_liste
+
+    actions = ["ajouter_ou_retirer_d_un_groupe"]
+
+    def get_actions(self, request):
+        """
+        L'action « Ajouter ou retirer d'un groupe » n'existe que si le module est actif.
+        / The group action exists only when the module is on.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        actions_de_la_liste = super().get_actions(request)
+        if not le_module_openbadge_est_actif():
+            actions_de_la_liste.pop("ajouter_ou_retirer_d_un_groupe", None)
+        return actions_de_la_liste
+
+    @admin.action(
+        description=_("Ajouter ou retirer d'un groupe"),
+        permissions=["change"],
+    )
+    def ajouter_ou_retirer_d_un_groupe(self, request, queryset):
+        """
+        Ajoute les personnes cochées à un groupe, ou les en retire, après un écran de choix.
+        / Adds the ticked people to a group, or removes them, after a choice screen.
+
+        LOCALISATION : Administration/admin_tenant.py
+        Logique : afficher_ou_appliquer_le_choix_du_groupe (Administration/admin/openbadge.py)
+        """
+        return afficher_ou_appliquer_le_choix_du_groupe(self, request, queryset)
 
     def changeform_view(self, request: HttpRequest, object_id: Optional[str] = None, form_url: str = "",
                         extra_context: Optional[Dict[str, bool]] = None) -> Any:
@@ -7302,128 +7346,6 @@ class GhostConfigAdmin(SingletonAdmin):
         return TenantAdminPermissionWithRequest(request)
 
     def has_delete_permission(self, request: HttpRequest, obj: Model | None = None) -> bool:
-        return TenantAdminPermissionWithRequest(request)
-
-
-# Deux formulaires, un qui s'affiche si l'api est vide (ou supprimé)
-# L'autre qui n'affiche pas l'input.
-class FormbricksConfigChangeform(ModelForm):
-    class Meta:
-        model = FormbricksConfig
-        fields = ['api_host']
-
-
-class FormbricksConfigAddform(ModelForm):
-    class Meta:
-        model = FormbricksConfig
-        fields = ['api_key', 'api_host']
-
-
-@admin.register(FormbricksConfig, site=staff_admin_site)
-class FormbricksConfigAdmin(SingletonAdmin):
-    compressed_fields = True  # Default: False
-    warn_unsaved_form = True  # Default: False
-
-    # Mis à None, parce que "SingletonModelAdmin" est une classe de django,
-    # et que le template d'unfold n'est pas atteint si on ne fais rien. Permet de respecter les settings.py
-    change_form_template = None
-
-    form = FormbricksConfigChangeform
-    add_form = FormbricksConfigAddform
-
-    readonly_fields = ["has_key", ]
-
-    @display(description=_("Api key"), boolean=True)
-    def has_key(self, instance: FormbricksConfig):
-        return True if instance.api_key else False
-
-    def get_form(self, request, obj=None, **kwargs):
-        """ Si c'est un add, on modifie un peu le formulaire pour avoir un champs email """
-        defaults = {}
-        if not obj.api_key:
-            defaults['form'] = self.add_form
-        defaults.update(kwargs)
-        return super().get_form(request, obj, **defaults)
-
-    def save_model(self, request, obj: FormbricksConfig, form, change):
-        if change:
-            headers = {'x-api-key': obj.api_key}
-            check_api = requests.get(f'{obj.api_host}/api/v1/me', headers=headers)
-            if check_api.ok:
-                obj.set_api_key(obj.api_key)
-                messages.success(request, _("Api OK"))
-            else:
-                obj.api_key = None
-                messages.error(request, _("Api not OK"))
-
-        super().save_model(request, obj, form, change)
-
-    # Pour les boutons en haut de la vue changelist
-    # chaque decorateur @action génère une nouvelle route
-    actions_detail = ["test_api_formbricks", ]
-
-    @action(description=_("Test Api"),
-            url_path="test_api_formbricks",
-            permissions=["custom_actions_detail"])
-    def test_api_formbricks(self, request, object_id):
-        fbc = FormbricksConfig.get_solo()
-        api_host = fbc.api_host
-        headers = {'x-api-key': fbc.get_api_key()}
-        check_api = requests.get(f'{api_host}/api/v1/me', headers=headers)
-        if check_api.ok:
-            messages.success(request, _("Api OK"))
-        else:
-            messages.error(request, _("Api not OK"))
-        return redirect(request.META["HTTP_REFERER"])
-
-    def has_custom_actions_detail_permission(self, request, object_id):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    # def has_add_permission(self, request, obj=None):
-    #     return TenantAdminPermissionWithRequest(request)
-
-    def has_change_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-
-@admin.register(FormbricksForms, site=staff_admin_site)
-class FormbricksFormsAdmin(ModelAdmin):
-    compressed_fields = True  # Default: False
-    warn_unsaved_form = True  # Default: False
-
-    list_display = ['product', 'environmentId']
-
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        # import ipdb; ipdb.set_trace()
-        if db_field.name == 'product':  # Replace 'user_field' with your actual field name
-            kwargs['queryset'] = Product.objects.filter(
-                archive=False,
-            )
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
-
-    def save_model(self, request, obj: FormbricksForms, form, change):
-        if obj.product:
-            messages.info(request, f"product_name : {slugify(obj.product.name)}")
-            for price in obj.product.prices.all():
-                messages.info(request, f"price_name : {slugify(price.name)}")
-        super().save_model(request, obj, form, change)
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_add_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_change_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_delete_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
 
 

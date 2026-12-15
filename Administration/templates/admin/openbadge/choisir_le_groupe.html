@@ -1,0 +1,116 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+<!--
+ÉCRAN « AJOUTER OU RETIRER D'UN GROUPE »
+/ "Add to or remove from a group" screen
+
+LOCALISATION : Administration/templates/admin/openbadge/choisir_le_groupe.html
+
+Rendu par `afficher_ou_appliquer_le_choix_du_groupe` (Administration/admin/openbadge.py),
+pour l'action groupée de la liste des personnes (HumanUserAdmin).
+
+FLUX (comme la confirmation de suppression de Django) :
+1. l'admin coche des personnes et lance l'action : cet écran s'affiche, rien ne change ;
+2. le formulaire renvoie à la liste (même URL, mêmes filtres) les champs cachés `action`,
+   `_selected_action`, `select_across` et `post=yes`, plus le groupe et l'opération :
+   l'action ajoute ou retire alors.
+/ The form posts back to the list with the hidden fields and `post=yes`.
+-->
+
+{% block title %}{% translate "Ajouter ou retirer d'un groupe" %}{% endblock %}
+
+{% block content %}
+{% comment %}
+MISE EN PAGE : un bloc de champs Unfold, comme l'écran « Annuler et rembourser »
+(admin/annulation/confirmer_annulation.html). La feuille static/css/tibillet-admin.css
+habille `#content-main fieldset.module`.
+/ Layout: a full-width Unfold fieldset, like the cancel screen.
+{% endcomment %}
+<div id="content-main">
+<!--
+onsubmit : le bouton « Valider » est désactivé une fois l'envoi parti (il n'a pas de
+`name` : aucune valeur n'est perdue). Un double clic ne crée pas de doublon de toute
+façon : une seule attribution par groupe et par personne.
+/ The submit button is disabled once sent. No duplicates anyway (unique constraint).
+-->
+<form method="post" action="{{ url_de_l_envoi }}" aria-label="{% translate "Ajouter ou retirer d'un groupe" %}"
+      data-testid="openbadge-groupe-formulaire"
+      onsubmit="this.querySelector('[data-testid=openbadge-groupe-valider]').disabled = true;">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="{{ nom_de_l_action }}">
+    {% for cle in cases_cochees %}
+    <input type="hidden" name="_selected_action" value="{{ cle }}">
+    {% endfor %}
+    <input type="hidden" name="select_across" value="{{ selection_de_toute_la_liste }}">
+    <input type="hidden" name="post" value="yes">
+
+    <fieldset class="module relative min-w-0" aria-labelledby="openbadge-groupe-titre" data-testid="openbadge-groupe-ecran">
+        <h2 id="openbadge-groupe-titre"
+            class="bg-base-100 flex flex-row font-semibold h-[38px] gap-1 items-center mb-4 px-3 rounded-default text-important dark:bg-white/[.02]"
+            data-testid="openbadge-groupe-titre">
+            {% translate "Ajouter ou retirer d'un groupe" %}
+        </h2>
+
+        <div class="form-rows aligned border border-base-200 rounded-default shadow-xs dark:border-base-800">
+
+            {# Les personnes sélectionnées / The selected people #}
+            <div class="field-line flex flex-col gap-3 px-3 py-2.5 border-b border-dashed border-base-200 dark:border-base-800">
+                <p class="m-0 font-semibold" data-testid="openbadge-groupe-nombre">
+                    {% blocktranslate count nombre=nombre_de_personnes_cochees %}{{ nombre }} personne sélectionnée{% plural %}{{ nombre }} personnes sélectionnées{% endblocktranslate %}
+                </p>
+                <ul class="m-0" style="padding-left: 20px; list-style: disc;" aria-label="{% translate 'Sélection' %}"
+                    data-testid="openbadge-groupe-selection">
+                    {% for email in emails_affiches %}
+                    <li>{{ email }}</li>
+                    {% endfor %}
+                    {% if nombre_de_personnes_non_affichees > 0 %}
+                    <li>{% blocktranslate with nombre=nombre_de_personnes_non_affichees %}et {{ nombre }} autre(s){% endblocktranslate %}</li>
+                    {% endif %}
+                </ul>
+            </div>
+
+            {# Le groupe et l'opération, en lignes de fiche Unfold / Group and operation, as Unfold rows #}
+            {% for champ in form %}
+            <div class="field-line flex flex-col lg:flex-row lg:items-center px-3 py-2.5 border-b border-dashed border-base-200 dark:border-base-800{% if champ.errors %} errors{% endif %}">
+                <div class="lg:min-w-56 lg:w-56 lg:h-[38px] lg:flex lg:items-center lg:self-start mb-2 lg:mb-0">
+                    <label for="{{ champ.id_for_label }}"
+                           class="block font-semibold text-font-important-light text-sm dark:text-font-important-dark">
+                        {{ champ.label }}
+                    </label>
+                </div>
+                <div class="grow relative min-w-0">
+                    {{ champ }}
+                    {% if champ.errors %}
+                    <p role="alert" class="mt-2 text-sm" style="color: #b91c1c;" data-testid="openbadge-groupe-erreur-{{ champ.name }}">
+                        {{ champ.errors|join:" " }}
+                    </p>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+
+            {# Rappel sur Brevo et Ghost / Brevo and Ghost reminder #}
+            <div class="field-line px-3 py-2.5 border-b border-dashed border-base-200 dark:border-base-800">
+                <p class="m-0 text-sm" style="color: #6b7280;" data-testid="openbadge-groupe-rappel">
+                    {% translate "Ajouter envoie les personnes vers Brevo et Ghost. Retirer ne retire rien chez Brevo ni chez Ghost : faites-le aussi à la main chez eux." %}
+                </p>
+            </div>
+
+            {# Boutons / Buttons #}
+            <div class="flex flex-wrap gap-3 items-center px-3 py-2.5">
+                <button type="submit"
+                        style="padding: 10px 20px; background: var(--color-primary-600); color: white; border: none; border-radius: 6px; font-weight: 500; cursor: pointer;"
+                        data-testid="openbadge-groupe-valider">
+                    {% translate "Valider" %}
+                </button>
+                <a href="{{ url_de_la_liste }}"
+                   style="color: #6b7280; text-decoration: none;"
+                   data-testid="openbadge-groupe-retour">
+                    {% translate "Retour à la liste" %}
+                </a>
+            </div>
+        </div>
+    </fieldset>
+</form>
+</div>
+{% endblock %}

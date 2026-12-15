@@ -66,9 +66,6 @@
     <script src="{% static 'commun/js/bootstrap.bundle.min.5.3.3.js' %}"></script>
     <script src="{% static 'mvt_htmx/js/htmx.min.1.9.12.js' %}"></script>
     <script src="{% static 'mvt_htmx/js/loading-states.js' %}"></script>
-    {% if formbricks_api_host %}
-        <script src="{{ formbricks_api_host }}/js/formbricks.umd.cjs" async></script>
-    {% endif %}
     <script type="module">
         import * as ThemeSwitcher from '{% static "commun/js/theme-switcher.mjs" %}'
 

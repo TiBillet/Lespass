@@ -2,6 +2,7 @@
 
 **Date :** 2026-12-13
 **Migration :** Non
+**Documentation :** https://doc.tibillet.coop/docs/modifier-la-caisse-depuis-la-caisse (sections 4 et 5)
 **Spec :** `TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/CHANTIER-03-articles-de-la-categorie.md`
 
 ## Résumé / Summary
@@ -45,6 +46,26 @@
 | `tests/e2e/test_mode_edition_caisse.py` | Pizza ajoutée au PV Bar depuis « Tous » : seule sa ligne disparaît, Restauration apparaît ; couleur de « Snacks » changée au crayon |
 
 Nouvelles chaînes à traduire (msgid FR) : « Ajouter à %(nom)s », « Rechercher un article », « Sans catégorie », « TVA %(taux)s % », « TVA non définie », « Pas de tarif en caisse : pas de tuile », « Aucun article ne correspond à cette recherche. », « Tous les articles du lieu sont déjà dans ce point de vente. », « L'article garde sa catégorie et sa TVA… », « « %(article)s » ajouté à %(point_de_vente)s. », « Il n'a pas de tarif vendable en caisse : il n'aura pas de tuile. », « Cet article ne peut pas être ajouté ici. », « Choisissez un article. », « Catégorie %(nom)s », « Modifier la catégorie », « Aucune », « Actuelle », « Appliquer ce taux à l'article / aux %(nombre)s articles de la catégorie » (pluriel), « Catégorie « %(nom)s » enregistrée. », « TVA de %(taux)s %% appliquée à %(nombre)s articles. », « Taux de TVA inconnu. », « Choisissez un taux de TVA à appliquer aux articles. », texte d'aide de l'écran catégorie, « TVA ? », « sans compte », « Article sans TVA : taux par défaut du lieu », « TVA inconnue », « TVA %(taux)s % (taux du lieu) », « Compte %(numero)s · %(libelle)s », « Sans compte comptable », « Changer de catégorie », « TVA de la catégorie « %(categorie)s » : %(taux)s %. », « TVA de « %(article)s » : %(taux)s %. », « « %(article)s » n'a pas de TVA : le taux par défaut du lieu s'applique. », « Prendre la TVA de la catégorie », « Garder la TVA de l'article », « aucune TVA (taux par défaut du lieu) », « Dans les deux cas, l'article change de catégorie… », « TVA %(taux)s %% » (message), « Reste %(quantite)s », « Aucun point de vente ».
+
+
+### Captures / Screenshots
+
+Ajouter un article au point de vente / Add an article to the POS :
+
+![Ajouter un article au point de vente](images/2026-12-12-caisse-mode-edition/05-ajouter-au-point-de-vente.jpg)
+
+Le crayon d'une catégorie : TVA, couleur, icône / Category pencil :
+
+![Le crayon d'une catégorie : TVA, couleur, icône](images/2026-12-12-caisse-mode-edition/06-crayon-categorie.jpg)
+
+La fiche de l'article dans le panneau / Article card in the panel :
+
+![La fiche de l'article dans le panneau](images/2026-12-12-caisse-mode-edition/03-panneau-article.jpg)
+
+### Documentation
+
+Sections « Ajouter un article au point de vente » et « Couleur, icône et TVA d'une catégorie », avec leurs captures.
+/ Sections on adding an article to the POS and on category colour, icon and VAT.
 
 ---
 

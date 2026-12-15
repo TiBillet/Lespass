@@ -3788,7 +3788,7 @@ def _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(viewset, exc):
 # / Links shown when POS access is denied (see CaisseViewSet.handle_exception)
 URL_DE_TELECHARGEMENT_APPLICATION_ANDROID = "https://nuage.codecommun.coop/s/SdcdkDcWYRPETpf"
 URL_DOCUMENTATION_APPLICATION_ANDROID = (
-    "https://notes.liiib.re/docs/c31d1dd0-f3b5-42ab-a631-55783a1004e8/"
+    "https://doc.tibillet.coop/docs/installer-lapplication-laboutik"
 )
 
 

@@ -94,10 +94,6 @@ DEMO_TAGID_CM='A49E8E2A'
 DEMO_TAGID_CLIENT1='52BE6543'
 DEMO_TAGID_CLIENT2='33BC1DAA'
 
-TEST_FORMBRICKS_API=""
-TEST_FORMBRICKS_EVENT_FORM=""
-TEST_FORMBRICKS_ADH_FORM=""
-
 # Token secret utilise uniquement par les tests E2E Playwright pour l'endpoint
 # de force_login (/api/user/__test_only__/force_login/). Gate par DEBUG=1.
 # Ne jamais mettre en production. Regenerer cette valeur si elle fuit.
@@ -139,3 +135,7 @@ PRINTER_SN=
 # Stripe
 STRIPE_TEST_API_KEY=""
 STRIPE_TEST_CONNECT_ACCOUNT_ID=""
+# Release (machine du mainteneur seulement, lu par make release / make check-release).
+# URL d'un webhook Discord NORMAL : sans « /github » a la fin.
+# / Release announcement webhook (maintainer's machine only). No "/github" suffix.
+DISCORD_WEBHOOK_RELEASE=

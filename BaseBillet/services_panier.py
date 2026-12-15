@@ -611,7 +611,7 @@ class PanierSession:
             InvalidItemError: si le price/event est invalide, épuisé, non publié,
                 ou si la qty dépasse les limites, ou code promo invalide.
         """
-        from BaseBillet.models import Event, Price
+        from BaseBillet.models import Event, Price, PRIX_VENDU_MAXIMUM
 
         # Validation 1 : qty positive
         # Validation 1: positive qty
@@ -750,7 +750,7 @@ class PanierSession:
                 raise InvalidItemError(
                     _("The amount must be greater than or equal to the minimum.")
                 )
-            if amount_dec > Decimal("999999.99"):
+            if amount_dec > PRIX_VENDU_MAXIMUM:
                 raise InvalidItemError(_("The amount is too high."))
 
         # Validation 7bis : adhesions_obligatoires — cart-aware
@@ -882,7 +882,7 @@ class PanierSession:
             InvalidItemError: si price invalide, categorie non ADHESION,
                 recurring_payment ou manual_validation (exclus du panier v1).
         """
-        from BaseBillet.models import Price, Product
+        from BaseBillet.models import Price, Product, PRIX_VENDU_MAXIMUM
 
         # Validation 1 : Price existe et publié
         # Validation 1: Price exists and published
@@ -973,7 +973,7 @@ class PanierSession:
                 raise InvalidItemError(
                     _("The amount must be greater than or equal to the minimum.")
                 )
-            if amount_dec > Decimal("999999.99"):
+            if amount_dec > PRIX_VENDU_MAXIMUM:
                 raise InvalidItemError(_("The amount is too high."))
 
         # Validation 7 : code promo (si fourni) — doit etre actif, utilisable,
@@ -1049,7 +1049,7 @@ class PanierSession:
                 ressource, adhésion obligatoire absente, montant libre invalide, créneau
                 indisponible ou déjà dans le panier.
         """
-        from BaseBillet.models import Price, Product
+        from BaseBillet.models import Price, Product, PRIX_VENDU_MAXIMUM
         from booking.models import Resource
 
         # # Validation 1 : Price existe et publié
@@ -1122,7 +1122,7 @@ class PanierSession:
                 raise InvalidItemError(
                     _("The amount must be greater than or equal to the minimum.")
                 )
-            if custom_amount_dec > Decimal("999999.99"):
+            if custom_amount_dec > PRIX_VENDU_MAXIMUM:
                 raise InvalidItemError(_("The amount is too high."))
 
         # Validation 6 : disponibilité du créneau

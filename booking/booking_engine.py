@@ -47,7 +47,7 @@ from booking.montants import (
     minimum_horaire_d_un_creneau,
     montant_de_la_reservation,
 )
-from BaseBillet.models import Configuration, Paiement_stripe, LigneArticle, SaleOrigin, PaymentMethod, PriceSold, PromotionalCode
+from BaseBillet.models import Configuration, Paiement_stripe, LigneArticle, SaleOrigin, PaymentMethod, PriceSold, PromotionalCode, PRIX_VENDU_MAXIMUM
 from root_billet.models import RootConfiguration
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_vente import (
@@ -726,7 +726,7 @@ def validate_new_booking(resource,
             return False, str(_("Invalid amount.")), None
         if price_to_compute < minimum_horaire_d_un_creneau(price.prix, slot_duration_minutes):
             return False, str(_("The amount must be greater than or equal to the minimum.")), None
-        if price_to_compute > Decimal("999999.99"):
+        if price_to_compute > PRIX_VENDU_MAXIMUM:
             return False, str(_("The amount is too high.")), None
 
     # N fois le montant arrondi d'un créneau : le réservant paie ce qu'il a lu

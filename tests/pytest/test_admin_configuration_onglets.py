@@ -27,11 +27,10 @@ CE QUE CES TESTS PROTEGENT
            if str(opts) == tab_model and page == "changelist":
 
    Une entree ECRITE EN CHAINE ne vaut que pour une changelist. Or
-   Configuration et FormbricksConfig sont des singletons django-solo : ils
-   rendent un FORMULAIRE a l'URL de liste. Il leur faut une entree dict portant
-   « detail »: True.
-   / A string entry only matches changelists; both singletons render a form at
-     their list URL, so their tab bar never appeared.
+   Configuration est un singleton django-solo : il rend un FORMULAIRE a
+   l'URL de liste. Il lui faut une entree dict portant « detail »: True.
+   / A string entry only matches changelists; the singleton renders a form at
+     its list URL, so its tab bar never appeared.
 
    Le dernier test de ce fichier est generique : il echoue des qu'UN modele
    cite dans un groupe d'onglets ne rend pas la barre sur sa propre page. C'est

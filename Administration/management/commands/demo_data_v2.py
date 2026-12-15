@@ -15,7 +15,7 @@ from faker import Faker
 from AuthBillet.models import TibilletUser
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Product, OptionGenerale, Price, Configuration, Event, Tag, PostalAddress, \
-    FormbricksConfig, FormbricksForms, ProductFormField, FederatedPlace, Membership, Tva, EvenementDuPass
+    ProductFormField, FederatedPlace, Membership, Tva, EvenementDuPass
 from Customers.models import Client, Domain
 from fedow_connect.fedow_api import FedowAPI, AssetFedow
 from fedow_connect.models import FedowConfig

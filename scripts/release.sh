@@ -17,9 +17,21 @@
 # 4. Pousse les tags latest et $VERSION.
 # 5. Publie la release GitHub v$VERSION sur ce commit (gh cree le tag sur GitHub, pas de
 #    git tag local). Notes = les CHANGELOG/20*.md AJOUTES depuis la release v* precedente :
-#    d'abord ceux qui portent « **Migration :** Oui », puis tous les titres, lies au fichier.
+#    d'abord ceux qui portent « **Migration :** Oui », puis tous les titres, lies au fichier,
+#    avec le lien « Documentation » et la premiere capture de chacun.
 #    Premiere release (aucun tag v* avant ce commit) : DEPUIS=<sha ou tag> obligatoire.
 #    DEPUIS remplace aussi le point de depart quand un tag v* existe.
+# 6. Annonce la release sur Discord : une phrase d'accueil, puis un cadre par changement
+#    (titre, resume « Quoi », lien vers la doc, capture). Notes et message sont fabriques
+#    par scripts/notes_de_release.py.
+#    Le webhook Discord est lu dans DISCORD_WEBHOOK_RELEASE (environnement, sinon ligne du
+#    .env a la racine). C'est l'URL d'un webhook Discord NORMAL, sans « /github » a la fin :
+#    le suffixe « /github » impose le format GitHub, sans texte ni image.
+#
+# make check-release (option --verification) : fait les etapes 1, 2 et les controles, puis
+# AFFICHE les notes GitHub et le message Discord, et s'arrete. Rien n'est construit, pousse,
+# publie ni envoye. Les controles qui bloquent une release deviennent des avertissements.
+# / make check-release: shows the GitHub notes and the Discord message, then stops.
 #
 # Chaque release doit avoir son numero : le script refuse un $VERSION deja publie (le tag
 # de version sert a revenir en arriere, il ne doit jamais etre ecrase).
@@ -41,6 +53,25 @@ readonly IMAGE="tibillet/lespass"
 readonly BRANCHE_DE_PROD="main"
 readonly REFERENCE="origin/$BRANCHE_DE_PROD"
 readonly DEPOT_GITHUB="TiBillet/Lespass"
+
+# --verification (make check-release) : on montre, on ne publie rien.
+# / --verification (make check-release): show, publish nothing.
+MODE_VERIFICATION=0
+if [[ "${1:-}" = "--verification" ]]; then
+  MODE_VERIFICATION=1
+fi
+
+# Un controle rate arrete la release. En verification, il est seulement signale : on veut
+# voir le message meme si, par exemple, VERSION n'a pas encore ete incremente.
+# / A failed check stops the release. In verification mode it is only reported.
+arreter_ou_signaler() {
+  if [[ "$MODE_VERIFICATION" = "1" ]]; then
+    echo "Attention : $*"
+  else
+    echo "$*" >&2
+    exit 1
+  fi
+}
 
 # 1. Le commit a construire : le bout d'origin/main, fraichement recupere.
 # / 1. The commit to build: the tip of origin/main, freshly fetched.
@@ -68,8 +99,7 @@ echo "Release $VERSION — $REFERENCE ${commit_de_la_release:0:12}"
 # Un tag de version deja publie ne s'ecrase pas : incrementer VERSION sur main.
 # / A published version tag is never overwritten: bump VERSION on main.
 if docker manifest inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
-  echo "$IMAGE:$VERSION existe deja sur Docker Hub : incrementer VERSION sur $BRANCHE_DE_PROD, pousser, relancer." >&2
-  exit 1
+  arreter_ou_signaler "$IMAGE:$VERSION existe deja sur Docker Hub : incrementer VERSION sur $BRANCHE_DE_PROD, pousser, relancer."
 fi
 
 # La release GitHub non plus ne s'ecrase pas. Controle AVANT le build, gh compris.
@@ -80,8 +110,22 @@ if ! gh auth status >/dev/null 2>&1; then
 fi
 readonly TAG_DE_RELEASE="v$VERSION"
 if gh release view "$TAG_DE_RELEASE" -R "$DEPOT_GITHUB" >/dev/null 2>&1; then
-  echo "La release GitHub $TAG_DE_RELEASE existe deja : incrementer VERSION sur $BRANCHE_DE_PROD, pousser, relancer." >&2
-  exit 1
+  arreter_ou_signaler "La release GitHub $TAG_DE_RELEASE existe deja : incrementer VERSION sur $BRANCHE_DE_PROD, pousser, relancer."
+fi
+
+# Le webhook Discord, controle AVANT le build : l'annonce est la derniere etape, il ne
+# faut pas decouvrir a la fin qu'elle ne peut pas partir. L'URL n'est jamais affichee.
+# / The Discord webhook, checked BEFORE the build. The URL is never printed.
+webhook_discord="${DISCORD_WEBHOOK_RELEASE:-}"
+if [[ -z "$webhook_discord" && -f .env ]]; then
+  webhook_discord=$(sed -n "s/^DISCORD_WEBHOOK_RELEASE=['\"]\{0,1\}\([^'\" ]*\)['\"]\{0,1\} *$/\1/p" .env | tail -n 1)
+fi
+if [[ -z "$webhook_discord" ]]; then
+  arreter_ou_signaler "DISCORD_WEBHOOK_RELEASE est vide (ni dans l'environnement, ni dans .env) : l'annonce Discord ne pourrait pas partir."
+elif [[ "$webhook_discord" != https://discord.com/api/webhooks/* ]]; then
+  arreter_ou_signaler "DISCORD_WEBHOOK_RELEASE ne commence pas par https://discord.com/api/webhooks/ ."
+elif [[ "$webhook_discord" = */github || "$webhook_discord" = */slack ]]; then
+  arreter_ou_signaler "DISCORD_WEBHOOK_RELEASE finit par /github ou /slack : retirer ce suffixe (il impose un format sans texte ni image)."
 fi
 
 # Point de depart des notes : DEPUIS s'il est donne, sinon le dernier tag v* contenu dans ce
@@ -101,50 +145,39 @@ if ! git rev-parse --verify --quiet "$point_de_depart^{commit}" >/dev/null; then
   exit 1
 fi
 
-# Notes de release, ecrites AVANT le build : une erreur ici ne laisse pas d'image orpheline.
-# Les noms commencent par la date : l'ordre alphabetique est l'ordre chronologique.
-# / Release notes, written BEFORE the build. Names start with the date: alphabetical = chronological.
+# Notes de release et message Discord, ecrits AVANT le build : une erreur ici ne laisse pas
+# d'image orpheline. Le message Discord est garde hors du dossier temporaire : s'il ne part
+# pas, on peut le renvoyer a la main.
+# / Release notes and Discord message, written BEFORE the build. The Discord message is kept
+# outside the temp folder so it can be resent by hand.
 fichier_des_notes=$(mktemp)
 dossier_de_construction=$(mktemp -d)
 trap 'rm -rf "$dossier_de_construction" "$fichier_des_notes"' EXIT
+fichier_du_message_discord="${TMPDIR:-/tmp}/lespass-release-$TAG_DE_RELEASE-discord.json"
 
-mapfile -t changelogs_ajoutes < <(
-  git diff --diff-filter=A --name-only "$point_de_depart" "$commit_de_la_release" -- 'CHANGELOG/20*.md' | sort
-)
+# En verification, le script affiche aussi les notes et le message Discord, en couleurs,
+# avec les captures dessinees dans le terminal.
+# / In verification mode, the script also prints the notes and the Discord message.
+options_de_l_apercu=()
+if [[ "$MODE_VERIFICATION" = "1" ]]; then
+  options_de_l_apercu=(--apercu)
+fi
 
-lignes_migrations=()
-lignes_changements=()
-for chemin in "${changelogs_ajoutes[@]}"; do
-  contenu=$(git show "$commit_de_la_release:$chemin")
-  titre=$(sed -n 's/^# \(.*\)$/\1/p' <<< "$contenu" | head -n 1)
-  [[ -z "$titre" ]] && titre=$(basename "$chemin" .md)
-  ligne="- [$titre](https://github.com/$DEPOT_GITHUB/blob/$commit_de_la_release/$chemin)"
-  lignes_changements+=("$ligne")
-  if grep -q -i -E '^\*\*Migration[^*]*\*\* *Oui' <<< "$contenu"; then
-    lignes_migrations+=("$ligne")
-  fi
-done
+python3 scripts/notes_de_release.py \
+  --commit "$commit_de_la_release" \
+  --depuis "$point_de_depart" \
+  --version "$VERSION" \
+  --depot "$DEPOT_GITHUB" \
+  --image-docker "$IMAGE" \
+  --notes "$fichier_des_notes" \
+  --discord "$fichier_du_message_discord" \
+  "${options_de_l_apercu[@]}"
 
-{
-  if (( ${#lignes_migrations[@]} > 0 )); then
-    echo "## ⚠ Migrations"
-    echo ""
-    printf '%s\n' "${lignes_migrations[@]}"
-    echo ""
-  fi
-  echo "## Changements / Changes"
-  echo ""
-  if (( ${#lignes_changements[@]} > 0 )); then
-    printf '%s\n' "${lignes_changements[@]}"
-  else
-    echo "Aucun changelog ajoute depuis $point_de_depart. / No changelog added since $point_de_depart."
-  fi
-  echo ""
-  echo "---"
-  echo "Image : \`$IMAGE:$VERSION\` — commit \`${commit_de_la_release:0:12}\` — depuis \`$point_de_depart\`"
-} > "$fichier_des_notes"
-
-echo "Notes : ${#lignes_changements[@]} changelog(s), dont ${#lignes_migrations[@]} avec migration, depuis $point_de_depart."
+if [[ "$MODE_VERIFICATION" = "1" ]]; then
+  rm -f "$fichier_du_message_discord"
+  echo "Verification seulement : rien n'a ete construit, pousse, publie ni envoye."
+  exit 0
+fi
 
 options_de_construction=()
 if [[ "${REFAIRE_LA_BASE:-0}" = "1" ]]; then
@@ -182,3 +215,18 @@ gh release create "$TAG_DE_RELEASE" \
   --notes-file "$fichier_des_notes"
 
 echo "Release GitHub publiee : https://github.com/$DEPOT_GITHUB/releases/tag/$TAG_DE_RELEASE"
+
+# 6. Annonce Discord. Si elle echoue, l'image et la release sont deja publiees : renvoyer
+# seulement le message (commande affichee ci-dessous).
+# / 6. Discord announcement. If it fails, resend only the message.
+if curl --fail-with-body --silent --show-error \
+    -H "Content-Type: application/json" \
+    --data-binary "@$fichier_du_message_discord" \
+    "$webhook_discord" >/dev/null; then
+  echo "Annonce Discord envoyee."
+  rm -f "$fichier_du_message_discord"
+else
+  echo "L'annonce Discord n'est pas partie. Pour la renvoyer :" >&2
+  echo "  curl -H 'Content-Type: application/json' --data-binary @$fichier_du_message_discord \"\$DISCORD_WEBHOOK_RELEASE\"" >&2
+  exit 1
+fi

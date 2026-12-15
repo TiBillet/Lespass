@@ -9,7 +9,7 @@
 # goals, so they are declared as no-op targets and passed to the script.
 FAMILLES_E2E := $(shell sed -n 's/^ *\([a-z_]*\): famille E2E.*/\1/p' pytest.ini | tr '_' '-')
 FAMILLES_DEMANDEES := $(filter $(FAMILLES_E2E),$(MAKECMDGOALS))
-CIBLES := help test e2e e2e-visible coverage release env update update_nuit check secours secours-stop restore turbo-on turbo-off \
+CIBLES := help test e2e e2e-visible coverage release check-release env update update_nuit check secours secours-stop restore turbo-on turbo-off \
 	bench bench-preparer bench-recharger bench-rendre bench-arreter
 
 # Un mot inconnu arrete tout AVANT de lancer quoi que ce soit : sinon une faute de frappe
@@ -36,7 +36,8 @@ help:
 	@echo "  make e2e           E2E navigateur, parcours Stripe compris (stripe listen dans byobu)"
 	@echo "  make e2e-visible   E2E dans un Chromium visible sur l'ecran, ralenti, avec journal"
 	@echo "  make coverage      pytest + couverture du code (total + htmlcov/)"
-	@echo "  make release       MAINTENEUR : construit l'image d'origin/main et la pousse + release GitHub (REFAIRE_LA_BASE=1 : tout reconstruire ; DEPUIS=<sha> : la 1re fois)"
+	@echo "  make release       MAINTENEUR : construit l'image d'origin/main et la pousse + release GitHub + annonce Discord (REFAIRE_LA_BASE=1 : tout reconstruire ; DEPUIS=<sha> : la 1re fois)"
+	@echo "  make check-release MAINTENEUR : affiche les notes GitHub et le message Discord de la prochaine release, sans rien publier"
 	@echo "  make env           PROD : cree le .env (secrets generes, A_REMPLIR), les dossiers, et controle le serveur"
 	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image)"
 	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis)"
@@ -123,6 +124,12 @@ bench-arreter:
 # reconstruit tout (systeme, venv). / Maintainer's machine: builds and pushes origin/main.
 release:
 	@DEPUIS="$(DEPUIS)" bash scripts/release.sh
+
+# Machine du mainteneur : montre les notes GitHub et le message Discord de la prochaine
+# release (memes calculs que make release), sans rien construire, pousser ni envoyer.
+# / Maintainer's machine: shows the next release's notes and Discord message, publishes nothing.
+check-release:
+	@DEPUIS="$(DEPUIS)" bash scripts/release.sh --verification
 
 # Production uniquement : prepare le serveur (.env depuis env_prod_example, dossiers,
 # controles). Ne remplace jamais un .env existant ; relancable a volonte.

@@ -412,3 +412,257 @@ def test_second_rattrapage_ne_donne_rien_mais_relance_les_envois(
             noms_des_taches(taches_demandees)
             == ["envoyer_le_badge_vers_brevo_et_ghost"] * 2
         )
+
+
+# ---------------------------------------------------------------------------
+# La liste des personnes : filtre « Groupe » et action groupée
+# / The people list: "Groupe" filter and bulk action
+# ---------------------------------------------------------------------------
+
+URL_DE_LA_LISTE_DES_PERSONNES = "/admin/AuthBillet/humanuser/"
+NOM_DE_L_ACTION_DES_GROUPES = "ajouter_ou_retirer_d_un_groupe"
+
+
+def creer_une_personne_du_lieu(tenant):
+    """
+    Une personne visible dans la liste de l'admin : HumanUserManager ne montre que les
+    comptes dont `client_achat` contient le lieu.
+    / A person visible in the admin list (client_achat must hold the venue).
+    """
+    personne = creer_utilisateur()
+    personne.client_achat.add(tenant)
+    return personne
+
+
+@pytest.mark.parametrize("module_allume", [True, False])
+def test_le_filtre_et_l_action_des_groupes_suivent_le_module(
+    tenant, admin_user, module_allume
+):
+    from Administration.admin.openbadge import GroupeDeLaPersonneFilter
+    from Administration.admin.site import staff_admin_site
+    from AuthBillet.models import HumanUser
+
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=module_allume):
+        admin_des_personnes = staff_admin_site._registry[HumanUser]
+        requete = requete_d_un_admin(admin_user)
+        filtres = admin_des_personnes.get_list_filter(requete)
+        actions = admin_des_personnes.get_actions(requete)
+
+    assert (GroupeDeLaPersonneFilter in filtres) is module_allume
+    assert (NOM_DE_L_ACTION_DES_GROUPES in actions) is module_allume
+
+
+def test_le_filtre_groupe_ne_garde_que_les_membres_du_groupe(tenant, admin_user):
+    """
+    Le filtre est appelé directement, sur deux personnes seulement : la liste de l'admin
+    est paginée, une personne absente de la page ne prouverait rien.
+    / The filter is called directly: the admin list is paginated.
+    """
+    from Administration.admin.openbadge import GroupeDeLaPersonneFilter
+    from Administration.admin.site import staff_admin_site
+    from AuthBillet.models import HumanUser
+    from openbadge.models import AttributionDeBadge
+
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=True):
+        with taches_celery_enregistrees():
+            groupe = creer_un_badge()
+            membre_du_groupe = creer_une_personne_du_lieu(tenant)
+            hors_du_groupe = creer_une_personne_du_lieu(tenant)
+            AttributionDeBadge.objects.create(badge=groupe, user=membre_du_groupe)
+
+        requete = requete_d_un_admin(admin_user)
+        filtre = GroupeDeLaPersonneFilter(
+            requete,
+            {"groupe": str(groupe.uuid)},
+            HumanUser,
+            staff_admin_site._registry[HumanUser],
+        )
+        les_deux_personnes = HumanUser.objects.filter(
+            pk__in=[membre_du_groupe.pk, hors_du_groupe.pk]
+        )
+        personnes_gardees = list(
+            filtre.queryset(requete, les_deux_personnes).values_list("pk", flat=True)
+        )
+
+    assert personnes_gardees == [membre_du_groupe.pk]
+
+
+def test_la_liste_des_personnes_s_affiche_avec_le_filtre_groupe(tenant, admin_client):
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=True):
+        groupe = creer_un_badge()
+        reponse = admin_client.get(
+            URL_DE_LA_LISTE_DES_PERSONNES, {"groupe": str(groupe.uuid)}
+        )
+
+    assert reponse.status_code == 200
+    assert groupe.nom in reponse.content.decode()
+
+
+def test_l_action_affiche_d_abord_l_ecran_sans_rien_changer(tenant, admin_client):
+    from openbadge.models import AttributionDeBadge
+
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=True):
+        groupe = creer_un_badge()
+        personne = creer_une_personne_du_lieu(tenant)
+
+        reponse = admin_client.post(
+            URL_DE_LA_LISTE_DES_PERSONNES,
+            {
+                "action": NOM_DE_L_ACTION_DES_GROUPES,
+                "_selected_action": [str(personne.pk)],
+            },
+        )
+
+        contenu = reponse.content.decode()
+        assert reponse.status_code == 200
+        assert 'data-testid="openbadge-groupe-ecran"' in contenu
+        assert personne.email in contenu
+        assert not AttributionDeBadge.objects.filter(badge=groupe).exists()
+
+
+def test_l_action_ajoute_les_personnes_au_groupe_et_les_envoie_vers_brevo_et_ghost(
+    tenant, admin_client, admin_user, django_capture_on_commit_callbacks
+):
+    from fabriques_panier import noms_des_taches
+    from openbadge.models import AttributionDeBadge
+
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=True):
+        groupe = creer_un_badge()
+        premiere_personne = creer_une_personne_du_lieu(tenant)
+        seconde_personne = creer_une_personne_du_lieu(tenant)
+
+        with taches_celery_enregistrees() as taches_demandees:
+            with django_capture_on_commit_callbacks(execute=True):
+                reponse = admin_client.post(
+                    URL_DE_LA_LISTE_DES_PERSONNES,
+                    {
+                        "action": NOM_DE_L_ACTION_DES_GROUPES,
+                        "_selected_action": [
+                            str(premiere_personne.pk),
+                            str(seconde_personne.pk),
+                        ],
+                        "post": "yes",
+                        "groupe": str(groupe.uuid),
+                        "operation": "ajouter",
+                    },
+                )
+
+        assert reponse.status_code == 302, reponse.content.decode()[:2000]
+        attributions = AttributionDeBadge.objects.filter(badge=groupe)
+        assert sorted(attribution.user_id for attribution in attributions) == sorted(
+            [premiere_personne.pk, seconde_personne.pk]
+        )
+        for attribution in attributions:
+            assert attribution.origine == AttributionDeBadge.ADMIN
+            assert attribution.attribue_par_id == admin_user.pk
+        assert (
+            noms_des_taches(taches_demandees)
+            == ["envoyer_le_badge_vers_brevo_et_ghost"] * 2
+        )
+
+
+def test_l_action_retire_les_personnes_du_groupe_et_garde_les_autres(
+    tenant, admin_client
+):
+    from openbadge.models import AttributionDeBadge
+
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=True):
+        with taches_celery_enregistrees():
+            groupe = creer_un_badge()
+            personne_retiree = creer_une_personne_du_lieu(tenant)
+            personne_gardee = creer_une_personne_du_lieu(tenant)
+            AttributionDeBadge.objects.create(badge=groupe, user=personne_retiree)
+            AttributionDeBadge.objects.create(badge=groupe, user=personne_gardee)
+
+        reponse = admin_client.post(
+            URL_DE_LA_LISTE_DES_PERSONNES,
+            {
+                "action": NOM_DE_L_ACTION_DES_GROUPES,
+                "_selected_action": [str(personne_retiree.pk)],
+                "post": "yes",
+                "groupe": str(groupe.uuid),
+                "operation": "retirer",
+            },
+        )
+
+        assert reponse.status_code == 302, reponse.content.decode()[:2000]
+        membres_restants = AttributionDeBadge.objects.filter(badge=groupe)
+        assert [attribution.user_id for attribution in membres_restants] == [
+            personne_gardee.pk
+        ]
+
+
+def test_l_action_sans_groupe_choisi_revient_a_l_ecran_avec_l_erreur(
+    tenant, admin_client
+):
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=True):
+        personne = creer_une_personne_du_lieu(tenant)
+
+        reponse = admin_client.post(
+            URL_DE_LA_LISTE_DES_PERSONNES,
+            {
+                "action": NOM_DE_L_ACTION_DES_GROUPES,
+                "_selected_action": [str(personne.pk)],
+                "post": "yes",
+                "operation": "ajouter",
+            },
+        )
+
+    assert reponse.status_code == 200
+    assert 'data-testid="openbadge-groupe-erreur-groupe"' in reponse.content.decode()
+
+
+def test_l_action_sur_toute_la_liste_filtree_garde_la_selection_entiere(
+    tenant, admin_client
+):
+    """
+    « Tout sélectionner » : l'écran renvoie `select_across` et l'URL filtrée, pas un pk par
+    personne. Le second envoi touche donc toute la liste filtrée, même les personnes hors de
+    la page (une seule case cochée ici).
+    / "Select all": the screen posts back select_across and the filtered URL.
+    """
+    from openbadge.models import AttributionDeBadge
+
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=True):
+        with taches_celery_enregistrees():
+            groupe_de_depart = creer_un_badge()
+            groupe_d_arrivee = creer_un_badge()
+            premiere_personne = creer_une_personne_du_lieu(tenant)
+            seconde_personne = creer_une_personne_du_lieu(tenant)
+            AttributionDeBadge.objects.create(
+                badge=groupe_de_depart, user=premiere_personne
+            )
+            AttributionDeBadge.objects.create(
+                badge=groupe_de_depart, user=seconde_personne
+            )
+
+            url_filtree = (
+                f"{URL_DE_LA_LISTE_DES_PERSONNES}?groupe={groupe_de_depart.uuid}"
+            )
+            donnees_de_la_selection = {
+                "action": NOM_DE_L_ACTION_DES_GROUPES,
+                "_selected_action": [str(premiere_personne.pk)],
+                "select_across": "1",
+            }
+            ecran = admin_client.post(url_filtree, donnees_de_la_selection)
+            contenu_de_l_ecran = ecran.content.decode()
+            assert 'name="select_across" value="1"' in contenu_de_l_ecran
+            assert f'action="{url_filtree}"' in contenu_de_l_ecran
+
+            reponse = admin_client.post(
+                url_filtree,
+                {
+                    **donnees_de_la_selection,
+                    "post": "yes",
+                    "groupe": str(groupe_d_arrivee.uuid),
+                    "operation": "ajouter",
+                },
+            )
+
+        assert reponse.status_code == 302, reponse.content.decode()[:2000]
+        membres_du_groupe_d_arrivee = AttributionDeBadge.objects.filter(
+            badge=groupe_d_arrivee
+        )
+        assert sorted(
+            attribution.user_id for attribution in membres_du_groupe_d_arrivee
+        ) == sorted([premiere_personne.pk, seconde_personne.pk])

@@ -21,13 +21,17 @@ ressources fait refuser le démarrage de Django (admin.E039).
 - BadgeAdmin : les badges du lieu, leurs détenteurs, le bouton de rattrapage.
 - DemandeDeBadgeAdmin : les demandes « Je veux ce badge », à accepter ou refuser.
 - AttributionDeBadgeInline : la liste « Badges » de la fiche utilisateur (HumanUserAdmin).
+- GroupeDeLaPersonneFilter et afficher_ou_appliquer_le_choix_du_groupe : le filtre « Groupe »
+  et l'action groupée « Ajouter ou retirer d'un groupe » de la liste des personnes
+  (HumanUserAdmin).
 - BadgesADonnerInline et ses classes filles : l'onglet « Badges » des fiches des sources
   (billets, pass, adhésions, événements, tâches, plannings, ressources).
 """
 
+from django import forms
 from django.contrib import admin, messages
 from django.db import models, transaction
-from django.shortcuts import redirect
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
@@ -35,7 +39,11 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 from unfold.admin import TabularInline
 from unfold.decorators import action, display
-from unfold.widgets import UnfoldAdminColorInputWidget
+from unfold.widgets import (
+    UnfoldAdminColorInputWidget,
+    UnfoldAdminRadioSelectWidget,
+    UnfoldAdminSelectWidget,
+)
 
 from Administration.admin.base import ModelAdmin
 from Administration.admin.site import staff_admin_site
@@ -528,3 +536,205 @@ class AttributionDeBadgeInline(TabularInline):
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)
+
+
+# ---------------------------------------------------------------------------
+# La liste des personnes : filtre « Groupe » et action groupée
+# / The people list: "Groupe" filter and bulk action
+# ---------------------------------------------------------------------------
+
+
+class GroupeDeLaPersonneFilter(admin.SimpleListFilter):
+    """
+    Le filtre « Groupe » de la liste des personnes : ne garde que les membres d'un groupe.
+    / The "Groupe" filter of the people list: keeps only the members of one group.
+
+    LOCALISATION : Administration/admin/openbadge.py
+
+    Ajouté par HumanUserAdmin.get_list_filter (Administration/admin_tenant.py), seulement
+    si le module est actif. La relation `attributions_de_badges` part du compte (schéma
+    public) vers une table du lieu : elle ne marche que dans le schéma d'un lieu, ce qui
+    est toujours le cas dans l'admin.
+    / Added by HumanUserAdmin.get_list_filter when the module is on.
+    """
+
+    title = pgettext_lazy("openbadge", "Groupe")
+    parameter_name = "groupe"
+
+    def lookups(self, request, model_admin):
+        choix_des_groupes = []
+        for groupe in Badge.objects.all():
+            choix_des_groupes.append((str(groupe.uuid), groupe.nom))
+        return choix_des_groupes
+
+    def queryset(self, request, queryset):
+        uuid_du_groupe_choisi = self.value()
+        if uuid_du_groupe_choisi is None:
+            return queryset
+        # Une seule attribution par groupe et par personne (contrainte du modèle) :
+        # pas de doublon, donc pas besoin de distinct().
+        # / One award per group and person: no duplicates, no distinct() needed.
+        return queryset.filter(
+            attributions_de_badges__badge__uuid=uuid_du_groupe_choisi
+        )
+
+
+class FormulaireDuChoixDuGroupe(forms.Form):
+    """
+    Le formulaire de l'écran « Ajouter ou retirer d'un groupe » : le groupe, et l'opération.
+    / The form of the "Add to or remove from a group" screen.
+
+    LOCALISATION : Administration/admin/openbadge.py
+
+    Un Form Django, et pas un serializer : c'est le seul mécanisme de l'admin.
+    / A Django Form: the only mechanism available in the admin.
+    """
+
+    AJOUTER = "ajouter"
+    RETIRER = "retirer"
+
+    groupe = forms.ModelChoiceField(
+        queryset=Badge.objects.all(),
+        label=pgettext_lazy("openbadge", "Groupe"),
+        required=True,
+        widget=UnfoldAdminSelectWidget(
+            attrs={"data-testid": "openbadge-choix-du-groupe"}
+        ),
+    )
+
+    operation = forms.ChoiceField(
+        label=_("Opération"),
+        choices=[
+            (AJOUTER, _("Ajouter les personnes au groupe")),
+            (RETIRER, _("Retirer les personnes du groupe")),
+        ],
+        initial=AJOUTER,
+        required=True,
+        widget=UnfoldAdminRadioSelectWidget(
+            attrs={"data-testid": "openbadge-choix-de-l-operation"}
+        ),
+    )
+
+
+# Nombre maximal d'emails listés sur l'écran. Au-delà, on écrit « et N autres ».
+# Une sélection de « toute la liste » peut compter des milliers de personnes.
+# / Max emails listed on the screen. A "select all" can hold thousands of people.
+NOMBRE_D_EMAILS_AFFICHES_SUR_L_ECRAN = 20
+
+
+def afficher_ou_appliquer_le_choix_du_groupe(model_admin, request, queryset):
+    """
+    L'action groupée « Ajouter ou retirer d'un groupe » de la liste des personnes.
+    / The "Add to or remove from a group" bulk action of the people list.
+
+    LOCALISATION : Administration/admin/openbadge.py
+    Gabarit : Administration/templates/admin/openbadge/choisir_le_groupe.html
+
+    Appelée par HumanUserAdmin.ajouter_ou_retirer_d_un_groupe (Administration/admin_tenant.py).
+    Fonction hors de la classe : Unfold enveloppe les méthodes d'un ModelAdmin.
+
+    FLUX (comme la confirmation de suppression de Django) :
+    1. 1er POST de la liste (l'admin lance l'action) : l'écran est rendu, rien ne change ;
+    2. 2e POST de l'écran (`post=yes`) : formulaire valide → ajout ou retrait, message, et
+       retour à la liste ; formulaire refusé → l'écran revient, avec l'erreur.
+
+    Ajouter : attribuer_un_badge (origine ADMIN, attribue_par = l'admin). Le post_save de
+    AttributionDeBadge (openbadge/signals.py) pousse chaque personne vers Brevo et Ghost.
+    Une personne déjà dans le groupe ne change pas.
+    Retirer : les attributions sont supprimées, quelle que soit leur origine, comme dans
+    l'onglet de la fiche. Rien n'est retiré chez Brevo ni chez Ghost.
+    / Add: one award per person, pushed by the post_save signal. Remove: awards are deleted,
+    nothing is removed from Brevo or Ghost.
+
+    :param model_admin: HumanUserAdmin
+    :param request: la requête de l'action
+    :param queryset: les personnes cochées
+    :return: la réponse de l'écran, ou None pour revenir à la liste
+    """
+    confirmation_envoyee = request.POST.get("post") == "yes"
+    if confirmation_envoyee:
+        formulaire = FormulaireDuChoixDuGroupe(request.POST)
+    else:
+        formulaire = FormulaireDuChoixDuGroupe()
+
+    pks_des_personnes = list(queryset.values_list("pk", flat=True))
+
+    if confirmation_envoyee and formulaire.is_valid():
+        groupe_choisi = formulaire.cleaned_data["groupe"]
+        operation_choisie = formulaire.cleaned_data["operation"]
+
+        if operation_choisie == FormulaireDuChoixDuGroupe.AJOUTER:
+            nombre_de_membres_avant = AttributionDeBadge.objects.filter(
+                badge=groupe_choisi, user__pk__in=pks_des_personnes
+            ).count()
+            with transaction.atomic():
+                for personne in queryset:
+                    attribuer_un_badge(
+                        personne,
+                        groupe_choisi,
+                        AttributionDeBadge.ADMIN,
+                        attribue_par=request.user,
+                    )
+            nombre_de_membres_apres = AttributionDeBadge.objects.filter(
+                badge=groupe_choisi, user__pk__in=pks_des_personnes
+            ).count()
+            nombre_de_personnes_ajoutees = (
+                nombre_de_membres_apres - nombre_de_membres_avant
+            )
+            messages.success(
+                request,
+                _("%(nombre)s personne(s) ajoutée(s) au groupe « %(groupe)s ».")
+                % {"nombre": nombre_de_personnes_ajoutees, "groupe": groupe_choisi.nom},
+            )
+            return None
+
+        nombre_de_lignes_supprimees, _detail_par_modele = (
+            AttributionDeBadge.objects.filter(
+                badge=groupe_choisi, user__pk__in=pks_des_personnes
+            ).delete()
+        )
+        messages.success(
+            request,
+            _(
+                "%(nombre)s personne(s) retirée(s) du groupe « %(groupe)s ». "
+                "Rien n'est retiré chez Brevo ni chez Ghost : faites-le aussi à la main chez eux."
+            )
+            % {"nombre": nombre_de_lignes_supprimees, "groupe": groupe_choisi.nom},
+        )
+        return None
+
+    emails_affiches = list(
+        queryset.order_by("email").values_list("email", flat=True)[
+            :NOMBRE_D_EMAILS_AFFICHES_SUR_L_ECRAN
+        ]
+    )
+    nombre_de_personnes_non_affichees = len(pks_des_personnes) - len(emails_affiches)
+
+    options_du_modele = model_admin.model._meta
+    url_de_la_liste = reverse(
+        f"{model_admin.admin_site.name}:{options_du_modele.app_label}_{options_du_modele.model_name}_changelist"
+    )
+    contexte_de_l_ecran = {
+        **model_admin.admin_site.each_context(request),
+        "title": _("Ajouter ou retirer d'un groupe"),
+        "opts": options_du_modele,
+        "form": formulaire,
+        # L'écran renvoie à la liste la sélection telle qu'elle est arrivée : les cases
+        # cochées, `select_across` (« tout sélectionner ») et l'URL avec les filtres.
+        # Django refait alors le même queryset. INDISPENSABLE : réécrire un pk par
+        # personne dépasserait la limite de 1000 champs d'un POST
+        # (DATA_UPLOAD_MAX_NUMBER_FIELDS) dès qu'on sélectionne toute une grande liste.
+        # / The screen posts the selection back as it came: ticked boxes, select_across
+        # and the filtered URL. One pk per person would exceed the 1000-field POST limit.
+        "nom_de_l_action": request.POST.get("action", ""),
+        "cases_cochees": request.POST.getlist("_selected_action"),
+        "selection_de_toute_la_liste": request.POST.get("select_across", "0"),
+        "url_de_l_envoi": request.get_full_path(),
+        "nombre_de_personnes_cochees": len(pks_des_personnes),
+        "emails_affiches": emails_affiches,
+        "nombre_de_personnes_non_affichees": nombre_de_personnes_non_affichees,
+        "url_de_la_liste": url_de_la_liste,
+    }
+    return render(
+        request, "admin/openbadge/choisir_le_groupe.html", contexte_de_l_ecran
+    )

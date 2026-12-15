@@ -19,7 +19,7 @@ from AuthBillet.models import TibilletUser, Wallet
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Event, PostalAddress, Tag, Configuration
 from BaseBillet.models import Price, Product, OptionGenerale, Membership, Paiement_stripe, LigneArticle, Reservation, \
-    PriceSold, Ticket, ProductFormField, PromotionalCode, PaymentMethod, SaleOrigin
+    PriceSold, Ticket, ProductFormField, PromotionalCode, PaymentMethod, SaleOrigin, PRIX_VENDU_MAXIMUM
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_vente import (
     ajouter_article,
@@ -764,7 +764,7 @@ class ReservationValidator(serializers.Serializer):
                                     })
 
                                 # Validation du montant maximum / Maximum amount validation
-                                if amount > Decimal('999999.99'):
+                                if amount > PRIX_VENDU_MAXIMUM:
                                     raise serializers.ValidationError({
                                         custom_amount_key: [_('The amount is too high.')]
                                     })
@@ -1304,7 +1304,7 @@ class MembershipValidator(serializers.Serializer):
                 raise serializers.ValidationError(_('The amount must be greater than the minimum amount.'))
 
             # Validation du montant maximum / Maximum amount validation
-            if amount > Decimal('999999.99'):
+            if amount > PRIX_VENDU_MAXIMUM:
                 raise serializers.ValidationError(_('The amount is too high.'))
 
         # Création/Récupération de l'utilisateur après validation des champs

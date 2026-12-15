@@ -1,8 +1,8 @@
 {% load i18n l10n static tibitags %}
 {# hx-on::before-request : chaque nouvel envoi efface les erreurs du précédent. Une réponse #}
-{# réussie ne remplace que #target_formbricks : sans ça, l'ancienne erreur resterait affichée. #}
-{# / Each new request clears the previous errors (a success only replaces #target_formbricks). #}
-<form id="membership-form" hx-post="/memberships/" hx-target="#target_formbricks"
+{# réussie ne remplace que #adhesion-reponse : sans ça, l'ancienne erreur resterait affichée. #}
+{# / Each new request clears the previous errors (a success only replaces #adhesion-reponse). #}
+<form id="membership-form" hx-post="/memberships/" hx-target="#adhesion-reponse"
       hx-on::before-request="document.getElementById('adhesion-erreurs').innerHTML = ''"
       class="d-flex flex-column h-100"
       data-loading-target="#tibillet-spinner"
@@ -20,7 +20,9 @@
             <div>{{ product.long_description | safe }}</div>
         {% endif %}
 
-        <div id="target_formbricks"></div>
+        {# Zone de la reponse du serveur : validation manuelle en attente ou adhesion gratuite confirmee. #}
+        {# / Server response area: pending manual validation or confirmed free membership. #}
+        <div id="adhesion-reponse"></div>
         <input type="hidden" name="product" value="{{ product.uuid }}">
 
         <!-- prix -->
@@ -65,7 +67,7 @@
                                    type="number"
                                    name="custom_amount_{{ price.uuid }}"
                                    min="{{ price.prix|unlocalize }}"
-                                   max="999999.99"
+                                   max="9999.99"
                                    step="0.10"
                                    placeholder="{% trans "Enter the amount (minimum" %} {{ price.prix }}€)"
                                    aria-describedby="custom-amount-help-{{ price.uuid }}"
@@ -170,7 +172,7 @@
                                    type="number"
                                    name="custom_amount_{{ price.uuid }}"
                                    min="{{ price.prix|unlocalize }}"
-                                   max="999999.99"
+                                   max="9999.99"
                                    step="0.10"
                                    placeholder="{% trans "Enter the amount (minimum" %} {{ price.prix }}€)"
                                    aria-describedby="custom-amount-help-{{ price.uuid }}"
@@ -487,8 +489,10 @@
                                 okFreePrice = false;
                                 input.classList.add('is-invalid');
                                 input.focus();
-                            } else if (input && parseFloat(input.value) > 999999.99) {
-                                // Montant trop élevé / Amount too high
+                            } else if (input && parseFloat(input.value) > 9999.99) {
+                                // Montant trop élevé. Même borne que PRIX_VENDU_MAXIMUM (BaseBillet/models.py) :
+                                // au-delà, la base refuse le prix vendu.
+                                // / Amount too high. Same bound as PRIX_VENDU_MAXIMUM (BaseBillet/models.py).
                                 okFreePrice = false;
                                 input.classList.add('is-invalid');
                                 input.focus();

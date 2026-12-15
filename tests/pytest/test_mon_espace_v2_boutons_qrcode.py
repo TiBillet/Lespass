@@ -57,7 +57,7 @@ from django_tenants.test.cases import FastTenantTestCase
 from django_tenants.test.client import TenantClient
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import Configuration, FormbricksConfig
+from BaseBillet.models import Configuration
 from Customers.models import Client
 from crowds.models import CrowdConfig
 from QrcodeCashless.models import CarteCashless
@@ -212,7 +212,6 @@ class TestMonEspaceV2BoutonsQrCode(FastTenantTestCase):
         """
         Configuration.clear_cache()
         CrowdConfig.clear_cache()
-        FormbricksConfig.clear_cache()
 
     def creer_un_utilisateur(
         self, prefixe_de_l_email, email_valide=True, est_superuser=False

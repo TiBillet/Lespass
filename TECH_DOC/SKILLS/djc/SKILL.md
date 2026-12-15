@@ -1149,6 +1149,7 @@ Chaque feature, correction ou changement notable produit **un fichier par chanti
 
 **Date :** 2026-07-15
 **Migration :** Non   (si Oui : nom de la migration + commande)
+**Documentation :** https://doc.tibillet.coop/docs/<slug-de-la-page>   (ou « Aucune page : <raison> »)
 
 ## Resume / Summary
 **Quoi / What :** description courte de ce qui a change (bilingue).
@@ -1158,6 +1159,16 @@ Chaque feature, correction ou changement notable produit **un fichier par chanti
 | Fichier / File | Changement / Change |
 |---|---|
 | `module/file.py` | Description courte |
+
+### Captures / Screenshots
+![Ce que montre l'image](images/AAAA-MM-JJ-slug/01-nom.jpg)
+
+### Documentation
+
+Ce qui a change dans la page de doc, en une ou deux phrases, pour un lieu qui la lit.
+/ What changed in the doc page, in one or two sentences.
+
+(Paragraphes suivants, facultatifs : details pour le mainteneur, captures a refaire...)
 
 ---
 
@@ -1183,6 +1194,50 @@ Chaque feature, correction ou changement notable produit **un fichier par chanti
 4. **Flag migration** toujours renseigne (Oui/Non) dans l'entete.
 5. **Vue chronologique** = le prefixe date des noms de fichiers + `git log`. Pas de gros fichier `CHANGELOG.md` unique (supprime), pas de sous-dossier `TEST_OK` (les tests auto sont la garantie ; les scenarios manuels restent une doc de reference).
 6. **Refactoring interne sans impact utilisateur** : creer quand meme le fichier, avec la mention « Refactoring interne / Internal refactoring ».
+7. **Toujours une capture d'ecran** pour un changement visible (admin, page publique, mail,
+   caisse). On la prend dans le vrai navigateur (MCP `claude-in-chrome`, sur
+   `https://lespass.tibillet.localhost/`), ce qui sert aussi de verification visuelle.
+   - Rangement : `CHANGELOG/images/AAAA-MM-JJ-slug/NN-nom.jpg` (un dossier par fichier de
+     CHANGELOG, meme slug). Le `.md` y renvoie en chemin relatif :
+     `![...](images/AAAA-MM-JJ-slug/01-nom.jpg)`.
+   - Capture **pleine resolution** (`screenshot` + `save_to_disk: true`, **sans** `scale` : une
+     capture reduite est enregistree reduite).
+   - **Flouter les donnees personnelles** avant de ranger l'image : l'e-mail de l'admin en bas
+     de la barre laterale d'Unfold (`convert in.jpg -region 288x66+0+703 -blur 0x10 out.jpg`
+     sur une capture de 1396x769). Montrer des comptes de demo (`@example.org`), pas de vrais.
+   - Ne rien valider qui part vers l'exterieur (Brevo, Ghost, Stripe, mails) juste pour une
+     capture : s'arreter a l'ecran, ou choisir une operation sans effet externe.
+8. **Toujours pointer la page de documentation ET dire ce qui y a change.**
+   - Ligne `**Documentation :**` de l'entete : l'URL de la page (ou « aucune page : <raison> »).
+   - Section `### Documentation` (au-dessus du `---`) : **son premier paragraphe** dit, en
+     francais, en une ou deux phrases, ce qui a change dans la page (« Nouvelle sous-section
+     ... », « Captures refaites ... »), pour un lieu qui la lit. Pas d'URL dedans (elle est deja
+     dans l'entete). La ligne anglaise `/ ...` vient juste apres. Les details pour le
+     mainteneur (slug garde, captures a refaire) vont dans un paragraphe SUIVANT.
+   - Pourquoi ce format compte : `make release` (`scripts/notes_de_release.py`) lit la ligne
+     `**Documentation :**`, le premier paragraphe de `### Documentation`, la ligne « Quoi » et la
+     premiere capture `images/...` de chaque CHANGELOG. Il les met dans les notes de la release
+     GitHub et dans l'annonce Discord. `make check-release` montre le resultat sans rien publier.
+   - Mettre la page a jour si le changement la rend fausse ou incomplete.
+   - **La doc n'a pas change** (pas de page concernee, ou page deja juste) : pas de section
+     `### Documentation`. L'entete suffit (« aucune page : <raison> » ou l'URL de la page).
+     Sinon l'annonce Discord afficherait un changement de doc qui n'existe pas. La doc utilisateur vit sur
+   **`https://doc.tibillet.coop/`** (CMS EmDash, collection `docs`). Elle n'est **plus** sur
+   `notes.liiib.re` (Docs / La Suite) : ne plus y ecrire.
+   - Acces : MCP EmDash (`https://doc.tibillet.coop/_emdash/api/mcp`, a brancher avec
+     `claude mcp add --transport http emdash https://doc.tibillet.coop/_emdash/api/mcp`, puis
+     `/mcp` pour s'authentifier) ou, a defaut, le CLI deja connecte :
+     `npx -y emdash@1.8.0 <commande> --url https://doc.tibillet.coop` (`search`, `content get`,
+     `media upload`, `content update`). Voir le skill `emdash-cli`.
+   - **Modifier en Portable Text brut** (`content get --raw`, inserer ses blocs, `content update
+     --rev <_rev> --file page.json`) : repasser toute la page par le Markdown peut abimer les
+     blocs existants. Garder tels quels les blocs qu'on ne touche pas (images, citations de
+     relecture). Une image = `{"_type": "image", "alt": ..., "asset": {"url": <url du media>,
+     "_ref": <id du media>}}` apres `media upload`.
+   - Ne jamais changer le **slug** d'une page (les liens de l'admin et des CHANGELOG y pointent).
+   - Ecrire avec les **mots de l'ecran** (libelles reels de l'interface, en gras).
+   - Verifier la page publiee dans le navigateur (titres, images en 200).
+   - Le CHANGELOG dit ce qui a change dans la doc, et ce qui reste a refaire (captures perimees).
 
 ## i18n (Traductions FR/EN)
 

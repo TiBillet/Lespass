@@ -56,7 +56,7 @@ from AuthBillet.utils import get_or_create_user, get_client_ip
 from fedow_core.exceptions import CarteIntrouvable
 from AuthBillet.views import activate
 from BaseBillet.models import Configuration, Ticket, Product, Event, Tag, Paiement_stripe, Membership, Reservation, \
-    FormbricksConfig, FormbricksForms, FederatedPlace, Carrousel, LigneArticle, PriceSold, \
+    FederatedPlace, Carrousel, LigneArticle, PriceSold, \
     Price, PaymentMethod, PostalAddress, SaleOrigin, ProductFormField, GhostConfig, BrevoConfig, \
     FederationConfiguration, MembershipProduct
 from BaseBillet.tasks import create_membership_invoice_pdf, send_membership_invoice_to_email, \
@@ -342,9 +342,6 @@ def get_context(request):
             meta_url = f"https://{meta.get_primary_domain().domain}"
             cache.set('meta_url', meta_url, 3600 * 24)
 
-    # Formbricks existe ?
-    formbricks_config = FormbricksConfig.get_solo()
-
     context = {
         "base_template": base_template,
         "page": request.GET.get('page', 1),
@@ -362,7 +359,6 @@ def get_context(request):
         "maptiler_key": cle_maptiler_a_exposer(),
         "header": True,
         # "tenant": connection.tenant,
-        "formbricks_api_host": formbricks_config.api_host,
         "mode_test": True if os.environ.get('TEST') == '1' else False,
         # Delai avant l'overlay de chargement, en millisecondes (commun/loading.html).
         # 400 est un seuil de VISIBILITE, pas de confort : une page publique doit
@@ -4684,21 +4680,6 @@ class EventMVT(viewsets.ViewSet):
             return reponse_avec_les_erreurs
 
         # Le formulaire est valide.
-        # Vérification de la demande de fomulaire supplémentaire avec Formbricks
-        for product in validator.products:
-            if product.formbricksform.exists():
-                formbicks_form: FormbricksForms = product.formbricksform.first()  # On prend le premier.
-                formbricks_config = FormbricksConfig.get_solo()
-                checkout_stripe = validator.checkout_link if validator.checkout_link else None
-                context = {'form': {'apiHost': formbricks_config.api_host,
-                                    'trigger_name': formbicks_form.trigger_name,
-                                    'environmentId': formbicks_form.environmentId, },
-                           'reservation': validator.reservation,
-                           'checkout_stripe': checkout_stripe,
-                           }
-
-                return render(request, "fonctionnel/event/formbricks.html", context=context)
-
         # SI on a un besoin de paiement, on redirige vers :
         if validator.checkout_link:
             logger.debug("validator reservation OK, get checkout link -> redirect")
@@ -5355,21 +5336,6 @@ class MembershipMVT(viewsets.ViewSet):
             return reponse_avec_les_erreurs
 
         # Le formulaire est valide.
-        # Vérification de la demande de fomulaire supplémentaire avec Formbricks
-        as_formbricks = membership_validator.price.product.formbricksform.exists()
-        if as_formbricks:
-            formbicks_form: FormbricksForms = membership_validator.price.product.formbricksform.first()
-            formbricks_config = FormbricksConfig.get_solo()
-            membership: Membership = membership_validator.membership
-            checkout_stripe = membership_validator.checkout_stripe_url
-            context = {'form': {'apiHost': formbricks_config.api_host,
-                                'trigger_name': formbicks_form.trigger_name,
-                                'environmentId': formbicks_form.environmentId, },
-                       'membership': membership,
-                       'checkout_stripe': checkout_stripe,
-                       }
-            return render(request, "fonctionnel/adhesion/formbricks.html", context=context)
-
         if membership_validator.price.manual_validation:
             # Dans le cas d'une validation manuelle, on affiche un message dans l'offcanvas via un template partiel
             membership: Membership = membership_validator.membership
@@ -5495,7 +5461,6 @@ class MembershipMVT(viewsets.ViewSet):
         '''
         La fonction qui va chercher le formulaire d'inscription.
         - Redirige vers le bon tenant si il faut
-        - Fait apparaitre formbricks si besoin
         - Renvoie une page 404 personnalisée si le produit n'existe pas
         '''
         try:

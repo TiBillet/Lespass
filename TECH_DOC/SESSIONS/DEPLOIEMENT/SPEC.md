@@ -77,6 +77,27 @@ un même `.env`, la dernière ligne gagne).
    Première release (aucun tag `v*` avant ce commit) : `make release DEPUIS=<sha ou tag>`
    obligatoire. Si seule cette étape échoue, l'image est déjà poussée : relancer la commande
    `gh release create` à la main.
+   Chaque ligne porte aussi le lien `**Documentation :**` du CHANGELOG et sa première capture
+   (`CHANGELOG/images/…`, servie par `raw.githubusercontent.com` au commit de la release).
+7. Annonce la release sur Discord (ajout du 2026-12-15) : une phrase d'accueil, puis un cadre
+   (embed) par CHANGELOG, avec le titre en français, la ligne « Quoi », le lien vers la doc et
+   la capture. Au plus 10 cadres : ceux qui ont une capture ou une doc passent en premier, les
+   autres sont listés en lignes dans le texte. Notes et message sont fabriqués par
+   `scripts/notes_de_release.py` (tests : `tests/pytest/test_notes_de_release.py`).
+   L'URL du webhook est lue dans `DISCORD_WEBHOOK_RELEASE` (environnement, sinon `.env`),
+   contrôlée **avant** le build. C'est un webhook Discord normal, **sans** `/github` : ce
+   suffixe impose le format GitHub (« New release published », sans texte ni image). Si
+   l'envoi échoue, le script affiche la commande `curl` pour renvoyer le message, gardé dans
+   `/tmp/lespass-release-v<VERSION>-discord.json`.
+
+Chaque cadre et chaque ligne des notes reprennent aussi « ce qui a changé dans la doc » : le
+premier paragraphe de la section `### Documentation` du CHANGELOG (ligne « 📖 »).
+
+**`make check-release`** fait les mêmes calculs (fetch, `VERSION`, contrôles, notes, message)
+et **affiche** les notes GitHub et le message Discord dans le terminal, en couleurs, avec les
+captures dessinées en demi-blocs (ImageMagick), sans rien construire, pousser, publier ni
+envoyer. Les contrôles qui bloqueraient une release (version déjà publiée, webhook absent) y
+deviennent des avertissements. `DEPUIS=<tag>` marche aussi : `make check-release DEPUIS=v2.5.4`.
 
 `REFAIRE_LA_BASE=1 make release` ajoute `--pull --no-cache` : `python:3.11` retéléchargé,
 système et venv reconstruits. Réservé aux grosses mises à jour : sinon chaque release repousse et

@@ -214,13 +214,6 @@
     <!-- SweetAlert2 : Bibliothèque pour les alertes et modales élégantes -->
     <script defer src="{% static 'commun/js/sweetalert2@11.js' %}"></script>
 
-    <!-- Formbricks : Système de formulaires et sondages (si configuré) -->
-    {# Pas de formbricks dans l'apercu admin (pages/admin_apercu.py) : script #}
-    {# tiers inutile la, et recharge a chaque frappe. / No formbricks in the admin preview. #}
-    {% if formbricks_api_host and not apercu_admin %}
-        <script src="{{ formbricks_api_host }}/js/formbricks.umd.cjs" async></script>
-    {% endif %}
-
     <script type="module">
         import * as ThemeSwitcher from '{% static "commun/js/theme-switcher.mjs" %}'
         import * as LanguageSwitcher from '{% static "commun/js/language-switcher.mjs" %}'

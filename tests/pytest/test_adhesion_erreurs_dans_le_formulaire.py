@@ -77,6 +77,35 @@ def test_un_refus_s_affiche_dans_le_formulaire_sans_recharger_la_page(tenant):
         assert not Membership.objects.filter(price=adhesion.tarif).exists()
 
 
+def test_un_prix_libre_au_dessus_du_maximum_est_refuse_dans_le_formulaire(tenant):
+    """
+    Un prix libre plus grand que PRIX_VENDU_MAXIMUM (9 999,99 €) est refusé par le validateur.
+    Sans ce refus, l'écriture du PriceSold déborde la colonne (numeric(6, 2)) : la base lève
+    « numeric field overflow » et la personne reçoit une erreur 500.
+    / A free price above PRIX_VENDU_MAXIMUM is refused by the validator, before the PriceSold
+    write would overflow its numeric(6, 2) column.
+    """
+    from BaseBillet.models import Membership
+
+    with tenant_context(tenant):
+        adhesion = creer_adhesion(prix="1.00", prix_libre=True)
+
+        # 12 000 € : plus que 9 999,99 €, mais sous l'ancien plafond de 999 999,99 €.
+        # / 12,000 €: above 9,999.99 € but below the former 999,999.99 € cap.
+        reponse = envoyer_le_formulaire(
+            adhesion.tarif, **{f"custom_amount_{adhesion.tarif.uuid}": "12000"},
+        )
+
+        # Le refus s'affiche dans le formulaire, pas en erreur 500.
+        # / The refusal is shown in the form, not as a 500 error.
+        assert reponse.status_code == 200
+        assert reponse["HX-Retarget"] == "#adhesion-erreurs"
+
+        # Aucune adhésion « en attente de paiement » n'est créée.
+        # / No "waiting for payment" membership is created.
+        assert not Membership.objects.filter(price=adhesion.tarif).exists()
+
+
 def test_plusieurs_erreurs_s_affichent_en_liste_pas_en_liste_python(tenant):
     with tenant_context(tenant):
         adhesion = creer_adhesion()

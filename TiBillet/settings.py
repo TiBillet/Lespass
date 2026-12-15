@@ -637,7 +637,7 @@ TEMPLATES = [
 # / TiBillet documentation address. The ONLY place it is written. Python:
 # settings.DOCUMENTATION_URL, template: {{ DOCUMENTATION_URL }}. A render without
 # the request (Celery email, render_to_string without request) must pass it itself.
-DOCUMENTATION_URL = "https://notes.liiib.re/docs/a65fc672-d634-4f49-bec3-212439df49eb/"
+DOCUMENTATION_URL = "https://doc.tibillet.coop/"
 
 WSGI_APPLICATION = 'TiBillet.wsgi.application'
 
@@ -1030,8 +1030,8 @@ UNFOLD = {
     # confort, mais la seconde moitie de la navigation.
     # get_tabs() les derive des memes sections que get_sidebar_navigation(),
     # ce qui garantit qu'une page ajoutee a un module apparait aux deux
-    # endroits sans double saisie. Les deux barres historiques (Formbricks,
-    # Parametres/Cles API/Webhooks) y sont conservees telles quelles.
+    # endroits sans double saisie. Les barres historiques (Parametres/Cles
+    # API/Webhooks) y sont conservees telles quelles.
     # / Tabs are derived from the same sections as the sidebar. Since the
     #   sidebar now shows one link per module, these tabs are the only way
     #   to reach a module's other pages.

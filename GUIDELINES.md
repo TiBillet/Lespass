@@ -484,6 +484,16 @@ la main ».
 - **Migration :** toujours renseigner Oui ou Non.
 - **Refactoring sans impact utilisateur :** creer quand meme le fichier, avec la mention
   « Refactoring interne / Internal refactoring ».
+- **Capture d'ecran :** tout changement visible a sa capture, rangee dans
+  `CHANGELOG/images/AAAA-MM-JJ-slug/` et affichee dans le fichier en chemin relatif. Donnees
+  personnelles floutees.
+- **Documentation :** l'entete pointe la page de doc concernee, sur
+  `https://doc.tibillet.coop/` (EmDash), et une section `### Documentation` dit en une ou deux
+  phrases ce qui y a change (premier paragraphe, en francais). La page est mise a jour si le
+  changement la rend fausse ou incomplete. `make release` reprend ces lignes, la ligne « Quoi »
+  et la premiere capture dans les notes GitHub et l'annonce Discord (`make check-release` pour
+  voir le resultat). Detail (acces MCP/CLI, edition sans casser la page) : skill `djc`, section
+  « CHANGELOG Workflow ».
 - Pas de gros `CHANGELOG.md` unique : l'ordre chronologique vient du prefixe date et de
   `git log`.
 
@@ -494,6 +504,7 @@ Format :
 
 **Date :** 2026-07-15
 **Migration :** Non   (si Oui : nom de la migration + commande)
+**Documentation :** https://doc.tibillet.coop/docs/<slug-de-la-page>
 
 ## Resume / Summary
 **Quoi / What :** description courte de ce qui a change.

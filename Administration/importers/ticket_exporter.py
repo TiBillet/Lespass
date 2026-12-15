@@ -58,7 +58,8 @@ class TicketExportResource(resources.ModelResource):
     # Ticket fields
     numero_uuid = Field(attribute='numero_uuid', column_name='numero_uuid')
 
-    # Formbricks fields
+    # Champs d'identification de la personne et de la reservation
+    # / Person and reservation identification fields
     email = Field(attribute='reservation__user_commande__email', column_name='email')
     user_id = Field(column_name='userId')
     reservation_uuid = Field(attribute='reservation__uuid', column_name='reservation_uuid')

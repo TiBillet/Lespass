@@ -12,7 +12,7 @@ from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Max
 
-from BaseBillet.models import Event, PostalAddress, Tag, OptionGenerale, LigneArticle, Price, PriceSold, Product, ProductFormField, Reservation, Membership
+from BaseBillet.models import Event, PostalAddress, Tag, OptionGenerale, LigneArticle, Price, PriceSold, Product, ProductFormField, Reservation, Membership, PRIX_VENDU_MAXIMUM
 from BaseBillet.models_vente import Vente
 from booking.models import Resource
 from BaseBillet.services_vente import (
@@ -2082,7 +2082,7 @@ class ReservationCreateSerializer(serializers.Serializer):
                 prix_hors_bornes = (
                     not prix_saisi.is_finite()
                     or prix_saisi < 0
-                    or prix_saisi > Decimal('999999.99')
+                    or prix_saisi > PRIX_VENDU_MAXIMUM
                 )
                 if prix_hors_bornes:
                     raise serializers.ValidationError({"reservedTicket": message_prix_invalide})

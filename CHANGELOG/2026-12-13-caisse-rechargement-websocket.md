@@ -2,6 +2,7 @@
 
 **Date :** 2026-12-13
 **Migration :** Non
+**Documentation :** https://doc.tibillet.coop/docs/modifier-la-caisse-depuis-la-caisse (section « Les autres caisses suivent »)
 **Spec :** `TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/CHANTIER-05-rechargement-par-websocket.md`
 
 ## Résumé / Summary
@@ -24,6 +25,12 @@
 Nouvelle chaîne à traduire (msgid FR) : « Articles de la caisse mis à jour. »
 
 **Déploiement :** Daphne ne recharge pas les consumers à chaud : redémarrer (`supervisorctl restart daphne`, en dev `rsp`).
+
+
+### Documentation
+
+Section « Les autres caisses suivent » : les autres caisses se mettent à jour seules, dès qu'elles sont libres.
+/ Section on other terminals updating themselves when free.
 
 ---
 

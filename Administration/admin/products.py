@@ -62,7 +62,6 @@ from BaseBillet.models import (
     FutProduct,
     CategorieProduct,
     Price,
-    FormbricksForms,
     ProductFormField,
     Tva,
     ResourceProduct,
@@ -1620,21 +1619,8 @@ class ProductAdmin(ModelAdmin):
             nouveau_champ.product = nouveau_produit
             nouveau_champ.save()
 
-        # 5. DUPLICATION DES FORMULAIRES FORMBRICKS (FormbricksForms)
-        # 5. DUPLICATION OF FORMBRICKS FORMS (FormbricksForms)
-
-        # Si le produit utilise des formulaires Formbricks, on les duplique aussi
-        # If the product uses Formbricks forms, we duplicate them as well
-        for formulaire_fb_original in produit_source.formbricksform.all():
-            nouveau_formulaire_fb = FormbricksForms.objects.get(
-                pk=formulaire_fb_original.pk
-            )
-            nouveau_formulaire_fb.pk = None
-            nouveau_formulaire_fb.product = nouveau_produit
-            nouveau_formulaire_fb.save()
-
-        # 6. PASS : SES ÉVÉNEMENTS ET LEUR PRIX (EvenementDuPass)
-        # 6. PASS: ITS EVENTS AND THEIR PRICE
+        # 5. PASS : SES ÉVÉNEMENTS ET LEUR PRIX (EvenementDuPass)
+        # 5. PASS: ITS EVENTS AND THEIR PRICE
 
         # Puis la même synchronisation qu'à l'enregistrement d'un pass : prix du tarif et
         # rattachement aux événements (la copie n'est pas publiée, elle n'est pas vendue).

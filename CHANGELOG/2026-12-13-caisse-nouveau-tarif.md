@@ -2,6 +2,7 @@
 
 **Date :** 2026-12-13
 **Migration :** Non
+**Documentation :** https://doc.tibillet.coop/docs/modifier-la-caisse-depuis-la-caisse (section 3, « Les tarifs »)
 **Spec :** `TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/CHANTIER-04-nouveau-tarif.md`
 
 ## Résumé / Summary
@@ -20,6 +21,18 @@
 | `tests/pytest/test_panneau_article_mode_gerant.py` | +9 tests, +1 cas 403 (fixe, prix libre, erreur, aide, au litre, prix libre au volume refusé, fût, adhésion) |
 
 Nouvelles chaînes à traduire (msgid FR) : « Nouveau tarif », « Ajouter », « Prix libre », « le client choisit le montant ; celui saisi est le minimum », « Tarif « %(nom)s » créé », « Tarif « %(nom)s » créé : %(prix)s € minimum », le texte d'aide « Ici, un tarif se crée en euros… administration. », le texte d'aide raccourci « Les ventes déjà faites gardent leur prix… au nouveau. », « Nouveau tarif €%(unite)s », « le client paie la quantité servie, saisie à chaque vente », « Un tarif au poids ou au volume ne peut pas être en prix libre. », « Le tarif d'une adhésion se crée dans l'administration… ».
+
+
+### Captures / Screenshots
+
+Le cadre « Nouveau tarif » / The « Nouveau tarif » box :
+
+![Le cadre « Nouveau tarif »](images/2026-12-12-caisse-mode-edition/04-tarifs.jpg)
+
+### Documentation
+
+Sous-section « Les tarifs » : changer un prix, créer un tarif fixe, en prix libre ou au poids et au volume.
+/ Subsection on prices: change a price, create a fixed, open or per-weight/volume price.
 
 ---
 

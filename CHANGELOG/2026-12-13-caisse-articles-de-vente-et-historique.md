@@ -2,6 +2,7 @@
 
 **Date :** 2026-12-13
 **Migration :** Non
+**Documentation :** https://doc.tibillet.coop/docs/modifier-la-caisse-depuis-la-caisse (sections 6 et « Une trace de chaque modification »)
 **Spec :** `TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/CHANTIER-06-articles-de-vente-et-historique.md`
 
 ## Résumé / Summary
@@ -32,6 +33,18 @@
 | `tests/pytest/test_vente_en_points.py` | 0,50 € accepté pour un article de caisse (nouvelle règle) |
 
 Nouvelles chaînes à traduire (msgid FR) : « Seuls les articles de vente se modifient depuis la caisse. », « Une adhésion se modifie dans l'administration… », « Un billet se modifie dans l'administration… », « Cet article est géré par TiBillet ou dans l'administration. », « Cet article se modifie dans l'administration. », « Seuls les articles de vente se rangent depuis la caisse. », « Depuis la caisse : %(message)s », « tarif « %(nom)s » : %(avant)s → %(apres)s %(unite)s », « catégorie : %(avant)s → %(apres)s », « TVA : %(avant)s → %(apres)s %% », « couleur : … », « icône : … », « aucune », « créée pour l'article « %(article)s » », « créé avec l'article « %(article)s » », « ajouté au point de vente « %(nom)s » », « TVA : … (appliquée depuis la catégorie « %(categorie)s ») ».
+
+
+### Captures / Screenshots
+
+Une tuile hors vente renvoie à l'administration / A non-sale tile points to the admin :
+
+![Une tuile hors vente renvoie à l'administration](images/2026-12-12-caisse-mode-edition/07-article-hors-vente.jpg)
+
+### Documentation
+
+Sections « Ce qui reste dans l'administration » et « Une trace de chaque modification » : articles de vente seulement, historique de l'administration.
+/ Sections on what stays in the admin and on the admin history.
 
 ---
 

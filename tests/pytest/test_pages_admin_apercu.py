@@ -1231,21 +1231,3 @@ def test_bornes_de_l_apercu_identiques_a_celles_du_modele():
         maximum = [v.limit_value for v in validateurs if isinstance(v, MaxValueValidator)][0]
         assert (champs[nom].min_value, champs[nom].max_value) == (minimum, maximum), nom
 
-
-def test_l_apercu_ne_charge_pas_formbricks(tenant, admin_client, nettoyer_pages_apercu):
-    """Meme configure pour le lieu, formbricks n'est pas charge dans l'apercu."""
-    from types import SimpleNamespace
-    from unittest import mock
-
-    page = _creer_page(tenant, "formbricks")
-    faux_reglage = SimpleNamespace(api_host="https://formbricks.exemple.org")
-
-    with mock.patch("BaseBillet.views.FormbricksConfig.get_solo", return_value=faux_reglage):
-        reponse = admin_client.post(
-            reverse("staff_admin:pages_bloc_apercu"),
-            {"modele": "FAQ:", "page": str(page.pk), "titre": "Q"},
-        )
-
-    contenu = reponse.content.decode()
-    assert "bloc-apercu-iframe" in contenu
-    assert "formbricks.umd.cjs" not in contenu

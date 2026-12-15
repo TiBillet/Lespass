@@ -1199,10 +1199,9 @@ def _construire_sections_modules(request):
 
     # La section « Outils externes » de la sidebar a ete demontee :
     #   - Cle API + Webhook -> onglets de la page « Paramètres » (UNFOLD["TABS"]).
-    #   - Formbricks -> retire du menu (le ModelAdmin reste enregistre).
     #   - Brevo -> deplace dans la section « Newsletter » (ci-dessus).
     # / The sidebar "External tools" section was dismantled: API key + webhook moved
-    # to the Settings page tabs, Formbricks removed from the menu, Brevo moved to
+    # to the Settings page tabs, Brevo moved to
     # the Newsletter section.
 
     # --- Root seulement : Root Configuration ---
@@ -1976,11 +1975,10 @@ def _onglets_hors_modules():
 
     LOCALISATION : Administration/admin/dashboard.py
 
-    - Formbricks : formulaires et reglages.
     - Parametres : la Configuration du lieu, les cles API et les webhooks.
     - Rapports et alertes : les reglages des envois (comptabilite) et le journal
       des alertes (app alertes).
-      Ces trois modeles n'ont aucun lien de base de donnees entre eux : ce ne
+      Ces modeles n'ont aucun lien de base de donnees entre eux : ce ne
       sont donc PAS des inlines, mais bien des onglets de navigation.
     / No DB relation between these models: they are navigation tabs.
 
@@ -1995,40 +1993,21 @@ def _onglets_hors_modules():
     Pour qu'une barre s'affiche sur un FORMULAIRE, il faut une entree dict
     portant « detail »: True.
 
-    Or Configuration et FormbricksConfig sont des singletons django-solo :
-    ils rendent un formulaire A L'URL DE LISTE. Avec la seule chaine, leur
+    Or Configuration est un singleton django-solo :
+    il rend un formulaire A L'URL DE LISTE. Avec la seule chaine, sa
     barre ne s'affichait donc JAMAIS — et comme « Parametres » est la seule
     page du groupe presente dans le rail, « Cles API » et « Webhooks »
     n'etaient atteignables que par la recherche. Un cul-de-sac.
     / Unfold matches a string entry only on changelists; a form needs a dict
-      with "detail": True. Both singletons render a form at their list URL,
-      so their tab bar never appeared and the sibling pages were unreachable.
+      with "detail": True. The singleton renders a form at its list URL,
+      so its tab bar never appeared and the sibling pages were unreachable.
 
-    On cite donc ces deux modeles DEUX fois : la chaine (inoffensive) et le
+    On cite donc ce modele DEUX fois : la chaine (inoffensive) et le
     dict qui fait le travail.
 
     :return: liste de groupes d'onglets au format Unfold
     """
     return [
-        {
-            "models": [
-                # FormbricksConfig est un singleton : voir le commentaire
-                # ci-dessus. / Singleton, see the docstring above.
-                {"name": "BaseBillet.formbricksconfig", "detail": True},
-                "BaseBillet.formbricksconfig",
-                "BaseBillet.formbricksforms",
-            ],
-            "items": [
-                {
-                    "title": _("Formulaires"),
-                    "link": _safe_rev("staff_admin:BaseBillet_formbricksforms_changelist"),
-                },
-                {
-                    "title": _("Réglages"),
-                    "link": _safe_rev("staff_admin:BaseBillet_formbricksconfig_changelist"),
-                },
-            ],
-        },
         {
             "models": [
                 # Configuration est un singleton : sans cette entree dict, la

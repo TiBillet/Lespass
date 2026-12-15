@@ -2,6 +2,7 @@
 
 **Date :** 2026-12-12
 **Migration :** Non
+**Documentation :** https://doc.tibillet.coop/docs/modifier-la-caisse-depuis-la-caisse (sections 1 et 2)
 **Spec :** `TECH_DOC/SESSIONS/MODE_EDITION_CAISSE/SPEC.md` (chantier 01)
 
 ## Résumé / Summary
@@ -40,6 +41,22 @@
 | `tests/pytest/test_panneau_article_mode_gerant.py`, `test_stock_negatif.py`, `test_stock_unite_saisie_pos.py` | adaptés : plus de clic long |
 
 Nouvelles chaînes à traduire (msgid FR) : « Modifier », « Terminer », « Mode édition : touchez une tuile pour la modifier, appuyez puis glissez pour la déplacer. », « Vous pouvez bloquer la vente avec le bouton Modifier, en touchant cet article. », « Un élément est envoyé deux fois. », « Un élément est introuvable. », « Aucun article à ranger. », « Aucune catégorie à ranger. ».
+
+
+### Captures / Screenshots
+
+Le bouton « Modifier » en mode gérant / The « Modifier » button :
+
+![Le bouton « Modifier » en mode gérant](images/2026-12-12-caisse-mode-edition/01-ecran-de-vente.jpg)
+
+Le mode édition : bandeau, TVA et compte sur les tuiles, tuile « + » / Edit mode :
+
+![Le mode édition : bandeau, TVA et compte sur les tuiles, tuile « + »](images/2026-12-12-caisse-mode-edition/02-mode-edition.jpg)
+
+### Documentation
+
+Nouvelle page « Modifier la caisse depuis la caisse (mode édition) » : entrer en mode édition, ranger les tuiles et les catégories au doigt. Les pages « Créer des articles » et « Créer des catégories d'articles » y renvoient.
+/ New page on the POS edit mode; the article and category pages link to it.
 
 ---
 
