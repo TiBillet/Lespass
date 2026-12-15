@@ -42,6 +42,12 @@
 # la branche ; MIGRER=1 force la migration, MIGRER=0 la saute (deja faite a la main) ;
 # EXECUTEUR=standard migre un lieu apres l'autre ; COMPLET=1 force la voie avec image
 # meme sans migration.
+# PREVENIR_PAR_MAIL=1 (pose par make update_nuit) : a la fin, un mail a ADMIN_EMAIL dit si
+# la mise a jour a reussi, echoue ou n'avait rien a faire (gestionnaire de sortie
+# a_la_sortie, commande manage.py mail_mise_a_jour).
+# Avec CIBLE, l'image tibillet/lespass:latest doit etre la release de CIBLE (meme commit,
+# meme VERSION), quelle que soit la voie : une release faite apres la programmation, sans
+# reprogrammer la nuit, fait refuser la mise a jour (scripts/verifier_image_de_release.sh).
 # / On failure, run make update again. Two marker files in logs/ track progress.
 #
 # CE QUE LE SCRIPT NE FAIT PAS (« grosse mise a jour », voir la spec) : dependances,
@@ -78,10 +84,78 @@ supervisorctl() {
     docker exec "$CONTENEUR" /usr/bin/supervisorctl -c /DjangoFiles/supervisor/supervisord.conf "$@"
 }
 
+# La raison d'un arret est gardee pour le mail de fin (a_la_sortie).
+# / The stop reason is kept for the end mail.
+raison_de_l_arret=""
 arreter() {
+    raison_de_l_arret="$1"
     echo "" >&2
     echo "ARRET : $1" >&2
     exit 1
+}
+
+# Si le script s'arrete entre un TTIN et son TTOU (etape 7), gunicorn garderait un worker
+# de trop : a_la_sortie le rend.
+# / If the script stops between a TTIN and its TTOU (step 7), a_la_sortie gives it back.
+un_ttin_attend_son_ttou="non"
+rendre_le_worker_en_trop() {
+    if [ "$un_ttin_attend_son_ttou" = "oui" ]; then
+        supervisorctl signal TTOU gunicorn || true
+    fi
+}
+
+# Le resultat, pose aux deux sorties normales : « rien_a_faire » (deja a jour) et
+# « reussie » (fin). Toute autre sortie (arreter, plantage imprevu sous set -e) vaut
+# « echouee ».
+# / Result set at the two normal exits; any other exit counts as a failure.
+resultat_de_la_mise_a_jour=""
+heure_de_debut=$(date +%s)
+
+# Mail de fin, seulement si PREVENIR_PAR_MAIL=1. Il part par Django, dans le conteneur
+# lespass_django (le serveur n'a pas de serveur mail). Si le conteneur ne repond pas, le
+# mail ne part pas : le journal reste dans logs/. Jamais d'arret ici.
+# / End mail, only if PREVENIR_PAR_MAIL=1, through Django in lespass_django. Never stops.
+prevenir_par_mail() {
+    local resultat="$1"
+    if [ "${PREVENIR_PAR_MAIL:-0}" != "1" ]; then
+        return 0
+    fi
+    local version_visee="?"
+    if [ -n "${commit_cible:-}" ]; then
+        version_visee=$(git show "$commit_cible:VERSION" 2>/dev/null \
+            | sed -n "s/^VERSION=['\"]\{0,1\}\([^'\" ]*\)['\"]\{0,1\} *$/\1/p") || true
+    fi
+    local ancien="${commit_actuel:-?}"
+    local nouveau="${commit_cible:-?}"
+    # Laisser tee finir d'ecrire le journal avant d'en lire la fin.
+    # / Let tee finish writing the log before reading its end.
+    sleep 1
+    if tail -n 80 "${FICHIER_JOURNAL:-/dev/null}" | docker exec -i -w /DjangoFiles "$CONTENEUR" \
+        poetry run python manage.py mail_mise_a_jour \
+        --resultat "$resultat" \
+        --serveur "$(hostname)" \
+        --version-lespass "${version_visee:-?}" \
+        --ancien-commit "${ancien:0:12}" \
+        --nouveau-commit "${nouveau:0:12}" \
+        --duree "$(( $(date +%s) - heure_de_debut ))" \
+        --raison "$raison_de_l_arret" \
+        --journal "${FICHIER_JOURNAL:-?}"; then
+        return 0
+    fi
+    echo "Le mail de fin n'est pas parti (conteneur $CONTENEUR, ADMIN_EMAIL, config mail ?)." >&2
+}
+
+# Le SEUL gestionnaire de sortie du script : rendre un worker en trop, puis prevenir.
+# Il tourne a toute sortie : fin normale, arreter, plantage imprevu (set -e).
+# / The script's ONLY exit handler: give back an extra worker, then notify.
+a_la_sortie() {
+    local code_de_sortie=$?
+    rendre_le_worker_en_trop
+    local resultat="echouee"
+    if [ "$code_de_sortie" = "0" ]; then
+        resultat="${resultat_de_la_mise_a_jour:-reussie}"
+    fi
+    prevenir_par_mail "$resultat" || true
 }
 
 # Vrai si gunicorn, daphne ET celery sont en RUNNING.
@@ -128,6 +202,7 @@ umask 022
 FICHIER_JOURNAL="logs/mise_a_jour_$(date +%F_%Hh%M).journal"
 exec > >(tee -a "$FICHIER_JOURNAL") 2>&1
 echo "== make update — $(date '+%F %T') — journal : $FICHIER_JOURNAL"
+trap a_la_sortie EXIT
 
 exec 9>logs/mise_a_jour.lock
 if ! flock -n 9; then
@@ -220,9 +295,28 @@ dernier_commit_deploye=$(cat "$MARQUEUR_DEPLOYE" 2>/dev/null || true)
 
 if [ "$commit_actuel" = "$commit_cible" ] && [ "$dernier_commit_deploye" = "$commit_cible" ]; then
     echo "Deja a jour ($branche_suivie, ${commit_cible:0:12}). Rien a faire."
+    resultat_de_la_mise_a_jour="rien_a_faire"
     exit 0
 fi
 echo "Mise a jour vers $branche_suivie : ${commit_actuel:0:12} -> ${commit_cible:0:12}"
+
+# Mise a jour programmee (CIBLE) : l'image latest doit etre la release de CIBLE, quelle que
+# soit la voie. Une release faite apres la programmation sans reprogrammer la nuit est
+# refusee ici, avant toute modification. Le pull n'a aucun effet sur la prod.
+# / Scheduled update: latest must be CIBLE's release, whatever the path. Nothing changed yet.
+if [ -n "${CIBLE:-}" ]; then
+    echo "== docker pull $IMAGE (controle de la release)"
+    # Docker Hub peut ne pas repondre la nuit. L'image a deja ete tiree et verifiee a la
+    # programmation : si le pull echoue, le controle tranche sur l'image locale. Une
+    # release faite entre-temps reste vue, sauf si son pull echoue aussi. La voie avec
+    # image (etape 5) garde un pull strict.
+    # / If the pull fails, the check runs on the local image (already pulled when scheduled).
+    docker pull "$IMAGE" || echo "docker pull impossible : controle sur l'image deja presente."
+    if ! controle_de_l_image=$(bash scripts/verifier_image_de_release.sh "$commit_cible" 2>&1); then
+        arreter "$controle_de_l_image Rien n'a ete modifie."
+    fi
+    echo "$controle_de_l_image"
+fi
 
 # Ce qui part en prod, ecrit dans le journal : sans release dans la voie courte, c'est la
 # seule trace de ce qui a ete deploye.
@@ -395,10 +489,10 @@ fi
 if [ "$voie" = "image" ]; then
     echo "== docker pull $IMAGE"
     docker pull "$IMAGE"
-    commit_de_l_image=$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE")
-    if [ "$commit_de_l_image" != "$commit_cible" ]; then
-        arreter "$IMAGE vient du commit « $commit_de_l_image », pas de ${commit_cible:0:12} : lancer make release sur la machine du mainteneur."
+    if ! controle_de_l_image=$(bash scripts/verifier_image_de_release.sh "$commit_cible" 2>&1); then
+        arreter "$controle_de_l_image Lancer make release sur la machine du mainteneur."
     fi
+    echo "$controle_de_l_image"
 
     echo "== Conteneur $CONTENEUR_DE_MAJ"
     "${COMPOSE[@]}" run -d "${option_terminal[@]}" --no-deps --name "$CONTENEUR_DE_MAJ" \
@@ -495,15 +589,8 @@ if [ "$nombre_d_anciens_workers" -eq 0 ]; then
     arreter "aucun worker gunicorn trouve sous le PID $pid_du_maitre."
 fi
 
-# Si le script s'arrete entre un TTIN et son TTOU, gunicorn garderait un worker de trop.
-# / If the script stops between a TTIN and its TTOU, give the extra worker back.
-un_ttin_attend_son_ttou="non"
-rendre_le_worker_en_trop() {
-    if [ "$un_ttin_attend_son_ttou" = "oui" ]; then
-        supervisorctl signal TTOU gunicorn || true
-    fi
-}
-trap rendre_le_worker_en_trop EXIT
+# Un worker en trop (entre un TTIN et son TTOU) est rendu par a_la_sortie, en tete de script.
+# / An extra worker is given back by a_la_sortie, at the top of the script.
 
 compter_les_anciens_encore_vivants() {
     local workers_actuels
@@ -573,7 +660,6 @@ while [ "$anciens_encore_vivants" -gt 0 ]; do
     anciens_encore_vivants=$(compter_les_anciens_encore_vivants)
     echo "Tour $nombre_de_tours : encore $anciens_encore_vivants ancien(s) worker(s)"
 done
-trap - EXIT
 
 
 # ---------------------------------------------------------------------------------------
@@ -630,6 +716,10 @@ if ! tous_les_services_tournent; then
 fi
 
 echo "$commit_cible" > "$MARQUEUR_DEPLOYE"
+# La prod est a jour a partir d'ici : un echec du menage qui suit ne doit pas faire dire
+# « ECHOUEE » au mail de fin.
+# / The prod is up to date from here: a failed cleanup must not turn the mail into a failure.
+resultat_de_la_mise_a_jour="reussie"
 
 # Le pull a detague l'ancienne latest. `image prune` retire les images sans tag que plus
 # aucun conteneur n'utilise : celle du conteneur de prod reste, tant qu'il n'est pas recree.
@@ -637,6 +727,7 @@ echo "$commit_cible" > "$MARQUEUR_DEPLOYE"
 # les autres piles de l'hote ne sont pas touchees.
 # / Prune untagged release images only; the prod container's image stays.
 echo "== Menage des anciennes images de release"
-docker image prune -f --filter "label=org.opencontainers.image.revision"
+docker image prune -f --filter "label=org.opencontainers.image.revision" \
+    || echo "Menage des images impossible (sans effet sur la prod)."
 
 echo "Mise a jour terminee : ${commit_cible:0:12}."

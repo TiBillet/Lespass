@@ -28,8 +28,11 @@ contain " / " are no longer cut in the Discord announcement.
 | `TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md` | Étape 8 et contrôle de `check-release` |
 
 Règles :
-- `PROD_SSH` : `ssh://utilisateur@serveur:port/dossier` (port facultatif, 22 par défaut) ou
-  `alias:/dossier` (alias de `~/.ssh/config`). Vide : pas d'invite. Mal formé : avertissement.
+- `PROD_SSH` : `ssh://utilisateur@serveur:port/dossier` (port facultatif) ou
+  `alias:/dossier` (alias de `~/.ssh/config`). Sans port écrit, pas d'option `-p` : ssh prend le
+  port de la config ssh, ou 22. Vide : pas d'invite. Mal formé : avertissement.
+- L'annonce Discord dit « Lespass X est publiée » (et non « en ligne ») : la prod n'est mise à
+  jour que la nuit, sur « ok ».
 - Seuls `ok`, `o`, `oui` programment. Entrée seule : rien. Sans terminal : pas d'invite.
 - L'annulation est dans le script envoyé par ssh, pas dans `update_nuit` : le serveur exécute
   le Makefile d'avant la mise à jour. Chaque tâche annulée est affichée.

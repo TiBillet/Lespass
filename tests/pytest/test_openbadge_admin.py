@@ -666,3 +666,46 @@ def test_l_action_sur_toute_la_liste_filtree_garde_la_selection_entiere(
         assert sorted(
             attribution.user_id for attribution in membres_du_groupe_d_arrivee
         ) == sorted([premiere_personne.pk, seconde_personne.pk])
+
+
+def test_l_ajout_groupe_ignore_les_membres_deja_dans_le_groupe(
+    tenant, admin_client, django_capture_on_commit_callbacks
+):
+    """
+    Une personne déjà dans le groupe n'est ni ajoutée une 2e fois, ni renvoyée vers
+    Brevo et Ghost : seule la nouvelle personne part.
+    / An existing member is neither duplicated nor pushed again.
+    """
+    from fabriques_panier import noms_des_taches
+    from openbadge.models import AttributionDeBadge
+
+    with tenant_context(tenant), configuration_modifiee(module_openbadge=True):
+        with taches_celery_enregistrees():
+            groupe = creer_un_badge()
+            deja_membre = creer_une_personne_du_lieu(tenant)
+            nouvelle_personne = creer_une_personne_du_lieu(tenant)
+            AttributionDeBadge.objects.create(badge=groupe, user=deja_membre)
+
+        with taches_celery_enregistrees() as taches_demandees:
+            with django_capture_on_commit_callbacks(execute=True):
+                reponse = admin_client.post(
+                    URL_DE_LA_LISTE_DES_PERSONNES,
+                    {
+                        "action": NOM_DE_L_ACTION_DES_GROUPES,
+                        "_selected_action": [
+                            str(deja_membre.pk),
+                            str(nouvelle_personne.pk),
+                        ],
+                        "post": "yes",
+                        "groupe": str(groupe.uuid),
+                        "operation": "ajouter",
+                    },
+                )
+
+        assert reponse.status_code == 302, reponse.content.decode()[:2000]
+        assert AttributionDeBadge.objects.filter(badge=groupe, user=deja_membre).count() == 1
+        attribution_nouvelle = AttributionDeBadge.objects.get(
+            badge=groupe, user=nouvelle_personne
+        )
+        assert noms_des_taches(taches_demandees) == ["envoyer_le_badge_vers_brevo_et_ghost"]
+        assert taches_demandees[0][1] == (str(attribution_nouvelle.uuid),)

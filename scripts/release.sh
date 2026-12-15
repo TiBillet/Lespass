@@ -142,7 +142,9 @@ if [[ -z "$prod_ssh" && -f .env ]]; then
   prod_ssh=$(sed -n "s/^PROD_SSH=['\"]\{0,1\}\([^'\" ]*\)['\"]\{0,1\} *$/\1/p" .env | tail -n 1)
 fi
 machine_de_prod=""
-port_de_prod="22"
+# Vide : pas d'option -p, ssh prend le port de ~/.ssh/config (alias) ou 22.
+# / Empty: no -p option, ssh uses ~/.ssh/config (alias) or 22.
+port_de_prod=""
 dossier_de_prod=""
 if [[ "$prod_ssh" == ssh://* ]]; then
   adresse_de_prod="${prod_ssh#ssh://}"
@@ -159,8 +161,14 @@ elif [[ "$prod_ssh" == *:/* ]]; then
   machine_de_prod="${prod_ssh%%:*}"
   dossier_de_prod="${prod_ssh#*:}"
 fi
+options_du_port_ssh=()
+port_affiche="celui de la config ssh"
+if [[ -n "$port_de_prod" ]]; then
+  options_du_port_ssh=(-p "$port_de_prod")
+  port_affiche="$port_de_prod"
+fi
 if [[ -n "$prod_ssh" ]]; then
-  if [[ -z "$machine_de_prod" || "$dossier_de_prod" = "/" || ! "$port_de_prod" =~ ^[0-9]+$ ]]; then
+  if [[ -z "$machine_de_prod" || "$dossier_de_prod" = "/" || ! "$port_de_prod" =~ ^[0-9]*$ ]]; then
     arreter_ou_signaler "PROD_SSH mal forme. Attendu : ssh://utilisateur@serveur:port/dossier (ou alias:/dossier)."
     machine_de_prod=""
   fi
@@ -202,7 +210,7 @@ FIN_DU_SCRIPT
 
 lancer_sur_la_prod() {
   # $1 : « controle » ou « programmer ». / $1: "controle" or "programmer".
-  ssh -p "$port_de_prod" -o ConnectTimeout=10 "$machine_de_prod" \
+  ssh "${options_du_port_ssh[@]}" -o ConnectTimeout=10 "$machine_de_prod" \
     bash -s -- "$dossier_de_prod" "$1" <<< "$SCRIPT_DE_LA_PROD"
 }
 
@@ -257,7 +265,7 @@ if [[ "$MODE_VERIFICATION" = "1" ]]; then
   if [[ -z "$machine_de_prod" ]]; then
     echo "PROD_SSH vide ou mal forme : make release ne proposera pas de mise en prod."
   else
-    echo "Serveur : $machine_de_prod, port $port_de_prod, dossier $dossier_de_prod"
+    echo "Serveur : $machine_de_prod, port $port_affiche, dossier $dossier_de_prod"
     echo "Controle en lecture seule (rien n'est programme) :"
     if ! lancer_sur_la_prod controle; then
       echo "Attention : le controle du serveur de prod a echoue (voir ci-dessus)."
@@ -325,14 +333,14 @@ fi
 # / 7. Prod update, only on a typed "ok". No terminal: no prompt.
 if [[ -n "$machine_de_prod" && -t 0 ]]; then
   echo ""
-  echo "Mise en prod : $machine_de_prod, port $port_de_prod, dossier $dossier_de_prod."
+  echo "Mise en prod : $machine_de_prod, port $port_affiche, dossier $dossier_de_prod."
   echo "Une mise a jour deja programmee sur ce serveur sera annulee et remplacee."
   read -r -p "Programmer la mise en prod de $VERSION cette nuit (02:05) ? [ok/N] " reponse_du_mainteneur
   case "${reponse_du_mainteneur,,}" in
     ok|o|oui)
       if ! lancer_sur_la_prod programmer; then
         echo "La mise en prod n'est PAS programmee. A la main :" >&2
-        echo "  ssh -p $port_de_prod $machine_de_prod \"cd $dossier_de_prod && make update_nuit\"" >&2
+        echo "  ssh ${options_du_port_ssh[*]} $machine_de_prod \"cd $dossier_de_prod && make update_nuit\"" >&2
         code_de_sortie=1
       fi
       ;;

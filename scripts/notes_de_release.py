@@ -287,10 +287,10 @@ def construire_le_message_discord(version, url_de_la_release, changements):
     lignes_du_texte = []
     if changements:
         lignes_du_texte.append(
-            f"**Lespass {version} est en ligne** : {len(changements)} changement(s)."
+            f"**Lespass {version} est publiée** : {len(changements)} changement(s)."
         )
     else:
-        lignes_du_texte.append(f"**Lespass {version} est en ligne.**")
+        lignes_du_texte.append(f"**Lespass {version} est publiée.**")
     if nombre_de_migrations:
         lignes_du_texte.append(
             f"⚠ {nombre_de_migrations} changement(s) avec migration de la base."

@@ -40,7 +40,7 @@ help:
 	@echo "  make check-release MAINTENEUR : affiche les notes GitHub et le message Discord de la prochaine release, sans rien publier"
 	@echo "  make env           PROD : cree le .env (secrets generes, A_REMPLIR), les dossiers, et controle le serveur"
 	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image)"
-	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant (MIGRER, EXECUTEUR, COMPLET transmis)"
+	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant, image verifiee, mail de fin (MIGRER, EXECUTEUR, COMPLET transmis)"
 	@echo "  make check         PROD : la derniere sauvegarde borg est-elle restaurable ? (fraicheur, contenu, dump lu en entier)"
 	@echo "  make secours       AUTRE SERVEUR : remonte une sauvegarde dans une copie jetable sans Internet et prouve qu'elle repond (ARCHIVE=<nom>)"
 	@echo "  make secours-stop  arrete la copie de secours et efface ./backup/secours/"
@@ -167,6 +167,10 @@ restore:
 # pousse entre-temps ne part pas en prod sans avoir ete vu.
 # MIGRER, EXECUTEUR et COMPLET sont transmis : vides, le script choisit seul.
 # L'image est tiree tout de suite (sans effet sur la prod) : a 02:05 le pull est instantane.
+# Elle doit etre la release de la cible (meme commit, meme VERSION :
+# scripts/verifier_image_de_release.sh) : sinon refus, tout de suite, devant l'ecran.
+# PREVENIR_PAR_MAIL=1 : a la fin, un mail a ADMIN_EMAIL (reussie, echouee, rien a faire).
+# Il reste avant « COMPLET=... make update » : la detection des taches cherche cette fin.
 # Voir la tache : atq — l'annuler : atrm <numero>.
 # Refus si une mise a jour est deja programmee : deux taches partiraient a 02:05 ensemble.
 # On lit le contenu de chaque tache (at -c) et on cherche la ligne ecrite plus bas
@@ -186,9 +190,10 @@ update_nuit:
 	@git fetch --quiet
 	@docker pull tibillet/lespass:latest
 	@cible=$$(git rev-parse '@{u}') && \
+		bash scripts/verifier_image_de_release.sh "$$cible" && \
 		echo "Cible figee : $$cible. Commits qui partiront a 02:05 :" && \
 		git log --oneline --no-decorate HEAD..$$cible && \
-		echo "cd $(CURDIR) && CIBLE=$$cible MIGRER=$(MIGRER) EXECUTEUR=$(EXECUTEUR) COMPLET=$(COMPLET) make update" | at 02:05
+		echo "cd $(CURDIR) && CIBLE=$$cible MIGRER=$(MIGRER) EXECUTEUR=$(EXECUTEUR) PREVENIR_PAR_MAIL=1 COMPLET=$(COMPLET) make update" | at 02:05
 	@atq
 
 # Les familles n'ont pas d'action propre : elles precisent make e2e / make e2e-visible.

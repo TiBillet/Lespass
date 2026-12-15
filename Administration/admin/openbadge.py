@@ -638,9 +638,10 @@ def afficher_ou_appliquer_le_choix_du_groupe(model_admin, request, queryset):
     2. 2e POST de l'écran (`post=yes`) : formulaire valide → ajout ou retrait, message, et
        retour à la liste ; formulaire refusé → l'écran revient, avec l'erreur.
 
-    Ajouter : attribuer_un_badge (origine ADMIN, attribue_par = l'admin). Le post_save de
-    AttributionDeBadge (openbadge/signals.py) pousse chaque personne vers Brevo et Ghost.
-    Une personne déjà dans le groupe ne change pas.
+    Ajouter : un bulk_create des personnes absentes du groupe (origine ADMIN, attribue_par =
+    l'admin), puis, après le commit, la tâche d'envoi vers Brevo et Ghost pour chacune
+    (bulk_create n'envoie pas le post_save habituel). Une personne déjà dans le groupe ne
+    change pas. Le module est forcément actif : l'action n'existe pas sinon (get_actions).
     Retirer : les attributions sont supprimées, quelle que soit leur origine, comme dans
     l'onglet de la fiche. Rien n'est retiré chez Brevo ni chez Ghost.
     / Add: one award per person, pushed by the post_save signal. Remove: awards are deleted,
@@ -651,6 +652,8 @@ def afficher_ou_appliquer_le_choix_du_groupe(model_admin, request, queryset):
     :param queryset: les personnes cochées
     :return: la réponse de l'écran, ou None pour revenir à la liste
     """
+    from openbadge.tasks import envoyer_le_badge_vers_brevo_et_ghost
+
     confirmation_envoyee = request.POST.get("post") == "yes"
     if confirmation_envoyee:
         formulaire = FormulaireDuChoixDuGroupe(request.POST)
@@ -664,23 +667,43 @@ def afficher_ou_appliquer_le_choix_du_groupe(model_admin, request, queryset):
         operation_choisie = formulaire.cleaned_data["operation"]
 
         if operation_choisie == FormulaireDuChoixDuGroupe.AJOUTER:
-            nombre_de_membres_avant = AttributionDeBadge.objects.filter(
-                badge=groupe_choisi, user__pk__in=pks_des_personnes
-            ).count()
-            with transaction.atomic():
-                for personne in queryset:
-                    attribuer_un_badge(
-                        personne,
-                        groupe_choisi,
-                        AttributionDeBadge.ADMIN,
+            # En une seule fois, pas une requête par personne : « tout sélectionner » peut
+            # porter sur des milliers de personnes, et la requête HTTP doit finir avant le
+            # délai de gunicorn. Une requête pour savoir qui est déjà dans le groupe, puis
+            # un bulk_create des autres.
+            # / In bulk, not one query per person: "select all" can mean thousands.
+            uuids_des_membres_deja_dans_le_groupe = set(
+                AttributionDeBadge.objects.filter(
+                    badge=groupe_choisi, user__pk__in=pks_des_personnes
+                ).values_list("user_id", flat=True)
+            )
+            nouvelles_attributions = []
+            for pk_de_la_personne in pks_des_personnes:
+                if pk_de_la_personne in uuids_des_membres_deja_dans_le_groupe:
+                    continue
+                nouvelles_attributions.append(
+                    AttributionDeBadge(
+                        badge=groupe_choisi,
+                        user_id=pk_de_la_personne,
+                        origine=AttributionDeBadge.ADMIN,
                         attribue_par=request.user,
                     )
-            nombre_de_membres_apres = AttributionDeBadge.objects.filter(
-                badge=groupe_choisi, user__pk__in=pks_des_personnes
-            ).count()
-            nombre_de_personnes_ajoutees = (
-                nombre_de_membres_apres - nombre_de_membres_avant
-            )
+                )
+
+            with transaction.atomic():
+                AttributionDeBadge.objects.bulk_create(nouvelles_attributions, batch_size=500)
+                # INDISPENSABLE : bulk_create n'envoie pas le post_save qui, d'habitude,
+                # pousse la personne vers Brevo et Ghost (openbadge/signals.py). On lance
+                # donc ici la même tâche, après le commit, pour chaque nouvelle personne.
+                # / bulk_create sends no post_save: start the Brevo/Ghost push here, on commit.
+                for attribution in nouvelles_attributions:
+                    uuid_en_texte = str(attribution.uuid)
+                    transaction.on_commit(
+                        lambda uuid_a_envoyer=uuid_en_texte: (
+                            envoyer_le_badge_vers_brevo_et_ghost.delay(uuid_a_envoyer)
+                        )
+                    )
+            nombre_de_personnes_ajoutees = len(nouvelles_attributions)
             messages.success(
                 request,
                 _("%(nombre)s personne(s) ajoutée(s) au groupe « %(groupe)s ».")

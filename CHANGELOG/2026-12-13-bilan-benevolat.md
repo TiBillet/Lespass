@@ -33,10 +33,10 @@
 
 ### Documentation
 
-Nouvelle page « Bilan des heures de bénévolat » dans le Guide des lieux : où trouver le bilan, comment lire les cartes et les tableaux, comment les heures et les personnes sont comptées, et ce que contient le fichier CSV.
-/ New "Volunteering hours report" page in the venue guide: where to find it, how to read it, how hours and people are counted, and what the CSV holds.
+Nouvelle rubrique « Bénévolat » dans le Guide des lieux, avec cinq pages : créer un planning, gérer les créneaux et les inscriptions, le planning côté bénévoles, les semaines passées, et le bilan des heures (où le trouver, comment on compte, le fichier CSV).
+/ New "Volunteering" section in the venue guide, five pages: creating a planning, managing slots and sign-ups, the volunteers' side, past weeks, and the hours report.
 
-C'est la première page de la doc sur le bénévolat : le module lui-même (plannings, tâches, inscriptions) n'a pas encore de page. Captures prises sur les données de démo du « Bar associatif » (`create_booking_fixtures`).
+Pages : `benevolat` (parente), `creer-un-planning-de-benevoles`, `gerer-les-creneaux-et-les-inscriptions`, `le-planning-cote-benevoles`, `les-semaines-passees-du-planning`, `bilan-des-heures-de-benevolat`. Captures prises sur les données de démo (`create_booking_fixtures`, après un flush). Pas de capture du bouton « Je veux être bénévole sur cet évènement » : la démo n'a pas d'évènement le jour d'un créneau.
 
 ---
 

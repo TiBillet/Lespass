@@ -6,10 +6,12 @@ LOCALISATION : openbadge/services.py
 
 Spec : TECH_DOC/SESSIONS/OPENBADGE/SPEC.md (§5.2)
 
-Toutes les attributions passent par `attribuer_un_badge`, sauf l'inline « Badges » de la
-fiche utilisateur dans l'admin, qui crée la ligne directement.
-Dans les deux cas, l'envoi vers Brevo et Ghost part du post_save de AttributionDeBadge
-(openbadge/signals.py). Ce fichier ne lance jamais cet envoi lui-même.
+Toutes les attributions passent par `attribuer_un_badge`, sauf deux, dans l'admin :
+l'inline « Badges » de la fiche utilisateur (une ligne créée directement) et l'action
+groupée « Ajouter ou retirer d'un groupe » (bulk_create).
+L'envoi vers Brevo et Ghost part du post_save de AttributionDeBadge (openbadge/signals.py),
+sauf pour l'action groupée, qui lance elle-même la tâche (bulk_create n'envoie pas de
+post_save). Ce fichier ne lance jamais cet envoi lui-même.
 / Every award goes through `attribuer_un_badge`, except the admin inline. In both cases the
 Brevo/Ghost push starts from the post_save signal, never from here.
 """

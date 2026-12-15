@@ -202,7 +202,7 @@ def test_le_message_discord_a_un_cadre_par_changement_avec_sa_capture():
     )
 
     assert message["content"].startswith(
-        "**Lespass 2.5.7 est en ligne** : 2 changement(s)."
+        "**Lespass 2.5.7 est publiée** : 2 changement(s)."
     )
     assert (
         "<https://github.com/TiBillet/Lespass/releases/tag/v2.5.7>"

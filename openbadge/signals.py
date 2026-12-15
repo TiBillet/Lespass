@@ -50,9 +50,13 @@ def lancer_l_envoi_vers_brevo_et_ghost(sender, instance, created, **kwargs):
 
     LOCALISATION : openbadge/signals.py
 
-    C'est le SEUL endroit qui lance cet envoi, quel que soit le chemin de l'attribution
-    (service, inline de la fiche utilisateur, rattrapage).
-    / The ONLY place that starts this push.
+    C'est l'endroit qui lance cet envoi pour toute attribution enregistrée une par une
+    (service, inline de la fiche utilisateur, rattrapage). Seule exception : l'action
+    groupée « Ajouter ou retirer d'un groupe » (Administration/admin/openbadge.py) crée
+    les lignes par bulk_create, qui n'envoie pas de post_save : elle lance elle-même la
+    même tâche.
+    / Starts the push for every award saved one by one. Exception: the admin bulk action
+    uses bulk_create (no post_save) and starts the same task itself.
     """
     if not created:
         return
