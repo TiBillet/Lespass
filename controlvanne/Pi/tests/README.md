@@ -70,7 +70,7 @@ Affiche débit (cl/min) et volume cumulé en temps réel.
 
 ```bash
 python3 test_debimetre.py                # utilise .env
-python3 test_debimetre.py 23 6.5         # pin GPIO, facteur calibration
+python3 test_debimetre.py 17 6.5         # pin GPIO, facteur calibration
 ```
 
 ---

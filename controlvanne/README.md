@@ -361,7 +361,7 @@ API_KEY=xxxxxxx.yyyyyyy
 TIREUSE_UUID=abc123-def456-...
 RFID_TYPE=RC522
 GPIO_VANNE=18
-GPIO_FLOW_SENSOR=23
+GPIO_FLOW_SENSOR=17
 FLOW_CALIBRATION_FACTOR=6.5
 SYSTEMD_NOTIFY=True
 ```
@@ -460,7 +460,7 @@ Si le serveur est injoignable au demarrage, le Pi continue — le kiosk afficher
 | Composant | Pin BCM | Role |
 |---|:---:|---|
 | Electrovanne | GPIO 18 | Commande du relais |
-| Debitmetre | GPIO 23 | Entree impulsions |
+| Debitmetre | GPIO 17 | Entree impulsions (IO17 sur la carte Freenove, broche physique 11) |
 | RFID SDA | GPIO 8 (CE0) | SPI Chip Select |
 | RFID SCK | GPIO 11 | SPI Clock |
 | RFID MOSI | GPIO 10 | SPI MOSI |
@@ -520,7 +520,7 @@ Si le serveur est injoignable au demarrage, le Pi continue — le kiosk afficher
 │  │  └─────────┘  │  └─────────────┘  └──────────────┘              │
 │  │  ┌─────────┐  │                                                   │
 │  │  │FlowMeter│  │                                                   │
-│  │  │(GPIO 23)│  │                                                   │
+│  │  │(GPIO 17)│  │                                                   │
 │  │  └─────────┘  │                                                   │
 │  └──────────────┘                                                    │
 └──────────────────────────────────────────────────────────────────────┘

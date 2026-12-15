@@ -8,7 +8,7 @@ Aide-mémoire « où régler quoi » : [tireuses-FAQ.md](tireuses-FAQ.md)
 - Raspberry Pi (testé sur Pi3B +)
 - Lecteur RFID : RC522 (SPI), VMA405 (UART) ou ACR122U (USB)
 - Électrovanne (GPIO 18 par défaut)
-- Débitmètre (GPIO 23 par défaut)
+- Débitmètre (GPIO 17 par défaut : IO17 de la carte Freenove, broche physique 11)
 - Écran HDMI pour le kiosk Chromium
 
 ## Installation sur Pi vierge
@@ -192,7 +192,7 @@ Variables principales :
 | `TIREUSE_UUID` | UUID de la `TireuseBec` |
 | `RFID_TYPE` | `RC522`, `VMA405` ou `ACR122U` |
 | `GPIO_VANNE` | Pin GPIO de l'électrovanne (défaut : 18) |
-| `GPIO_FLOW_SENSOR` | Pin GPIO du débitmètre (défaut : 23) |
+| `GPIO_FLOW_SENSOR` | Pin GPIO du débitmètre (défaut : 17) |
 | `VALVE_ACTIVE_HIGH` | `True` si GPIO HIGH = vanne ouverte (défaut : `False`, relais actif-bas) |
 | `SSL_VERIFY` | `True` pour vérifier le certificat TLS (défaut : `True`, mettre `False` en dev local) |
 

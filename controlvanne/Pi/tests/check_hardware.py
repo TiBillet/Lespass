@@ -17,7 +17,7 @@ except ImportError:
     pass
 
 GPIO_VANNE       = int(os.getenv("GPIO_VANNE", "18"))
-GPIO_FLOW_SENSOR = int(os.getenv("GPIO_FLOW_SENSOR", "23"))
+GPIO_FLOW_SENSOR = int(os.getenv("GPIO_FLOW_SENSOR", "17"))
 RFID_TYPE        = os.getenv("RFID_TYPE", "RC522").upper()
 
 OK  = "✅"

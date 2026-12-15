@@ -2,7 +2,7 @@
 """
 Test autonome du débitmètre (capteur à effet Hall).
 Lance : python3 test_debimetre.py [pin_gpio] [facteur_calibration]
-Exemple : python3 test_debimetre.py 23 6.5
+Exemple : python3 test_debimetre.py 17 6.5
 Prérequis : pigpiod actif (sudo systemctl start pigpiod).
 """
 
@@ -23,7 +23,7 @@ else:
         load_dotenv(os.path.join(os.path.dirname(__file__), "../.env"))
     except ImportError:
         pass
-    gpio_pin = int(os.getenv("GPIO_FLOW_SENSOR", "23"))
+    gpio_pin = int(os.getenv("GPIO_FLOW_SENSOR", "17"))
 
 if len(sys.argv) >= 3:
     facteur = float(sys.argv[2])

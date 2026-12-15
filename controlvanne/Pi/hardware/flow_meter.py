@@ -13,7 +13,10 @@ class FlowMeter:
 
     def __init__(self, calibration_factor: float = None):
         # Configuration depuis variables d'env
-        self.gpio_pin = int(os.getenv("GPIO_FLOW_SENSOR", "23"))
+        # Defaut 17 : le debitmetre est cable sur IO17 de la carte Freenove
+        # (broche physique 11). La valeur reelle vient du .env de chaque Pi.
+        # / Default 17: flow meter wired on Freenove IO17 (physical pin 11).
+        self.gpio_pin = int(os.getenv("GPIO_FLOW_SENSOR", "17"))
         if calibration_factor is not None:
             self.calibration_factor = float(calibration_factor)
         else:
