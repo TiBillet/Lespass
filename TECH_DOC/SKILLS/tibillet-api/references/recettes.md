@@ -23,6 +23,7 @@ K='Api-Key xxxx.yyyy'; H='lespass.tibillet.localhost'
 | Sales | `GET /api/v2/sales/` | `sale` |
 | Crowds | `GET/POST /api/v2/initiatives/`, `.../budget-items/`, `.../votes/`, `.../participations/` | `crowd` |
 | Wallet | `POST /api/v2/wallet-refills/` | `walletrefill` (gift_asset) |
+| Demandes de paiement | `POST /api/v2/payment-requests/` (clé en en-tête) ; `POST .../<clé>/key/` (clé dans l'adresse, provisoire, pour OFN) | `payment_request` |
 | **Pages** | `GET/POST /api/v2/pages/`, `GET/PATCH/DELETE .../{uuid ou slug}/`, `POST .../{uuid ou slug}/blocs/`, `PATCH/DELETE /api/v2/blocs/{uuid}/`, `POST /api/v2/blocs/{uuid}/images/` | `page` |
 | **Catalogue blocs** | `GET /api/v2/pages/block-types/` | `page` |
 | Bénévolat | `GET/POST /api/v2/volunteer-tasks/`, `…/volunteer-plannings/` (uuid ou slug), `…/volunteer-needs/`, `…/volunteer-signups/` ; `GET/PATCH/DELETE …/{uuid}/` (pas de PATCH d'inscription) | `volunteering` |
@@ -181,6 +182,18 @@ champs). Repères :
   votes / participations (l.268+).
 - **Wallet-refills** : `POST /api/v2/wallet-refills/` (l.985) — nécessite une clé avec
   `gift_asset` défini ; recharge UNIQUEMENT cet asset.
+- **Demandes de paiement** : `POST /api/v2/payment-requests/` — section « Payment requests »
+  de `api_v2/GUIDELINES.md`. Corps = un `Invoice` schema.org ; réponse 201 avec le lien de
+  paiement (`url`). Même `identifier` renvoyé → 200, même réponse, rien ne change.
+  `"sendEmail": true` → Lespass envoie aussi le lien par e-mail. La devise doit être celle
+  du lieu.
+  ```bash
+  curl -sk -X POST "https://lespass.tibillet.localhost/api/v2/payment-requests/" \
+    -H "Authorization: Api-Key $TIBILLET_API_KEY" -H "Content-Type: application/json" \
+    -d '{"identifier": "FACT-001", "description": "Ma commande",
+         "totalPaymentDue": {"price": "20.00", "priceCurrency": "EUR"},
+         "customer": {"email": "client@example.com"}}'
+  ```
 - **Bénévolat** : section « Bénévolat » de `api_v2/GUIDELINES.md` et chemins
   `/api/v2/volunteer-*` de l'OpenAPI. Ordre : tâche → planning → besoins → inscriptions.
 

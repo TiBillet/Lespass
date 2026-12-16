@@ -17,6 +17,7 @@ These guidelines define how to build the v2 API with a strong focus on semantic,
   - Granular authorization per resource/action with custom DRF permission classes defined in this folder.
   - Keys must be manageable from Django admin.
   - Most permissions are booleans on `ExternalApiKey` mapped by basename in `api_permissions()`. Exception — the wallet-refill route: `api_permissions()["walletrefill"] = bool(self.gift_asset_id)`. The `gift_asset` FK (limited to the non-fiat categories in `AssetFedowPublic.REFILLABLE_CATEGORIES`: `TNF`/`TIM`/`FID`/`BDG`) acts as BOTH the on/off switch and the per-key asset restriction. The view re-checks that the requested asset is in a refillable category and equals the key's `gift_asset`.
+  - Payment requests: both addresses (`/api/v2/payment-requests/` and `/api/v2/payment-requests/<key>/key/`) share the basename `paymentrequest`, mapped to the `payment_request` boolean. The address with the key in the URL uses `CleApiDansLAdresse` (`api_v2/permissions.py`), which calls the same `verify_api_key` (`ApiBillet/permissions.py`) as the header: key exists in the venue, IP if the key sets one, right.
 - Testing strategy
   - Use Poetry to run tests: `poetry install` then `poetry run pytest`.
   - Example: `poetry run pytest -q tests/pytest/test_events_list.py`.
@@ -158,6 +159,65 @@ Réservations gratuites (POST /api/v2/reservations/)
 - `F` et `FA` sont rendues `https://schema.org/ReservationPending`, jusqu'au statut `V` posé par l'envoi du mail.
 
 
+
+---
+
+## Payment requests (schema.org/Invoice)
+
+An outside tool (first one: CoopCircuit, an OpenFoodNetwork instance) asks the venue to collect an amount from a
+customer. Lespass stores a `DemandeDePaiement` and answers with the payment link.
+
+Permission
+- `ExternalApiKey.payment_request` ("Demandes de paiement" in the admin), basename `paymentrequest`.
+
+Endpoints (POST only; a GET gets 405)
+- `POST /api/v2/payment-requests/` — key in the header `Authorization: Api-Key <key>`. The normal address.
+- `POST /api/v2/payment-requests/<key>/key/` — key in the URL. **Temporary**: OFN webhooks cannot send a header
+  yet. Same work, same answers. A key with a dot (`prefix.secret`) is accepted.
+
+Two body formats, sorted by the shape of the content (one serializer per request,
+`api_v2/serializers_payment_requests.py`)
+- A body with `event` or `data.payment_method` is an OFN `order.balance_due` webhook (adapter).
+- Any other body is the generic format, a schema.org `Invoice`:
+```json
+{
+  "identifier": "FACT-2026-0042",
+  "description": "Votre commande chez TEST Enterprise",
+  "totalPaymentDue": { "price": "20.00", "priceCurrency": "EUR" },
+  "customer": { "email": "test@example.com" },
+  "sendEmail": true
+}
+```
+
+Schema.org mapping (generic format → `DemandeDePaiement`)
+- `identifier` ↔ `reference` (max 50, unique in the venue: the duplicate key)
+- `description` ↔ `libelle` (max 255)
+- `totalPaymentDue.price` ↔ `montant` (> 0, ≤ 9999.99, two decimals at most)
+- `totalPaymentDue.priceCurrency` — not stored; must equal `Configuration.currency_code`
+- `customer.email` ↔ `email`
+- `paymentStatus` ↔ `statut`, as is (schema.org PaymentStatusType values: `PaymentDue`, `PaymentComplete`)
+- `sendEmail` — Lespass option, not schema.org, not stored. Default `false`: the tool passes the link on itself.
+  `true`: Lespass also e-mails it. OFN requests are always e-mailed.
+- `@context` / `@type` are accepted and ignored.
+- OFN: reference = `data.order.number` (not the webhook `id`), amount = `data.order.outstanding_balance`,
+  label = "Votre commande chez " + `data.enterprise.name`. Only `data.payment_method.name == "TiBillet"` (exact
+  case) is handled.
+
+Answers
+- 201 + `Invoice` (what was stored, plus `paymentStatus` and `url`, the payment link).
+- 200 + the same `Invoice` for a duplicate (same `identifier`): nothing changes, no new e-mail.
+- 200 with an empty body for an OFN webhook that does not concern Lespass (another `event`, another payment
+  method), even if the rest is invalid: OFN resends any non-2xx answer.
+- 400 for invalid content; 403 for a missing, wrong or unauthorized key.
+
+E-mail and customer account
+- The view only stores the request and queues `envoyer_la_demande_de_paiement(str(uuid))`
+  (`BaseBillet/tasks.py`) with `transaction.on_commit`. The task finds or creates the customer account, attaches
+  it, sends the e-mail, and fills `date_envoi` (a retried task sends nothing twice).
+- The payment page behind `url` (`/payer/<uuid>/`) is not built yet.
+
+Design notes: `CONCEPTION_DEV.md` (repo root, until the branch is merged).
+Tests: `tests/pytest/test_api_v2_payment_requests.py`.
 
 ---
 
