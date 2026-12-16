@@ -32,7 +32,7 @@ Nouveau champ **Texte du mail d'adhésion** décrit dans la fiche du produit, et
 Pages mises à jour le 2026-12-16 (EmDash), avant la mise en production :
 - `creer-un-produit-adhesion` : puce **Texte du mail d'adhésion** (avec un lien vers les Paramètres) et capture du champ (`01-fiche-produit-adhesion.jpg`).
 - `parametrer-lespass-informations-generales` : la puce **Texte supplémentaire dans le mail d'adhésion** dit qu'un texte de produit la remplace, avec un lien vers la page des adhésions.
-- `creer-un-billet-de-a-a-z` : puces **Texte personnalisé pour le bouton d'adhésion du produit** et **Lien vers les mentions légales** retirées. La seconde était fausse : la case à cocher n'existe que sur le formulaire d'adhésion. **À refaire :** la capture du formulaire de billet montre encore ces deux champs.
+- `creer-un-billet-de-a-a-z` : puces **Texte personnalisé pour le bouton d'adhésion du produit** et **Lien vers les mentions légales** retirées. La seconde était fausse : la case à cocher n'existe que sur le formulaire d'adhésion. La capture du formulaire de billet reste juste : elle s'arrête à **Description longue**, au-dessus des deux champs retirés.
 
 ---
 
