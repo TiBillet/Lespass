@@ -309,7 +309,6 @@ data-testid="booking-open-panel" (dans reservation_declencheur.html).
     « Le programme » de la maquette (.ledger jour par jour) : aucune donnée de
     sous-événements (Event.children = actions bénévoles). Point R13.
     {% endcomment %}
-    {% comment %} V2-HERE
 
         {% if event.postal_address %}
             <section class="section" id="timeAndPlace" data-testid="evenement-infos-pratiques">
@@ -337,7 +336,6 @@ data-testid="booking-open-panel" (dans reservation_declencheur.html).
                 {% endif %}
             </section>
         {% endif %}
-    {% endcomment %}
 
         {% if event.children.exists %}
         <section class="section" data-testid="evenement-benevoles">
