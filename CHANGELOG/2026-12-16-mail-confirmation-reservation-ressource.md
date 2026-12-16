@@ -2,7 +2,7 @@
 
 **Date :** 2026-12-16
 **Migration :** Oui — `booking/migrations/0015_texte_du_mail_de_confirmation.py` (`AddField` nullable sur `Resource`). `manage.py migrate`.
-**Documentation :** Aucune page : la doc n'a pas encore de page sur le module Ressources.
+**Documentation :** https://doc.tibillet.coop/docs/reservation-de-ressources
 
 ## Resume / Summary
 **Quoi / What :** quand une réservation de ressource devient confirmée, la personne reçoit un mail « Votre réservation est confirmée » (ressource, créneau, montant payé). Il part pour une réservation gratuite, payée par Stripe, prise au panier, acceptée par l'admin (si elle est gratuite) ou posée par l'admin. Chaque ressource peut ajouter son propre texte à ce mail (champ **Texte du mail de confirmation** de la fiche ressource).
@@ -30,6 +30,13 @@ Le mail « Votre demande de réservation est acceptée » ne sert plus qu'aux de
 ### Captures / Screenshots
 ![Le mail « Votre réservation est confirmée », avec le texte de la ressource](images/2026-12-16-mail-confirmation-reservation-ressource/02-mail-reservation-confirmee.jpg)
 ![Fiche d'une ressource : le champ Texte du mail de confirmation](images/2026-12-16-mail-confirmation-reservation-ressource/01-fiche-ressource-texte-du-mail.jpg)
+
+### Documentation
+
+Nouvelle section **Réservation de ressources** dans le guide des lieux, avec quatre pages : présentation du module (merci à Joris Rehm et à La Fabrique), mise en place d'une ressource (produit, calendrier, période d'ouverture, fiche et texte du mail), parcours de la personne qui réserve (créneaux, panier, mails, annulation) et gestion des réservations (validation des demandes, réservation posée par l'équipe, blocage).
+/ New "Resource booking" section in the venue guide, four pages: module overview (thanks to Joris Rehm and La Fabrique), setting up a resource, the booker's journey, managing bookings.
+
+Pages créées le 2026-12-16 sur EmDash : `reservation-de-ressources`, `creer-une-ressource-a-reserver`, `reserver-une-ressource-cote-public`, `gerer-les-reservations-de-ressources`. 15 captures, prises sur la base de dev (compte de démo Alex Durand `demo-ventes@example.com`, tarif « Résidence (sur demande) » ajouté à la salle de résidence pour montrer la validation manuelle).
 
 ---
 
