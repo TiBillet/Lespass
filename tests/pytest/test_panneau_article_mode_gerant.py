@@ -135,7 +135,109 @@ def test_sans_mode_gerant_la_caisse_ne_propose_pas_le_mode_edition(lieu):
     assert 'data-testid="caisse-bouton-modifier"' not in contenu
     assert "Sortable.min.js" not in contenu
     assert "mode_edition.js" not in contenu
-    assert "longpress.js" not in contenu
+    # longpress.js sert seulement au bouton « moins » du ticket (addition.js).
+    # Les tuiles n'ont pas d'appui long : aucun initLongPress( dans la page.
+    # / longpress.js only serves the ticket "-" button; tiles have no long press.
+    assert "initLongPress(" not in contenu
+
+
+def test_l_ecran_restaurant_n_a_pas_d_appui_long_sur_les_tuiles(lieu):
+    """Un point de vente avec tables affiche l'écran restaurant. Ses tuiles n'ont
+    pas d'appui long non plus : aucun initLongPress( dans la page.
+    Sinon longpress.js avalerait le clic, et un appui long n'ajouterait rien.
+    / The restaurant screen (tables) has no long press on tiles either."""
+    point_de_vente = creer_un_point_de_vente("restaurant")
+    point_de_vente.service_direct = False
+    point_de_vente.save(update_fields=["service_direct"])
+    client = client_de_caisse(lieu, mode_gerant=True, points_de_vente=[point_de_vente])
+
+    reponse = client.get(
+        f"/laboutik/caisse/point_de_vente/?uuid_pv={point_de_vente.uuid}"
+    )
+
+    contenu = reponse.content.decode()
+    assert reponse.status_code == 200
+    # La grille des tables prouve que c'est bien l'écran restaurant.
+    # / The table grid proves this is the restaurant screen.
+    assert 'data-testid="resto-tables-screen"' in contenu
+    assert "js/longpress.js" in contenu
+    assert "initLongPress(" not in contenu
+
+
+def creer_un_point_de_vente_restaurant():
+    """Un point de vente avec tables (pas de service direct).
+    / A point of sale with tables (no direct service)."""
+    point_de_vente = creer_un_point_de_vente("restaurant")
+    point_de_vente.service_direct = False
+    point_de_vente.save(update_fields=["service_direct"])
+    return point_de_vente
+
+
+def test_en_mode_gerant_l_ecran_restaurant_propose_le_mode_edition(lieu):
+    """L'écran restaurant est le même gabarit que le service direct. En mode
+    gérant, il charge donc tout le mode édition : bouton « Modifier », bandeau,
+    SortableJS, mode_edition.js et la tuile « + ». Sans mode_edition.js, la
+    tuile « + » lèverait « ouvrirLAjoutDArticle is not defined ».
+    / The restaurant screen loads the whole edit mode in manager mode."""
+    point_de_vente = creer_un_point_de_vente_restaurant()
+    client = client_de_caisse(lieu, mode_gerant=True, points_de_vente=[point_de_vente])
+
+    reponse = client.get(
+        f"/laboutik/caisse/point_de_vente/?uuid_pv={point_de_vente.uuid}"
+    )
+
+    contenu = reponse.content.decode()
+    assert reponse.status_code == 200
+    assert 'data-testid="resto-tables-screen"' in contenu
+    assert 'data-testid="caisse-bouton-modifier"' in contenu
+    assert 'data-testid="caisse-bandeau-mode-edition"' in contenu
+    assert 'data-testid="categorie-tuile-ajouter"' in contenu
+    assert "js/ext/Sortable.min.js" in contenu
+    assert "js/mode_edition.js" in contenu
+    assert "css/mode_edition.css" in contenu
+    # Le marqueur qui recharge la grille quand un article change.
+    # / The marker that reloads the grid when an article changes.
+    assert 'data-testid="caisse-articles-modifies"' in contenu
+
+
+def test_sans_mode_gerant_l_ecran_restaurant_n_a_pas_le_mode_edition(lieu):
+    """Hors mode gérant, l'écran restaurant n'a rien du mode édition. Le marqueur
+    « articles modifiés » et la zone des alertes d'impression restent présents.
+    / Outside manager mode: no edit mode, but the shared markers stay."""
+    point_de_vente = creer_un_point_de_vente_restaurant()
+    client = client_de_caisse(lieu, mode_gerant=False, points_de_vente=[point_de_vente])
+
+    reponse = client.get(
+        f"/laboutik/caisse/point_de_vente/?uuid_pv={point_de_vente.uuid}"
+    )
+
+    contenu = reponse.content.decode()
+    assert reponse.status_code == 200
+    assert 'data-testid="resto-tables-screen"' in contenu
+    assert 'data-testid="caisse-bouton-modifier"' not in contenu
+    assert 'data-testid="categorie-tuile-ajouter"' not in contenu
+    assert "mode_edition.js" not in contenu
+    assert 'data-testid="caisse-articles-modifies"' in contenu
+    assert 'data-testid="resto-alerte-impression"' in contenu
+
+
+def test_le_service_direct_n_a_ni_grille_des_tables_ni_css_restaurant(lieu):
+    """En service direct, pas de grille des tables ni de restaurant_interface.css :
+    sa mise en page ne change pas. La zone des alertes d'impression est là :
+    toutes les caisses du lieu reçoivent l'alerte.
+    / Direct service: no table grid, no restaurant CSS, but the printing alert area."""
+    point_de_vente = creer_un_point_de_vente("comptoir")
+    client = client_de_caisse(lieu, mode_gerant=False, points_de_vente=[point_de_vente])
+
+    reponse = client.get(
+        f"/laboutik/caisse/point_de_vente/?uuid_pv={point_de_vente.uuid}"
+    )
+
+    contenu = reponse.content.decode()
+    assert reponse.status_code == 200
+    assert 'data-testid="resto-tables-screen"' not in contenu
+    assert "css/restaurant_interface.css" not in contenu
+    assert 'data-testid="resto-alerte-impression"' in contenu
 
 
 def test_en_mode_gerant_la_caisse_propose_le_mode_edition(lieu):
@@ -155,7 +257,8 @@ def test_en_mode_gerant_la_caisse_propose_le_mode_edition(lieu):
     assert 'data-testid="caisse-bandeau-mode-edition"' in contenu
     assert "js/ext/Sortable.min.js" in contenu
     assert "js/mode_edition.js" in contenu
-    assert "longpress.js" not in contenu
+    # Appui long seulement sur le bouton « moins » (addition.js), pas sur les tuiles.
+    # / Long press only on the ticket "-" button, not on tiles.
     assert "initLongPress(" not in contenu
 
 

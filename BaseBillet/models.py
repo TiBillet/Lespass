@@ -1253,23 +1253,10 @@ class CategorieProduct(models.Model):
         help_text=_("Check if this category is for cashless token items."),
     )
 
-    # Imprimante pour les tickets de commande de cette categorie (cuisine, bar, etc.)
-    # FK vers laboutik.Printer — meme schema tenant, pas de probleme cross-app.
-    # / Printer for order tickets of this category (kitchen, bar, etc.)
-    # FK to laboutik.Printer — same tenant schema, no cross-app issue.
-    printer = models.ForeignKey(
-        "laboutik.Printer",
-        on_delete=models.SET_NULL,
-        blank=True,
-        null=True,
-        related_name="categories_produit",
-        verbose_name=_("Order printer"),
-        help_text=_(
-            "Printer for order tickets (kitchen, bar). "
-            "When an order contains products from this category, "
-            "the ticket is sent to this printer."
-        ),
-    )
+    # L'imprimante de preparation (mode restaurant) n'est pas ici : elle depend aussi du
+    # point de vente. Voir laboutik.ImprimanteDeCategorie
+    # (related_name `imprimantes_par_point_de_vente`).
+    # / The preparation printer depends on the point of sale too: see laboutik.ImprimanteDeCategorie.
 
     # Compte comptable de vente associe a cette categorie (classe 7 du PCG).
     # Utilise pour l'export FEC et CSV comptable.
@@ -7066,4 +7053,4 @@ class ProductFormField(models.Model):
 # du fichier : `models_vente` importe `SaleOrigin` et `PaymentMethod` d'ici, qui doivent
 # déjà être définis. Le nom importé n'est utilisé nulle part ici : ne pas le supprimer.
 # / Registers Vente and Reglement with Django. Must stay at the very end of this file.
-from BaseBillet.models_vente import Reglement, Vente  # noqa: E402, F401
+from BaseBillet.models_vente import PartDesArticles, Reglement, Vente  # noqa: E402, F401

@@ -24,6 +24,7 @@ LANCEMENT / RUN :
 """
 
 import json
+import re
 
 import pytest
 from playwright.sync_api import expect
@@ -256,3 +257,77 @@ def test_retirer_la_ligne_en_points_rend_le_total_en_euros(page, pos_page, compt
     ligne_du_pins.locator(".addition-remove-btn").click()
 
     expect(page.locator("#addition-total-affiche")).to_have_text("5.00 €")
+
+
+def _ajouter_trois_pins_et_la_pinte(page, comptoir_en_points):
+    """Met 3 Pin's et une pinte dans le panier, et verifie la ligne « × 3 ».
+    / Puts 3 pins and a pint in the cart, checks the "× 3" line."""
+    for _numero in range(3):
+        _toucher_la_tuile(page, comptoir_en_points["pins"])
+    _toucher_la_tuile(page, comptoir_en_points["biere"])
+    page.locator(f'[data-testid="tarif-btn-{comptoir_en_points["pinte"]}"]').click()
+
+    quantite_du_pins = page.locator(f'#addition-quantity-{comptoir_en_points["pins"]}')
+    expect(quantite_du_pins).to_have_text("× 3")
+
+
+def test_clic_court_sur_moins_retire_un_seul_article(page, pos_page, comptoir_en_points):
+    """Un clic court sur « - » d'une ligne a × 3 la passe a × 2.
+    / A short tap on "-" of a × 3 line makes it × 2."""
+    pos_page(page, NOM_DU_POINT_DE_VENTE)
+    _ajouter_trois_pins_et_la_pinte(page, comptoir_en_points)
+
+    ligne_du_pins = page.locator(f'#addition-line-{comptoir_en_points["pins"]}')
+    ligne_du_pins.locator('[data-testid="addition-remove-btn"]').click()
+
+    quantite_du_pins = page.locator(f'#addition-quantity-{comptoir_en_points["pins"]}')
+    expect(quantite_du_pins).to_have_text("× 2")
+
+
+def test_appui_long_sur_moins_enleve_toute_la_ligne(page, pos_page, comptoir_en_points):
+    """Garder le doigt 1 s sur « - » d'une ligne a × 3 enleve toute la ligne,
+    sans -1 en plus au relachement ; la pinte reste, le total repasse en euros.
+    / Holding "-" for 1 s on a × 3 line removes the whole line; the pint stays."""
+    pos_page(page, NOM_DU_POINT_DE_VENTE)
+    _ajouter_trois_pins_et_la_pinte(page, comptoir_en_points)
+
+    ligne_du_pins = page.locator(f'#addition-line-{comptoir_en_points["pins"]}')
+    bouton_moins = ligne_du_pins.locator('[data-testid="addition-remove-btn"]')
+
+    # Appui long a la souris : longpress.js ecoute les Pointer Events.
+    # / Mouse long press: longpress.js listens to Pointer Events.
+    bouton_moins.hover()
+    page.mouse.down()
+    page.wait_for_timeout(1200)
+    page.mouse.up()
+
+    # Les id de la ligne sont retires tout de suite (fondu en cours)
+    # / The line ids are stripped at once (fade in progress)
+    expect(page.locator(f'#addition-line-{comptoir_en_points["pins"]}')).to_have_count(0)
+    expect(page.locator(f'[name="repid-{comptoir_en_points["pins"]}"]')).to_have_count(0)
+    expect(page.locator("#addition-total-affiche")).to_have_text("5.00 €")
+
+    # Le badge de quantite de la tuile Pin's est cache
+    # / The pin tile quantity badge is hidden
+    badge_du_pins = page.locator(f'#article-quantity-number-{comptoir_en_points["pins"]}')
+    expect(badge_du_pins).not_to_have_class(re.compile(r"\bbadge-visible\b"))
+
+
+def test_apres_appui_long_un_seul_clic_sur_valider_suffit(page, pos_page, comptoir_en_points):
+    """Apres l'appui long qui enleve une ligne, le premier clic sur VALIDER doit
+    afficher les moyens de paiement. longpress.js ne doit pas l'avaler.
+    / After the long press, the first click on VALIDER must show payment methods."""
+    pos_page(page, NOM_DU_POINT_DE_VENTE)
+    _ajouter_trois_pins_et_la_pinte(page, comptoir_en_points)
+
+    ligne_du_pins = page.locator(f'#addition-line-{comptoir_en_points["pins"]}')
+    ligne_du_pins.locator('[data-testid="addition-remove-btn"]').hover()
+    page.mouse.down()
+    page.wait_for_timeout(1200)
+    page.mouse.up()
+    expect(page.locator(f'#addition-line-{comptoir_en_points["pins"]}')).to_have_count(0)
+
+    # Un seul clic / One single click
+    _valider_le_panier(page)
+
+    expect(page.locator('[data-testid="paiement-btn-especes"]')).to_be_visible()

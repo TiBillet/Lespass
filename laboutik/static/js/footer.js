@@ -118,9 +118,19 @@ function changeMethodOfValidateButton(event) {
 * 2. Custom event listener 'updateBtValider' on #bt-valider
 */
 document.addEventListener('DOMContentLoaded', () => {
+  // Table choisie (mode restaurant) : #addition-bt-valider est le bouton « Ajouter
+  // a la table », qui porte son propre hx-post : il n'ouvre pas les moyens de paiement.
+  // / Table chosen: the add-to-table button has its own hx-post, no payment methods.
+  const boutonValider = document.querySelector('#addition-bt-valider')
+  if (!boutonValider) {
+    return
+  }
   // document.querySelector('#bt-reset').addEventListener('click', manageReset)
-  document.querySelector('#addition-bt-valider').addEventListener('updateSumOfValidateButton', updateSumOfValidateButton)
+  boutonValider.addEventListener('updateSumOfValidateButton', updateSumOfValidateButton)
   // manage bt validate
-  document.querySelector('#addition-bt-valider').addEventListener('changeMethodOfValidateButton', changeMethodOfValidateButton)
-  document.querySelector('#addition-bt-valider').addEventListener('click', displayPaymentTypes)
+  boutonValider.addEventListener('changeMethodOfValidateButton', changeMethodOfValidateButton)
+  const boutonAjouteALaTable = boutonValider.hasAttribute('hx-post')
+  if (!boutonAjouteALaTable) {
+    boutonValider.addEventListener('click', displayPaymentTypes)
+  }
 })

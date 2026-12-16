@@ -11,6 +11,7 @@
  * 
  * COMMUNICATION :
  * Reçoit : 'additionInsertArticle', 'additionReset', 'additionDisplayPaymentTypes', 'additionManageForm'
+ *          'longpress' (longpress.js) sur un bouton « moins » -> additionSupprimerLigne()
  * Émet : 'additionTotalChange' (vers #addition), 'additionRemoveArticle' (vers #products)
  * 
  * Voir tibilletUtils.js pour le système d'événements.
@@ -96,6 +97,13 @@ function additionMajEntete() {
 		})
 	}
 
+	// « Mettre en pause » suit « Vider » : rien a mettre de cote panier vide
+	// / "Pause" follows "Empty": nothing to put aside with an empty cart
+	const elePause = document.querySelector('#addition-pause')
+	if (elePause) {
+		elePause.disabled = nombreArticles === 0
+	}
+
 	const eleVider = document.querySelector('#addition-vider')
 	if (eleVider) {
 		eleVider.disabled = nombreArticles === 0
@@ -111,6 +119,24 @@ function additionMajEntete() {
 	const eleValider = document.querySelector('#addition-bt-valider')
 	if (eleValider) {
 		eleValider.disabled = nombreArticles === 0
+	}
+
+	// Mode restaurant : le bas du ticket n'a qu'UN bouton principal.
+	// Panier en cours -> « Ajouter et envoyer » (#addition-bt-valider).
+	// Panier vide et la table doit quelque chose -> « Encaisser » (#addition-table-encaisser),
+	// au meme endroit. Tout ce qui est sur l'addition a deja ete envoye : il n'y a
+	// rien a attendre avant d'encaisser.
+	// Les deux boutons sont rendus par cotton/addition_footer.html ; « Encaisser »
+	// vient de partial/_encaisser_la_table.html, remplace hors bande apres chaque ajout.
+	// / Restaurant mode: one primary button. Cart in progress -> add and send;
+	// empty cart and a bill -> pay, at the same place.
+	const eleEncaisserLaTable = document.querySelector('#addition-table-encaisser')
+	if (eleEncaisserLaTable && eleValider) {
+		const panierVide = nombreArticles === 0
+		eleValider.hidden = panierVide
+		eleEncaisserLaTable.hidden = !panierVide
+	} else if (eleValider) {
+		eleValider.hidden = false
 	}
 }
 
@@ -287,6 +313,49 @@ function additionRetirerLigneAnimee(lineId) {
  */
 let additionViderTimer = null
 
+let additionSuppressionTableTimer = null
+
+/**
+ * Confirme en deux temps la suppression de la table choisie
+ * / Two-step confirmation of the chosen table's deletion
+ *
+ * LOCALISATION : laboutik/static/js/addition.js
+ *
+ * 1er appui : le libelle devient « Confirmer », pendant 2,6 secondes.
+ * 2e appui : emet l'evenement 'confirme', qui declenche le hx-post du bouton
+ * (partial/_addition_de_table.html -> CommandeViewSet.supprimer_table).
+ *
+ * COMMUNICATION :
+ * Emet : 'confirme' sur #addition-table-supprimer (hx-trigger)
+ */
+function additionDesarmerSuppressionTable() {
+	const bouton = document.querySelector('#addition-table-supprimer')
+	if (!bouton || !bouton.classList.contains('is-armed')) { return }
+	bouton.classList.remove('is-armed')
+	bouton.querySelector('.addition-table-supprimer-label').textContent = bouton.dataset.labelDepart
+}
+
+function additionArmerSuppressionTable() {
+	const bouton = document.querySelector('#addition-table-supprimer')
+	if (!bouton) { return }
+	const libelle = bouton.querySelector('.addition-table-supprimer-label')
+
+	if (!bouton.classList.contains('is-armed')) {
+		bouton.dataset.labelDepart = libelle.textContent
+		bouton.classList.add('is-armed')
+		libelle.textContent = bouton.dataset.labelConfirmer
+		additionSuppressionTableTimer = setTimeout(additionDesarmerSuppressionTable, 2600)
+		return
+	}
+
+	// Apres la reponse, le bouton repart de zero : un refus du serveur ne doit pas
+	// laisser un appui suivant supprimer la table sans nouvelle confirmation.
+	// / After the answer, disarm: a refusal must not skip the next confirmation.
+	clearTimeout(additionSuppressionTableTimer)
+	bouton.addEventListener('htmx:afterRequest', additionDesarmerSuppressionTable, { once: true })
+	htmx.trigger(bouton, 'confirme')
+}
+
 function additionArmerVider() {
 	const bouton = document.querySelector('#addition-vider')
 	if (!bouton || bouton.disabled) { return }
@@ -414,7 +483,7 @@ function additionInsertArticle({ detail }) {
 		const additionLine = `
 			<div id="addition-line-${lineId}" data-quantity="${quantity}" data-price="${lineId}" data-unit-price="${prixAffiche}" class="addition-line-grid">
 				<div class="addition-col-bt">
-					<button type="button" class="addition-remove-btn" onclick="additionRemoveArticle('${lineId}');" title="Enlever un article" aria-label="Enlever ${escapeHtml(name)}">
+					<button type="button" class="addition-remove-btn" data-line-id="${lineId}" data-testid="addition-remove-btn" onclick="additionRemoveArticle('${lineId}');" title="Enlever un article (appui long : enlever toute la ligne)" aria-label="Enlever ${escapeHtml(name)}">
 						<span class="material-symbols-outlined" aria-hidden="true">remove</span>
 					</button>
 				</div>
@@ -457,17 +526,13 @@ function additionInsertArticle({ detail }) {
  * Retire un article du panier (décrémente)
  * / Removes item from cart (decrements)
  * 
- * Appelée par onclick sur le bouton "-" dans la ligne du panier.
- * Supprime la ligne si quantité atteint 0.
- * Émet 'additionRemoveArticle' pour maj l'affichage sur la tuile.
- * 
- * @param {String} uuid - UUID de l'article
+ * Appelée par onclick sur le bouton "-" dans la ligne du panier (clic court).
+ * Enleve UN article. La ligne disparait si la quantite tombe a 0.
+ * / Called by the "-" button's onclick (short tap). Removes ONE item.
+ *
+ * @param {String} lineId - Identifiant de la ligne panier
  */
 function additionRemoveArticle(lineId) {
-	// lineId peut être "uuid" (mono-tarif) ou "uuid--priceUuid" (multi-tarif)
-	// / lineId can be "uuid" (single-rate) or "uuid--priceUuid" (multi-rate)
-	const productUuid = lineId.split('--')[0]
-
 	// Ligne deja en train de disparaitre (ses id ont ete retires) : on ignore.
 	// Le pointer-events:none de .is-removing bloque deja le clic, ceci couvre
 	// le cas ou le CSS n'aurait pas ete applique.
@@ -477,8 +542,57 @@ function additionRemoveArticle(lineId) {
 	const eleQuantity = document.querySelector(`#addition-quantity-${lineId}`)
 	if (!eleQuantity) { return }
 
-	let quantity = Number(eleQuantity.textContent.replace('×', '').trim())
-	quantity--
+	const quantiteActuelle = Number(eleQuantity.textContent.replace('×', '').trim())
+	const nouvelleQuantite = quantiteActuelle - 1
+
+	additionAppliquerNouvelleQuantite(lineId, nouvelleQuantite)
+}
+
+/**
+ * Enleve toute une ligne du panier, quelle que soit sa quantite
+ * / Removes a whole cart line, whatever its quantity
+ *
+ * LOCALISATION : laboutik/static/js/addition.js
+ *
+ * FLUX :
+ * 1. Le caissier garde le doigt 1 seconde sur le bouton "-" d'une ligne.
+ * 2. longpress.js:initLongPress() emet 'longpress' sur ce bouton.
+ * 3. L'ecouteur pose dans le DOMContentLoaded (bas de ce fichier) lit
+ *    data-line-id et appelle CETTE FONCTION.
+ * 4. longpress.js avale le clic qui suit : le -1 du onclick ne part pas.
+ * / Long press (1 s) on "-" -> 'longpress' -> this function. The following
+ * click is swallowed by longpress.js, so no extra -1.
+ *
+ * @param {String} lineId - Identifiant de la ligne panier
+ */
+function additionSupprimerLigne(lineId) {
+	// Ligne absente ou deja en train de disparaitre : rien a faire
+	// / Line missing or already vanishing: nothing to do
+	const eleQuantity = document.querySelector(`#addition-quantity-${lineId}`)
+	if (!eleQuantity) { return }
+
+	additionAppliquerNouvelleQuantite(lineId, 0)
+}
+
+/**
+ * Applique une nouvelle quantite (plus petite) a une ligne du panier
+ * / Applies a new (lower) quantity to a cart line
+ *
+ * Partagee par additionRemoveArticle() (-1) et additionSupprimerLigne() (-> 0).
+ *
+ * Actions :
+ * - Met a jour la ligne affichee et l'input 'repid-{lineId}' du formulaire
+ * - A 0 : fondu rouge de la ligne, suppression des inputs repid-/custom-/weight-
+ * - Sinon : flash rouge sur la ligne
+ * - Emet 'additionRemoveArticle' (tuile article) et 'additionTotalChange'
+ *
+ * @param {String} lineId - "uuid", "uuid--priceUuid" ou "uuid--priceUuid--N"
+ * @param {Number} quantity - Nouvelle quantite (0 = la ligne disparait)
+ */
+function additionAppliquerNouvelleQuantite(lineId, quantity) {
+	// La tuile article se retrouve avec l'uuid produit (1re partie du lineId)
+	// / The article tile is found with the product uuid (1st part of lineId)
+	const productUuid = lineId.split('--')[0]
 
 	additionMajLigne(lineId, quantity)
 	document.querySelector(`#addition-form [name="repid-${lineId}"]`).value = Number(quantity)
@@ -510,7 +624,7 @@ function additionRemoveArticle(lineId) {
 	// Met à jour la tuile article (utilise le productUuid pour trouver la tuile)
 	// / Updates article tile (uses productUuid to find the tile)
 	sendEvent('organizerMsg', '#event-organizer', {
-		src: { file: 'addition.js', method: 'additionRemoveArticle' },
+		src: { file: 'addition.js', method: 'additionAppliquerNouvelleQuantite' },
 		msg: 'additionRemoveArticle',
 		data: { uuid: productUuid, quantity }
 	})
@@ -518,7 +632,7 @@ function additionRemoveArticle(lineId) {
 	const totalAddition = calculateTotal()
 
 	sendEvent('organizerMsg', '#event-organizer', {
-		src: { file: 'addition.js', method: 'additionRemoveArticle' },
+		src: { file: 'addition.js', method: 'additionAppliquerNouvelleQuantite' },
 		msg: 'additionTotalChange',
 		data: { totalAddition }
 	})
@@ -706,7 +820,15 @@ function additionDisplayPaymentTypes() {
 		}
 	})
 
-	if (nbArticles <= 0) {
+	// Mode restaurant : une table qui a une addition se paie meme panier vide,
+	// meme a 0 €. Le nombre d'articles vient du bandeau de table
+	// (partial/_addition_de_table.html, data-addition-articles).
+	// / Restaurant mode: a table with a bill can be paid with an empty cart, even
+	// at 0 €. The article count comes from the table banner.
+	const bandeauDeTable = document.querySelector('#addition-table')
+	const articlesDeLAddition = bandeauDeTable ? Number(bandeauDeTable.dataset.additionArticles) || 0 : 0
+
+	if (nbArticles <= 0 && articlesDeLAddition <= 0) {
 		document.querySelector('#message-no-article').classList.remove('hide')
 	} else {
 		/**
@@ -799,10 +921,116 @@ function additionManageForm(event) {
  * INITIALISATION - Attache les handlers sur #addition
  * / Initialization - Attaches handlers on #addition
  */
+/**
+ * Remet dans le panier les lignes d'une vente en pause qu'on reprend
+ * / Puts back into the cart the lines of a resumed paused sale
+ *
+ * LOCALISATION : laboutik/static/js/addition.js
+ *
+ * Les lignes viennent du serveur, dans <template id="vente-a-reprendre">
+ * (partial/_reprendre_la_vente.html), une balise par ligne avec ses data-*.
+ * Chaque ligne passe par additionInsertArticle, la fonction qu'appelle un clic
+ * sur une tuile. On l'appelle directement : l'aiguilleur d'evenements
+ * (tibilletUtils.js) n'est peut-etre pas encore pret au chargement. Le serveur
+ * recalcule tout a l'encaissement, comme pour n'importe quel panier.
+ *
+ * additionInsertArticle cree l'input repid-* a 1 : on y remet la vraie quantite.
+ * Le badge de la tuile (#article-quantity-number-<produit>) est mis a jour aussi.
+ *
+ * COMMUNICATION :
+ * Appelle : additionInsertArticle (une fois par ligne)
+ * Appelle : additionMajTotal (le total, une fois les quantites remises)
+ */
+function additionReprendreLaVente() {
+	const modele = document.querySelector('#vente-a-reprendre')
+	if (!modele) {
+		return
+	}
+	const devise = modele.dataset.devise || ''
+	const lignes = modele.content.querySelectorAll('[data-line-id]')
+	lignes.forEach((ligne) => {
+		const quantite = Number(ligne.dataset.quantite) || 0
+		if (quantite <= 0) {
+			return
+		}
+		const ligneAUnSeulTarif = ligne.dataset.unSeulTarif === 'oui'
+		additionInsertArticle({
+			detail: {
+				uuid: ligne.dataset.uuid,
+				price: Number(ligne.dataset.prix),
+				quantity: quantite,
+				name: ligne.dataset.nom,
+				currency: devise,
+				priceUuid: ligneAUnSeulTarif ? null : ligne.dataset.priceUuid,
+				lineId: ligne.dataset.lineId
+			}
+		})
+
+		// La vraie quantite dans l'input poste / The real quantity in the posted input
+		const champ = document.querySelector(`#addition-form [name="repid-${ligne.dataset.lineId}"]`)
+		if (champ) {
+			champ.value = quantite
+		}
+
+		// Le badge de la tuile du produit / The product tile badge
+		const badge = document.querySelector(`#article-quantity-number-${ligne.dataset.uuid}`)
+		if (badge) {
+			badge.innerText = (Number(badge.innerText) || 0) + quantite
+			if (typeof afficherBadgeQuantite === 'function') {
+				afficherBadgeQuantite(badge)
+			}
+		}
+	})
+
+	// Le total, recalcule avec les vraies quantites
+	// / The total, recomputed with the real quantities
+	const totalAddition = calculateTotal()
+	additionMajTotal({ detail: { totalAddition } })
+	document.querySelector('#addition-total').value = totalAddition
+	additionMajEntete()
+	modele.remove()
+}
+
 document.addEventListener('DOMContentLoaded', () => {
 	document.querySelector('#addition').addEventListener('additionInsertArticle', additionInsertArticle)
 	document.querySelector('#addition').addEventListener('additionMajTotal', additionMajTotal)
 	document.querySelector('#addition').addEventListener('additionReset', additionReset)
 	document.querySelector('#addition').addEventListener('additionDisplayPaymentTypes', additionDisplayPaymentTypes)
 	document.querySelector('#addition').addEventListener('additionManageForm', additionManageForm)
+
+	// Appui long (1 s) sur un bouton "-" du ticket : enleve toute la ligne.
+	// Le conteneur est #addition : il n'est jamais remplace, alors que le contenu
+	// de #addition-list est vide par additionReset(). longpress.js est charge par
+	// la page (common_user_interface.html) ; la garde
+	// typeof laisse le ticket fonctionner (clic court) si une page l'oublie.
+	// / Long press (1 s) on a ticket "-" button removes the whole line.
+	if (typeof initLongPress === 'function') {
+		initLongPress({
+			container: document.querySelector('#addition'),
+			selector: '.addition-remove-btn',
+			delay: 1000,
+			moveThreshold: 10
+		})
+		document.querySelector('#addition').addEventListener('longpress', (event) => {
+			const boutonMoins = event.detail.element
+			if (!boutonMoins.classList.contains('addition-remove-btn')) { return }
+			additionSupprimerLigne(boutonMoins.dataset.lineId)
+		})
+	}
+
+	// Apres chaque reponse htmx (ajout a la table, paiement...), le bandeau de table
+	// et le bouton « Encaisser » ont pu etre remplaces hors bande : on recalcule quel
+	// bouton principal montrer. afterSettle part de l'element qui a fait la requete,
+	// toujours dans la page, et remonte jusqu'a body.
+	// / After each htmx answer the table banner and pay button may have been swapped
+	// out of band: recompute which primary button shows.
+	document.body.addEventListener('htmx:afterSettle', () => {
+		if (document.querySelector('#addition-table-encaisser-zone')) {
+			additionMajEntete()
+		}
+	})
+
+	// Vente en pause reprise depuis l'ecran Ventes : ses lignes reviennent
+	// / Paused sale resumed from the Sales screen: its lines come back
+	additionReprendreLaVente()
 })

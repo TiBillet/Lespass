@@ -1113,7 +1113,7 @@ def test_vider_carte_local_en_echec_apres_ancien_fedow_incident_journalise(
         )
     else:
         simulation_de_l_echec_local = patch(
-            "laboutik.views.encaisser_vente",
+            "laboutik.validation_des_lignes.encaisser_vente",
             side_effect=EgaliteDeVenteRompue(
                 "Égalité simulée par le test : règlements 0, articles 1."
             ),

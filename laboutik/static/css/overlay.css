@@ -1871,6 +1871,31 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 	overflow-wrap: anywhere;
 }
 
+/* Cloture avec des tables non encaissees (hx_cloture_tables_ouvertes.html) :
+   la liste des tables et le reste du, puis deux boutons.
+   / Closure with unpaid tables: the table list, then two buttons. */
+.cloture-tables-liste {
+	justify-self: stretch;
+	display: grid;
+	gap: calc(4px * var(--k));
+	max-height: 40vh;
+	overflow-y: auto;
+	text-align: left;
+}
+.cloture-tables-sous-titre {
+	margin: 0 0 2px;
+	font-size: max(var(--fs-min), calc(13px * var(--k)));
+	font-weight: 700;
+	color: var(--text-faint);
+}
+.cloture-tables-aide {
+	margin: 0;
+	font-size: max(var(--fs-min), calc(13px * var(--k)));
+	line-height: 1.4;
+	color: var(--text-dim);
+}
+.alerte-box .card-confirm-acts { justify-self: stretch; }
+
 /* Un seul geste : Retour, pleine largeur, neutre (vert seulement pour une reussite)
    / One gesture: Back, full width, neutral (green only for success) */
 .alerte-retour {

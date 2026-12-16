@@ -102,11 +102,10 @@ from fabriques_responsable_caisse import (  # noqa: E402
 from fedow_core.services import AssetService, WalletService  # noqa: E402
 from laboutik.session_caisse import ouvrir_la_session_de_caisse  # noqa: E402
 from laboutik.models import (  # noqa: E402
-    ArticleCommandeSauvegarde,
-    CommandeSauvegarde,
     CompteComptable,
     LaboutikConfiguration,
     PointDeVente,
+    Table,
 )
 from laboutik.reports import RapportComptableService  # noqa: E402
 
@@ -908,86 +907,34 @@ class TestVenteEnPoints(FastTenantTestCase):
     # Commandes de table / Table orders
     # ------------------------------------------------------------------
 
-    def test_ouvrir_une_commande_avec_un_tarif_en_points_est_refuse(self):
-        """Ouvrir une commande avec le Pin's : refus, aucun article.
-        / Opening an order with the pin: refused, no item."""
+    def _ajouter_a_une_table(self, produit, tarif):
+        """« Ajouter a la table » d'une nouvelle table, avec 1 unite de ce tarif.
+        / "Add to table" on a new table, with 1 unit of this price.
+
+        :return: tuple (reponse, table)
+        """
+        table = Table.objects.create(name=f"Table points {produit.name}")
         reponse = self.navigateur.post(
-            "/laboutik/commande/ouvrir/",
+            "/laboutik/commande/ajouter_a_la_table/",
             data={
                 "uuid_pv": str(self.point_de_vente.uuid),
-                "articles": [
-                    {
-                        "product_uuid": str(self.pins.uuid),
-                        "price_uuid": str(self.tarif_pins.uuid),
-                        "qty": 1,
-                    }
-                ],
+                "id_table": str(table.uuid),
+                "type_app": "unknown",
+                f"repid-{produit.uuid}--{tarif.uuid}": "1",
             },
-            content_type="application/json",
         )
+        return reponse, table
+
+    def test_ajouter_un_tarif_en_points_a_une_table_est_refuse(self):
+        """« Ajouter a la table » avec le Pin's : refus, aucune vente ni ligne.
+        Une addition en points ne peut donc pas exister.
+        / Adding the pin to a table: refused, no sale, no line."""
+        reponse, table = self._ajouter_a_une_table(self.pins, self.tarif_pins)
 
         assert reponse.status_code == 400
         assert "commande de table" in reponse.content.decode()
-        assert not CommandeSauvegarde.objects.exists()
-        assert not ArticleCommandeSauvegarde.objects.exists()
-
-    def test_ajouter_un_tarif_en_points_a_une_commande_est_refuse(self):
-        """Ajouter le Pin's a une commande ouverte : refus, aucun article.
-        / Adding the pin to an open order: refused, no item."""
-        commande = CommandeSauvegarde.objects.create(
-            statut=CommandeSauvegarde.OPEN, responsable=self.admin_du_lieu
-        )
-
-        reponse = self.navigateur.post(
-            f"/laboutik/commande/ajouter/{commande.uuid}/",
-            data=[
-                {
-                    "product_uuid": str(self.pins.uuid),
-                    "price_uuid": str(self.tarif_pins.uuid),
-                    "qty": 1,
-                }
-            ],
-            content_type="application/json",
-        )
-
-        assert reponse.status_code == 400
-        assert "commande de table" in reponse.content.decode()
-        assert not ArticleCommandeSauvegarde.objects.exists()
-
-    def test_payer_une_commande_contenant_un_tarif_en_points_est_refuse(self):
-        """Une commande qui contient deja un tarif en points ne se paie pas.
-        / An order already holding a points price cannot be paid."""
-        self._crediter_la_carte(self.asset_points, PRIX_PINS_EN_CENTIEMES_DE_POINTS)
-        commande = CommandeSauvegarde.objects.create(
-            statut=CommandeSauvegarde.OPEN, responsable=self.admin_du_lieu
-        )
-        ArticleCommandeSauvegarde.objects.create(
-            commande=commande,
-            product=self.pins,
-            price=self.tarif_pins,
-            qty=1,
-            statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-        )
-
-        with (
-            mock.patch("laboutik.views.FedowConfig") as configuration_fedow,
-            mock.patch("laboutik.views.FedowAPI"),
-        ):
-            configuration_fedow.get_solo.return_value.can_fedow.return_value = False
-            reponse = self.navigateur.post(
-                f"/laboutik/commande/payer/{commande.uuid}/",
-                data={
-                    "uuid_pv": str(self.point_de_vente.uuid),
-                    "moyen_paiement": "nfc",
-                    "tag_id": self.carte.tag_id,
-                    "given_sum": "",
-                },
-            )
-
-        assert reponse.status_code == 400
-        assert "commande de table" in reponse.content.decode()
+        assert not Vente.objects.filter(table=table).exists()
         assert not LigneArticle.objects.exists()
-        assert self._solde(self.asset_points) == PRIX_PINS_EN_CENTIEMES_DE_POINTS
 
     # ------------------------------------------------------------------
     # Tireuse / Tap
@@ -1186,33 +1133,6 @@ class TestVenteEnPoints(FastTenantTestCase):
         assert not _panier_peut_etre_offert(articles_en_points, requete_du_gerant)
         assert _panier_peut_etre_offert(articles_en_euros, requete_du_gerant)
 
-    def test_payer_en_especes_une_commande_contenant_un_tarif_en_points_est_refuse(self):
-        """Meme refus en especes qu'en NFC.
-        / Same refusal with cash as with NFC."""
-        commande = CommandeSauvegarde.objects.create(
-            statut=CommandeSauvegarde.OPEN, responsable=self.admin_du_lieu
-        )
-        ArticleCommandeSauvegarde.objects.create(
-            commande=commande,
-            product=self.pins,
-            price=self.tarif_pins,
-            qty=1,
-            statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-        )
-
-        reponse = self.navigateur.post(
-            f"/laboutik/commande/payer/{commande.uuid}/",
-            data={
-                "uuid_pv": str(self.point_de_vente.uuid),
-                "moyen_paiement": "espece",
-                "given_sum": "",
-            },
-        )
-
-        assert reponse.status_code == 400
-        assert "commande de table" in reponse.content.decode()
-        assert not LigneArticle.objects.exists()
-
     def test_les_tarifs_en_points_suivent_leur_ordre_d_affichage(self):
         """Euros d'abord, puis l'ordre d'affichage, meme entre deux monnaies.
         La monnaie qui a le plus petit uuid recoit le plus GRAND ordre : un tri
@@ -1294,29 +1214,16 @@ class TestVenteEnPoints(FastTenantTestCase):
         assert self._article_de_la_tuile(gobelet) is None
         assert not LigneArticle.objects.exists(), reponse.content.decode()[:400]
 
-    def test_un_tarif_non_fiduciaire_sans_monnaie_n_entre_pas_en_commande(self):
-        """Une commande de table refuse ce tarif.
-        / A table order refuses this price."""
+    def test_un_tarif_non_fiduciaire_sans_monnaie_n_entre_pas_a_une_table(self):
+        """« Ajouter a la table » refuse ce tarif : aucune ligne.
+        / "Add to table" refuses this price: no line."""
         gobelet, tarif_sans_monnaie = self._creer_un_tarif_non_fiduciaire_sans_monnaie()
 
-        reponse = self.navigateur.post(
-            "/laboutik/commande/ouvrir/",
-            data={
-                "uuid_pv": str(self.point_de_vente.uuid),
-                "articles": [
-                    {
-                        "product_uuid": str(gobelet.uuid),
-                        "price_uuid": str(tarif_sans_monnaie.uuid),
-                        "qty": 1,
-                    }
-                ],
-            },
-            content_type="application/json",
-        )
+        reponse, table = self._ajouter_a_une_table(gobelet, tarif_sans_monnaie)
 
         assert reponse.status_code == 400
-        assert "commande de table" in reponse.content.decode()
-        assert not ArticleCommandeSauvegarde.objects.exists()
+        assert not Vente.objects.filter(table=table).exists()
+        assert not LigneArticle.objects.exists()
 
     # ------------------------------------------------------------------
     # Admin : regles d'un tarif en points / Admin: points price rules

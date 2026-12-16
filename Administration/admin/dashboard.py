@@ -555,17 +555,25 @@ def _construire_sections_modules(request):
                         ),
                         "permission": admin_permission,
                     },
+                    {
+                        "title": _("Tables"),
+                        "icon": "table_restaurant",
+                        "link": _safe_rev("staff_admin:laboutik_table_changelist"),
+                        "permission": admin_permission,
+                    },
+                    {
+                        "title": _("Catégories de table"),
+                        "icon": "category",
+                        "link": _safe_rev(
+                            "staff_admin:laboutik_categorietable_changelist"
+                        ),
+                        "permission": admin_permission,
+                    },
                     # Les imprimantes ne sont PAS ici : ce sont du materiel, elles vivent
                     # dans « Terminaux materiels » avec les appareils sur lesquels on les
                     # branche. Les codes PIN non plus — ils s'affichent sur leur terminal.
                     # / Printers are NOT here: they are hardware, they live in "Hardware
                     # terminals" alongside the devices they plug into.
-                    # {
-                    #     "title": _("Orders"),
-                    #     "icon": "receipt",
-                    #     "link": _safe_rev("staff_admin:laboutik_commandesauvegarde_changelist"),
-                    #     "permission": admin_permission,
-                    # },
                     # Les clotures de caisse ne sont PAS ici : elles vivent dans
                     # « Ventes & comptabilite », sous le rapport des ventes.
                     # / POS closures are NOT here: they live in "Sales & accounting",
@@ -1543,6 +1551,8 @@ DESCRIPTION_DES_PAGES = {
     # --- Caisse & Restaurant ---
     "laboutik.pointdevente": _("Vos comptoirs et leurs écrans."),
     "laboutik.responsablecaisse": _("Qui ouvre la caisse, avec quels droits."),
+    "laboutik.table": _("Les tables fixes de votre salle."),
+    "laboutik.categorietable": _("Le rangement des tables : salle, terrasse…"),
     "BaseBillet.posproduct": _("Ce que vous vendez au comptoir."),
     "BaseBillet.categorieproduct": _("Le rangement des produits à l'écran."),
     "laboutik.laboutikconfiguration": _("Les réglages du point de vente."),
@@ -1620,6 +1630,8 @@ CATEGORIE_DES_PAGES = {
     "laboutik.responsablecaisse": "gerer",
     "BaseBillet.posproduct": "gerer",
     "BaseBillet.categorieproduct": "gerer",
+    "laboutik.table": "configurer",
+    "laboutik.categorietable": "configurer",
     "laboutik.laboutikconfiguration": "configurer",
     "laboutik.historiquefonddecaisse": "analyser",
     # --- Terminaux materiels ---

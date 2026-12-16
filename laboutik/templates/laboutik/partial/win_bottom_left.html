@@ -1,25 +1,53 @@
-{% load static %}
+{% load static i18n %}
 <link rel="stylesheet" href="{% static 'css/win_bottom_left.css' %}" />
-<nav id="win-bottom-left">
+<!--
+ZONE BAS-GAUCHE DU MODE RESTAURANT : categories + actions carte / table
+/ Restaurant mode bottom-left area: categories + card / table actions
+
+LOCALISATION : laboutik/templates/laboutik/partial/win_bottom_left.html
+STYLE : laboutik/static/css/win_bottom_left.css
+Plus inclus pour l'instant : voir le TODO de views/common_user_interface.html.
+
+« Table » recharge le point de vente sans id_table : la grille des tables
+s'affiche (cotton/tables_definition.html).
+
+TODO : « CB / Espèces » (hx_currency_swap) pointe vers une URL qui n'existe pas encore.
+/ The currency swap button points to a URL that does not exist yet.
+-->
+<nav id="win-bottom-left" aria-label="{% translate 'Catégories et actions' %}">
   <div class="categories-container">
     <c-categories direction="row" />
   </div>
   <div class="win-bottom-left-actions">
-    <div class="wbld-bt bc-place"
-         hx-get="/laboutik/caisse/managed_card/?uuid_pv={{ state.uuid_pv }}"
-         hx-target="#messages"
-         hx-swap="outerHTML">PLACE CARD</div>
-    <div class="wbld-bt bc-info"
-         hx-get="/laboutik/paiement/verifier_carte/"
-         hx-target="#messages"
-         hx-swap="innerHTML">CHECK CARD</div>
-    <div class="wbld-bt bc-purple"
-         hx-get="hx_currency_swap"
-         hx-target="#messages"
-         hx-swap="innerHTML">SWAP CB/MONEY</div>
-    <div class="wbld-bt bc-table-ephemeral"
-         hx-get="hx_get_all_tables"
-         hx-target="#messages"
-         hx-swap="innerHTML">TABLE</div>
+    {# Meme action que CHECK CARTE du ticket (cotton/addition_footer.html) #}
+    {# / Same action as the ticket's CHECK CARTE                             #}
+    <button type="button"
+            class="wbld-bt bc-info"
+            hx-get="{% url 'laboutik-paiement-verifier_carte' %}"
+            hx-target="#messages"
+            hx-swap="innerHTML"
+            data-testid="resto-action-check-carte">
+      <span class="material-symbols-outlined" aria-hidden="true">contactless</span>
+      <span class="wbld-bt-label">{% translate "Check carte" %}</span>
+    </button>
+    <button type="button"
+            class="wbld-bt bc-purple"
+            hx-get="hx_currency_swap"
+            hx-target="#messages"
+            hx-swap="innerHTML"
+            data-testid="resto-action-echange">
+      <span class="material-symbols-outlined" aria-hidden="true">currency_exchange</span>
+      <span class="wbld-bt-label">{% translate "CB / Espèces" %}</span>
+    </button>
+    {# Rechargement complet sans id_table : la vue rend la grille des tables. #}
+    {# / Full reload without id_table: the view renders the table grid.       #}
+    <button type="button"
+            class="wbld-bt bc-table-ephemeral"
+            onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}'"
+            data-nav-spinner
+            data-testid="resto-action-table">
+      <span class="material-symbols-outlined" aria-hidden="true">table_restaurant</span>
+      <span class="wbld-bt-label">{% translate "Table" %}</span>
+    </button>
   </div>
 </nav>

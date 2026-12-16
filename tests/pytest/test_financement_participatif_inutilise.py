@@ -43,7 +43,7 @@ NOM_DE_LA_FONCTION = "eteindre_le_financement_participatif_inutilise"
 def _lancer_la_migration():
     """
     Appelle la fonction `RunPython` de la migration comme le ferait `migrate_schemas` :
-    avec les modèles historiques de l'état juste avant elle, et un vrai
+    avec des modèles historiques (ceux de l'état final), et un vrai
     `schema_editor` du lieu courant.
     / Calls the migration's RunPython function as migrate_schemas would.
     """
@@ -52,12 +52,15 @@ def _lancer_la_migration():
     )
     fonction_de_la_migration = getattr(module_de_la_migration, NOM_DE_LA_FONCTION)
 
+    # Les modeles sont ceux de l'etat FINAL des migrations, pas ceux d'avant 0255.
+    # La base du test a toutes les migrations appliquees. Une migration posee apres
+    # 0255 (BaseBillet 0258 retire CategorieProduct.printer) rendrait les modeles
+    # d'avant 0255 faux : ils liraient une colonne qui n'existe plus.
+    # / Final migration state: the test database has every migration applied.
     chargeur_des_migrations = MigrationLoader(connection)
-    etat_avant_la_migration = chargeur_des_migrations.project_state(
-        ("BaseBillet", NOM_DE_LA_MIGRATION), at_end=False
-    )
+    etat_final_des_migrations = chargeur_des_migrations.project_state()
     with connection.schema_editor() as editeur_de_schema:
-        fonction_de_la_migration(etat_avant_la_migration.apps, editeur_de_schema)
+        fonction_de_la_migration(etat_final_des_migrations.apps, editeur_de_schema)
 
 
 def _allumer_le_module():

@@ -649,33 +649,3 @@ class TestLignesHorsArgent(FastTenantTestCase):
         contenu = reponse.content.decode()
         assert reponse.status_code == 200, contenu[:400]
         assert 'data-testid="paiement-btn-offrir"' in contenu
-
-    def test_une_commande_de_table_ne_peut_pas_etre_offerte_par_un_post(self):
-        """Le paiement d'une commande de table n'accepte que ses moyens de paiement :
-        un POST « gift » est refuse.
-        / Table-order payment only accepts its methods: a "gift" POST is refused."""
-        from laboutik.models import ArticleCommandeSauvegarde, CommandeSauvegarde
-
-        commande = CommandeSauvegarde.objects.create(
-            statut=CommandeSauvegarde.OPEN,
-            responsable=self.caissier,
-        )
-        ArticleCommandeSauvegarde.objects.create(
-            commande=commande,
-            product=self.vin,
-            price=self.vin.prices.first(),
-            qty=2,
-            statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-        )
-
-        reponse = self.navigateur.post(
-            f"/laboutik/commande/payer/{commande.uuid}/",
-            data={
-                "uuid_pv": str(self.point_de_vente.uuid),
-                "moyen_paiement": "gift",
-                "given_sum": "",
-            },
-        )
-
-        assert reponse.status_code == 400
-        assert not LigneArticle.objects.exists()

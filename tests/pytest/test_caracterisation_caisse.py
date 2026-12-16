@@ -20,8 +20,7 @@ Spécification : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-05-A2-caracterisation.m
 Détail des parcours : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-05-machine-a-etats.md (§4, §6).
 
 CE QUE CES TESTS REGARDENT (et rien d'autre)
-- les statuts finaux, relus en base : lignes de vente, adhésion, commandes de table,
-  articles de commande, tables ;
+- les statuts finaux, relus en base : lignes de vente, adhésion, tables ;
 - les tâches Celery demandées : leur nom et leurs arguments.
 Ils ne lisent JAMAIS directement sur la ligne un champ que le chantier retire
 (`payment_method`, `uuid_transaction`, `carte`, `wallet`, `point_de_vente`…). Les
@@ -33,7 +32,7 @@ CODE PARCOURU / CODE EXERCISED
 - laboutik/views.py — PaiementViewSet.payer, _executer_avec_cle_idempotence (double
   envoi), _payer_en_especes, _payer_par_nfc, _creer_adhesions_depuis_panier,
   _creer_ou_renouveler_adhesion ;
-- laboutik/views.py — CommandeViewSet.payer_commande (commande de table) ;
+- laboutik/views.py — PaiementViewSet.payer avec la table (addition de table) ;
 - laboutik/views.py — CaisseViewSet.cloturer (bouton de clôture).
 
 SIMULATIONS
@@ -81,8 +80,6 @@ from fedow_connect.models import FedowConfig
 from fedow_core.models import Asset, Token
 from fedow_core.services import AssetService
 from laboutik.models import (
-    ArticleCommandeSauvegarde,
-    CommandeSauvegarde,
     LaboutikConfiguration,
     PointDeVente,
     Table,
@@ -152,15 +149,6 @@ def statuts_des_lignes_du_tarif(tarif):
     for ligne in LigneArticle.objects.filter(pricesold__price=tarif):
         statuts_des_lignes.append(ligne.status)
     return sorted(statuts_des_lignes)
-
-
-def statuts_des_articles_de_la_commande(commande):
-    """Les statuts des articles d'une commande de table, triés.
-    / Sorted statuses of the articles of a table order."""
-    statuts_des_articles = []
-    for article in commande.articles.all():
-        statuts_des_articles.append(article.statut)
-    return sorted(statuts_des_articles)
 
 
 # --------------------------------------------------------------------------
@@ -388,7 +376,7 @@ def test_rejeu_meme_cle_caisse_rien_en_double(lieu, django_capture_on_commit_cal
 
 
 # --------------------------------------------------------------------------
-# P12 — Une commande de table payée avec la carte NFC du client
+# P12 — Une addition de table payée avec la carte NFC du client
 # / P12 — A table order paid with the customer's NFC card
 # --------------------------------------------------------------------------
 
@@ -436,14 +424,13 @@ def creer_une_carte_nfc_chargee(lieu, solde_en_centimes):
 
 def test_paiement_table_nfc_libere_la_table(lieu, django_capture_on_commit_callbacks):
     """
-    P12, chemin NFC : une table occupée porte une commande ouverte (`OP`) de 2 bières
-    à 5 €. Le caissier la paie avec la carte NFC du client, chargée de 20 €.
-    `payer_commande` appelle le paiement NFC de la caisse (`_payer_par_nfc`), puis lit
-    le HTML qu'il rend pour savoir s'il a réussi. Résultat : commande payée (`PA`),
-    son article servi (`SV`), table libre (`L`), une ligne de vente validée (`V`).
-    Aucune tâche n'est demandée.
-    / P12 NFC path: an open table order paid by NFC card. Order PAID, article SERVED,
-    table FREE, one VALID line. No task requested.
+    P12, chemin NFC : la table 12 porte une addition de 2 bières à 5 €, envoyée par
+    « Ajouter à la table » (lignes au statut O). Le caissier la paie avec la carte NFC
+    du client, chargée de 20 € (`payer` avec la table). Résultat : la vente de
+    l'addition est réglée, sa ligne validée (`V`), la table libre (`L`). Aucune tâche
+    n'est demandée par le paiement.
+    / P12 NFC path: a table bill paid by NFC card. Sale settled, line VALID, table
+    FREE. No task requested by the payment.
     """
     biere = creer_une_biere_vendue_a_la_caisse(prix="5.00")
     point_de_vente = creer_un_point_de_vente([biere.produit])
@@ -453,44 +440,41 @@ def test_paiement_table_nfc_libere_la_table(lieu, django_capture_on_commit_callb
     ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=2000)
 
-    # ÉTAT DE DÉPART : la table 12 est occupée par une commande ouverte.
-    # / STARTING STATE: table 12 is occupied by an open order.
+    # ÉTAT DE DÉPART : la table 12 a une addition de 2 bières.
+    # / STARTING STATE: table 12 has a bill of 2 beers.
     table = Table.objects.create(
         name=f"TEST_caracterisation table 12 {identifiant_unique()}",
-        statut=Table.OCCUPEE,
     )
-    commande = CommandeSauvegarde.objects.create(
-        table=table,
-        statut=CommandeSauvegarde.OPEN,
+    champs_de_la_table = {
+        "uuid_pv": str(point_de_vente.uuid),
+        "id_table": str(table.uuid),
+        "type_app": "unknown",
+    }
+    envoi = client_du_caissier.post(
+        "/laboutik/commande/ajouter_a_la_table/",
+        {**champs_de_la_table, f"repid-{biere.produit.uuid}--{biere.tarif.uuid}": "2"},
     )
-    ArticleCommandeSauvegarde.objects.create(
-        commande=commande,
-        product=biere.produit,
-        price=biere.tarif,
-        qty=2,
-        statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-    )
+    assert envoi.status_code == 200, envoi.content.decode()[:400]
     # On ne garde que les tâches demandées par le paiement.
     # / Keep only the tasks requested by the payment.
     lieu.taches_demandees.clear()
 
     with django_capture_on_commit_callbacks(execute=True):
         reponse = client_du_caissier.post(
-            f"/laboutik/commande/payer/{commande.uuid}/",
+            "/laboutik/paiement/payer/",
             {
-                "uuid_pv": str(point_de_vente.uuid),
+                **champs_de_la_table,
                 "moyen_paiement": "nfc",
                 "tag_id": carte_du_client.tag_id,
+                "total": "",
+                "given_sum": "",
+                "total_attendu_addition": "1000",
+                "cle_idempotence_paiement": str(uuid.uuid4()),
             },
         )
 
     assert reponse.status_code == 200
-    commande.refresh_from_db()
     table.refresh_from_db()
-    assert commande.statut == CommandeSauvegarde.PAID
-    assert statuts_des_articles_de_la_commande(commande) == [
-        ArticleCommandeSauvegarde.SERVI
-    ]
     assert table.statut == Table.LIBRE
     assert statuts_des_lignes_du_tarif(biere.tarif) == [LigneArticle.VALID]
     assert etat_metier(taches_demandees=lieu.taches_demandees) == {"taches": []}
@@ -559,16 +543,12 @@ class TestClotureDeCaisseT11(FastTenantTestCase):
         self.client_du_caissier = TenantClient(self.tenant, HTTP_ACCEPT_LANGUAGE="en")
         self.client_du_caissier.force_login(administrateur)
 
-    def test_cloture_annule_les_commandes_ouvertes_et_libere_les_tables(self):
+    def test_cloture_libere_les_tables_sans_addition(self):
         """
-        T11 (décision D29) : deux tables. La table A est occupée par une commande
-        ouverte (`OP`) ; la table B est servie, avec une commande servie mais pas encore
-        payée (`SV`). Le caissier clôture la caisse.
-        Résultat : la commande ouverte est annulée (`AN`), la commande servie reste
-        servie (`SV`), et les DEUX tables sont libres (`L`) — la table B aussi, alors
-        que sa commande n'est pas payée. Aucune tâche n'est demandée.
-        / T11 (D29): closing the register cancels the open order, keeps the served one,
-        and frees BOTH tables, even the one whose served order is unpaid.
+        T11 (décision D29) : deux tables sans addition en attente, l'une occupée,
+        l'autre servie. Le caissier clôture la caisse. Résultat : les DEUX tables sont
+        libres (`L`). Aucune tâche n'est demandée.
+        / T11 (D29): closing the register frees both tables that have no pending bill.
         """
         biere = creer_une_biere_vendue_a_la_caisse(prix="5.00")
         point_de_vente = creer_un_point_de_vente([biere.produit])
@@ -589,24 +569,15 @@ class TestClotureDeCaisseT11(FastTenantTestCase):
             moyen_de_paiement="espece",
         )
 
-        # ÉTAT DE DÉPART : table A occupée (commande ouverte), table B servie
-        # (commande servie, pas encore payée).
-        # / STARTING STATE: table A occupied (open order), table B served.
+        # ÉTAT DE DÉPART : table A occupée, table B servie, sans vente en attente.
+        # / STARTING STATE: table A occupied, table B served, no pending sale.
         table_a = Table.objects.create(
             name=f"TEST_caracterisation table A {identifiant_unique()}",
             statut=Table.OCCUPEE,
         )
-        commande_ouverte = CommandeSauvegarde.objects.create(
-            table=table_a,
-            statut=CommandeSauvegarde.OPEN,
-        )
         table_b = Table.objects.create(
             name=f"TEST_caracterisation table B {identifiant_unique()}",
             statut=Table.SERVIE,
-        )
-        commande_servie = CommandeSauvegarde.objects.create(
-            table=table_b,
-            statut=CommandeSauvegarde.SERVED,
         )
         # On ne garde que les tâches demandées par la clôture.
         # / Keep only the tasks requested by the closure.
@@ -618,12 +589,8 @@ class TestClotureDeCaisseT11(FastTenantTestCase):
             )
 
         assert reponse.status_code == 200
-        commande_ouverte.refresh_from_db()
-        commande_servie.refresh_from_db()
         table_a.refresh_from_db()
         table_b.refresh_from_db()
-        assert commande_ouverte.statut == CommandeSauvegarde.CANCEL
-        assert commande_servie.statut == CommandeSauvegarde.SERVED
         assert table_a.statut == Table.LIBRE
         assert table_b.statut == Table.LIBRE
         assert etat_metier(taches_demandees=self.taches_demandees) == {"taches": []}

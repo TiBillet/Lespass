@@ -40,7 +40,6 @@ TOLERES = {
     ("fedow_core", "Federation", "uuid"),
     ("fedow_public", "AssetFedowPublic", "uuid"),
     ("fedow_core", "Transaction", "id"),
-    ("laboutik", "CommandeSauvegarde", "uuid"),
     ("laboutik", "HistoriqueFondDeCaisse", "uuid"),
     ("laboutik", "ImpressionLog", "uuid"),
     ("laboutik", "JournalOperation", "uuid"),

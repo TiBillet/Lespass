@@ -1,0 +1,348 @@
+/* ============================================================
+   ADDITION_TABLE.CSS — la table choisie, en tete du ticket
+   / Chosen table, on top of the ticket
+
+   LOCALISATION : laboutik/static/css/addition_table.css
+   SOURCES : laboutik/partial/_addition_de_table.html, _pastille_de_table.html
+             et _encaisser_la_table.html
+
+   Aucun vocabulaire propre : le bloc reprend celui du ticket (addition.css).
+   - l'en-tete a le gabarit de .addition-head (56 px, un filet dessous) ;
+   - « Deja commande » est une ligne de ticket qui se deplie, son total aligne
+     sur la colonne des prix ;
+   - les lignes envoyees reprennent .addition-line-grid ;
+   - « Encaisser » est le bouton principal du ticket (.addition-act-valid),
+     a la place de « Ajouter et envoyer » quand le panier est vide.
+   Pas de liseré, pas de degrade, pas de point de statut : le statut est ecrit.
+
+   / No vocabulary of its own: the block reuses the ticket's (addition.css).
+   Only tokens from palette.css.
+   ============================================================ */
+
+/* Statuts : une famille semantique par classe (palette.css, --table-*)
+   / Statuses: one semantic family per class */
+.addition-table.table-statut--libre,
+.addition-table-pastille.table-statut--libre {
+  --statut: var(--table-libre);
+  --statut-wash: var(--table-libre-wash);
+  --statut-edge: var(--valid-edge);
+}
+
+.addition-table.table-statut--occupee,
+.addition-table-pastille.table-statut--occupee {
+  --statut: var(--table-occupee);
+  --statut-wash: var(--table-occupee-wash);
+  --statut-edge: var(--danger-edge);
+}
+
+.addition-table.table-statut--servie,
+.addition-table-pastille.table-statut--servie {
+  --statut: var(--table-servie);
+  --statut-wash: var(--table-servie-wash);
+  --statut-edge: var(--warn-edge);
+}
+
+/* --- Bloc complet / Whole block --- */
+.addition-table {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+/* --- En-tete : nom, statut, « Changer » — gabarit de .addition-head
+   / Head: name, status, "Change" — .addition-head's frame --- */
+.addition-table-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 6px 8px 6px 14px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.addition-table-nom {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Statut ecrit dans une pastille, teintee par sa famille
+   / Status written in a chip, tinted by its family */
+.addition-table-statut {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  background-color: var(--statut-wash, var(--wash-1));
+  box-shadow: inset 0 0 0 1px var(--statut-edge, var(--line));
+  color: var(--text);
+  font-size: var(--fs-min);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* « Changer » : le gabarit neutre du bouton moins (.addition-remove-btn)
+   / "Change": the minus button's neutral frame */
+.addition-table-changer {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background-color: var(--surface-2);
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--fs-min);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.addition-table-changer .material-symbols-outlined {
+  font-size: 20px;
+}
+
+.addition-table-changer:active {
+  background-color: var(--surface-3);
+  color: var(--text);
+}
+
+/* --- « Deja commande » : une ligne de ticket qui se deplie (details / summary).
+   Meme grille que .addition-line-grid : colonne de 40 px, texte, total.
+   / "Already ordered": a ticket row that unfolds, same grid as a cart row. --- */
+.addition-table-envoye {
+  margin: 6px 6px 0;
+}
+
+.addition-table-envoye > summary {
+  list-style: none;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 4px 6px 4px 0;
+  border-radius: 10px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.addition-table-envoye > summary::-webkit-details-marker {
+  display: none;
+}
+
+.addition-table-envoye[open] > summary {
+  background-color: var(--wash-1);
+}
+
+/* transform: rotate() et pas la propriete rotate (WebView SUNMI anciennes)
+   / transform: rotate(), not the standalone rotate property (old WebViews) */
+.addition-table-chevron {
+  justify-self: center;
+  font-size: 22px;
+  color: var(--text-faint);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.addition-table-envoye[open] .addition-table-chevron {
+  transform: rotate(90deg);
+}
+
+.addition-table-resume {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.addition-table-resume-titre {
+  font-size: var(--fs-min);
+  font-weight: 700;
+}
+
+/* « N a envoyer » : sous-titre en couleur d'attente, pas de pastille
+   / "N to send": a subtitle in the waiting colour, no chip */
+/* Total : aligne sur la colonne des prix (.addition-col-price)
+   / Total: aligned on the price column */
+.addition-table-somme {
+  min-width: 62px;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Liste deja envoyee : defile seule si elle est longue
+   / Sent list: scrolls on its own when long */
+.addition-table-lignes {
+  max-height: 30vh;
+  margin: 0;
+  padding: 0 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+
+/* Ligne envoyee : texte attenue, icone d'etat a la place du bouton moins
+   / Sent row: dimmed text, state glyph instead of the minus button */
+.addition-table-ligne {
+  color: var(--text-dim);
+}
+
+.addition-table-ligne .addition-col-quantity,
+.addition-table-ligne .addition-col-price {
+  color: var(--text-dim);
+}
+
+.addition-table-ligne-icone {
+  width: 40px;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  color: var(--text-faint);
+}
+
+/* Une ligne d'aide sous l'addition (deja paye, reste) : du texte, pas un encart
+   / A help line under the bill (already paid, remainder): text, not a box */
+.addition-table-aide {
+  margin: 2px 12px 4px 52px;
+  font-size: var(--fs-min);
+  line-height: 1.35;
+  color: var(--text-dim);
+}
+
+/* --- Actions secondaires : liens discrets, alignes sur le texte des lignes
+   / Secondary actions: quiet links, aligned with the row text --- */
+.addition-table-liens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 6px 6px 46px;
+}
+
+.addition-table-lien {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background-color: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--fs-min);
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.addition-table-lien .material-symbols-outlined {
+  font-size: 20px;
+}
+
+.addition-table-lien:active {
+  background-color: var(--wash-2);
+  color: var(--text);
+}
+
+/* Supprimer arme : rouge plein, comme Vider arme (addition.css)
+   / Armed delete: solid red, like the armed Empty button */
+.addition-table-supprimer.is-armed {
+  background-color: var(--invalid);
+  color: var(--blanc01);
+}
+
+/* Separateur « Nouvelle commande » : un filet au-dessus, en minuscules
+   / "New order" divider: a hairline above, sentence case */
+.addition-table-separateur {
+  margin: 4px 0 0;
+  padding: 12px 14px 4px;
+  border-top: 1px solid var(--line-soft);
+  font-size: var(--fs-min);
+  font-weight: 700;
+  color: var(--text-faint);
+}
+
+/* Anneau de focus clavier, le meme que addition.css — jamais anime
+   / Keyboard focus ring, same as addition.css — never animated */
+.addition-table-changer:focus-visible,
+.addition-table-lien:focus-visible,
+.addition-table-envoye > summary:focus-visible {
+  outline: 2px solid var(--nfc);
+  outline-offset: 2px;
+}
+
+/* --- « Encaisser » dans le bas du ticket (_encaisser_la_table.html) ---
+   La zone est la cible du swap hors bande ; display: contents laisse le bouton
+   etre un enfant flex de .addition-actions.
+   / The zone is the OOB target; display: contents keeps the button a flex child. */
+.addition-table-encaisser-zone {
+  display: contents;
+}
+
+/* .addition-act pose display: flex, qui l'emporterait sur l'attribut hidden
+   pose par addition.js:additionMajEntete().
+   / .addition-act sets display: flex, which would beat the hidden attribute. */
+.addition-actions .addition-act[hidden] {
+  display: none;
+}
+
+.addition-table-encaisser-libelle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Pastille de la bande repliee (<= 1022 px) / Folded strip chip --- */
+.addition-table-pastille {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 50vw;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background-color: var(--statut-wash, var(--wash-1));
+  box-shadow: inset 0 0 0 1px var(--statut-edge, var(--line));
+  font-size: var(--fs-min);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.addition-table-pastille-nom {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* La pastille n'a de sens que ticket replie : la bande n'existe qu'en dessous
+   de 1023 px (addition.css). / The chip only lives in the folded strip. */
+@media only screen and (min-width: 1023px) {
+  .addition-table-pastille { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .addition-table-changer,
+  .addition-table-chevron { transition: none; }
+}

@@ -1,61 +1,262 @@
-<c-modal id="main-tables-definition">
-<c-slot name="header">Supprimer l'utilisateur</c-slot>
-<c-slot name="main">
-<div class="s-main-tables-definition">
-  <!-- tables_list ou tester pour le débug -->
-  {% for table in tables_list %}<c-bt.table name="{{ table }}" />{% endfor %}
-  <c-bt.table name="+" title="ajouter une table" onclick="document.querySelector('#add-table').style.display = 'flex';" />
-  <!-- modal ajout table -->
-  <!-- mode="hide" le modal n'est pas enlever du DOM (mode par défaut) mais caché -->
-  <c-modal id="add-table" style="display:none;" height="auto" mode="hide">
-  <c-slot name="header">Ajouter une table</c-slot>
-  <c-slot name="main">
-  <div class="s-add-table">
-    <input id="new_table" placeholder="nom de la nouvelle table">
+<c-vars avec_bouton_continuer="oui" />
+{% load i18n %}
+<!--
+ECRAN DE CHOIX DE TABLE (MODE RESTAURANT)
+/ Table picker screen (restaurant mode)
+
+LOCALISATION : laboutik/templates/cotton/tables_definition.html
+STYLE : laboutik/static/css/restaurant_interface.css (section « Grille des tables »)
+
+Couche plein ecran posee sous l'en-tete, au-dessus de l'ecran de vente.
+Elle n'est affichee que si aucune table n'est choisie
+(voir views/common_user_interface.html, en mode restaurant).
+
+CONTEXTE LU (fourni par CaisseViewSet.point_de_vente, laboutik/views.py) :
+- tables : liste de dicts {id, name, statut, categorie_id, ...}.
+  statut : "L" libre, "O" occupee, "S" servie.
+- onglets_des_tables : liste de dicts {id, nom, icone, tables}.
+  Un onglet par categorie de table, puis « Autres » pour les tables sans categorie.
+  La barre d'onglets n'est affichee que s'il y a au moins deux onglets.
+- compte_des_tables : {libres, occupees, servies}, ecrit dans l'en-tete.
+- pv.id, pv.name : construisent les liens.
+
+FLUX :
+1. Clic sur une table -> lien ?id_table=<uuid> -> rechargement complet
+   -> views/common_user_interface.html (« Commande table X »).
+2. Clic sur « Nouvelle table » (pied de la grille) -> affiche la modale #add-table.
+   -> Valider -> POST du formulaire #form-nouvelle-table vers
+   CaisseViewSet.ajouter_table (laboutik/views.py) : la Table est creee en base,
+   puis redirection avec id_table -> la nouvelle table est choisie.
+3. Clic sur un onglet de categorie -> afficherOngletDeTables() (script en bas de ce
+   fichier) : affiche le panneau de cet onglet, cache les autres. Pas de requete :
+   toutes les tables sont deja dans la page.
+4. « Continuer sans table » -> retire cette couche, l'ecran de vente reste.
+   C'est la seule facon de vendre sans table : le panier se paie avec VALIDER.
+   Le bouton « Tables » du header fait revenir la grille.
+
+ATTRIBUT COTTON :
+- avec_bouton_continuer ("oui" par defaut) : "non" cache « Continuer sans table »,
+  utile quand il n'y a pas d'ecran de vente dessous (views/tables.html).
+  Dans ce cas, le pied ne propose plus que « Nouvelle table ».
+
+ACCROCHES JS A NE PAS RENOMMER :
+#main-tables-definition (retire par « Continuer sans table »),
+#add-table (affiche par le bouton « Nouvelle table » du pied), #new_table (focus a l'ouverture).
+-->
+<section id="main-tables-definition"
+         class="tables-screen"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="tables-screen-title"
+         data-testid="resto-tables-screen">
+
+  <!-- En-tete calme, comme celui du ticket : titre, point de vente, compte des
+  statuts. Pas de legende : chaque tuile ecrit son statut.
+  / Quiet header, like the ticket's: title, point of sale, status count.
+  No legend: each tile writes its own status. -->
+  <header class="tables-screen-head">
+    <h1 id="tables-screen-title" class="tables-screen-title">{% translate "Choisir une table" %}</h1>
+    {% if pv.name %}
+      <span class="tables-screen-pv">{{ pv.name }}</span>
+    {% endif %}
+    {% if compte_des_tables %}
+      <span class="tables-screen-compte" data-testid="resto-tables-compte">
+        {% blocktrans count nombre=compte_des_tables.libres %}{{ nombre }} libre{% plural %}{{ nombre }} libres{% endblocktrans %},
+        {% blocktrans count nombre=compte_des_tables.occupees %}{{ nombre }} occupée{% plural %}{{ nombre }} occupées{% endblocktrans %},
+        {% blocktrans count nombre=compte_des_tables.servies %}{{ nombre }} servie{% plural %}{{ nombre }} servies{% endblocktrans %}
+      </span>
+    {% endif %}
+  </header>
+
+  <div class="tables-screen-main">
+    <!-- ONGLETS PAR CATEGORIE DE TABLE (pattern ARIA « tabs »).
+    Affiches seulement s'il y a au moins deux onglets : avec une seule categorie,
+    la grille seule suffit. Le premier onglet est actif au chargement.
+    Bascule : afficherOngletDeTables() (script en bas de ce fichier).
+    / Tabs per table category (ARIA tabs pattern), shown only with 2+ tabs. -->
+    {% if onglets_des_tables|length > 1 %}
+      <div class="tables-onglets"
+           role="tablist"
+           aria-label="{% translate 'Catégories de table' %}"
+           data-testid="resto-tables-onglets">
+        {% for onglet in onglets_des_tables %}
+          <button type="button"
+                  class="tables-onglet"
+                  role="tab"
+                  id="tables-onglet-{{ onglet.id }}"
+                  aria-controls="tables-panneau-{{ onglet.id }}"
+                  aria-selected="{% if forloop.first %}true{% else %}false{% endif %}"
+                  tabindex="{% if forloop.first %}0{% else %}-1{% endif %}"
+                  onclick="afficherOngletDeTables(this)"
+                  onkeydown="naviguerEntreOngletsDeTables(event)"
+                  data-testid="resto-tables-onglet-{{ onglet.id }}">
+            {% if onglet.icone %}
+              <span class="material-symbols-outlined" aria-hidden="true">{{ onglet.icone }}</span>
+            {% endif %}
+            <span class="tables-onglet-nom">{{ onglet.nom }}</span>
+            <span class="tables-onglet-nombre">{{ onglet.tables|length }}</span>
+          </button>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <!-- Un panneau par onglet. Une table = une touche, la meme que les tuiles
+    articles (articles.css). La couleur du statut est portee par toute la tuile,
+    le libelle par la pastille.
+    / One panel per tab. One table = one key, like the article tiles. -->
+    {% for onglet in onglets_des_tables %}
+      <ul class="tables-grid"
+          id="tables-panneau-{{ onglet.id }}"
+          {% if onglets_des_tables|length > 1 %}
+            role="tabpanel"
+            aria-labelledby="tables-onglet-{{ onglet.id }}"
+            {% if not forloop.first %}hidden{% endif %}
+          {% else %}
+            aria-label="{% translate 'Tables' %}"
+          {% endif %}
+          data-testid="resto-tables-panneau-{{ onglet.id }}">
+        {% for table in onglet.tables %}
+          <li>
+            <a class="table-tile{% if table.statut == 'L' %} table-statut--libre{% elif table.statut == 'O' %} table-statut--occupee{% elif table.statut == 'S' %} table-statut--servie{% endif %}"
+               href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&id_table={{ table.id }}"
+               data-nav-spinner
+               data-testid="resto-table-tile-{{ table.id }}">
+              <span class="table-tile-name">{{ table.name }}</span>
+              <span class="table-tile-statut">
+                {% if table.statut == 'L' %}{% translate "Libre" %}{% elif table.statut == 'O' %}{% translate "Occupée" %}{% elif table.statut == 'S' %}{% translate "Servie" %}{% endif %}
+              </span>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endfor %}
+
+    {% if not tables %}
+      <p class="tables-empty" data-testid="resto-tables-empty">
+        {% translate "Aucune table enregistrée. Créez-en une avec « Nouvelle table », ou ajoutez-les depuis l'administration." %}
+      </p>
+    {% endif %}
   </div>
-  </c-slot>
-  <c-slot name="footer">
-  <button onclick="addTable()">Valider</button>
-  </c-slot>
+
+  <!-- Pied : deux actions secondaires. L'action principale, c'est toucher une table.
+  / Foot: two secondary actions. The main action is tapping a table. -->
+  <footer class="tables-screen-foot">
+    <button type="button"
+            class="tables-foot-bt"
+            onclick="document.querySelector('#add-table').style.display = 'flex'; document.querySelector('#new_table').focus();"
+            data-testid="resto-table-add">
+      <span class="material-symbols-outlined" aria-hidden="true">add</span>
+      {% translate "Nouvelle table" %}
+    </button>
+    {% if avec_bouton_continuer == "oui" %}
+    <button type="button"
+            class="tables-foot-bt"
+            onclick="document.querySelector('#main-tables-definition').remove()"
+            data-testid="resto-table-skip">
+      <span class="material-symbols-outlined" aria-hidden="true">shopping_cart</span>
+      {% translate "Continuer sans table" %}
+    </button>
+    {% endif %}
+  </footer>
+
+  <!-- MODALE AJOUT DE TABLE — mode="hide" : cachee, jamais retiree du DOM.
+  Le champ et le bouton sont dans deux slots differents : ils se rattachent au
+  formulaire par l'attribut form="form-nouvelle-table".
+  Rechargement complet (pas de hx-post) : les ecouteurs JS de l'ecran de vente
+  (articles.js, addition.js) sont rattaches au chargement de la page.
+  / Add-table modal. Field and button live in two slots and join the form through
+  form="form-nouvelle-table". Full reload so the sales screen's JS listeners attach. -->
+  <form id="form-nouvelle-table"
+        method="post"
+        action="{% url 'laboutik-caisse-ajouter_table' %}">
+    {% csrf_token %}
+    <input type="hidden" name="uuid_pv" value="{{ pv.id }}">
+    <input type="hidden" name="type_app" value="{{ type_app }}">
+  </form>
+  <c-modal id="add-table" style="display:none;" width="420px" height="auto" mode="hide">
+    <c-slot name="header">{% translate "Nouvelle table" %}</c-slot>
+    <c-slot name="main">
+      <div class="s-add-table">
+        <label class="s-add-table-label" for="new_table">{% translate "Nom de la table" %}</label>
+        <input id="new_table"
+               class="s-add-table-input"
+               type="text"
+               name="nouvelle_table"
+               form="form-nouvelle-table"
+               maxlength="200"
+               autocomplete="off"
+               placeholder="{% translate 'Ex. Terrasse 4' %}"
+               aria-describedby="new_table_aide"
+               data-testid="resto-add-table-input">
+        <p id="new_table_aide" class="s-add-table-aide">{% translate "Laissez vide pour un nom automatique." %}</p>
+      </div>
+    </c-slot>
+    <c-slot name="footer">
+      <button type="submit"
+              class="s-add-table-valider"
+              form="form-nouvelle-table"
+              data-nav-spinner
+              data-testid="resto-add-table-submit">{% translate "Créer et choisir" %}</button>
+    </c-slot>
   </c-modal>
-  <!-- fin modal ajout table -->
-</div>
-</c-slot>
-<c-slot name="footer"></c-slot>
-</c-modal>
-<style>
-  .s-main-tables-definition {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content:center;
-    align-content: flex-start;
-  }
-
-  .s-add-table {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    justify-content:center;
-    align-content: center;
-    padding: 10px;
-  }
-</style>
+</section>
 <script>
-function addTable(){
-  const newTable = document.querySelector('#new_table').value
-  console.log('-> addTable - newTable =', newTable)
+/**
+ * Affiche le panneau d'un onglet de categorie de table, cache les autres
+ * / Shows one table-category tab panel, hides the others
+ *
+ * LOCALISATION : laboutik/templates/cotton/tables_definition.html
+ *
+ * Appele par le onclick des boutons .tables-onglet.
+ * Bascule d'affichage seulement : aucune requete, aucune logique metier.
+ * Toutes les tables sont deja rendues par le serveur, chacune dans son panneau.
+ *
+ * @param {HTMLElement} ongletChoisi - le bouton role="tab" touche
+ */
+function afficherOngletDeTables(ongletChoisi) {
+	const tousLesOnglets = document.querySelectorAll('#main-tables-definition .tables-onglet')
+	for (const onglet of tousLesOnglets) {
+		const ongletEstLeChoisi = (onglet === ongletChoisi)
+		onglet.setAttribute('aria-selected', ongletEstLeChoisi ? 'true' : 'false')
+		onglet.setAttribute('tabindex', ongletEstLeChoisi ? '0' : '-1')
 
-  // Ajoute au formulaire d'addition la variable/input(name) 'nouvelle_table' avec la valeur newTable
-	sendEventOrganizer({
-		src: { file: 'tables_definition.html', method: 'addTable' },
-    msg: 'additionManageForm',
-		data: { actionType: 'createAndPopInput', name: 'nouvelle_table', value: newTable }
-	})
+		// Le panneau est relie a son onglet par aria-controls
+		// / The panel is linked to its tab through aria-controls
+		const panneau = document.getElementById(onglet.getAttribute('aria-controls'))
+		if (panneau) {
+			panneau.hidden = !ongletEstLeChoisi
+		}
+	}
+}
 
-  // remove modal 
-  document.querySelector('#main-tables-definition').remove()
+/**
+ * Fleches gauche / droite : passe a l'onglet voisin (clavier, lecteur d'ecran)
+ * / Left / right arrows: move to the next tab (keyboard, screen reader)
+ *
+ * LOCALISATION : laboutik/templates/cotton/tables_definition.html
+ *
+ * @param {KeyboardEvent} event - keydown sur un bouton .tables-onglet
+ */
+function naviguerEntreOngletsDeTables(event) {
+	if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
+		return
+	}
+	const tousLesOnglets = Array.from(
+		document.querySelectorAll('#main-tables-definition .tables-onglet')
+	)
+	const positionActuelle = tousLesOnglets.indexOf(event.currentTarget)
+	let positionSuivante = positionActuelle + 1
+	if (event.key === 'ArrowLeft') {
+		positionSuivante = positionActuelle - 1
+	}
+	// On boucle : apres le dernier onglet, on revient au premier
+	// / Wrap around: after the last tab, back to the first
+	const nombreDOnglets = tousLesOnglets.length
+	positionSuivante = (positionSuivante + nombreDOnglets) % nombreDOnglets
+
+	const ongletSuivant = tousLesOnglets[positionSuivante]
+	afficherOngletDeTables(ongletSuivant)
+	ongletSuivant.focus()
+	event.preventDefault()
 }
 </script>

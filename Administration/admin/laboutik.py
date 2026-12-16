@@ -1,6 +1,6 @@
 """
-Administration des modeles LaBoutik (caisse, points de vente, imprimantes, tables, commandes).
-/ Admin for LaBoutik models (POS, points of sale, printers, tables, orders).
+Administration des modeles LaBoutik (caisse, points de vente, imprimantes, tables).
+/ Admin for LaBoutik models (POS, points of sale, printers, tables).
 
 LOCALISATION : Administration/admin/laboutik.py
 """
@@ -50,7 +50,6 @@ from laboutik.models import (
     Terminal,
     TPEBancaire,
     PointDeVente, ResponsableCaisse, CategorieTable, Table,
-    CommandeSauvegarde, ArticleCommandeSauvegarde,
     ClotureCaisse,
     ImpressionLog,
     JournalOperation,
@@ -59,6 +58,7 @@ from laboutik.models import (
     MappingMonnaie,
     MappingMoyenDePaiement,
 )
+from laboutik.services_table import vente_de_l_addition_de_la_table
 from laboutik.plan_comptable import (
     CompteComptableManquant,
     ce_qui_manque_pour_exporter,
@@ -1339,15 +1339,121 @@ class CategorieTableAdmin(ModelAdmin):
         return TenantAdminPermissionWithRequest(request)
 
 
+def _la_table_doit_encore_quelque_chose(table):
+    """
+    Vrai si la table a une addition non encaissee (une vente EN_ATTENTE).
+    / True if the table has an unsettled bill (a pending sale).
+
+    LOCALISATION : Administration/admin/laboutik.py
+
+    Une table qui doit quelque chose ne s'archive pas depuis l'admin : archiver la
+    table la cacherait de la caisse, et son addition ne pourrait plus etre encaissee
+    ni partagee.
+    / A table that owes something cannot be archived from the admin.
+
+    Fonction au niveau du module : Unfold enveloppe les methodes d'un ModelAdmin.
+    / Module-level function: Unfold wraps ModelAdmin methods.
+    """
+    return vente_de_l_addition_de_la_table(table) is not None
+
+
+def _la_table_a_deja_eu_une_vente(table):
+    """
+    Vrai si une vente porte cette table (`Vente.table`, en PROTECT).
+    / True if a sale carries this table.
+
+    Une telle table ne se supprime pas : la base le refuse, pour que sa vente garde sa
+    table. Elle s'archive (si elle ne doit plus rien).
+    / Such a table cannot be deleted, only archived.
+    """
+    return table.ventes.exists()
+
+
+class TableAdminForm(forms.ModelForm):
+    """
+    Formulaire de l'admin des tables : refuse l'archivage d'une table qui doit
+    quelque chose, et explique un nom deja pris par une table temporaire.
+    / Table admin form: refuses archiving a table that owes something, and explains
+    a name already taken by a temporary table.
+
+    LOCALISATION : Administration/admin/laboutik.py
+    """
+
+    class Meta:
+        model = Table
+        fields = ('name', 'categorie', 'poids', 'archive')
+
+    def clean_name(self):
+        # Les tables temporaires (creees en caisse) sont cachees de cette liste.
+        # Sans ce message, l'erreur d'unicite citerait une table invisible ici.
+        # / Temporary tables are hidden from this list: explain the conflict.
+        nom_de_la_table = self.cleaned_data["name"]
+        table_temporaire_du_meme_nom = Table.objects.filter(
+            name=nom_de_la_table,
+            ephemere=True,
+        ).exclude(pk=self.instance.pk)
+        if table_temporaire_du_meme_nom.exists():
+            raise ValidationError(
+                _(
+                    "Une table temporaire, créée depuis la caisse, porte déjà ce nom. "
+                    "Supprimez-la depuis la caisse ou choisissez un autre nom."
+                )
+            )
+        return nom_de_la_table
+
+    def clean_archive(self):
+        table_a_archiver = self.cleaned_data["archive"]
+        table_deja_enregistree = self.instance.pk is not None and not self.instance._state.adding
+        if (
+            table_a_archiver
+            and table_deja_enregistree
+            and _la_table_doit_encore_quelque_chose(self.instance)
+        ):
+            raise ValidationError(
+                _(
+                    "Cette table a une addition non encaissée : encaissez-la ou "
+                    "abandonnez-la depuis la caisse avant de l'archiver."
+                )
+            )
+        return table_a_archiver
+
+
 @admin.register(Table, site=staff_admin_site)
 class TableAdmin(ModelAdmin):
-    """Admin minimal pour les tables de restaurant (Phase 4 = restaurant).
-    Minimal admin for restaurant tables (Phase 4 = restaurant).
-    LOCALISATION : Administration/admin/laboutik.py"""
-    list_display = ('name', 'categorie', 'statut', 'ephemere', 'archive')
-    list_filter = ['statut', 'categorie', 'archive']
+    """
+    Admin des tables DEFINITIVES du restaurant (le plan de salle fixe).
+    / Admin for the restaurant's PERMANENT tables (the fixed floor plan).
+
+    LOCALISATION : Administration/admin/laboutik.py
+
+    Une table definitive est creee ici par le gestionnaire. Elle ne peut pas etre
+    supprimee depuis la caisse (services_table.supprimer_la_table la refuse).
+    Les tables temporaires (ephemere=True) sont creees a la volee en caisse
+    (CaisseViewSet.ajouter_table) : elles ne sont pas listees ici.
+
+    Le statut (libre, occupee, servie) est pilote par la caisse : il est affiche
+    dans la liste, mais il n'est pas modifiable dans le formulaire.
+    """
+    form = TableAdminForm
+    list_display = ('name', 'categorie', 'poids', 'statut', 'archive')
+    list_filter = ['categorie', 'archive']
     search_fields = ['name']
     ordering = ('poids', 'name')
+    fields = ('name', 'categorie', 'poids', 'archive')
+    autocomplete_fields = ['categorie']
+
+    def get_queryset(self, request):
+        # Seulement les tables definitives : les temporaires vivent en caisse.
+        # / Permanent tables only: temporary ones live in the POS.
+        queryset_de_toutes_les_tables = super().get_queryset(request)
+        return queryset_de_toutes_les_tables.filter(ephemere=False)
+
+    def save_model(self, request, obj, form, change):
+        # Une table creee ou modifiee dans l'admin est toujours definitive.
+        # Sans cette ligne, elle disparaitrait de cette liste (filtre du queryset).
+        # / A table saved from the admin is always permanent.
+        obj.ephemere = False
+        super().save_model(request, obj, form, change)
 
     def has_add_permission(self, request):
         return TenantAdminPermissionWithRequest(request)
@@ -1356,64 +1462,17 @@ class TableAdmin(ModelAdmin):
         return TenantAdminPermissionWithRequest(request)
 
     def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-
-# --- Commandes de restaurant (Phase 4) ---
-# --- Restaurant orders (Phase 4) ---
-
-class ArticleCommandeSauvegardeInline(TabularInline):
-    """Inline lecture seule pour les articles d'une commande.
-    Read-only inline for order articles.
-    LOCALISATION : Administration/admin/laboutik.py"""
-    model = ArticleCommandeSauvegarde
-    extra = 0
-    fields = ('product', 'price', 'qty', 'reste_a_payer', 'reste_a_servir', 'statut')
-    readonly_fields = ('product', 'price', 'qty', 'reste_a_payer', 'reste_a_servir', 'statut')
-
-    # Les quatre droits sont ecrits ici. Sans has_view_permission, Django demanderait
-    # la permission native « laboutik.view_articlecommandesauvegarde ». Aucun admin de
-    # lieu ne l'a : l'inline serait invisible pour tous, sauf le superuser.
-    # / All four rights are explicit: the Django native permission is never granted.
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_add_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-
-@admin.register(CommandeSauvegarde, site=staff_admin_site)
-class CommandeSauvegardeAdmin(ModelAdmin):
-    """Admin lecture seule pour l'historique des commandes de restaurant.
-    Read-only admin for restaurant order history.
-    LOCALISATION : Administration/admin/laboutik.py"""
-    list_display = ('uuid', 'table', 'statut', 'responsable', 'datetime', 'archive')
-    list_filter = ['statut', 'archive']
-    search_fields = ['uuid', 'commentaire']
-    ordering = ('-datetime',)
-    readonly_fields = (
-        'uuid', 'service', 'responsable', 'table', 'datetime',
-        'statut', 'commentaire', 'archive',
-    )
-    inlines = [ArticleCommandeSauvegardeInline]
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
+        # Une table qui a deja eu une vente ne se supprime pas : elle s'archive (voir
+        # _la_table_a_deja_eu_une_vente). Une addition en cours compte aussi : c'est
+        # une vente. La suppression groupee passe aussi par ici : Django verifie
+        # chaque table selectionnee, et refuse tout (403) si l'une d'elles a une vente.
+        # / A table that ever had a sale cannot be deleted, only archived. Bulk delete
+        # checks each selected table too.
+        if not TenantAdminPermissionWithRequest(request):
+            return False
+        if obj is not None and _la_table_a_deja_eu_une_vente(obj):
+            return False
+        return True
 
     def has_view_permission(self, request, obj=None):
         return TenantAdminPermissionWithRequest(request)

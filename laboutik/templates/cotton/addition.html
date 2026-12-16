@@ -23,6 +23,9 @@
                   data-label-un="{% translate 'article' %}"
                   data-label-plusieurs="{% translate 'articles' %}"
                   data-testid="addition-count">&mdash;</span>
+            {# Mode restaurant : la table choisie reste visible, ticket replie. #}
+            {# / Restaurant mode: the chosen table stays visible, folded ticket. #}
+            {% if addition_de_table %}{% include "laboutik/partial/_pastille_de_table.html" %}{% endif %}
 {#            <span class="last-added-item"> {% translate 'Dernier ajout : ' %}</span>#}
         </div>
 
@@ -32,6 +35,12 @@
 		</span>
 	</div>
     <div id="addition-responsive-wrapper">
+        {# Mode restaurant, table choisie : le bandeau de la table remplace l'en-tete  #}
+        {# « Ticket », avec les lignes deja envoyees (partial/_addition_de_table.html). #}
+        {# / Restaurant mode, table chosen: the table banner replaces the header.       #}
+        {% if addition_de_table %}
+        {% include "laboutik/partial/_addition_de_table.html" %}
+        {% else %}
         <div class="addition-head">
             <span class="addition-title">{% translate "Ticket" context "receipt" %}</span>
             <span id="addition-count"
@@ -39,6 +48,23 @@
                   data-label-un="{% translate 'article' %}"
                   data-label-plusieurs="{% translate 'articles' %}"
                   data-testid="addition-count">&mdash;</span>
+            {# Mettre la vente en pause (sans table) : le panier part dans l'ecran      #}
+            {# Ventes, pour plus tard (VentesEnPauseViewSet.mettre_en_pause). Grise    #}
+            {# panier vide (addition.js:additionMajEntete).                            #}
+            {# / Pause the sale (no table): the cart goes to the Sales screen.        #}
+            <button type="button"
+                    id="addition-pause"
+                    class="addition-pause"
+                    hx-post="{% url 'laboutik-pause-mettre_en_pause' %}"
+                    hx-include="#addition-form"
+                    hx-target="#messages"
+                    hx-swap="outerHTML"
+                    data-loading-disable
+                    data-testid="addition-mettre-en-pause"
+                    disabled>
+                <span class="material-symbols-outlined" aria-hidden="true">pause_circle</span>
+                <span class="addition-pause-libelle">{% translate "Mettre en pause" %}</span>
+            </button>
             {# Bouton VIDER (maquette : .tk-reset) — confirmation en deux temps,      #}
             {# gere par additionArmerVider() dans addition.js. Desactive panier vide. #}
             {# / EMPTY button (mockup: .tk-reset) — two-step confirmation handled by  #}
@@ -55,6 +81,7 @@
 {#                <span class="addition-vider-label">{% translate "Vider" %}</span>#}
 {#            </button>#}
         </div>
+        {% endif %}
 
         <div id="addition-list" data-empty-text="{% translate 'Panier vide' %}" aria-live="polite">
 
@@ -98,7 +125,10 @@
 		hx-disabled-elt="#bt-valider-layer2, #bt-valider, #addition-bt-valider, #client-btn-valider"
 		hx-on::after-request="hideAndEmptyElement('#confirm')"
 		data-url-reset="{% url 'laboutik-paiement-moyens_paiement' %}">
-		<input type="text" name="id_table" value="{{ id_table }}" />
+		<input type="text" name="id_table" value="{{ id_table|default_if_none:'' }}" />
+		{# type_app : pour l'adresse de la grille des tables (bouton « Changer » du bandeau) #}
+		{# / type_app: for the table grid address (banner "Change" button)                 #}
+		<input type="text" name="type_app" value="{{ type_app }}" />
 		<input type="text" name="uuid_pv" value="{{ pv.id }}" />
 		<input type="text" name="responsable" value="{{ card.name }}" />
 		<input type="text" id="nfc-tag-id" name="tag_id" />
@@ -111,6 +141,9 @@
 		{# videe par additionReset(). Voir _executer_avec_cle_idempotence (views.py).       #}
 		{# / Idempotency key: filled out-of-band, cleared by additionReset().               #}
 		<input type="hidden" id="addition-cle-idempotence" name="cle_idempotence_paiement" value="" />
+		{# Total annonce d'une addition : rempli par hx_display_type_payment.html (hors bande). #}
+		{# / Announced bill total: filled out-of-band. Voir _refus_si_l_addition_a_change.      #}
+		<input type="hidden" id="addition-total-attendu" name="total_attendu_addition" value="" />
 		<input type="number" id="addition-given-sum" name="given_sum" value="" />
 		<input type="text" id="addition-moyen-complement" name="moyen_complement" value="" />
 		{# Recharges ajoutees a l'ecran « client identifie » : lignes repid- posees par le  #}

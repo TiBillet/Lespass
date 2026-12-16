@@ -1,0 +1,26 @@
+{% load i18n %}
+{% comment %}
+REPRISE D'UNE ADDITION DU SERVICE DIRECT EN COURS DE PARTAGE
+/ Resuming a direct-service bill being shared
+
+LOCALISATION : laboutik/templates/laboutik/partial/_reprendre_le_partage.html
+INCLUS PAR : views/common_user_interface.html
+
+Une addition du service direct deja en partie payee attend dans l'encadre
+« ventes en attente » de l'ecran Ventes (partial/_ventes_en_pause.html). Son bouton
+« Reprendre » ouvre la caisse avec ?partage=<uuid de la vente> : au chargement, la
+page de partage se rouvre (PartageViewSet.ouvrir).
+
+CONTEXTE : uuid_addition_a_reprendre (views.py:point_de_vente, lu dans ?partage=),
+vide sinon.
+{% endcomment %}
+{% if uuid_addition_a_reprendre %}
+  <div hidden
+       hx-post="{% url 'laboutik-partage-ouvrir' %}"
+       hx-trigger="load"
+       hx-include="#addition-form"
+       hx-vals='{"uuid_addition": "{{ uuid_addition_a_reprendre }}"}'
+       hx-target="#messages"
+       hx-swap="outerHTML"
+       data-testid="partage-reprise"></div>
+{% endif %}

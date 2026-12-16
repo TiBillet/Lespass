@@ -333,6 +333,7 @@ def ouvrir_vente(
     carte=None,
     vente_liee=None,
     idempotency_key=None,
+    table=None,
 ):
     """
     Ouvre une vente EN_ATTENTE, sans numéro. Première étape de toute vente.
@@ -357,6 +358,7 @@ def ouvrir_vente(
     :param carte: la `CarteCashless` de la vente, ou None
     :param vente_liee: la vente d'origine d'un avoir ou d'une correction, ou None
     :param idempotency_key: clé anti double clic, ou None
+    :param table: la `laboutik.Table` dont la vente est l'addition, ou None
     :return: la `Vente` ouverte (ou déjà ouverte avec cette clé)
     """
     # La base ne vérifie pas les choix d'un champ texte : sans ce refus, une valeur
@@ -382,6 +384,7 @@ def ouvrir_vente(
         "client": client,
         "carte": carte,
         "vente_liee": vente_liee,
+        "table": table,
     }
 
     if idempotency_key is None:
@@ -609,6 +612,124 @@ def ajouter_article(
                 montant=montants["total_catalogue"],
             )
 
+    return ligne
+
+
+def appliquer_le_paiement_a_un_article(
+    ligne,
+    taux_tva,
+    part_en_jetons=0,
+    offert_en_totalite=False,
+):
+    """
+    Recalcule les montants d'un article DEJA ECRIT, selon la facon dont il est paye.
+    / Recomputes the amounts of an ALREADY WRITTEN item, from how it is paid.
+
+    LOCALISATION : BaseBillet/services_vente.py
+
+    POURQUOI : une addition de table ou une vente en pause ecrit ses articles a la
+    commande, au prix catalogue, sans savoir comment ils seront payes. Deux moyens
+    changent les montants de l'article lui-meme, et pas seulement les reglements :
+    - les jetons cadeau (D8 bis) : leur part est vendue hors TVA (`part_en_jetons`) ;
+    - OFFRIR : l'article est entierement offert (`part_offerte`, TVA 0, reglement FREE).
+    Ces montants sont donc poses au paiement, sur l'article deja ecrit.
+
+    POURQUOI C'EST PERMIS : une vente en attente n'a ni numero ni empreinte. Son
+    empreinte, qui couvre ses articles et ses reglements, est posee a l'encaissement
+    (D18 : on chaine la vente, pas les lignes). Une vente REGLEE, elle, ne se modifie
+    jamais (D14) : refus.
+
+    FLUX :
+    1. Verrouille la vente : elle doit etre EN_ATTENTE (relue en base), sinon ValueError.
+    2. Memes refus que `ajouter_article` : pas de TVA ni de jetons dans une vente en
+       points, pas de jetons sur un article hors chiffre d'affaires.
+    3. Montants par la seule formule (`calculer_montants_article`). Le total catalogue
+       de l'article ne change jamais (`total_catalogue_impose`) : le prix est fige a la
+       commande. Le cout d'achat ne change pas non plus.
+    4. Article offert a montant non nul : part offerte = total catalogue, source
+       OFFRIR, et un reglement FREE du meme montant (meme regle que `ajouter_article`).
+    5. Ecriture par `.update()`, jamais par `save()` : la machine a statuts des lignes
+       ne doit pas tourner (voir `ajouter_article`).
+
+    Les montants sont recalcules depuis zero a chaque appel : un article deja offert
+    ou deja en jetons repart du prix catalogue.
+    / Amounts are recomputed from scratch on each call.
+
+    :param ligne: la `LigneArticle` de la vente
+    :param taux_tva: le taux de TVA en pour cent (Decimal), ecrit dans `vat`
+    :param part_en_jetons: les centimes payes en jetons cadeau (int)
+    :param offert_en_totalite: True pour un article entierement offert
+    :return: la `LigneArticle` relue en base
+    """
+    with transaction.atomic():
+        # 1. La vente verrouillee : un paiement concurrent attend son tour.
+        # / 1. The locked sale: a concurrent payment waits.
+        vente = Vente.objects.select_for_update().get(pk=ligne.vente_id)
+        if vente.statut != Vente.Statut.EN_ATTENTE:
+            raise ValueError(
+                f"La vente {vente.uuid} n'est plus en attente (statut {vente.statut}) : "
+                f"ses articles ne changent plus."
+            )
+
+        # 2. Memes refus que l'ecriture d'un article.
+        # / 2. Same refusals as writing an item.
+        vente_en_points = vente.unite != "EUR"
+        if vente_en_points and Decimal(taux_tva) != Decimal("0"):
+            raise ValueError(
+                f"Une vente en points n'a pas de TVA : taux recu {taux_tva} %, attendu 0."
+            )
+        if vente_en_points and part_en_jetons != 0:
+            raise ValueError(
+                f"Une vente en points n'a pas de part payee en jetons (recu : "
+                f"{part_en_jetons})."
+            )
+        ligne = LigneArticle.objects.select_for_update().get(pk=ligne.pk)
+        if ligne.hors_chiffre_affaires and part_en_jetons != 0:
+            raise ValueError(
+                f"Un article hors chiffre d'affaires n'a pas de part payee en jetons "
+                f"(recu : {part_en_jetons})."
+            )
+
+        # 3. et 4. Les montants, par la seule formule, prix fige.
+        # / 3. and 4. The amounts, by the only formula, price frozen.
+        part_offerte = 0
+        source_offert = ""
+        reglement_offert_a_ajouter = (
+            offert_en_totalite and ligne.total_catalogue != 0
+        )
+        if reglement_offert_a_ajouter:
+            part_offerte = ligne.total_catalogue
+            source_offert = LigneArticle.SourceOffert.OFFRIR
+
+        montants = calculer_montants_article(
+            prix_unitaire=ligne.amount,
+            quantite=ligne.qty,
+            taux_tva=taux_tva,
+            part_offerte=part_offerte,
+            total_catalogue_impose=ligne.total_catalogue,
+            part_en_jetons=part_en_jetons,
+        )
+
+        # 5. Ecriture sans `save()`.
+        # / 5. Written without save().
+        LigneArticle.objects.filter(pk=ligne.pk).update(
+            vat=taux_tva,
+            part_offerte=montants["part_offerte"],
+            source_offert=source_offert,
+            part_en_jetons=part_en_jetons,
+            total_ttc=montants["total_ttc"],
+            total_ht=montants["total_ht"],
+            total_tva=montants["total_tva"],
+        )
+
+        if reglement_offert_a_ajouter:
+            ajouter_reglement(
+                vente,
+                moyen=PaymentMethod.FREE,
+                montant=montants["total_catalogue"],
+            )
+
+    ligne.refresh_from_db()
     return ligne
 
 
@@ -1733,6 +1854,7 @@ def ajouter_reglement(
     fedow_transaction_uuid=None,
     paiement_stripe=None,
     reference_externe="",
+    uuid=None,
 ):
     """
     Ajoute un règlement à la vente. Le montant est COPIÉ de sa source (transaction
@@ -1757,6 +1879,10 @@ def ajouter_reglement(
     :param fedow_transaction_uuid: uuid de la transaction Fedow, ou None
     :param paiement_stripe: `Paiement_stripe`, ou None
     :param reference_externe: id de remboursement Stripe, numéro de chèque… ou ""
+    :param uuid: identifiant imposé du règlement, ou None (un nouveau). Une part d'une
+        addition partagée (laboutik/services_addition_partagee.py) y met sa clé
+        d'idempotence : un double envoi retrouve le règlement au lieu d'en créer un 2e.
+        / Imposed payment id, or None. A shared-bill part uses its idempotency key.
     :return: le `Reglement` créé
     """
     # Une vente encaissée ne se modifie plus (D14), une vente annulée non plus.
@@ -1793,17 +1919,20 @@ def ajouter_reglement(
             f"PaymentMethod ({', '.join(PaymentMethod.values)})."
         )
 
-    reglement = Reglement.objects.create(
-        vente=vente,
-        moyen=moyen,
-        montant=montant,
-        asset=asset,
-        carte=carte,
-        wallet=wallet,
-        fedow_transaction_uuid=fedow_transaction_uuid,
-        paiement_stripe=paiement_stripe,
-        reference_externe=reference_externe,
-    )
+    champs_du_reglement = {
+        "vente": vente,
+        "moyen": moyen,
+        "montant": montant,
+        "asset": asset,
+        "carte": carte,
+        "wallet": wallet,
+        "fedow_transaction_uuid": fedow_transaction_uuid,
+        "paiement_stripe": paiement_stripe,
+        "reference_externe": reference_externe,
+    }
+    if uuid is not None:
+        champs_du_reglement["uuid"] = uuid
+    reglement = Reglement.objects.create(**champs_du_reglement)
     return reglement
 
 
@@ -1984,9 +2113,12 @@ def encaisser_vente(vente, datetime_encaissement=None):
 def annuler_vente(vente):
     """
     Annule une vente EN_ATTENTE : elle passe à ANNULEE, sans numéro, sans retour
-    arrière. Seuls un paiement Stripe annulé (CANCELED) et un prélèvement SEPA refusé
-    l'appellent (fiche D) ; une session expirée reste EN_ATTENTE.
-    / Cancels a PENDING sale, for good. Only Stripe CANCELED and a refused SEPA call it.
+    arrière. L'appellent : un paiement Stripe annulé (CANCELED), un prélèvement SEPA
+    refusé (fiche D), et la suppression d'une table de restaurant dont l'addition ne
+    contient que des articles à 0 € (laboutik/services_table.py:supprimer_la_table).
+    Une session expirée reste EN_ATTENTE.
+    / Cancels a PENDING sale, for good. Called on Stripe CANCELED, a refused SEPA, and
+    when a restaurant table with a zero bill is deleted.
 
     LOCALISATION : BaseBillet/services_vente.py
 

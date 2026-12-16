@@ -1,5 +1,5 @@
 """
-Modèles de la vente : `Vente` et `Reglement`.
+Modèles de la vente : `Vente`, `Reglement` et `PartDesArticles`.
 / Sale models: `Vente` (sale) and `Reglement` (payment).
 
 LOCALISATION : BaseBillet/models_vente.py
@@ -158,6 +158,22 @@ class Vente(models.Model):
         blank=True,
         related_name="ventes_derivees",
         verbose_name=_("Vente liée"),
+    )
+    # La table du mode restaurant dont c'est l'addition, ou None (vente au comptoir,
+    # addition partagee du comptoir, vente en ligne...). Hors empreinte : la table est
+    # un lieu de service, pas une donnee de la vente encaissee.
+    # PROTECT : une table qui a eu une addition ne se supprime pas, elle s'archive
+    # (laboutik/services_table.py:supprimer_la_table). Sinon son addition en cours
+    # perdrait sa table et ressemblerait a une vente du comptoir.
+    # / The restaurant table this sale is the bill of, or None. Outside the
+    #   fingerprint. PROTECT: a table with a bill is archived, never deleted.
+    table = models.ForeignKey(
+        "laboutik.Table",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="ventes",
+        verbose_name=_("Table"),
     )
 
     # Sommes des articles, en centimes, stockées à l'encaissement.
@@ -399,3 +415,54 @@ class Reglement(models.Model):
                     f"peut plus être modifié."
                 )
         super().save(*args, **kwargs)
+
+
+class PartDesArticles(models.Model):
+    """
+    Les unités d'un article payées par une part « articles » d'une addition partagée.
+    / The units of an item paid by an "articles" part of a shared bill.
+
+    LOCALISATION : BaseBillet/models_vente.py
+
+    Une part « articles » est un `Reglement` de la vente encore EN_ATTENTE. Elle paie
+    des unités choisies : une `PartDesArticles` par ligne touchée, avec le nombre
+    d'unités prises sur cette ligne. La ligne n'est jamais coupée.
+    Unités encore dues d'une ligne = `qty` − Σ `quantite` de ses parts.
+    / One row per touched line, with the number of units taken. The line is never split.
+
+    Hors empreinte : c'est un détail du service (qui a payé quoi), pas une donnée
+    comptable. Les égalités de la vente portent sur ses lignes et ses règlements.
+    / Outside the fingerprint: a service detail, not accounting data.
+
+    - `reglement` en CASCADE : la part n'existe pas sans son règlement ;
+    - `ligne` en PROTECT : une ligne payée par une part ne s'efface pas.
+
+    Écrit par / Written by : laboutik/services_addition_partagee.py
+    (`enregistrer_les_unites_payees`).
+    """
+
+    uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    reglement = models.ForeignKey(
+        Reglement,
+        on_delete=models.CASCADE,
+        related_name="parts_des_articles",
+        verbose_name=_("Règlement"),
+    )
+    ligne = models.ForeignKey(
+        "BaseBillet.LigneArticle",
+        on_delete=models.PROTECT,
+        related_name="parts_des_articles",
+        verbose_name=_("Article"),
+    )
+    quantite = models.PositiveIntegerField(verbose_name=_("Quantité"))
+
+    class Meta:
+        verbose_name = _("Part des articles")
+        verbose_name_plural = _("Parts des articles")
+        constraints = [
+            # Une part prend au moins une unité. / A part takes at least one unit.
+            models.CheckConstraint(
+                check=Q(quantite__gt=0),
+                name="part_des_articles_quantite_positive",
+            ),
+        ]

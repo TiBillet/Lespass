@@ -123,7 +123,7 @@ from fabriques_responsable_caisse import (
 )
 from fabriques_vente import verifier_egalites
 from inventaire.models import Stock, UniteStock
-from laboutik.models import ArticleCommandeSauvegarde, CommandeSauvegarde
+from laboutik.models import Table
 from laboutik.printing.escpos_builder import build_escpos_from_ticket_data
 from laboutik.printing.formatters import formatter_ticket_vente
 from test_caisse_ecrit_la_vente import (
@@ -131,11 +131,11 @@ from test_caisse_ecrit_la_vente import (
     cle_de_panier,
     creer_un_article_de_caisse,
     creer_un_gobelet_et_son_retour,
-    creer_une_table_occupee_avec_sa_commande,
+    creer_une_table_avec_son_addition,
     monnaie_cadeau_du_lieu,
     monnaie_locale_du_lieu,
     nouvelle_cle_d_idempotence,
-    payer_la_commande_de_table,
+    payer_l_addition_de_la_table,
     payer_le_reste_avec_une_deuxieme_carte,
     payer_le_reste_en_especes_ou_en_cb,
     payer_par_la_carte_du_client,
@@ -341,52 +341,48 @@ def vendre_trois_jus_avec_deux_cartes(lieu):
 
 def payer_une_table_en_nfc_avec_deux_monnaies(lieu):
     """
-    Parcours 4 : une table occupée porte une commande de 2 bières à 5,00 € et d'un jus
-    à 3,50 € (13,50 €). Le client paie avec sa carte NFC, qui porte 3,00 € de jetons
-    cadeau et 20,00 € de monnaie locale (`payer_commande` → `_payer_par_nfc`). La
-    cascade débite d'abord les jetons (3,00 €), puis la monnaie locale (10,50 €).
-    / Path 4: a table order (2 beers + 1 juice) paid by NFC card: 3.00 € of gift tokens
-    then 10.50 € of local currency.
+    Parcours 4 : une table porte une addition de 2 bières à 5,00 € et d'un jus à
+    3,50 € (13,50 €), envoyée par « Ajouter à la table ». Le client paie avec sa carte
+    NFC, qui porte 3,00 € de jetons cadeau et 20,00 € de monnaie locale (`payer` avec
+    la table). La cascade débite d'abord les jetons (3,00 €), puis la monnaie locale
+    (10,50 €), sur les lignes déjà écrites.
+    / Path 4: a table bill (2 beers + 1 juice) paid by NFC card: 3.00 € of gift tokens
+    then 10.50 € of local currency, on the lines already written.
 
-    :return: objet avec `vente`, `point_de_vente`, `biere`, `jus`, `commande`
+    :return: objet avec `vente`, `point_de_vente`, `biere`, `jus`, `table`
     """
     biere = creer_un_article_de_caisse("biere", prix_en_euros="5.00", taux_tva="20.00")
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(biere, quantite=2)
-    ArticleCommandeSauvegarde.objects.create(
-        commande=table_et_commande.commande,
-        product=jus.produit,
-        price=jus.tarif,
-        qty=1,
-        statut=ArticleCommandeSauvegarde.EN_ATTENTE,
-    )
     carte_du_client = creer_une_carte_nfc_chargee(lieu, solde_en_centimes=2000)
     ajouter_un_solde_sur_la_carte(carte_du_client, monnaie_cadeau_du_lieu(lieu), 300)
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(biere, 2), (jus, 1)]
+    )
     # Ouvre la caisse avec ce compte comme responsable (session du client).
     # / Opens the register with this account as manager (client session).
     ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
 
-    reponse = payer_la_commande_de_table(
+    reponse, _cle_du_paiement = payer_l_addition_de_la_table(
         client_du_caissier,
         point_de_vente,
-        table_et_commande.commande,
+        table_et_addition.table,
+        1350,
         moyen_de_paiement="nfc",
         autres_champs={"tag_id": carte_du_client.tag_id},
     )
 
-    assert reponse.status_code == 200
-    commande = table_et_commande.commande
-    commande.refresh_from_db()
-    assert commande.statut == CommandeSauvegarde.PAID
-    assert commande.vente_id is not None, "La commande payée n'a pas de vente."
+    assert reponse.status_code == 200, reponse.content.decode()[:400]
+    vente = table_et_addition.vente
+    vente.refresh_from_db()
+    assert vente.statut == Vente.Statut.REGLEE
     return SimpleNamespace(
-        vente=Vente.objects.get(pk=commande.vente_id),
+        vente=vente,
         point_de_vente=point_de_vente,
         biere=biere,
         jus=jus,
-        commande=commande,
+        table=table_et_addition.table,
     )
 
 
@@ -742,19 +738,19 @@ def test_deuxieme_carte_une_ligne(lieu):
 
 
 # --------------------------------------------------------------------------
-# 4 — Commande de table payée en NFC avec deux monnaies : une ligne par article
-# / 4 — Table order paid by NFC with two currencies: one line per item
+# 4 — Addition de table payée en NFC avec deux monnaies : une ligne par article
+# / 4 — Table bill paid by NFC with two currencies: one line per item
 # --------------------------------------------------------------------------
 
 
 def test_table_payee_en_nfc_une_ligne_par_article(lieu):
     """
-    La commande d'une table (2 bières à 5,00 € + 1 jus à 3,50 €) est payée par la
+    L'addition d'une table (2 bières à 5,00 € + 1 jus à 3,50 €) est payée par la
     carte du client : 3,00 € de jetons cadeau puis 10,50 € de monnaie locale.
     Deux lignes, une par article : bières (quantité 2, prix 500, total 1000) et jus
     (quantité 1, prix 350, total 350). Les jetons sont dans la part en jetons des
     lignes (300 en tout). Règlements : jetons 300, monnaie locale 1050.
-    / A table order paid by card (tokens 300 + local 1050): two lines, one per item,
+    / A table bill paid by card (tokens 300 + local 1050): two lines, one per item,
     with the real quantities; token parts add up to 300.
     """
     parcours = payer_une_table_en_nfc_avec_deux_monnaies(lieu)
@@ -1695,19 +1691,19 @@ def test_stock_decremente_par_le_poids_en_cascade(lieu):
 
 
 # --------------------------------------------------------------------------
-# 21 — Commande de table : un tarif au poids (ou un prix libre) est refusé
-# / 21 — Table order: a weight price (or a free price) is refused
+# 21 — Addition de table : un tarif au poids (ou un prix libre) est refusé
+# / 21 — Table bill: a weight price (or a free price) is refused
 # --------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("sorte_de_tarif", ["au_poids", "prix_libre"])
-def test_commande_de_table_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
+def test_addition_de_table_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
     """
-    Ouvrir une commande de table avec un tarif au poids (ou un prix libre, sans
-    montant) : la commande ne connaît ni le poids ni le montant. Refus (400), aucune
-    commande ni article n'est écrit.
-    / Opening a table order with a weight price (or a free price): refused (400),
-    nothing written.
+    « Ajouter à la table » avec un tarif au poids (ou un prix libre, sans montant) :
+    l'envoi ne connaît ni le poids ni le montant. Refus (400), aucune vente ni ligne
+    n'est écrite.
+    / "Add to table" with a weight price (or a free price): refused (400), nothing
+    written.
     """
     if sorte_de_tarif == "au_poids":
         article = creer_un_comte_au_kilo()
@@ -1720,62 +1716,58 @@ def test_commande_de_table_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
     # Ouvre la caisse avec ce compte comme responsable (session du client).
     # / Opens the register with this account as manager (client session).
     ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+    table = Table.objects.create(name=f"TEST table poids {uuid_module.uuid4()}")
 
     reponse = client_du_caissier.post(
-        "/laboutik/commande/ouvrir/",
-        data={
+        "/laboutik/commande/ajouter_a_la_table/",
+        {
             "uuid_pv": str(point_de_vente.uuid),
-            "articles": [
-                {
-                    "product_uuid": str(article.produit.uuid),
-                    "price_uuid": str(article.tarif.uuid),
-                    "qty": 1,
-                }
-            ],
+            "id_table": str(table.uuid),
+            "type_app": "unknown",
+            f"repid-{article.produit.uuid}--{article.tarif.uuid}": "1",
         },
-        content_type="application/json",
     )
 
     assert reponse.status_code == 400, reponse.content.decode()[:400]
-    assert not ArticleCommandeSauvegarde.objects.filter(price=article.tarif).exists()
+    assert not LigneArticle.objects.filter(pricesold__price=article.tarif).exists()
+    assert not Vente.objects.filter(table=table).exists()
 
 
 @pytest.mark.parametrize("sorte_de_tarif", ["au_poids", "prix_libre"])
-def test_ajout_a_une_commande_ouverte_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
+def test_ajout_a_une_addition_ouverte_refuse_un_tarif_au_poids(lieu, sorte_de_tarif):
     """
-    Une table a une commande ouverte avec un jus (article ordinaire). Y ajouter un
-    tarif au poids (ou un prix libre, sans montant) est refusé (400) : la commande ne
-    connaît ni le poids ni le montant. Rien n'est ajouté, le jus reste seul.
-    / Adding a weight (or free) price to an open order: refused (400), nothing added.
+    Une table a une addition ouverte avec un jus. Y ajouter un tarif au poids (ou un
+    prix libre, sans montant) : refus (400). L'envoi ne connaît ni le poids ni le
+    montant. Rien n'est ajouté, le jus reste seul dans l'addition.
+    / Adding a weight (or free) price to an open table bill: refused (400), nothing
+    added.
     """
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(jus, quantite=1)
     if sorte_de_tarif == "au_poids":
         article = creer_un_comte_au_kilo()
     else:
         article = creer_un_article_de_caisse(
             "don libre", prix_en_euros="1.00", taux_tva="0.00", prix_libre=True
         )
+    point_de_vente = creer_un_point_de_vente([jus.produit, article.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
-    # Ouvre la caisse avec ce compte comme responsable (session du client).
-    # / Opens the register with this account as manager (client session).
-    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(jus, 1)]
+    )
 
     reponse = client_du_caissier.post(
-        f"/laboutik/commande/ajouter/{table_et_commande.commande.uuid}/",
-        data=[
-            {
-                "product_uuid": str(article.produit.uuid),
-                "price_uuid": str(article.tarif.uuid),
-                "qty": 1,
-            }
-        ],
-        content_type="application/json",
+        "/laboutik/commande/ajouter_a_la_table/",
+        {
+            "uuid_pv": str(point_de_vente.uuid),
+            "id_table": str(table_et_addition.table.uuid),
+            "type_app": "unknown",
+            f"repid-{article.produit.uuid}--{article.tarif.uuid}": "1",
+        },
     )
 
     assert reponse.status_code == 400, reponse.content.decode()[:400]
-    assert not ArticleCommandeSauvegarde.objects.filter(price=article.tarif).exists()
-    assert table_et_commande.commande.articles.count() == 1
+    assert not LigneArticle.objects.filter(pricesold__price=article.tarif).exists()
+    assert LigneArticle.objects.filter(vente=table_et_addition.vente).count() == 1
 
 
 # --------------------------------------------------------------------------
@@ -1833,12 +1825,12 @@ def test_recharge_sans_mode_recharge_refusee_par_le_panier(lieu):
         )
 
 
-def test_commande_de_table_refuse_une_recharge(lieu):
+def test_addition_de_table_refuse_une_recharge(lieu):
     """
-    Ouvrir une commande de table avec une recharge : refus (400). Une recharge se
-    fait au comptoir : la carte du client n'est pas là quand on prend la commande.
-    Rien n'est écrit.
-    / Opening a table order with a top-up: refused (400), nothing written.
+    « Ajouter à la table » avec une recharge : refus (400). Une recharge se fait au
+    comptoir : la carte du client n'est pas là quand on prend la commande.
+    Aucune vente ni ligne n'est écrite.
+    / "Add to table" with a top-up: refused (400), nothing written.
     """
     recharge = creer_une_recharge_en_euros(lieu)
     point_de_vente = creer_un_point_de_vente([recharge.produit])
@@ -1846,56 +1838,50 @@ def test_commande_de_table_refuse_une_recharge(lieu):
     # Ouvre la caisse avec ce compte comme responsable (session du client).
     # / Opens the register with this account as manager (client session).
     ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+    table = Table.objects.create(name=f"TEST table recharge {uuid_module.uuid4()}")
 
     reponse = client_du_caissier.post(
-        "/laboutik/commande/ouvrir/",
-        data={
+        "/laboutik/commande/ajouter_a_la_table/",
+        {
             "uuid_pv": str(point_de_vente.uuid),
-            "articles": [
-                {
-                    "product_uuid": str(recharge.produit.uuid),
-                    "price_uuid": str(recharge.tarif.uuid),
-                    "qty": 1,
-                }
-            ],
+            "id_table": str(table.uuid),
+            "type_app": "unknown",
+            f"repid-{recharge.produit.uuid}--{recharge.tarif.uuid}": "1",
         },
-        content_type="application/json",
     )
 
     assert reponse.status_code == 400, reponse.content.decode()[:400]
-    assert not ArticleCommandeSauvegarde.objects.filter(price=recharge.tarif).exists()
+    assert not LigneArticle.objects.filter(pricesold__price=recharge.tarif).exists()
+    assert not Vente.objects.filter(table=table).exists()
 
 
-def test_ajout_a_une_commande_ouverte_refuse_une_recharge(lieu):
+def test_ajout_a_une_addition_ouverte_refuse_une_recharge(lieu):
     """
-    Une table a une commande ouverte avec un jus. Y ajouter une recharge : refus
-    (400). Rien n'est ajouté, le jus reste seul.
-    / Adding a top-up to an open order: refused (400), nothing added.
+    Une table a une addition ouverte avec un jus. Y ajouter une recharge : refus
+    (400). Rien n'est ajouté, le jus reste seul dans l'addition.
+    / Adding a top-up to an open table bill: refused (400), nothing added.
     """
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
-    table_et_commande = creer_une_table_occupee_avec_sa_commande(jus, quantite=1)
     recharge = creer_une_recharge_en_euros(lieu)
+    point_de_vente = creer_un_point_de_vente([jus.produit, recharge.produit])
     client_du_caissier = creer_un_administrateur_du_lieu(lieu)
-    # Ouvre la caisse avec ce compte comme responsable (session du client).
-    # / Opens the register with this account as manager (client session).
-    ouvrir_la_caisse_pour_ce_compte(client_du_caissier)
+    table_et_addition = creer_une_table_avec_son_addition(
+        client_du_caissier, point_de_vente, [(jus, 1)]
+    )
 
     reponse = client_du_caissier.post(
-        f"/laboutik/commande/ajouter/{table_et_commande.commande.uuid}/",
-        data=[
-            {
-                "product_uuid": str(recharge.produit.uuid),
-                "price_uuid": str(recharge.tarif.uuid),
-                "qty": 1,
-            }
-        ],
-        content_type="application/json",
+        "/laboutik/commande/ajouter_a_la_table/",
+        {
+            "uuid_pv": str(point_de_vente.uuid),
+            "id_table": str(table_et_addition.table.uuid),
+            "type_app": "unknown",
+            f"repid-{recharge.produit.uuid}--{recharge.tarif.uuid}": "1",
+        },
     )
 
     assert reponse.status_code == 400, reponse.content.decode()[:400]
-    assert not ArticleCommandeSauvegarde.objects.filter(price=recharge.tarif).exists()
-    assert table_et_commande.commande.articles.count() == 1
-
+    assert not LigneArticle.objects.filter(pricesold__price=recharge.tarif).exists()
+    assert LigneArticle.objects.filter(vente=table_et_addition.vente).count() == 1
 
 # --------------------------------------------------------------------------
 # 22 — Imprimante Sunmi intégrée : le prix au kilo d'une pesée

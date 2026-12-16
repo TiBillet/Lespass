@@ -1,0 +1,162 @@
+{% load i18n laboutik_filters %}
+{% comment %}
+VENTES EN PAUSE — encadre repliable en tete de l'ecran Ventes
+/ Paused sales — foldable box at the top of the Sales screen
+
+LOCALISATION : laboutik/templates/laboutik/partial/_ventes_en_pause.html
+STYLE : laboutik/static/css/ventes.css (bloc VENTES EN PAUSE)
+INCLUS PAR : partial/hx_recap_en_cours.html
+RENDU AUSSI PAR : VentesEnPauseViewSet.supprimer (laboutik/views.py), qui remplace
+#ventes-en-pause (hx-swap outerHTML).
+REGLES : laboutik/services_ventes_en_pause.py
+
+Replie par defaut : une seule ligne « N ventes en attente ». N compte les ventes en
+pause ET les partages commences au comptoir. Deplie :
+- chaque vente en pause (heure, point de vente, nombre d'articles, total au moment de
+  la pause), depliable pour ses articles, avec « Reprendre » et « Supprimer » :
+  - Reprendre : POST, puis HX-Redirect vers la caisse de la vente, panier rempli ;
+  - Supprimer : confirmation en deux temps (ventesEnPauseArmerSuppression, en bas),
+    puis l'evenement « confirme » declenche le POST ;
+- chaque partage commence (« Partage commencé », deja paye, reste), depliable pour ses
+  articles, avec « Reprendre » seulement : un lien vers la caisse de son point de vente
+  avec ?partage=<uuid>, qui rouvre sa page de partage. Pas de Supprimer : de l'argent
+  est deja encaisse, l'addition se termine.
+
+CONTEXTE : ventes_en_pause (services_ventes_en_pause.ventes_en_pause), additions_partagees
+(views.py:_additions_partagees_pour_l_ecran_ventes), params_ventes.
+La racine existe toujours, meme vide : c'est la cible du re-rendu apres suppression.
+{% endcomment %}
+<div id="ventes-en-pause" data-testid="ventes-en-pause">
+  {% if ventes_en_pause or additions_partagees %}
+    <details class="pause-encadre">
+      <summary class="pause-encadre-tete">
+        <span class="material-symbols-outlined pause-encadre-icone" aria-hidden="true">pause_circle</span>
+        <span class="pause-encadre-titre" data-testid="ventes-en-pause-titre">
+          {% with nombre_en_pause=ventes_en_pause|length nombre_de_partages=additions_partagees|length %}
+            {% with nombre_en_attente=nombre_en_pause|add:nombre_de_partages %}
+              {% blocktrans count nombre=nombre_en_attente %}{{ nombre }} vente en attente{% plural %}{{ nombre }} ventes en attente{% endblocktrans %}
+            {% endwith %}
+          {% endwith %}
+        </span>
+        <span class="pause-encadre-voir">{% translate "Voir" %}</span>
+        <span class="material-symbols-outlined pause-encadre-chevron" aria-hidden="true">expand_more</span>
+      </summary>
+      <p class="pause-encadre-aide">{% translate "Reprendre ouvre la caisse de la vente avec ses articles." %}</p>
+      <ul class="pause-liste">
+        {% for vente in ventes_en_pause %}
+          <li class="pause-vente" data-testid="vente-en-pause-{{ forloop.counter }}">
+            <details class="pause-vente-detail">
+              <summary class="pause-vente-ligne">
+                <span class="material-symbols-outlined pause-vente-chevron" aria-hidden="true">chevron_right</span>
+                <span class="pause-vente-heure">{{ vente.heure|time:"H:i" }}</span>
+                <span class="pause-vente-texte">
+                  <b>{{ vente.point_de_vente.name|default:"" }}</b>
+                  <span>{% blocktrans count nombre=vente.nombre_d_articles %}{{ nombre }} article{% plural %}{{ nombre }} articles{% endblocktrans %}</span>
+                </span>
+                <span class="pause-vente-total" data-testid="vente-en-pause-{{ forloop.counter }}-total">{{ vente.total_centimes|euros }}</span>
+              </summary>
+              {% blocktrans with heure=vente.heure|time:"H:i" asvar libelle_des_articles %}Articles de la vente de {{ heure }}{% endblocktrans %}
+              <ul class="pause-articles" aria-label="{{ libelle_des_articles }}">
+                {% for article in vente.articles %}
+                  <li>
+                    <span>{{ article.nom }}</span>
+                    <span class="pause-article-quantite">{{ article.quantite }}</span>
+                    <span class="pause-article-prix">{{ article.total_centimes|euros }}</span>
+                  </li>
+                {% endfor %}
+              </ul>
+            </details>
+            <div class="pause-vente-boutons">
+              <button type="button"
+                      class="pause-bt-supprimer"
+                      onclick="ventesEnPauseArmerSuppression(this)"
+                      hx-post="{% url 'laboutik-pause-supprimer' %}?{{ params_ventes }}"
+                      hx-vals='{"uuid_vente": "{{ vente.vente.uuid }}"}'
+                      hx-trigger="confirme"
+                      hx-target="#ventes-en-pause"
+                      hx-swap="outerHTML"
+                      data-label-confirmer="{% translate 'Confirmer' %}"
+                      data-testid="vente-en-pause-{{ forloop.counter }}-supprimer">
+                <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+                <span class="pause-bt-supprimer-libelle">{% translate "Supprimer" %}</span>
+              </button>
+              <button type="button"
+                      class="pause-bt-reprendre"
+                      hx-post="{% url 'laboutik-pause-reprendre' %}?{{ params_ventes }}"
+                      hx-vals='{"uuid_vente": "{{ vente.vente.uuid }}"}'
+                      hx-swap="none"
+                      data-loading-disable
+                      data-testid="vente-en-pause-{{ forloop.counter }}-reprendre">
+                <span class="material-symbols-outlined" aria-hidden="true">play_arrow</span>
+                {% translate "Reprendre" %}
+              </button>
+            </div>
+          </li>
+        {% endfor %}
+        {% for addition in additions_partagees %}
+          <li class="pause-vente pause-vente--partage" data-testid="partage-en-cours-{{ forloop.counter }}">
+            <details class="pause-vente-detail">
+              <summary class="pause-vente-ligne">
+                <span class="material-symbols-outlined pause-vente-chevron" aria-hidden="true">chevron_right</span>
+                <span class="pause-vente-heure">{{ addition.heure|time:"H:i" }}</span>
+                <span class="pause-vente-texte">
+                  <b>{{ addition.point_de_vente.name|default:"" }}</b>
+                  <span class="pause-vente-partage">
+                    {% blocktrans with paye=addition.deja_paye_centimes|euros %}Partage commencé, {{ paye }} déjà payé{% endblocktrans %}
+                  </span>
+                </span>
+                <span class="pause-vente-total" data-testid="partage-en-cours-{{ forloop.counter }}-reste">
+                  {% blocktrans with reste=addition.reste_centimes|euros %}Reste {{ reste }}{% endblocktrans %}
+                </span>
+              </summary>
+              {% blocktrans with heure=addition.heure|time:"H:i" asvar libelle_des_articles %}Articles de l'addition de {{ heure }}{% endblocktrans %}
+              <ul class="pause-articles" aria-label="{{ libelle_des_articles }}">
+                {% for article in addition.articles %}
+                  <li>
+                    <span>{{ article.nom }}</span>
+                    <span class="pause-article-quantite">{{ article.quantite }}</span>
+                    <span class="pause-article-prix">{{ article.total_centimes|euros }}</span>
+                  </li>
+                {% endfor %}
+              </ul>
+            </details>
+            <div class="pause-vente-boutons">
+              {% if addition.url_reprendre %}
+                <a class="pause-bt-reprendre"
+                   href="{{ addition.url_reprendre }}"
+                   data-testid="partage-en-cours-{{ forloop.counter }}-reprendre">
+                  <span class="material-symbols-outlined" aria-hidden="true">play_arrow</span>
+                  {% translate "Reprendre" %}
+                </a>
+              {% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    </details>
+    <script>
+      /**
+       * Supprimer une vente en pause : confirmation en deux temps.
+       * 1er appui : le libelle devient « Confirmer » pendant 2,6 s.
+       * 2e appui : emet 'confirme', qui declenche le hx-post du bouton.
+       * / Two-step confirmation before deleting a paused sale.
+       *
+       * LOCALISATION : laboutik/templates/laboutik/partial/_ventes_en_pause.html
+       */
+      function ventesEnPauseArmerSuppression(bouton) {
+        const libelle = bouton.querySelector('.pause-bt-supprimer-libelle')
+        if (!bouton.classList.contains('is-armed')) {
+          bouton.dataset.labelDepart = libelle.textContent
+          bouton.classList.add('is-armed')
+          libelle.textContent = bouton.dataset.labelConfirmer
+          setTimeout(function () {
+            bouton.classList.remove('is-armed')
+            libelle.textContent = bouton.dataset.labelDepart
+          }, 2600)
+          return
+        }
+        htmx.trigger(bouton, 'confirme')
+      }
+    </script>
+  {% endif %}
+</div>

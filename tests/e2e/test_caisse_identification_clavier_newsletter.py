@@ -162,6 +162,22 @@ def _boite(page, selecteur):
     )
 
 
+def _attendre_la_fin_de_l_animation(page, selecteur):
+    """
+    Attend que l'animation de l'element soit finie.
+    La popup s'ouvre avec l'animation `pop` (overlay.css) : elle part de 90 % de sa
+    taille. Mesuree pendant l'animation, la boite parait plus basse qu'elle ne l'est.
+    On ne regarde que cet element : d'autres animations de la page tournent sans fin.
+    / Waits for the element's animation to end: the popup opens scaled down (pop).
+    """
+    page.wait_for_function(
+        """(selecteur) => document.querySelector(selecteur).getAnimations().every(
+            animation => animation.playState !== 'running'
+        )""",
+        arg=selecteur,
+    )
+
+
 def _ouvrir_le_formulaire_d_identification(page, uuid_de_l_adhesion):
     """
     Adhesion au panier, VALIDER, puis « Saisir email / nom ».
@@ -172,8 +188,24 @@ def _ouvrir_le_formulaire_d_identification(page, uuid_de_l_adhesion):
     bouton_valider = page.locator('[data-testid="addition-valider"]')
     expect(bouton_valider).to_be_enabled()
     bouton_valider.click()
+    # htmx pose le focus du champ `autofocus` (l'e-mail) pendant le « settle », ~20 ms
+    # apres l'affichage, puis emet htmx:afterSettle. Un appui sur Entree fait avant
+    # serait annule : htmx ramenerait le curseur sur l'e-mail. On attend donc cet
+    # evenement. / htmx focuses the autofocus field during settle: wait for afterSettle.
+    page.evaluate(
+        """() => {
+            window.formulaireDIdentificationPose = false
+            document.body.addEventListener('htmx:afterSettle', function quandPose() {
+                if (document.querySelector('[data-testid="client-form"]')) {
+                    window.formulaireDIdentificationPose = true
+                    document.body.removeEventListener('htmx:afterSettle', quandPose)
+                }
+            })
+        }"""
+    )
     page.locator('[data-testid="client-choose-email"]').click()
     expect(page.locator('[data-testid="client-form"]')).to_be_visible()
+    page.wait_for_function("() => window.formulaireDIdentificationPose === true")
 
 
 def _valeur_du_champ_cache_newsletter(page):
@@ -206,6 +238,7 @@ def test_les_champs_tiennent_dans_la_moitie_haute_de_l_ecran(
     _ouvrir_le_formulaire_d_identification(page, caisse_d_identification["adhesion"])
 
     moitie_de_l_ecran = HAUTEUR_DU_SUNMI / 2
+    _attendre_la_fin_de_l_animation(page, '[data-testid="client-form"] .card-modal-box')
     boite_du_formulaire = _boite(page, '[data-testid="client-form"] .card-modal-box')
     assert boite_du_formulaire["haut"] <= 32, boite_du_formulaire
 

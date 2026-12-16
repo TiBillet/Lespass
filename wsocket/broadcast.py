@@ -232,19 +232,27 @@ def donnees_badge_stock(stock):
     """
     # Import local : laboutik.views importe ce module (évite l'import circulaire)
     # / Local import: laboutik.views imports this module (avoids circular import)
+    from laboutik.validation_des_lignes import etat_du_stock_a_la_caisse
     from laboutik.views import _formater_stock_lisible
+
+    # La caisse montre le stock DISPONIBLE : le stock réel moins ce que les ventes
+    # en attente (additions de table, ventes en pause) réservent.
+    # / The register shows AVAILABLE stock: real stock minus what pending sales reserve.
+    etat_a_la_caisse = etat_du_stock_a_la_caisse(stock)
 
     return {
         "product_uuid": str(stock.product_id),
-        "quantite": stock.quantite,
+        "quantite": etat_a_la_caisse["quantite"],
         "unite": stock.unite,
-        "en_alerte": stock.est_en_alerte(),
-        "en_rupture": stock.est_en_rupture(),
-        "bloquant": stock.est_en_rupture() and not stock.autoriser_vente_hors_stock,
+        "en_alerte": etat_a_la_caisse["en_alerte"],
+        "en_rupture": etat_a_la_caisse["en_rupture"],
+        "bloquant": etat_a_la_caisse["bloquant"],
         "autoriser_vente_hors_stock": stock.autoriser_vente_hors_stock,
         "afficher_en_caisse": stock.afficher_en_caisse,
         "suivi": stock.actif,
-        "quantite_lisible": _formater_stock_lisible(stock.quantite, stock.unite),
+        "quantite_lisible": _formater_stock_lisible(
+            etat_a_la_caisse["quantite"], stock.unite
+        ),
     }
 
 

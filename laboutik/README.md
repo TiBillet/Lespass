@@ -30,7 +30,7 @@ Interface full-screen pensee pour tablettes et ecrans tactiles, avec lecture NFC
 | `PointDeVente` | laboutik | Point de vente physique ou virtuel |
 | `CartePrimaire` | laboutik | Carte NFC du caissier (acces aux PV) |
 | `Table` + `CategorieTable` | laboutik | Tables restaurant (mode commande) |
-| `CommandeSauvegarde` + `ArticleCommandeSauvegarde` | laboutik | Commandes restaurant persistees |
+| `Vente` (+ `LigneArticle`, `Reglement`, `PartDesArticles`) | BaseBillet | Addition d'une table (`Vente.table`) ou vente en pause : une vente EN_ATTENTE et ses lignes O. Plus de modele « commande » : un envoi = les lignes qui partagent un `uuid_transaction` (`laboutik/services_table.py`) |
 | `ClotureCaisse` | laboutik | Rapport de cloture (totaux, JSON detail) |
 | `Product` | BaseBillet | Catalogue produits (unifie POS + billetterie + adhesion) |
 | `Price` | BaseBillet | Tarifs (EUR ou tokens, prix libre, abonnement) |
@@ -588,7 +588,7 @@ class PosClient:
 
     # Ajouter ici d'autres methodes metier selon les besoins :
     # - valider un panier   → self.session.post("/laboutik/paiement/payer/", data=...)
-    # - ouvrir une commande → self.session.post("/laboutik/commande/...", data=...)
+    # - ajouter a la table  → self.session.post("/laboutik/commande/ajouter_a_la_table/", data=...)
 
 
 def main():

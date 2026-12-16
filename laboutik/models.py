@@ -1,6 +1,6 @@
 """
 Modeles POS (Point de Vente / Cash register) pour l'app laboutik.
-Points de vente, cartes maitresses, tables de restaurant, commandes, cloture.
+Points de vente, cartes maitresses, tables de restaurant, cloture.
 / POS models for the laboutik app. Points of sale, primary cards, restaurant tables, orders, closure.
 
 LOCALISATION : laboutik/models.py
@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from solo.models import SingletonModel
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import Price, Product
+from BaseBillet.models import CategorieProduct, Price, Product
 from QrcodeCashless.models import CarteCashless
 from root_billet.utils import fernet_encrypt, fernet_decrypt
 
@@ -979,6 +979,73 @@ class PointDeVente(models.Model):
         verbose_name_plural = _('Points of sale')
 
 
+# --- Imprimante de preparation d'une categorie, pour un point de vente ---
+# / Preparation printer of a category, for one point of sale
+
+class ImprimanteDeCategorie(models.Model):
+    """
+    L'imprimante qui recoit les tickets de preparation d'une categorie, pour un point de vente.
+    / The printer that receives a category's preparation tickets, for one point of sale.
+
+    LOCALISATION : laboutik/models.py
+
+    Regle du mode restaurant :
+    - Une ligne existe pour (categorie, point de vente) : les articles de cette categorie,
+      commandes depuis ce point de vente, partent en preparation. Leur ticket sort sur
+      cette imprimante.
+    - Aucune ligne : les articles ne partent pas en preparation (ex : boissons servies au bar).
+
+    Deux points de vente peuvent donc envoyer la meme categorie sur deux imprimantes
+    differentes. Le point de vente d'un article est celui de sa ligne de vente
+    (`LigneArticle.point_de_vente`).
+
+    Lu par / Read by : laboutik/services_table.py (preparation attendue ou non),
+    laboutik/printing/tasks.py:imprimer_commande (decoupage des tickets).
+    Edite depuis / Edited from : l'admin d'une categorie (Administration/admin/products.py).
+    """
+    uuid = models.UUIDField(
+        primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
+    )
+    categorie = models.ForeignKey(
+        CategorieProduct,
+        on_delete=models.CASCADE,
+        related_name="imprimantes_par_point_de_vente",
+        verbose_name=_("Catégorie"),
+    )
+    point_de_vente = models.ForeignKey(
+        PointDeVente,
+        on_delete=models.CASCADE,
+        related_name="imprimantes_de_categorie",
+        verbose_name=_("Point de vente"),
+        help_text=_("Les commandes de table saisies depuis ce point de vente."),
+    )
+    printer = models.ForeignKey(
+        Printer,
+        on_delete=models.CASCADE,
+        related_name="categories_par_point_de_vente",
+        verbose_name=_("Imprimante"),
+        help_text=_(
+            "Imprimante qui reçoit les tickets de préparation de cette catégorie. "
+            "Sans ligne pour un point de vente, les articles ne partent pas en préparation."
+        ),
+    )
+
+    def __str__(self):
+        return f"{self.categorie} — {self.point_de_vente} → {self.printer.name}"
+
+    class Meta:
+        verbose_name = _("Imprimante de préparation")
+        verbose_name_plural = _("Imprimantes de préparation")
+        constraints = [
+            # Une seule imprimante par categorie et par point de vente.
+            # / One printer per category and point of sale.
+            models.UniqueConstraint(
+                fields=["categorie", "point_de_vente"],
+                name="une_imprimante_par_categorie_et_point_de_vente",
+            ),
+        ]
+
+
 # --- Carte primaire ---
 # Associe une carte NFC physique a un ou plusieurs points de vente.
 # Permet d'identifier l'operateur/caissier.
@@ -1336,188 +1403,6 @@ class Table(models.Model):
         ordering = ('poids', 'name')
         verbose_name = _('Table')
         verbose_name_plural = _('Tables')
-
-
-# --- Commandes de restaurant ---
-# / Restaurant orders
-
-class CommandeSauvegarde(models.Model):
-    """
-    Commande sauvegardee pour le mode restaurant (table service).
-    Chaque commande est liee a une table et contient des articles.
-    / Saved order for restaurant mode (table service).
-    Each order is linked to a table and contains articles.
-
-    LOCALISATION : laboutik/models.py
-
-    Cycle de vie / Lifecycle :
-    OPEN → SERVED → PAID (→ archive=True apres cloture)
-    OPEN → CANCEL (annulation)
-    """
-    uuid = models.UUIDField(
-        primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
-    )
-
-    # Identifiant du service en cours (un service = une periode de travail du PV)
-    # Current service identifier (a service = a POS work period)
-    service = models.UUIDField(
-        blank=True, null=True,
-        verbose_name=_("Service"),
-        help_text=_("Service session identifier (UUID). Groups orders by work period."),
-    )
-
-    # Responsable (caissier / serveur) qui a cree la commande
-    # Responsible (cashier / waiter) who created the order
-    responsable = models.ForeignKey(
-        TibilletUser, on_delete=models.SET_NULL,
-        blank=True, null=True,
-        related_name='commandes_sauvegardees',
-        verbose_name=_("Operator"),
-        help_text=_("Cashier or waiter who created this order."),
-    )
-
-    # Table associee (nullable pour les commandes sans table)
-    # Associated table (nullable for orders without a table)
-    table = models.ForeignKey(
-        Table, on_delete=models.SET_NULL,
-        blank=True, null=True,
-        related_name='commandes',
-        verbose_name=_("Table"),
-        help_text=_("Restaurant table for this order. Null for takeaway."),
-    )
-
-    datetime = models.DateTimeField(
-        auto_now_add=True,
-        verbose_name=_("Creation date"),
-    )
-
-    # Statut de la commande
-    # / Order status
-    OPEN = 'OP'
-    SERVED = 'SV'
-    PAID = 'PA'
-    CANCEL = 'AN'
-    STATUT_CHOICES = [
-        (OPEN, _('Open')),
-        (SERVED, _('Served')),
-        (PAID, _('Paid')),
-        (CANCEL, _('Cancelled')),
-    ]
-    statut = models.CharField(
-        max_length=2, choices=STATUT_CHOICES, default=OPEN,
-        verbose_name=_("Status"),
-    )
-
-    # Note libre pour la cuisine ou le serveur
-    # / Free note for the kitchen or waiter
-    commentaire = models.TextField(
-        blank=True, default='',
-        verbose_name=_("Comment"),
-        help_text=_("Kitchen notes or special requests."),
-    )
-
-    archive = models.BooleanField(
-        default=False,
-        verbose_name=_("Archived"),
-    )
-
-    # La vente créée au paiement de la table (BaseBillet/models_vente.py).
-    # Vide tant que la table n'est pas payée.
-    # Écrit en chaîne : `BaseBillet` pointe déjà vers `laboutik` (point de vente) ; la
-    # migration de ce champ dépend de celle qui crée `Vente`, sans cycle.
-    # / The sale created when the table is paid. Empty until then.
-    vente = models.ForeignKey(
-        "BaseBillet.Vente",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="commandes_de_table",
-        verbose_name=_("Vente"),
-    )
-
-    def __str__(self):
-        table_name = self.table.name if self.table else _("No table")
-        return f"{table_name} — {self.get_statut_display()} ({self.datetime:%H:%M})"
-
-    class Meta:
-        ordering = ('-datetime',)
-        verbose_name = _('Saved order')
-        verbose_name_plural = _('Saved orders')
-
-
-class ArticleCommandeSauvegarde(models.Model):
-    """
-    Ligne d'article dans une commande sauvegardee.
-    / Article line in a saved order.
-
-    LOCALISATION : laboutik/models.py
-
-    Cycle de vie / Lifecycle :
-    EN_ATTENTE → EN_COURS → PRET → SERVI
-    EN_ATTENTE → ANNULE
-    """
-    commande = models.ForeignKey(
-        CommandeSauvegarde, on_delete=models.CASCADE,
-        related_name='articles',
-        verbose_name=_("Order"),
-    )
-    product = models.ForeignKey(
-        Product, on_delete=models.PROTECT,
-        related_name='articles_commande',
-        verbose_name=_("Product"),
-    )
-    price = models.ForeignKey(
-        Price, on_delete=models.PROTECT,
-        related_name='articles_commande',
-        verbose_name=_("Price"),
-    )
-
-    qty = models.SmallIntegerField(
-        default=1,
-        verbose_name=_("Quantity"),
-    )
-
-    # Montant restant a payer en centimes (utile pour paiement partiel)
-    # Remaining amount to pay in cents (useful for partial payment)
-    reste_a_payer = models.IntegerField(
-        default=0,
-        verbose_name=_("Remaining to pay (cents)"),
-        help_text=_("Remaining amount in cents. 0 = not yet billed."),
-    )
-
-    # Nombre d'unites restant a servir
-    # Number of units remaining to serve
-    reste_a_servir = models.SmallIntegerField(
-        default=0,
-        verbose_name=_("Remaining to serve"),
-    )
-
-    # Statut de l'article dans la commande
-    # / Article status in the order
-    EN_ATTENTE = 'AT'
-    EN_COURS = 'EC'
-    PRET = 'PR'
-    SERVI = 'SV'
-    ANNULE = 'AN'
-    STATUT_CHOICES = [
-        (EN_ATTENTE, _('Waiting')),
-        (EN_COURS, _('In progress')),
-        (PRET, _('Ready')),
-        (SERVI, _('Served')),
-        (ANNULE, _('Cancelled')),
-    ]
-    statut = models.CharField(
-        max_length=2, choices=STATUT_CHOICES, default=EN_ATTENTE,
-        verbose_name=_("Status"),
-    )
-
-    def __str__(self):
-        return f"{self.product.name} x{self.qty} ({self.get_statut_display()})"
-
-    class Meta:
-        ordering = ('commande', 'product__name')
-        verbose_name = _('Order article')
-        verbose_name_plural = _('Order articles')
 
 
 # --- Cloture de caisse ---
