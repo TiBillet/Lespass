@@ -1274,9 +1274,7 @@ msgstr "Sunmi Cloud"
 msgid ""
 "Identifiants Sunmi Cloud (stockes chiffres). / Sunmi Cloud credentials "
 "(stored encrypted)."
-msgstr ""
-"Identifiants Sunmi Cloud (stockes chiffres). / Sunmi Cloud credentials "
-"(stored encrypted)."
+msgstr "Identifiants Sunmi Cloud (stockés chiffrés). / Sunmi Cloud credentials (stored encrypted)."
 
 #: Administration/admin/laboutik.py:135
 msgid "Ticket de vente / Sale receipt"
@@ -1324,7 +1322,7 @@ msgstr ""
 #: Administration/admin/products.py:2198 Administration/admin/products.py:2317
 #: Administration/admin/products.py:2637
 msgid "General"
-msgstr "General"
+msgstr "Général"
 
 #: Administration/admin/laboutik.py:341 BaseBillet/models.py:1742
 #: BaseBillet/models.py:2699 BaseBillet/models.py:6601 laboutik/models.py:969
@@ -3053,7 +3051,7 @@ msgstr "Adhésion ou abonnement"
 
 #: Administration/admin/products.py:1204
 msgid "Un fut"
-msgstr ""
+msgstr "Un fût"
 
 #: Administration/admin/products.py:1207 Administration/admin/products.py:1975
 #: Administration/admin/products.py:2073 Administration/admin/products.py:2130
@@ -3446,7 +3444,7 @@ msgstr "Apparence / Appearance"
 
 #: Administration/admin/products.py:3325
 msgid "Accounting / Comptabilite"
-msgstr "Accounting / Comptabilite"
+msgstr "Accounting / Comptabilité"
 
 #: Administration/admin/products.py:3380
 msgid "Cette catégorie n'a pas de TVA à synchroniser."
@@ -8703,7 +8701,7 @@ msgstr "Aucune information supplémentaire"
 
 #: ApiBillet/views.py:547
 msgid "Invalid request."
-msgstr "Requete non valide."
+msgstr "Requête non valide."
 
 #: ApiBillet/views.py:561 ApiBillet/views.py:564
 msgid "Subscription not found for this user"
@@ -8784,7 +8782,7 @@ msgstr "Adresse mail requise"
 
 #: AuthBillet/models.py:115
 msgid "Cle publique PEM pour audit cryptographique"
-msgstr ""
+msgstr "Clé publique PEM pour audit cryptographique"
 
 #: AuthBillet/models.py:121
 msgid "Nom du wallet (ex: nom du lieu, nom du user)"
@@ -9880,10 +9878,7 @@ msgid ""
 "Compte comptable de vente associe a cette categorie. Utilise pour l'export "
 "FEC et CSV comptable. / Sales accounting code for this category. Used for "
 "FEC and CSV accounting export."
-msgstr ""
-"Compte comptable de vente associe a cette categorie. Utilise pour l'export "
-"FEC et CSV comptable. / Sales accounting code for this category. Used for "
-"FEC and CSV accounting export."
+msgstr "Compte comptable de vente associé à cette catégorie. Utilisé pour l'export FEC et CSV comptable. / Sales accounting code for this category. Used for FEC and CSV accounting export."
 
 #: BaseBillet/models.py:1291
 msgid "Product category"
@@ -9964,7 +9959,7 @@ msgstr "Nom et prénom des destinataires des billets requis."
 
 #: BaseBillet/models.py:1433
 msgid "Smallest appears first."
-msgstr "Le plus petit apparait en premier."
+msgstr "Le plus petit apparaît en premier."
 
 #: BaseBillet/models.py:1439 BaseBillet/models.py:2383
 msgid "Maximum per user"
@@ -11191,9 +11186,7 @@ msgstr "Avoir pour"
 msgid ""
 "Point de vente ou cette vente a ete realisee. / Point of sale where this "
 "sale was made."
-msgstr ""
-"Point de vente ou cette vente a ete realisee. / Point of sale where this "
-"sale was made."
+msgstr "Point de vente où cette vente a été réalisée. / Point of sale where this sale was made."
 
 #: BaseBillet/models.py:5688
 msgid "Transaction ID"
@@ -11211,9 +11204,7 @@ msgstr "HMAC hash"
 msgid ""
 "HMAC-SHA256 de cette ligne, chainee avec la precedente. / HMAC-SHA256 of "
 "this line, chained with the previous one."
-msgstr ""
-"HMAC-SHA256 de cette ligne, chainee avec la precedente. / HMAC-SHA256 of "
-"this line, chained with the previous one."
+msgstr "HMAC-SHA256 de cette ligne, chaînée avec la précédente. / HMAC-SHA256 of this line, chained with the previous one."
 
 #: BaseBillet/models.py:5711
 msgid "Previous HMAC"
@@ -11223,9 +11214,7 @@ msgstr "HMAC précédent"
 msgid ""
 "HMAC de la LigneArticle precedente dans la chaine. / HMAC of the previous "
 "LigneArticle in the chain."
-msgstr ""
-"HMAC de la LigneArticle precedente dans la chaine. / HMAC of the previous "
-"LigneArticle in the chain."
+msgstr "HMAC de la LigneArticle précédente dans la chaîne. / HMAC of the previous LigneArticle in the chain."
 
 #: BaseBillet/models.py:5724
 msgid "Total HT (cents)"
@@ -11235,9 +11224,7 @@ msgstr ""
 msgid ""
 "Total hors taxes en centimes. Calcule : TTC / (1 + taux_tva/100). / Total "
 "excluding tax in cents. Computed: TTC / (1 + vat_rate/100)."
-msgstr ""
-"Total hors taxes en centimes. Calcule : TTC / (1 + taux_tva/100). / Total "
-"excluding tax in cents. Computed: TTC / (1 + vat_rate/100)."
+msgstr "Total hors taxes en centimes. Calculé : TTC / (1 + taux_tva/100). / Total excluding tax in cents. Computed: TTC / (1 + vat_rate/100)."
 
 #: BaseBillet/models.py:5741
 msgid "Quantity by weight/volume"
@@ -13365,7 +13352,7 @@ msgstr "Date:"
 
 #: BaseBillet/templates/emails/reservation_cancellation.html:23
 msgid "Reservation ref:"
-msgstr "N° de Reservation:"
+msgstr "N° de Réservation:"
 
 #: BaseBillet/templates/emails/reservation_cancellation.html:25
 #: BaseBillet/templates/emails/ticket_cancellation.html:29
@@ -13377,7 +13364,7 @@ msgstr "Montant concerné:"
 #: BaseBillet/templates/emails/ticket_cancellation.html:35
 #: booking/templates/booking/emails/booking_cancellation.html:27
 msgid "Cancellation details:"
-msgstr "Details de l'annulation:"
+msgstr "Détails de l'annulation:"
 
 #: BaseBillet/templates/emails/reservation_cancellation.html:35
 #: BaseBillet/templates/emails/ticket_cancellation.html:39
@@ -14768,7 +14755,7 @@ msgstr "Erreur de vérification de paiement"
 
 #: BaseBillet/views.py:2794
 msgid "Seuls les paiements en euros sont acceptes par QR code."
-msgstr ""
+msgstr "Seuls les paiements en euros sont acceptés par QR code."
 
 #: BaseBillet/views.py:2805 BaseBillet/views.py:2811 BaseBillet/views.py:2815
 msgid "Amount and asset type are required"
@@ -15556,7 +15543,7 @@ msgstr ""
 
 #: api_v2/serializers.py:2883 api_v2/views.py:1602
 msgid "Ce champ doit etre une liste."
-msgstr "Ce champ doit etre une liste."
+msgstr "Ce champ doit être une liste."
 
 #: api_v2/serializers.py:2977
 msgid ""
@@ -18830,7 +18817,7 @@ msgstr "Historique des cartes"
 
 #: controlvanne/serializers.py:30
 msgid "UUID of the tap (optional, for association check)."
-msgstr "UUID de la tireuse (optionnel, pour la verification de l'association)."
+msgstr "UUID de la tireuse (optionnel, pour la vérification de l'association)."
 
 #: controlvanne/serializers.py:45
 msgid "UUID of the tap where the card was scanned."
@@ -20327,7 +20314,7 @@ msgstr "Code PIN invalide ou déjà utilisé."
 
 #: discovery/serializers.py:46
 msgid "Ce code PIN a expire. Demandez-en un nouveau."
-msgstr ""
+msgstr "Ce code PIN a expiré. Demandez-en un nouveau."
 
 #: fedow_connect/models.py:27
 msgid "Dernière modification des informations de l'asset"
@@ -20442,11 +20429,11 @@ msgstr "Lieux fédérés"
 
 #: fedow_core/admin.py:440
 msgid "Seul le lieu createur peut envoyer des invitations."
-msgstr "Seul le lieu createur peut envoyer des invitations."
+msgstr "Seul le lieu créateur peut envoyer des invitations."
 
 #: fedow_core/admin.py:488 fedow_core/admin.py:1001 fedow_core/admin.py:1059
 msgid "Permission refusee."
-msgstr "Permission refusee."
+msgstr "Permission refusée."
 
 #: fedow_core/admin.py:510
 msgid "Cette monnaie est archivée : son invitation ne peut plus être acceptée."
@@ -20455,7 +20442,7 @@ msgstr ""
 #: fedow_core/admin.py:534
 #, python-format
 msgid "Invitation acceptee ! Vous partagez maintenant l'asset « %(name)s »."
-msgstr ""
+msgstr "Invitation acceptée ! Vous partagez maintenant l'asset « %(name)s »."
 
 #: fedow_core/admin.py:693 fedow_core/models.py:527
 msgid "Emetteur"
@@ -20470,31 +20457,31 @@ msgstr "Récepteur"
 msgid ""
 "Invitation acceptee ! Vous faites maintenant partie de la federation "
 "« %(name)s »."
-msgstr ""
+msgstr "Invitation acceptée ! Vous faites maintenant partie de la fédération « %(name)s »."
 
 #: fedow_core/admin.py:1080
 msgid "Seul le createur de la federation peut exclure un membre."
-msgstr ""
+msgstr "Seul le créateur de la fédération peut exclure un membre."
 
 #: fedow_core/admin.py:1089
 msgid "Vous ne pouvez pas vous exclure vous-meme de votre federation."
-msgstr ""
+msgstr "Vous ne pouvez pas vous exclure vous-même de votre fédération."
 
 #: fedow_core/admin.py:1097
 msgid "Ce lieu n'est pas membre de cette federation."
-msgstr "Ce lieu n'est pas membre de cette federation."
+msgstr "Ce lieu n'est pas membre de cette fédération."
 
 #: fedow_core/admin.py:1111
 #, python-format
 msgid "Le lieu « %(name)s » a ete exclu de la federation."
-msgstr ""
+msgstr "Le lieu « %(name)s » a été exclu de la fédération."
 
 #: fedow_core/exceptions.py:29
 #, python-format
 msgid ""
 "Solde insuffisant pour '%(asset_name)s' : solde=%(solde)s centimes, "
 "demande=%(demande)s centimes."
-msgstr ""
+msgstr "Solde insuffisant pour '%(asset_name)s' : solde=%(solde)s centimes, demandé=%(demande)s centimes."
 
 #: fedow_core/exceptions.py:57
 #, python-brace-format
@@ -20506,33 +20493,33 @@ msgstr "Aucun solde remboursable sur la carte {numero}."
 msgid ""
 "Montant demande %(montant)s centimes superieur a la dette actuelle %(dette)s "
 "centimes."
-msgstr ""
+msgstr "Montant demandé %(montant)s centimes supérieur à la dette actuelle %(dette)s centimes."
 
 #: fedow_core/exceptions.py:115
 msgid ""
 "Creation d'un asset FED local interdite : la monnaie federee du reseau est "
 "geree par le Fedow distant."
-msgstr ""
+msgstr "Création d'un asset FED local interdite : la monnaie fédérée du réseau est gérée par le Fedow distant."
 
 #: fedow_core/exceptions.py:130
 msgid "Carte introuvable ou non liee a votre compte."
-msgstr ""
+msgstr "Carte introuvable ou non liée à votre compte."
 
 #: fedow_core/exceptions.py:143
 msgid "Cette carte est deja liee a un autre compte."
-msgstr ""
+msgstr "Cette carte est déjà liée à un autre compte."
 
 #: fedow_core/exceptions.py:158
 msgid ""
 "Vous avez deja une carte TiBillet liee a votre compte. Declarez-la perdue "
 "avant d'en associer une nouvelle."
-msgstr ""
+msgstr "Vous avez déjà une carte TiBillet liée à votre compte. Déclarez-la perdue avant d'en associer une nouvelle."
 
 #: fedow_core/exceptions.py:187
 msgid ""
 "Ce membre n'a pas encore de portefeuille declare. Il doit etre declare "
 "aupres du reseau avant toute fusion."
-msgstr ""
+msgstr "Ce membre n'a pas encore de portefeuille déclaré. Il doit être déclaré auprès du réseau avant toute fusion."
 
 #: fedow_core/models.py:76
 msgid "Token local fiduciaire"
@@ -20548,7 +20535,7 @@ msgstr "Fiduciaire fédérée"
 
 #: fedow_core/models.py:98
 msgid "Points de fidelite"
-msgstr "Points de fidelite"
+msgstr "Points de fidélité"
 
 #: fedow_core/models.py:111 fedow_public/models.py:15
 msgid "Nom de l'asset"
@@ -20556,7 +20543,7 @@ msgstr "Nom de l'asset"
 
 #: fedow_core/models.py:121
 msgid "Code devise sur 3 caracteres : EUR, TMP, PTS, etc."
-msgstr ""
+msgstr "Code devise sur 3 caractères : EUR, TMP, PTS, etc."
 
 #: fedow_core/models.py:127
 msgid "Categorie"
@@ -20568,7 +20555,7 @@ msgstr "Portefeuille créateur"
 
 #: fedow_core/models.py:139
 msgid "Wallet du lieu ou de la personne qui a cree cet asset"
-msgstr ""
+msgstr "Wallet du lieu ou de la personne qui a créé cet asset"
 
 #: fedow_core/models.py:150
 msgid "Tenant createur"
@@ -20576,7 +20563,7 @@ msgstr "Tenant créateur"
 
 #: fedow_core/models.py:151
 msgid "Lieu ou organisation qui a cree cet asset"
-msgstr ""
+msgstr "Lieu ou organisation qui a créé cet asset"
 
 #: fedow_core/models.py:180
 msgid "Stripe Price ID"
@@ -20584,7 +20571,7 @@ msgstr "ID de prix Stripe"
 
 #: fedow_core/models.py:181
 msgid "Identifiant Stripe du Price pour recharge (categorie FED uniquement)"
-msgstr ""
+msgstr "Identifiant Stripe du Price pour recharge (catégorie FED uniquement)"
 
 #: fedow_core/models.py:194 fedow_core/models.py:813
 msgid "Invitations en attente"
@@ -20594,11 +20581,11 @@ msgstr "Invitations en attente"
 msgid ""
 "Lieux invites a partager cet asset. Ils verront l'invitation dans leur admin "
 "et pourront accepter."
-msgstr ""
+msgstr "Lieux invités à partager cet asset. Ils verront l'invitation dans leur admin et pourront accepter."
 
 #: fedow_core/models.py:208
 msgid "Lieux qui ont accepte de partager cet asset."
-msgstr ""
+msgstr "Lieux qui ont accepté de partager cet asset."
 
 #: fedow_core/models.py:365
 msgid "Solde en centimes. 1500 = 15,00 EUR."
@@ -20659,7 +20646,7 @@ msgstr "UUID"
 
 #: fedow_core/models.py:484
 msgid "Identifiant unique conserve pour les imports depuis l'ancien Fedow"
-msgstr ""
+msgstr "Identifiant unique conservé pour les imports depuis l'ancien Fedow"
 
 #: fedow_core/models.py:507
 msgid "Hash SHA256"
@@ -20671,7 +20658,7 @@ msgstr "Transaction migrée"
 
 #: fedow_core/models.py:528
 msgid "Wallet debite (qui paye)"
-msgstr ""
+msgstr "Wallet débité (qui paye)"
 
 #: fedow_core/models.py:541
 msgid "Destinataire"
@@ -20679,7 +20666,7 @@ msgstr "Destinataire"
 
 #: fedow_core/models.py:542
 msgid "Wallet credite (qui recoit). Nullable pour VOID/REFUND."
-msgstr ""
+msgstr "Wallet crédité (qui reçoit). Nullable pour VOID/REFUND."
 
 #: fedow_core/models.py:564
 msgid "Montant en centimes. 350 = 3,50 EUR."
@@ -20692,7 +20679,7 @@ msgstr "Carte cashless"
 
 #: fedow_core/models.py:588
 msgid "Carte NFC utilisee pour cette transaction"
-msgstr ""
+msgstr "Carte NFC utilisée pour cette transaction"
 
 #: fedow_core/models.py:601
 msgid "Carte maitresse"
@@ -20700,7 +20687,7 @@ msgstr "Carte maitresse"
 
 #: fedow_core/models.py:602
 msgid "Carte maitresse du point de vente (terminal/caissier)"
-msgstr ""
+msgstr "Carte maîtresse du point de vente (terminal/caissier)"
 
 #: fedow_core/models.py:621
 msgid "Commentaire"
@@ -20708,7 +20695,7 @@ msgstr "Commentaire"
 
 #: fedow_core/models.py:631
 msgid "Metadonnees"
-msgstr ""
+msgstr "Métadonnées"
 
 #: fedow_core/models.py:646
 msgid "Type d'abonnement (legacy)"
@@ -20720,11 +20707,11 @@ msgstr ""
 
 #: fedow_core/models.py:675
 msgid "UUID du Paiement_stripe associe (pas de FK cross-schema)"
-msgstr ""
+msgstr "UUID du Paiement_stripe associé (pas de FK cross-schema)"
 
 #: fedow_core/models.py:696
 msgid "Lieu concerne — TOUJOURS filtrer par ce champ dans les vues"
-msgstr ""
+msgstr "Lieu concerné — TOUJOURS filtrer par ce champ dans les vues"
 
 #: fedow_core/models.py:703
 msgid "Adresse IP"
@@ -20737,8 +20724,7 @@ msgstr "Transaction"
 #: fedow_core/models.py:792
 msgid ""
 "Le lieu qui a cree cette federation. Lui seul peut envoyer des invitations."
-msgstr ""
-"Le lieu qui a cree cette federation. Lui seul peut envoyer des invitations."
+msgstr "Le lieu qui a créé cette fédération. Lui seul peut envoyer des invitations."
 
 #: fedow_core/models.py:803
 msgid "Tenants membres"
@@ -20746,13 +20732,13 @@ msgstr "Tenants membres"
 
 #: fedow_core/models.py:804
 msgid "Lieux qui ont accepte de rejoindre cette federation."
-msgstr "Lieux qui ont accepte de rejoindre cette federation."
+msgstr "Lieux qui ont accepté de rejoindre cette fédération."
 
 #: fedow_core/models.py:814
 msgid ""
 "Lieux invites a rejoindre cette federation. Ils verront l'invitation dans "
 "leur admin et pourront accepter."
-msgstr ""
+msgstr "Lieux invités à rejoindre cette fédération. Ils verront l'invitation dans leur admin et pourront accepter."
 
 #: fedow_core/models.py:824
 msgid "Assets partages"
@@ -21385,7 +21371,7 @@ msgstr "Le montant doit être un nombre entier d'euros."
 
 #: kiosk/views.py:72
 msgid "Ce terminal n'a pas le role Kiosque."
-msgstr ""
+msgstr "Ce terminal n'a pas le rôle Kiosque."
 
 #: kiosk/views.py:214 laboutik/views.py:385
 msgid "Carte primaire"
@@ -21456,7 +21442,7 @@ msgstr "Vente liée n° %(numero)s"
 
 #: laboutik/archivage.py:1065
 msgid "Cle HMAC non configuree. Export impossible."
-msgstr ""
+msgstr "Clé HMAC non configurée. Export impossible."
 
 #: laboutik/archivage.py:1086 laboutik/views.py:4857 laboutik/views.py:4970
 msgid "Format de date invalide."
@@ -21521,7 +21507,7 @@ msgstr "App ID Sunmi (chiffré)"
 msgid ""
 "Identifiant de l'application Sunmi Cloud (stocke chiffre). / Sunmi Cloud "
 "application ID (stored encrypted)."
-msgstr ""
+msgstr "Identifiant de l'application Sunmi Cloud (stocké chiffré). / Sunmi Cloud application ID (stored encrypted)."
 
 #: laboutik/models.py:69
 msgid "Sunmi App Key (encrypted)"
@@ -21531,7 +21517,7 @@ msgstr "Clé d'application Sunmi (chiffrée)"
 msgid ""
 "Cle de l'application Sunmi Cloud (stockee chiffree). / Sunmi Cloud "
 "application key (stored encrypted)."
-msgstr ""
+msgstr "Clé de l'application Sunmi Cloud (stockée chiffrée). / Sunmi Cloud application key (stored encrypted)."
 
 #: laboutik/models.py:82
 msgid "HMAC key (encrypted)"
@@ -21542,7 +21528,7 @@ msgid ""
 "Cle HMAC pour le chainage d'integrite des donnees d'encaissement. Generee "
 "automatiquement, stockee chiffree Fernet. / HMAC key for POS data integrity "
 "chaining. Auto-generated, Fernet-encrypted."
-msgstr ""
+msgstr "Clé HMAC pour le chaînage d'intégrité des données d'encaissement. Générée automatiquement, stockée chiffrée Fernet. / HMAC key for POS data integrity chaining. Auto-generated, Fernet-encrypted."
 
 #: laboutik/models.py:95
 msgid "Cash float (cents)"
@@ -21590,7 +21576,7 @@ msgstr "Fréquence du rapport"
 msgid ""
 "Frequence d'envoi automatique des rapports comptables. / Automatic "
 "accounting report sending frequency."
-msgstr ""
+msgstr "Fréquence d'envoi automatique des rapports comptables. / Automatic accounting report sending frequency."
 
 #: laboutik/models.py:125
 msgid "Receipt footer text"
@@ -21600,9 +21586,7 @@ msgstr "Texte de pied de reçu"
 msgid ""
 "Texte libre imprime en bas de chaque ticket de vente. / Custom text printed "
 "at the bottom of every receipt."
-msgstr ""
-"Texte libre imprime en bas de chaque ticket de vente. / Custom text printed "
-"at the bottom of every receipt."
+msgstr "Texte libre imprimé en bas de chaque ticket de vente. / Custom text printed at the bottom of every receipt."
 
 #: laboutik/models.py:137 laboutik/models.py:1669
 msgid "Perpetual total (cents)"
@@ -21625,9 +21609,7 @@ msgstr "Compteur de reçus"
 msgid ""
 "Compteur sequentiel de tickets de vente. Incremente automatiquement a chaque "
 "impression. / Sequential receipt counter. Auto-incremented on each print."
-msgstr ""
-"Compteur sequentiel de tickets de vente. Incremente automatiquement a chaque "
-"impression."
+msgstr "Compteur séquentiel de tickets de vente. Incrémenté automatiquement à chaque impression."
 
 #: laboutik/models.py:186
 msgid "Training mode"
@@ -21639,11 +21621,7 @@ msgid ""
 "et n'est plus modifiable depuis l'administration. / DISABLED — LNE "
 "compliance work in progress. This setting has no effect and is no longer "
 "editable from the administration."
-msgstr ""
-"DESACTIVE — chantier de conformite LNE en cours. Ce reglage n'a aucun effet "
-"et n'est plus modifiable depuis l'administration. / DISABLED — LNE "
-"compliance work in progress. This setting has no effect and is no longer "
-"editable from the administration."
+msgstr "DÉSACTIVÉ — chantier de conformité LNE en cours. Ce réglage n'a aucun effet et n'est plus modifiable depuis l'administration. / DISABLED — LNE compliance work in progress. This setting has no effect and is no longer editable from the administration."
 
 #: laboutik/models.py:202
 msgid "Ouvrir la caisse sans carte"
@@ -22110,7 +22088,7 @@ msgid ""
 "Point de vente depuis lequel la cloture a ete declenchee (informatif). La "
 "cloture couvre tout le tenant. / POS from which closure was triggered "
 "(informational). Closure covers the entire tenant."
-msgstr ""
+msgstr "Point de vente depuis lequel la clôture a été déclenchée (informatif). La clôture couvre tout le tenant. / POS from which closure was triggered (informational). Closure covers the entire tenant."
 
 #: laboutik/models.py:1569
 msgid "Cashier who performed the closure."
@@ -22192,7 +22170,7 @@ msgstr "Niveau de clôture"
 msgid ""
 "J = journaliere (caissier), M = mensuelle (auto), A = annuelle (auto). / J = "
 "daily (cashier), M = monthly (auto), A = annual (auto)."
-msgstr "J = journaliere (caissier), M = mensuelle (auto), A = annuelle (auto)."
+msgstr "J = journalière (caissier), M = mensuelle (auto), A = annuelle (auto)."
 
 #: laboutik/models.py:1658
 msgid "Sequential number"
@@ -22202,13 +22180,13 @@ msgstr "Numéro séquentiel"
 msgid ""
 "Numero sequentiel par niveau de cloture. Sans trou. Global au tenant. / "
 "Sequential number per closure level. No gap. Global to tenant."
-msgstr ""
+msgstr "Numéro séquentiel par niveau de clôture. Sans trou. Global au tenant. / Sequential number per closure level. No gap. Global to tenant."
 
 #: laboutik/models.py:1671
 msgid ""
 "Total cumule depuis la mise en service, snapshot au moment de cette "
 "cloture. / Cumulative total since first use, snapshot at this closure time."
-msgstr ""
+msgstr "Total cumulé depuis la mise en service, snapshot au moment de cette clôture. / Cumulative total since first use, snapshot at this closure time."
 
 #: laboutik/models.py:1680
 msgid "Lines integrity hash"
@@ -22218,7 +22196,7 @@ msgstr "Empreinte d'intégrité des lignes"
 msgid ""
 "SHA-256 des LigneArticle couvertes. Filet de securite. / SHA-256 of covered "
 "LigneArticle. Safety net."
-msgstr ""
+msgstr "SHA-256 des LigneArticle couvertes. Filet de sécurité. / SHA-256 of covered LigneArticle. Safety net."
 
 #: laboutik/models.py:1691
 msgid "JSON report"
@@ -22249,7 +22227,7 @@ msgstr "Ligne d'article"
 msgid ""
 "Ligne d'article concernee par cette impression. Null pour les clotures et "
 "billets. / Article line for this print. Null for closures and tickets."
-msgstr ""
+msgstr "Ligne d'article concernée par cette impression. Null pour les clôtures et billets. / Article line for this print. Null for closures and tickets."
 
 #: laboutik/models.py:1753
 msgid "Transaction UUID"
@@ -22259,7 +22237,7 @@ msgstr "UUID de transaction"
 msgid ""
 "Identifiant de transaction pour regrouper les lignes d'un meme ticket. / "
 "Transaction identifier to group lines of the same receipt."
-msgstr ""
+msgstr "Identifiant de transaction pour regrouper les lignes d'un même ticket. / Transaction identifier to group lines of the same receipt."
 
 #: laboutik/models.py:1768
 msgid "Closure"
@@ -22270,20 +22248,20 @@ msgid ""
 "Cloture de caisse concernee par cette impression. Null pour les tickets de "
 "vente et billets. / Cash register closure for this print. Null for sale "
 "tickets and event tickets."
-msgstr ""
+msgstr "Clôture de caisse concernée par cette impression. Null pour les tickets de vente et billets. / Cash register closure for this print. Null for sale tickets and event tickets."
 
 #: laboutik/models.py:1785
 msgid ""
 "Caissier connecte au moment de l'impression. / Cashier who triggered this "
 "print."
-msgstr ""
+msgstr "Caissier connecté au moment de l'impression. / Cashier who triggered this print."
 
 #: laboutik/models.py:1799
 msgid ""
 "Imprimante physique utilisee pour cette impression. Null pour les emissions "
 "electroniques. / Physical printer used for this print. Null for electronic "
 "receipts."
-msgstr ""
+msgstr "Imprimante physique utilisée pour cette impression. Null pour les émissions électroniques. / Physical printer used for this print. Null for electronic receipts."
 
 #: laboutik/models.py:1820
 msgid "Sale receipt"
@@ -22305,7 +22283,7 @@ msgstr "Type de reçu"
 msgid ""
 "Type de justificatif imprime : VENTE, CLOT, COMM ou BILL. / Type of printed "
 "receipt: VENTE, CLOT, COMM or BILL."
-msgstr ""
+msgstr "Type de justificatif imprimé : VENTE, CLOT, COMM ou BILL. / Type of printed receipt: VENTE, CLOT, COMM or BILL."
 
 #: laboutik/models.py:1840
 msgid "Duplicate"
@@ -22335,9 +22313,7 @@ msgstr "Format d'émission"
 msgid ""
 "P = papier (imprimante thermique), E = electronique (email/PDF). / P = paper "
 "(thermal printer), E = electronic (email/PDF)."
-msgstr ""
-"P = papier (imprimante thermique), E = electronique (email/PDF). / P = paper "
-"(thermal printer), E = electronic (email/PDF)."
+msgstr "P = papier (imprimante thermique), E = électronique (email/PDF). / P = paper (thermal printer), E = electronic (email/PDF)."
 
 #: laboutik/models.py:1865
 msgid "DUPLICATE"
@@ -22355,7 +22331,7 @@ msgstr "Journaux d'impression"
 msgid ""
 "Ligne d'article dont le moyen de paiement a ete corrige. / Article line "
 "whose payment method was corrected."
-msgstr ""
+msgstr "Ligne d'article dont le moyen de paiement a été corrigé. / Article line whose payment method was corrected."
 
 #: laboutik/models.py:1917
 msgid "Previous payment method"
@@ -22375,7 +22351,7 @@ msgstr "Nouveau moyen de paiement"
 msgid ""
 "Code du moyen de paiement apres correction. / Payment method code after "
 "correction."
-msgstr ""
+msgstr "Code du moyen de paiement après correction. / Payment method code after correction."
 
 #: laboutik/models.py:1938 laboutik/models.py:2251
 msgid "Reason"
@@ -22385,7 +22361,7 @@ msgstr "Raison"
 msgid ""
 "Raison de la correction. Obligatoire pour la tracabilite. / Correction "
 "reason. Mandatory for traceability."
-msgstr ""
+msgstr "Raison de la correction. Obligatoire pour la traçabilité. / Correction reason. Mandatory for traceability."
 
 #: laboutik/models.py:1953
 msgid ""
@@ -22409,9 +22385,7 @@ msgstr "Corrections de paiement"
 msgid ""
 "Point de vente depuis lequel le retrait d'especes est effectue. / Point of "
 "sale from which cash is withdrawn."
-msgstr ""
-"Point de vente depuis lequel le retrait d'especes est effectue. / Point of "
-"sale from which cash is withdrawn."
+msgstr "Point de vente depuis lequel le retrait d'espèces est effectué. / Point of sale from which cash is withdrawn."
 
 #: laboutik/models.py:2018
 msgid ""
@@ -22431,9 +22405,7 @@ msgstr "Montant total (centimes)"
 msgid ""
 "Montant total retire en centimes. Recalcule cote serveur. / Total withdrawn "
 "amount in cents. Recalculated server-side."
-msgstr ""
-"Montant total retire en centimes. Recalcule cote serveur. / Total withdrawn "
-"amount in cents. Recalculated server-side."
+msgstr "Montant total retiré en centimes. Recalculé côté serveur. / Total withdrawn amount in cents. Recalculated server-side."
 
 #: laboutik/models.py:2047
 msgid "Denomination breakdown"
@@ -22443,7 +22415,7 @@ msgstr "Répartition par coupure"
 msgid ""
 "Ventilation par coupure. Cle = valeur en centimes, valeur = quantite. / "
 "Denomination breakdown. Key = value in cents, value = quantity."
-msgstr ""
+msgstr "Ventilation par coupure. Clé = valeur en centimes, valeur = quantité. / Denomination breakdown. Key = value in cents, value = quantity."
 
 #: laboutik/models.py:2058
 msgid "Note"
@@ -22453,7 +22425,7 @@ msgstr "Note"
 msgid ""
 "Note libre sur le retrait d'especes. / Optional note about the cash "
 "withdrawal."
-msgstr ""
+msgstr "Note libre sur le retrait d'espèces. / Optional note about the cash withdrawal."
 
 #: laboutik/models.py:2071
 msgid "Cash withdrawal"
@@ -22475,7 +22447,7 @@ msgstr "Type d'opération"
 msgid ""
 "Type d'operation technique (archivage, verification, export fiscal). / Type "
 "of technical operation (archiving, verification, fiscal export)."
-msgstr "Type d'operation technique (archivage, verification, export fiscal)."
+msgstr "Type d'opération technique (archivage, vérification, export fiscal)."
 
 #: laboutik/models.py:2123
 msgid "Operation date"
@@ -22494,13 +22466,13 @@ msgstr "Détails"
 #: laboutik/models.py:2145
 msgid ""
 "Details de l'operation au format JSON. / Operation details in JSON format."
-msgstr ""
+msgstr "Détails de l'opération au format JSON. / Operation details in JSON format."
 
 #: laboutik/models.py:2157
 msgid ""
 "Hash HMAC-SHA256 pour la verification d'integrite. / HMAC-SHA256 hash for "
 "integrity verification."
-msgstr ""
+msgstr "Hash HMAC-SHA256 pour la vérification d'intégrité. / HMAC-SHA256 hash for integrity verification."
 
 #: laboutik/models.py:2167
 msgid "Operation log"
@@ -22514,17 +22486,13 @@ msgstr "Journaux des opérations"
 msgid ""
 "Point de vente dont le fond de caisse a ete modifie. / Point of sale whose "
 "cash float was modified."
-msgstr ""
-"Point de vente dont le fond de caisse a ete modifie. / Point of sale whose "
-"cash float was modified."
+msgstr "Point de vente dont le fond de caisse a été modifié. / Point of sale whose cash float was modified."
 
 #: laboutik/models.py:2215
 msgid ""
 "Utilisateur qui a modifie le fond de caisse. / User who modified the cash "
 "float."
-msgstr ""
-"Utilisateur qui a modifie le fond de caisse. / User who modified the cash "
-"float."
+msgstr "Utilisateur qui a modifié le fond de caisse. / User who modified the cash float."
 
 #: laboutik/models.py:2224
 msgid "Modification date"
@@ -22594,7 +22562,7 @@ msgstr "Numéro de compte"
 
 #: laboutik/models.py:2338
 msgid "Numero du compte PCG (ex: 707000). / PCG account number (e.g. 707000)."
-msgstr ""
+msgstr "Numéro du compte PCG (ex: 707000). / PCG account number (e.g. 707000)."
 
 #: laboutik/models.py:2347
 msgid "Account label"
@@ -22604,7 +22572,7 @@ msgstr "Libellé du compte"
 msgid ""
 "Libelle descriptif du compte (ex: Ventes de marchandises). / Descriptive "
 "account label (e.g. Merchandise sales)."
-msgstr ""
+msgstr "Libellé descriptif du compte (ex: Ventes de marchandises). / Descriptive account label (e.g. Merchandise sales)."
 
 #: laboutik/models.py:2359
 msgid "Account nature"
@@ -22631,7 +22599,7 @@ msgstr ""
 msgid ""
 "Decocher pour desactiver le compte sans le supprimer. / Uncheck to "
 "deactivate the account without deleting it."
-msgstr ""
+msgstr "Décocher pour désactiver le compte sans le supprimer. / Uncheck to deactivate the account without deleting it."
 
 #: laboutik/models.py:2399
 msgid "Accounting codes"
@@ -22647,7 +22615,7 @@ msgid ""
 "cheque). Doit correspondre aux codes PaymentMethod. / Payment method code "
 "(e.g. CA = cash, CC = credit card, CH = check). Must match PaymentMethod "
 "codes."
-msgstr ""
+msgstr "Code du moyen de paiement (ex: CA = espèces, CC = carte bancaire, CH = chèque). Doit correspondre aux codes PaymentMethod. / Payment method code (e.g. CA = cash, CC = credit card, CH = check). Must match PaymentMethod codes."
 
 #: laboutik/models.py:2459
 msgid "Payment method label"
@@ -22657,9 +22625,7 @@ msgstr "Libellé du moyen de paiement"
 msgid ""
 "Libelle lisible (ex: Especes, Carte bancaire, Cheque). / Readable label "
 "(e.g. Cash, Credit card, Check)."
-msgstr ""
-"Libelle lisible (ex: Especes, Carte bancaire, Cheque). / Readable label "
-"(e.g. Cash, Credit card, Check)."
+msgstr "Libellé lisible (ex: Espèces, Carte bancaire, Chèque). / Readable label (e.g. Cash, Credit card, Check)."
 
 #: laboutik/models.py:2474
 msgid "Treasury account"
@@ -22672,12 +22638,7 @@ msgid ""
 "deja encaisses a la recharge). / PCG treasury account (e.g. 5311000 for "
 "cash). Leave blank to ignore this method in accounting export (e.g. NFC "
 "cashless payments, already collected at top-up)."
-msgstr ""
-"Compte de tresorerie PCG associe (ex: 5311000 pour especes). Laisser vide "
-"pour ignorer ce moyen dans l'export comptable (ex: paiements NFC cashless, "
-"deja encaisses a la recharge). / PCG treasury account (e.g. 5311000 for "
-"cash). Leave blank to ignore this method in accounting export (e.g. NFC "
-"cashless payments, already collected at top-up)."
+msgstr "Compte de trésorerie PCG associé (ex: 5311000 pour espèces). Laisser vide pour ignorer ce moyen dans l'export comptable (ex: paiements NFC cashless, déjà encaissés à la recharge). / PCG treasury account (e.g. 5311000 for cash). Leave blank to ignore this method in accounting export (e.g. NFC cashless payments, already collected at top-up)."
 
 #: laboutik/models.py:2490
 msgid "Payment method mapping"
@@ -22818,7 +22779,7 @@ msgstr "Merci de votre visite !"
 
 #: laboutik/printing/formatters.py:435
 msgid "Presentez ce QR code a l'entree"
-msgstr ""
+msgstr "Présentez ce QR code à l'entrée"
 
 #: laboutik/printing/formatters.py:596
 msgid "Ouverture"
@@ -22859,7 +22820,7 @@ msgstr ""
 
 #: laboutik/printing/formatters.py:847
 msgid "CLOTURE CAISSE"
-msgstr ""
+msgstr "CLÔTURE CAISSE"
 
 #: laboutik/printing/formatters.py:916
 #: laboutik/templates/laboutik/partial/hx_vider_carte_parties.html:39
@@ -23013,7 +22974,7 @@ msgstr "Montant invalide"
 
 #: laboutik/serializers.py:464
 msgid "Le montant ne peut pas etre negatif"
-msgstr "Le montant ne peut pas etre negatif"
+msgstr "Le montant ne peut pas être négatif"
 
 #: laboutik/serializers.py:485
 msgid "Le point de vente est obligatoire"
@@ -23273,7 +23234,7 @@ msgstr "Mode école actif"
 
 #: laboutik/templates/cotton/header.html:15
 msgid "MODE ECOLE — SIMULATION"
-msgstr ""
+msgstr "MODE ÉCOLE — SIMULATION"
 
 #: laboutik/templates/cotton/header.html:64
 msgid "Cliquer pour tester la latence"
@@ -24071,7 +24032,7 @@ msgstr "CASHLESS"
 
 #: laboutik/templates/laboutik/partial/hx_display_type_payment.html:216
 msgid "Client identifie"
-msgstr ""
+msgstr "Client identifié"
 
 #: laboutik/templates/laboutik/partial/hx_display_type_payment.html:258
 msgid "Ajouter une recharge"
@@ -24113,7 +24074,7 @@ msgstr ""
 
 #: laboutik/templates/laboutik/partial/hx_display_type_payment.html:376
 msgid "Identification requise pour l'adhesion"
-msgstr ""
+msgstr "Identification requise pour l'adhésion"
 
 #: laboutik/templates/laboutik/partial/hx_display_type_payment.html:381
 msgid "Identification pour le billet (email optionnel)"
@@ -24783,7 +24744,7 @@ msgstr "Ticket X envoyé à l'imprimante"
 
 #: laboutik/views.py:4878 laboutik/views.py:4991
 msgid "Aucune cloture journaliere trouvee pour la periode."
-msgstr "Aucune cloture journaliere trouvee pour la periode."
+msgstr "Aucune clôture journalière trouvée pour la période."
 
 #: laboutik/views.py:4946
 #, python-format
@@ -24801,7 +24762,7 @@ msgstr "Vente introuvable"
 #: laboutik/views.py:5733 tests/pytest/test_corrections_fond_sortie.py:283
 #: tests/pytest/test_une_ligne_par_article_lecteurs.py:1343
 msgid "Les paiements cashless ne peuvent pas etre modifies"
-msgstr ""
+msgstr "Les paiements cashless ne peuvent pas être modifiés"
 
 #: laboutik/views.py:5737
 msgid ""
@@ -24830,7 +24791,7 @@ msgstr ""
 
 #: laboutik/views.py:5758 tests/pytest/test_corrections_fond_sortie.py:331
 msgid "Cette vente est couverte par une cloture. Modification interdite."
-msgstr ""
+msgstr "Cette vente est couverte par une clôture. Modification interdite."
 
 #: laboutik/views.py:5762
 #, python-format
@@ -24904,31 +24865,31 @@ msgstr ""
 
 #: laboutik/views.py:9000 laboutik/views.py:9314
 msgid "Identification du membre obligatoire pour les adhesions"
-msgstr ""
+msgstr "Identification du membre obligatoire pour les adhésions"
 
 #: laboutik/views.py:9041
 msgid ""
 "Ce lieu n'est pas connecte au reseau TiBillet : l'adhesion ne peut pas etre "
 "enregistree. Prevenez un administrateur."
-msgstr ""
+msgstr "Ce lieu n'est pas connecté au réseau TiBillet : l'adhésion ne peut pas être enregistrée. Prévenez un administrateur."
 
 #: laboutik/views.py:9065
 msgid ""
 "Ce membre possede deja une carte : la carte scannee n'a pas ete rattachee. "
 "L'adhesion est bien enregistree."
-msgstr ""
+msgstr "Ce membre possède déjà une carte : la carte scannée n'a pas été rattachée. L'adhésion est bien enregistrée."
 
 #: laboutik/views.py:9083
 msgid ""
 "Le reseau TiBillet ne repond pas : l'adhesion n'a pas ete enregistree. "
 "Reessayez dans un instant."
-msgstr ""
+msgstr "Le réseau TiBillet ne répond pas : l'adhésion n'a pas été enregistrée. Réessayez dans un instant."
 
 #: laboutik/views.py:9113
 msgid ""
 "Le reseau a refuse de rattacher cette carte a ce membre. L'adhesion est bien "
 "enregistree, et le solde de la carte est intact."
-msgstr ""
+msgstr "Le réseau a refusé de rattacher cette carte à ce membre. L'adhésion est bien enregistrée, et le solde de la carte est intact."
 
 #: laboutik/views.py:9180
 #, python-format
@@ -24942,7 +24903,7 @@ msgstr ""
 msgid ""
 "La carte n'a pas pu etre rattachee au membre. L'adhesion est bien "
 "enregistree, le solde de la carte est intact."
-msgstr ""
+msgstr "La carte n'a pas pu être rattachée au membre. L'adhésion est bien enregistrée, le solde de la carte est intact."
 
 #: laboutik/views.py:9534
 msgid "Identification du client obligatoire pour les billets"
@@ -25151,7 +25112,7 @@ msgstr ""
 
 #: laboutik/views.py:15582
 msgid "Donnees manquantes pour l'impression"
-msgstr ""
+msgstr "Données manquantes pour l'impression"
 
 #: laboutik/views.py:15697 laboutik/views.py:15712 laboutik/views.py:15851
 msgid "Ligne d'article introuvable"
@@ -25159,7 +25120,7 @@ msgstr "Ligne d'article introuvable"
 
 #: laboutik/views.py:15892 tests/pytest/test_corrections_fond_sortie.py:438
 msgid "Le moyen de paiement est deja identique"
-msgstr "Le moyen de paiement est deja identique"
+msgstr "Le moyen de paiement est déjà identique"
 
 #: laboutik/views.py:16084
 msgid "Table introuvable"
@@ -25228,7 +25189,7 @@ msgstr ""
 
 #: laboutik/views.py:16698
 msgid "Moyen de paiement non accepte pour une commande"
-msgstr "Moyen de paiement non accepte pour une commande"
+msgstr "Moyen de paiement non accepté pour une commande"
 
 #: laboutik/views.py:16922
 msgid "Une commande payée ne peut pas être annulée"
@@ -26877,7 +26838,7 @@ msgstr ""
 #: pages/models.py:92
 #, python-format
 msgid "Ce slug est reserve par le site et ne peut pas etre utilise : %(slug)s"
-msgstr ""
+msgstr "Ce slug est réservé par le site et ne peut pas être utilisé : %(slug)s"
 
 #: pages/models.py:101
 #, python-format
@@ -26895,7 +26856,7 @@ msgstr ""
 #: pages/models.py:158
 #, python-format
 msgid "Format video non accepte. Formats autorises : %(liste)s."
-msgstr ""
+msgstr "Format vidéo non accepté. Formats autorisés : %(liste)s."
 
 #: pages/models.py:181
 msgid "Lien non autorise (schema dangereux)."
@@ -26924,7 +26885,7 @@ msgstr "Hors navigation"
 
 #: pages/models.py:277
 msgid "Titre de la page, affiche dans la navigation."
-msgstr ""
+msgstr "Titre de la page, affiché dans la navigation."
 
 #: pages/models.py:288
 msgid "Slug (URL)"
@@ -26932,7 +26893,7 @@ msgstr "Slug (URL)"
 
 #: pages/models.py:289
 msgid "Adresse de la page : /<slug>/. Genere depuis le titre, modifiable."
-msgstr ""
+msgstr "Adresse de la page : /<slug>/. Généré depuis le titre, modifiable."
 
 #: pages/models.py:296 pages/models.py:826 pages/models.py:1324
 msgid "Position"
@@ -26948,7 +26909,7 @@ msgstr "Publiée"
 
 #: pages/models.py:305
 msgid "Si decoche, la page reste un brouillon (invisible du public)."
-msgstr ""
+msgstr "Si décoché, la page reste un brouillon (invisible du public)."
 
 #: pages/models.py:315
 msgid "Page d'accueil"
@@ -26958,7 +26919,7 @@ msgstr "Page d'accueil"
 msgid ""
 "Si coche, cette page est servie sur la racine du site (/). Une seule a la "
 "fois."
-msgstr ""
+msgstr "Si coché, cette page est servie sur la racine du site (/). Une seule à la fois."
 
 #: pages/models.py:332
 msgid "Place dans la navigation"
@@ -26978,7 +26939,7 @@ msgstr "Méta description (SEO)"
 
 #: pages/models.py:347
 msgid "Resume court affiche par les moteurs de recherche."
-msgstr ""
+msgstr "Résumé court affiché par les moteurs de recherche."
 
 #: pages/models.py:357
 msgid "Titre SEO"
@@ -26990,13 +26951,13 @@ msgstr ""
 
 #: pages/models.py:373
 msgid "Image de partage (reseaux sociaux)"
-msgstr ""
+msgstr "Image de partage (réseaux sociaux)"
 
 #: pages/models.py:374
 msgid ""
 "Aperu lors d'un partage sur les reseaux (1200x630 conseille). Si vide : "
 "image du site par defaut."
-msgstr ""
+msgstr "Aperçu lors d'un partage sur les réseaux (1200x630 conseillé). Si vide : image du site par défaut."
 
 #: pages/models.py:384
 msgid "Masquer des moteurs (noindex)"
@@ -27004,7 +26965,7 @@ msgstr ""
 
 #: pages/models.py:385
 msgid "Si coche : la page n'est pas indexee et reste hors du sitemap."
-msgstr ""
+msgstr "Si coché : la page n'est pas indexée et reste hors du sitemap."
 
 #: pages/models.py:397
 msgid "Afficher le sommaire"
@@ -27014,7 +26975,7 @@ msgstr "Afficher le sommaire"
 msgid ""
 "Si decoche : la page n'affiche pas sa table des matieres. Le sommaire reste "
 "masque quand la page a moins de deux titres."
-msgstr ""
+msgstr "Si décoché : la page n'affiche pas sa table des matières. Le sommaire reste masqué quand la page a moins de deux titres."
 
 #: pages/models.py:422
 msgid "Page parente (sous-menu)"
@@ -27029,7 +26990,7 @@ msgstr ""
 
 #: pages/models.py:428
 msgid "Cree le"
-msgstr "Cree le"
+msgstr "Créé le"
 
 #: pages/models.py:429
 msgid "Modifie le"
@@ -27259,7 +27220,7 @@ msgstr "Image"
 
 #: pages/models.py:878
 msgid "Image du bloc : illustration laterale, visuel de carte, logo d'un lieu."
-msgstr ""
+msgstr "Image du bloc : illustration latérale, visuel de carte, logo d'un lieu."
 
 #: pages/models.py:891
 msgid "Seconde image"
@@ -27267,7 +27228,7 @@ msgstr "Seconde image"
 
 #: pages/models.py:892
 msgid "Image secondaire (ex. badge date, logo a cote d'une carte)."
-msgstr ""
+msgstr "Image secondaire (ex. badge date, logo à côté d'une carte)."
 
 #: pages/models.py:901
 msgid "Video"
@@ -27277,7 +27238,7 @@ msgstr "Vidéo"
 msgid ""
 "Fichier video (mp4/webm) depose. Pour une video en ligne, utiliser un bloc "
 "Contenu integre."
-msgstr ""
+msgstr "Fichier vidéo (mp4/webm) déposé. Pour une vidéo en ligne, utiliser un bloc Contenu intégré."
 
 #: pages/models.py:915
 msgid "Points GPS (carte Leaflet)"
@@ -27322,7 +27283,7 @@ msgid ""
 "Lien du contenu a integrer, selon l'affichage choisi. Video : YouTube / "
 "Vimeo / PeerTube. Formulaire ou widget : hote autorise par le ROOT. "
 "Newsletter : adresse de l'instance Ghost (ex. https://ghost.exemple.coop/)."
-msgstr ""
+msgstr "Lien du contenu à intégrer, selon l'affichage choisi. Vidéo : YouTube / Vimeo / PeerTube. Formulaire ou widget : hôte autorisé par le ROOT. Newsletter : adresse de l'instance Ghost (ex. https://ghost.exemple.coop/)."
 
 #: pages/models.py:994
 msgid "Hauteur de l'iframe (pixels)"
@@ -27374,11 +27335,11 @@ msgstr ""
 
 #: pages/models.py:1041
 msgid "Role de l'auteur"
-msgstr ""
+msgstr "Rôle de l'auteur"
 
 #: pages/models.py:1042
 msgid "Fonction ou statut (ex: adherente, benevole)."
-msgstr ""
+msgstr "Fonction ou statut (ex: adhérente, bénévole)."
 
 #: pages/models.py:1050
 msgid "Photo de l'auteur"
@@ -27386,7 +27347,7 @@ msgstr ""
 
 #: pages/models.py:1051
 msgid "Portrait de la personne qui temoigne (optionnel)."
-msgstr ""
+msgstr "Portrait de la personne qui témoigne (optionnel)."
 
 #: pages/models.py:1055
 msgid "Bloc"
@@ -27772,7 +27733,7 @@ msgstr ""
 #: pages/templates/pages/V2/partials/bloc_integration_widget.html:23
 #: pages/templates/pages/classic/partials/bloc_integration_widget.html:23
 msgid "Ce contenu ne peut pas etre integre (hote non autorise)."
-msgstr ""
+msgstr "Ce contenu ne peut pas être intégré (hôte non autorisé)."
 
 #: pages/templates/pages/V2/partials/bloc_lieu.html:87
 #: pages/templates/pages/V2/partials/bloc_lieu_horizontal.html:62
@@ -29565,13 +29526,13 @@ msgstr ""
 
 #: root_billet/models.py:41
 msgid "Domaines d'integration autorises (iframe)"
-msgstr ""
+msgstr "Domaines d'intégration autorisés (iframe)"
 
 #: root_billet/models.py:42
 msgid ""
 "Un domaine par ligne (ex. newsletter.ghost.io). Ces hotes seuls peuvent etre "
 "integres dans un bloc « Contenu integre libre »."
-msgstr ""
+msgstr "Un domaine par ligne (ex. newsletter.ghost.io). Ces hôtes seuls peuvent être intégrés dans un bloc « Contenu intégré libre »."
 
 #: seo/features.py:48
 msgid ""
