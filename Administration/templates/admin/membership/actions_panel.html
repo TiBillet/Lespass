@@ -59,7 +59,7 @@ CONTEXTE REQUIS (injecté par MembershipAdmin.changeform_view) :
             </button>
 
             {# 2. Reçu PDF — lien direct, pas HTMX / PDF receipt — direct link, no HTMX #}
-            <a href="/memberships/{{ membership.pk }}/invoice/"
+            <a href="/memberships/{{ membership.uuid }}/invoice/"
                target="_blank" rel="noopener"
                data-testid="membership-action-download-invoice"
                style="display:inline-flex;align-items:center;gap:.375rem;padding:.4375rem .875rem;font-size:.8125rem;font-weight:500;border-radius:.375rem;border:1px solid var(--color-base-300,#d1d5db);color:var(--color-base-700,#374151);text-decoration:none;background:transparent;white-space:nowrap">

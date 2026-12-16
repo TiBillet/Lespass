@@ -612,7 +612,7 @@ def context_for_membership_email(membership: "Membership"):
         },
         'button': {
             'text': _('REQUEST RECEIPT'),
-            'url': f'https://{domain}/memberships/{membership.pk}/invoice/',
+            'url': f'https://{domain}/memberships/{membership.uuid}/invoice/',
         },
         'next_text_1': _("If you receive this email by mistake, please contact the TiBillet team."),
         # 'next_text_2': "next_text_2",

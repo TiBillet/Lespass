@@ -2,7 +2,7 @@
 
 **Date :** 2026-12-16
 **Migration :** Oui : `BaseBillet 0262_statut_communication_a_programmer_en_erreur` (choix du champ seulement, aucune donnée modifiée). Commande : `docker exec lespass_django poetry run python manage.py migrate_schemas`
-**Documentation :** https://doc.tibillet.coop/docs/reseaux-sociaux (section « 4. Lancer la programmation » à mettre à jour : elle dit encore de passer à « Com' à faire »)
+**Documentation :** https://doc.tibillet.coop/docs/reseaux-sociaux
 
 ## Resume / Summary
 
@@ -24,6 +24,13 @@
 ### Captures / Screenshots
 
 ![Les six statuts proposés dans la liste des événements, module allumé](images/2026-12-16-statut-com-a-programmer-en-erreur/01-six-statuts.jpg)
+
+### Documentation
+
+La section « Lancer la programmation » dit maintenant de passer le statut à « À programmer », et de laisser « Com' à faire » tant que les images ou les textes ne sont pas prêts. Elle explique le statut « En erreur » et comment relancer, et le statut final s'appelle « Publiée ». La partie « Suivre les publications » précise que le récap du matin liste les annonces en échec de la veille.
+/ The "Start scheduling" section now uses "To schedule", explains "In error" and how to restart, and the morning recap's failure lines.
+
+Captures à refaire (montrent encore les anciens libellés) : `06-statut`, `06b-statut-erreur`, `06c-statut-programmee`. Elles sont restées en place.
 
 ---
 

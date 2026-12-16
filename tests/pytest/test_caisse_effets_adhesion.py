@@ -678,7 +678,7 @@ def test_facture_de_l_adhesion_caisse_part_au_bon_destinataire(
     mail_de_la_facture = mailoutbox[0]
     assert mail_de_la_facture.to == [adherente.email]
     contenu_html_du_mail = mail_de_la_facture.alternatives[0][0]
-    assert f"/memberships/{adhesion_vendue.pk}/invoice/" in contenu_html_du_mail
+    assert f"/memberships/{adhesion_vendue.uuid}/invoice/" in contenu_html_du_mail
 
 
 def test_adhesion_caisse_taches_demandees_apres_la_validation(

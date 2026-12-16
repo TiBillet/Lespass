@@ -5818,10 +5818,24 @@ class MembershipMVT(viewsets.ViewSet):
     @action(detail=True, methods=['GET'])
     def invoice(self, request, pk):
         '''
-        - lien "recevoir une facture" dans le mail de confirmation
-        - Bouton d'action "générer une facture" dans l'admin Adhésion
+        Renvoie le reçu PDF d'une adhésion.
+        / Returns the PDF receipt of a membership.
+
+        APPELANTS :
+        - lien "REQUEST RECEIPT" du mail de confirmation (BaseBillet/tasks.py)
+        - bouton "Reçu PDF" de la fiche adhésion (admin/membership/actions_panel.html)
+
+        La route est publique : l'adhérent ouvre le lien du mail sans être connecté.
+        Le seul verrou est donc l'uuid, impossible à deviner. Ne JAMAIS chercher
+        l'adhésion par sa clé primaire : c'est un entier qui se suit (1, 2, 3...),
+        n'importe qui parcourrait les reçus (nom, e-mail, montant) de tous les adhérents.
+        / Public route: the uuid is the only lock. Never look up by the integer pk.
         '''
-        membership = get_object_or_404(Membership, pk=pk)
+        try:
+            uuid_de_l_adhesion = uuid.UUID(pk)
+        except ValueError:
+            raise Http404()
+        membership = get_object_or_404(Membership, uuid=uuid_de_l_adhesion)
         pdf_binary = create_membership_invoice_pdf(membership)
         if not pdf_binary:
             return HttpResponse(_('PDF generation error'), status=500)
