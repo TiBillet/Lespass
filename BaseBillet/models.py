@@ -6658,6 +6658,11 @@ class ExternalApiKey(models.Model):
     # / Volunteering: one right for the four /api/v2/volunteer-* routes.
     volunteering = models.BooleanField(default=False, verbose_name=_("Bénévolat"))
 
+    # Demandes de paiement (/api/v2/payment-requests/) : un outil extérieur (par
+    # exemple CoopCircuit) demande au lieu d'encaisser un montant auprès d'un client.
+    # / Payment requests: an outside tool asks the venue to collect an amount.
+    payment_request = models.BooleanField(default=False, verbose_name=_("Demandes de paiement"))
+
     # Asset cadeau (TNF) que cette cle peut recharger via /api/v2/wallet-refills/.
     # La presence de cet asset sert a la fois d'interrupteur du droit "walletrefill"
     # et de restriction : la cle ne peut recharger QUE cet asset.
@@ -6708,6 +6713,10 @@ class ExternalApiKey(models.Model):
             "volunteerplanning": self.volunteering,
             "volunteerneed": self.volunteering,
             "volunteersignup": self.volunteering,
+            # Demandes de paiement : les deux adresses (clé dans l'en-tête ou dans
+            # l'adresse) partagent ce basename.
+            # / Payment requests: both addresses share this basename.
+            "paymentrequest": self.payment_request,
             # Recharge cadeau : autorisee seulement si un asset cadeau est defini
             # / Gift refill: allowed only if a gift asset is set
             "walletrefill": bool(self.gift_asset_id),
@@ -7057,6 +7066,156 @@ class ProductFormField(models.Model):
                 candidate = f"{base}-{uuid_short}"
             self.name = candidate
         super().save(*args, **kwargs)
+
+
+class DemandeDePaiement(models.Model):
+    """
+    Une demande d'encaisser un montant auprès d'un client, envoyée par un outil
+    extérieur (par exemple CoopCircuit / OpenFoodNetwork) à l'API v2.
+    / A request to collect an amount from a customer, sent by an outside tool
+    (e.g. CoopCircuit / OpenFoodNetwork) to the API v2.
+
+    FLUX :
+    1. La vue api_v2/views_payment_requests.py crée la demande, sans utilisateur.
+       Elle répond avec le lien de paiement.
+    2. Optionnel : Pour OFN, une tâche Celery `envoyer_la_demande_de_paiement`
+       trouve ou crée l'utilisateur à partir de l'e-mail, puis lui envoie le lien.
+       Elle remplit alors `date_envoi`.
+    3. Le client paie depuis le lien : `statut` passe à PaymentComplete.
+
+    Une seule demande par référence dans le lieu : la contrainte d'unicité bloque les
+    doublons, même si deux requêtes arrivent en même temps.
+    / One request per reference in the venue: the unique constraint blocks
+    duplicates, even when two requests arrive at the same time.
+    """
+
+    # Le statut du paiement. Les valeurs sont celles de schema.org/PaymentStatusType,
+    # telles quelles : l'API v2 les renvoie sans les traduire dans `paymentStatus`.
+    # Ne pas les renommer : les outils extérieurs lisent ces valeurs.
+    # / Payment status: schema.org PaymentStatusType values, as is. The API v2 returns
+    # them unchanged in `paymentStatus`. Do not rename: outside tools read them.
+    PAYMENT_DUE = "PaymentDue"
+    PAYMENT_COMPLETE = "PaymentComplete"
+    STATUTS = [
+        (PAYMENT_DUE, _("À payer")),
+        (PAYMENT_COMPLETE, _("Payé")),
+    ]
+
+    # L'uuid sert aussi dans le lien de paiement : il est aléatoire et impossible
+    # à deviner.
+    # / The uuid is also used in the payment link: random and unguessable.
+    uuid = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+
+    # La référence donnée par l'outil : le numéro de commande pour OFN, par exemple
+    # "R555555555". Unique dans le lieu, et non par clé : si une clé est remplacée,
+    # les demandes renvoyées avec la nouvelle clé restent des doublons.
+    # / The tool's reference (the order number for OFN). Unique in the venue, not
+    # per key: requests resent with a new key are still duplicates.
+    reference = models.CharField(
+        max_length=50,
+        unique=True,
+        verbose_name=_("Référence"),
+    )
+
+    # Le montant à encaisser, au plus 9 999,99 (la limite de PriceSold.prix).
+    # / The amount to collect, at most 9,999.99 (the PriceSold.prix limit).
+    montant = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        verbose_name=_("Montant"),
+    )
+
+    # L'adresse e-mail du client : c'est là que le lien est envoyé.
+    # / The customer's e-mail address: the link is sent there.
+    email = models.EmailField(verbose_name=_("E-mail"))
+
+    # Ce que le client paie, repris dans l'e-mail. Pour OFN :
+    # « Votre commande chez <entreprise> ».
+    # / What the customer pays for, shown in the e-mail.
+    libelle = models.CharField(
+        max_length=255,
+        verbose_name=_("Libellé"),
+    )
+
+    # Vide à la création : la tâche Celery le remplit.
+    # SET_NULL : supprimer un compte ne doit pas effacer la trace d'un paiement.
+    # / Empty at creation: the Celery task fills it.
+    # SET_NULL: deleting an account must not erase a payment record.
+    utilisateur = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="demandes_de_paiement",
+        verbose_name=_("Utilisateur·ice"),
+    )
+
+    statut = models.CharField(
+        max_length=20,
+        choices=STATUTS,
+        default=PAYMENT_DUE,
+        verbose_name=_("Statut"),
+    )
+
+    # Vide tant que l'e-mail avec le lien n'est pas parti. La tâche Celery le
+    # remplit. Elle le lit aussi pour ne pas renvoyer l'e-mail si elle est relancée.
+    # / Empty until the e-mail with the link is sent. The Celery task fills it, and
+    # reads it so a retried task does not send the e-mail twice.
+    date_envoi = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("Date d'envoi de l'e-mail"),
+    )
+
+    # La clé d'API qui a créé la demande, pour savoir d'où elle vient.
+    # SET_NULL : supprimer une clé (par exemple après une fuite) garde la demande.
+    # / The API key that created the request. SET_NULL: deleting a key keeps it.
+    cle_api = models.ForeignKey(
+        ExternalApiKey,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="demandes_de_paiement",
+        verbose_name=_("Clé d'API"),
+    )
+
+    date_creation = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name=_("Date de création"),
+    )
+
+    class Meta:
+        verbose_name = _("Demande de paiement")
+        verbose_name_plural = _("Demandes de paiement")
+
+    def __str__(self):
+        return f"{self.reference} - {self.montant} - {self.get_statut_display()}"
+
+    def lien_de_paiement(self):
+        """
+        Le lien que le client ouvre pour payer. Il se calcule à partir de l'uuid :
+        rien n'est stocké.
+        / The link the customer opens to pay, computed from the uuid.
+
+        LOCALISATION : BaseBillet/models.py
+
+        Utilisé par la réponse de l'API (api_v2/views_payment_requests.py) et par
+        l'e-mail de la tâche Celery `envoyer_la_demande_de_paiement`. La tâche n'a
+        pas de requête HTTP : le domaine vient donc du lieu (tenant), comme pour
+        les liens de paiement des adhésions.
+        / Used by the API response and the Celery e-mail. The task has no request,
+        so the domain comes from the tenant.
+
+        Doit tourner dans le contexte du lieu (`connection.tenant` réel, pas un
+        FakeTenant de `schema_context`).
+        / Must run in the tenant context.
+
+        TODO : remplacer `/payer/` par la vraie route de la page de paiement (lot 3).
+        Cette page n'existe pas encore : le lien répond 404 en attendant.
+        / TODO: use the real payment page route (lot 3). It does not exist yet (404).
+        """
+        domaine_du_lieu = connection.tenant.get_primary_domain().domain
+        return f"https://{domaine_du_lieu}/payer/{self.uuid}/"
 
 
 # Les modèles `Vente` et `Reglement` vivent dans BaseBillet/models_vente.py (ce fichier
