@@ -1,8 +1,8 @@
 # CHANTIER 09 — Remettre à zéro les ventes d'un lieu (fin du mode école)
 
-> Rédigé le 2026-12-16. Statut : 📋 **PLAN RÉDIGÉ, relu Fable** (2026-12-16, findings
-> intégrés, voir §9). En attente de validation du mainteneur (§3.8 à trancher). Rien
-> n'est codé.
+> Rédigé le 2026-12-16. Statut : ✅ **CODÉ** le 2026-12-16 (non commité). Plan relu par
+> Fable (§9), validé par le mainteneur avec la proposition du §3.8 pour le stock.
+> Commande, 13 tests (chacun vu en échec sur une mutation) et CHANGELOG : voir §8.
 >
 > Prérequis : chantier 05 (Vente / Règlement / clôture unique), en production depuis le
 > 2026-10-12.
@@ -217,18 +217,23 @@ de ses transactions (règle de `verify_transactions._verifier_soldes`).
 
 ### 3.8 Stock
 
-**À TRANCHER PAR LE MAINTENEUR.** La ligne `Stock` porte l'unité de vente des articles
+**Tranché par le mainteneur le 2026-12-16 : la proposition ci-dessous.** La ligne `Stock` porte l'unité de vente des articles
 au poids ou au volume, lue **même quand le suivi est coupé**
 (`laboutik/views.py` `_diviseur_de_la_quantite_saisie` : `stock_inventaire.unite == "CL"`,
 sinon 1000 ; `inventaire/services.py` `desactiver_suivi` garde la ligne pour cette
 raison). Supprimer la ligne `Stock` d'un article vendu au litre le fait passer au
 kilo : son prix est calculé 10 fois trop bas, sans erreur visible.
 
-Proposition : supprimer **tous les `MouvementStock`**, et sur chaque `Stock` poser
+Décision : supprimer **tous les `MouvementStock`**, et sur chaque `Stock` poser
 `quantite = 0` et `actif = False` (suivi coupé, comme `desactiver_suivi`). L'unité et le
-seuil d'alerte restent. Le lieu reprend le suivi produit par produit
-(`reprendre_suivi`). Effet identique à « supprimer les suivis », sans le piège de
+seuil d'alerte restent. Effet identique à « supprimer les suivis », sans le piège de
 l'unité.
+
+**Remettre le suivi en route** (vérifié par le test 8) : produit par produit, avec la
+quantité comptée, par le bouton « Reprendre le suivi » de l'admin du stock
+(`stock_reprendre_suivi_view`) ou par le clic long sur l'article en caisse
+(`laboutik/views.py`). Les deux appellent `StockService.reprendre_suivi` : `actif = True`
+et un ajustement « Reprise du suivi » de 0 à la quantité comptée.
 
 **Décompte affiché :** nombre de stocks (actifs / inactifs, dont au poids / au volume),
 nombre de mouvements
@@ -322,6 +327,16 @@ Pas d'option `--yes` : la commande est toujours interactive.
 9. décompte : les 6 premiers e-mails apparaissent dans la sortie.
 
 Chaque test est vu en échec sur une mutation volontaire avant d'être livré.
+
+**Livré le 2026-12-16 :** 13 tests, dans le lieu `lespass` et une transaction annulée. En
+plus de la liste ci-dessus : une vente passée entre le décompte et la confirmation
+annule tout (décompte refait sous verrou, §6) ; le FED est exclu par sa catégorie même
+quand son `tenant_origin` est le lieu ; le stock reprend son suivi après la remise à zéro.
+15 mutations de la commande, chacune détectée par le test visé.
+
+**Écart avec le plan :** les liens `credit_note_for` (entre lignes) et `vente_liee`
+(entre ventes) sont vidés par `.update()` avant la suppression, au lieu de supprimer les
+avoirs d'abord : l'ordre ne dépend plus de la profondeur des avoirs.
 
 ## 9. Relecture
 
