@@ -179,9 +179,7 @@
 
                             <td class="px-3 py-2 align-middle flex border-t border-gray-200 font-normal gap-4 min-w-0 overflow-hidden text-left before:flex before:capitalize before:content-[attr(data-label)] before:items-center before:mr-auto first:border-t-0 lg:before:hidden lg:first:border-t lg:py-3 lg:table-cell dark:border-gray-800 lg:first:pl-6 lg:last:pr-6"
                                 data-label="{% translate 'Valeur' %}">
-                                {% if tr.action != "FUS" %}
-                                    <strong>{{ tr.amount | dround }}</strong> {{ tr.serialized_asset.name }}
-                                {% endif %}
+                                <strong>{{ tr.amount | dround }}</strong> {{ tr.serialized_asset.name }}
                             </td>
 
                             <td class="px-3 py-2 align-middle flex border-t border-gray-200 font-normal gap-4 min-w-0 overflow-hidden text-left before:flex before:capitalize before:content-[attr(data-label)] before:items-center before:mr-auto first:border-t-0 lg:before:hidden lg:first:border-t lg:py-3 lg:table-cell dark:border-gray-800 lg:first:pl-6 lg:last:pr-6"
@@ -194,12 +192,10 @@
                             {# / Venue = the other party, name sent by Fedow (no extra call). #}
                             <td class="px-3 py-2 align-middle flex border-t border-gray-200 font-normal gap-4 min-w-0 overflow-hidden text-left before:flex before:capitalize before:content-[attr(data-label)] before:items-center before:mr-auto first:border-t-0 lg:before:hidden lg:first:border-t lg:py-3 lg:table-cell dark:border-gray-800 lg:first:pl-6 lg:last:pr-6"
                                 data-label="{% translate 'Lieu' %}">
-                                {% if tr.action != "FUS" %}
-                                    {% if tr.receiver == wallet_uuid_de_la_fiche %}
-                                        {{ tr.serialized_sender.get_name }}
-                                    {% else %}
-                                        {{ tr.serialized_receiver.get_name }}
-                                    {% endif %}
+                                {% if tr.receiver == wallet_uuid_de_la_fiche %}
+                                    {{ tr.serialized_sender.get_name }}
+                                {% else %}
+                                    {{ tr.serialized_receiver.get_name }}
                                 {% endif %}
                             </td>
 

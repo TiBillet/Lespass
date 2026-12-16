@@ -1907,12 +1907,12 @@ class MyAccount(viewsets.ViewSet):
                 )
 
         # TOUTES les transactions du wallet, via la signature de l'user de la fiche.
-        # La signature retrouve tout l'historique du wallet (y compris les transactions
-        # d'un ancien wallet ephemere fusionne : elles apparaissent via les actions FUS).
+        # La signature retrouve tout l'historique du wallet, y compris les fusions (FUS)
+        # d'une ancienne carte anonyme. Les fusions sont retirees dans la boucle plus bas.
         # Fedow pagine (plus recentes d'abord) : on lit les pages de 100 jusqu'a la derniere.
         # On encadre l'appel Fedow : s'il echoue, on n'affiche rien plutot que de casser la page.
-        # / ALL wallet transactions via the profile user's signature. The signature returns the
-        # full wallet history (including a merged ephemeral wallet, shown as FUS actions).
+        # / ALL wallet transactions via the profile user's signature, wallet merges (FUS)
+        # included; merges are removed in the loop below.
         # Fedow paginates (newest first): we read pages of 100 until the last one.
         # The Fedow call is wrapped: on failure we show nothing instead of breaking the page.
         transactions_recentes = []
@@ -1929,6 +1929,15 @@ class MyAccount(viewsets.ViewSet):
                 numero_de_page += 1
 
             for transaction in toutes_les_transactions:
+                # Une fusion de wallet n'est pas un mouvement d'argent pour la personne :
+                # c'est le solde de sa carte anonyme qui rejoint son compte. On ne l'affiche pas.
+                # / A wallet merge is not a money movement for the person: not shown.
+                transaction_est_une_fusion_de_wallet = (
+                    transaction.get('action') == TransactionSimpleValidator.FUSION
+                )
+                if transaction_est_une_fusion_de_wallet:
+                    continue
+
                 # On exclut les transactions d'adhesion (asset de categorie SUBSCRIPTION),
                 # comme on exclut deja les adhesions du solde de tokens plus haut.
                 # / Skip membership transactions (SUBSCRIPTION asset category), as we
@@ -2379,13 +2388,28 @@ class MyAccount(viewsets.ViewSet):
         paginated_list_by_wallet_signature = fedowAPI.transaction.paginated_list_by_wallet_signature(
             request.user).validated_data
 
-        transactions = paginated_list_by_wallet_signature.get('results')
+        transactions_de_la_page = paginated_list_by_wallet_signature.get('results') or []
         next_url = paginated_list_by_wallet_signature.get('next')
         previous_url = paginated_list_by_wallet_signature.get('previous')
 
+        # Une fusion de wallet n'est pas un mouvement d'argent pour la personne :
+        # c'est le solde de sa carte anonyme qui rejoint son compte. On ne l'affiche pas.
+        # Le filtre passe apres la pagination de Fedow : une page qui contient une
+        # fusion montre donc une ligne de moins.
+        # / A wallet merge is not a money movement for the person: not shown.
+        # Filtered after Fedow's pagination, so such a page shows one row less.
+        transactions_a_afficher = []
+        for transaction in transactions_de_la_page:
+            transaction_est_une_fusion_de_wallet = (
+                transaction.get('action') == TransactionSimpleValidator.FUSION
+            )
+            if transaction_est_une_fusion_de_wallet:
+                continue
+            transactions_a_afficher.append(transaction)
+
         context.update({
             'actions_choices': TransactionSimpleValidator.TYPE_ACTION,
-            'transactions': transactions,
+            'transactions': transactions_a_afficher,
             'next_url': next_url,
             'previous_url': previous_url,
         })

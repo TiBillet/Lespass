@@ -17,29 +17,24 @@
         {% for tr in transactions %}
             <tr class="test-return-{{ tr.serialized_asset.name | slugify }}-{{ tr.amount | dround | slugify }}-content">
                 <td>
-                    {% if tr.action != "FUS" %}
-                        <strong>{{ tr.amount | dround }}</strong>
-                        {% if tr.serialized_asset.is_stripe_primary %}
-                            TiBillets
+                    <strong>{{ tr.amount | dround }}</strong>
+                    {% if tr.serialized_asset.is_stripe_primary %}
+                        TiBillets
 
-                        {% else %}
-                            {{ tr.serialized_asset.name }}
-                        {% endif %}
+                    {% else %}
+                        {{ tr.serialized_asset.name }}
                     {% endif %}
                 </td>
                 <td>{{ tr.action|get_choice_string:actions_choices }}</td>
                 <td>{{ tr.datetime }} : {{ tr.datetime|naturaltime }}</td>
                 <td>
-                    {% if tr.action != "FUS" %}
-
-                        {% if tr.serialized_sender.uuid == user.wallet.uuid %}
-                            {% translate "Wallet" %}
-                        {% elif tr.serialized_sender.get_name == 'Primary Wallet' %}
-                            {% trans 'TiBillet platform' %}
-                        {% else %}
-                            {% trans 'LaBoutik register' %}
-                            {#{ tr.serialized_sender.get_name }#}
-                        {% endif %}
+                    {% if tr.serialized_sender.uuid == user.wallet.uuid %}
+                        {% translate "Wallet" %}
+                    {% elif tr.serialized_sender.get_name == 'Primary Wallet' %}
+                        {% trans 'TiBillet platform' %}
+                    {% else %}
+                        {% trans 'LaBoutik register' %}
+                        {#{ tr.serialized_sender.get_name }#}
                     {% endif %}
                 </td>
             </tr>
