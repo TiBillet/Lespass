@@ -42,8 +42,8 @@ Conception détaillée : `CONCEPTION_DEV.md` (racine du dépôt).
 | `tests/pytest/test_api_v2_payment_requests.py` | Tests de la vue et de la tâche |
 | `api_v2/openapi-schema.yaml` | Les deux adresses `payment-requests`, schémas `PaymentRequestInput`, `Invoice`, `OfnBalanceDueWebhook` |
 | `api_v2/GUIDELINES.md` | Section « Payment requests (schema.org/Invoice) » et note sur le droit `paymentrequest` |
-| `TECH_DOC/SKILLS/tibillet-api/SKILL.md` | Demandes de paiement dans le périmètre ; droits `payment_request` et `comptabilite` dans la liste |
-| `TECH_DOC/SKILLS/tibillet-api/scripts/creer_cle_api.py` | `--perms` accepte `payment_request` et `comptabilite` |
+| `TECH_DOC/SKILLS/tibillet-api/SKILL.md` | Demandes de paiement dans le périmètre ; droit `payment_request` dans la liste |
+| `TECH_DOC/SKILLS/tibillet-api/scripts/creer_cle_api.py` | `--perms` accepte `payment_request` |
 | `TECH_DOC/SKILLS/tibillet-api/references/recettes.md` | Ligne dans la carte des endpoints et recette `curl` |
 
 ---

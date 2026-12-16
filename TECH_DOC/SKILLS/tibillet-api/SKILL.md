@@ -50,8 +50,7 @@ l'API — ne devine pas.**
 - **Permissions granulaires** : une `ExternalApiKey` ouvre des domaines précis —
   `event` (+ `postaladdress`), `product` (+ `price`), `page` (= pages **ET** blocs),
   `membership`, `reservation`, `ticket`, `wallet`, `sale`, `crowd`, `volunteering`
-  (= tâches, plannings, besoins **ET** inscriptions de bénévoles), `comptabilite`
-  (= clôtures **ET** plan comptable, en lecture), `payment_request` (= les deux adresses
+  (= tâches, plannings, besoins **ET** inscriptions de bénévoles), `payment_request` (= les deux adresses
   de `payment-requests`), et `walletrefill` (si un `gift_asset` est défini). Une requête
   hors permission renvoie **403**.
 - **Obtenir une clé de test** : `scripts/creer_cle_api.py` (voir la fin de ce fichier).
@@ -245,7 +244,7 @@ python TECH_DOC/SKILLS/tibillet-api/scripts/creer_cle_api.py \
 Le script crée une `ExternalApiKey` sur le tenant et imprime la clé en clair (elle
 n'est visible qu'à la création). Options : `--tenant`, `--perms` (liste séparée par
 virgules parmi event, product, page, membership, reservation, ticket, wallet, sale,
-crowd, volunteering, comptabilite, payment_request), `--name`, `--container` (défaut `lespass_django`). Voir `--help`.
+crowd, volunteering, payment_request), `--name`, `--container` (défaut `lespass_django`). Voir `--help`.
 
 ⚠️ **Helper de DEV uniquement** : il passe par `docker exec` et **supprime d'abord toute
 clé existante portant le même nom**. Ne le lance pas contre une base de production.
