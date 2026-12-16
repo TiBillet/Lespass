@@ -43,7 +43,7 @@ from ApiBillet.serializers import LigneArticleSerializer, MembershipSerializer
 from AuthBillet.models import TibilletUser
 from AuthBillet.otp_service import envoyer_email_otp
 from BaseBillet.models import Reservation, Ticket, Configuration, Membership, Webhook, LigneArticle, \
-    GhostConfig, BrevoConfig, Product, Price, Paiement_stripe
+    GhostConfig, BrevoConfig, Product, Price, Paiement_stripe, DemandeDePaiement
 from Customers.models import Client
 from MetaBillet.models import WaitingConfiguration
 from TiBillet.celery import app
@@ -2628,13 +2628,131 @@ def envoyer_la_demande_de_paiement(uuid_de_la_demande):
     / Started by the API view once the request exists. It only gets the uuid and
     reads the rest from the database.
 
-    COQUILLE VIDE (lot 2) : trouver ou créer l'utilisateur à partir de l'e-mail,
-    envoyer l'e-mail avec le lien, puis remplir `date_envoi`. Si `date_envoi` est
-    déjà remplie, ne rien renvoyer : la tâche a pu être relancée.
-    / EMPTY SHELL (lot 2): get or create the user, send the e-mail, fill
-    `date_envoi`. If it is already filled, send nothing (the task may be retried).
+    FLUX :
+    1. Relire la demande. Introuvable → erreur dans les logs, arrêt.
+    2. `date_envoi` déjà remplie → la tâche a été relancée, arrêt sans rien envoyer.
+    3. Trouver ou créer le compte du client à partir de l'e-mail, sans e-mail de
+       validation. Adresse connue comme invalide → avertissement, arrêt.
+    4. Rattacher le compte à la demande, AVANT l'envoi.
+    5. Envoyer l'e-mail avec le bouton « Payer maintenant ».
+    6. Envoi réussi → remplir `date_envoi`. Échec → `date_envoi` reste vide, pour
+       qu'un nouvel essai puisse envoyer l'e-mail.
+    / FLOW: read the request, stop if already sent, get or create the account,
+    attach it, send the e-mail, fill `date_envoi` only if the e-mail left.
+
+    Les logs ne contiennent jamais l'adresse e-mail entière : seulement son domaine.
+    / Logs never hold the full e-mail address, only its domain.
+
+    Tests : tests/pytest/test_api_v2_payment_requests.py
+    (classe TestTacheEnvoyerLaDemandeDePaiement).
+
+    :param uuid_de_la_demande: uuid de la DemandeDePaiement, en texte
+    :return: True si l'e-mail est parti, sinon False
     """
-    logger.info(
-        f"envoyer_la_demande_de_paiement : demande {uuid_de_la_demande}, "
-        f"envoi pas encore codé (lot 2)"
+    # Import local : AuthBillet/utils.py importe ce module (BaseBillet.tasks) dès son
+    # chargement. Un import en haut du fichier ferait une boucle d'imports.
+    # / Local import: AuthBillet/utils.py imports this module at load time.
+    from AuthBillet.utils import get_or_create_user
+
+    # 1. Relire la demande. / 1. Read the request again.
+    try:
+        demande = DemandeDePaiement.objects.get(uuid=UUID(uuid_de_la_demande))
+    except DemandeDePaiement.DoesNotExist:
+        logger.error(
+            f"envoyer_la_demande_de_paiement : demande {uuid_de_la_demande} introuvable"
+        )
+        return False
+
+    # Le domaine seul, pour les logs. / The domain only, for the logs.
+    domaine_de_l_email = demande.email.split("@")[-1]
+
+    # 2. Déjà envoyée : la tâche a été relancée. On ne renvoie pas l'e-mail.
+    # / 2. Already sent: the task was retried. Do not send again.
+    if demande.date_envoi is not None:
+        logger.info(
+            f"envoyer_la_demande_de_paiement : demande {demande.reference} déjà "
+            f"envoyée le {demande.date_envoi}. Rien à faire."
+        )
+        return False
+
+    configuration = Configuration.get_solo()
+    activate(configuration.language)
+
+    # 3. Le compte du client. `send_mail=False` : pas d'e-mail de validation, le
+    # client reçoit seulement l'e-mail de paiement.
+    # `None` veut dire que l'adresse est connue comme invalide (un envoi a déjà échoué).
+    # / 3. The customer's account, without validation e-mail. `None` means the address
+    # is known as invalid.
+    utilisateur = get_or_create_user(demande.email, send_mail=False)
+    if utilisateur is None:
+        logger.warning(
+            f"envoyer_la_demande_de_paiement : demande {demande.reference}, adresse "
+            f"@{domaine_de_l_email} connue comme invalide. Aucun e-mail envoyé."
+        )
+        return False
+
+    # 4. Le compte est rattaché AVANT l'envoi : il reste rattaché même si l'envoi
+    # échoue. / 4. Attached BEFORE sending: it stays attached if sending fails.
+    demande.utilisateur = utilisateur
+    demande.save(update_fields=["utilisateur"])
+
+    # 5. L'e-mail. / 5. The e-mail.
+    montant_avec_la_devise = f"{demande.montant} {configuration.currency_code}"
+    # Le nom du lieu est inséré APRÈS la traduction : le texte à traduire reste le
+    # même pour tous les lieux. / The venue name is inserted AFTER translation.
+    titre_de_l_email = _("%(organisation)s : Demande de paiement") % {
+        "organisation": configuration.organisation,
+    }
+    contexte_de_l_email = {
+        'username': demande.email,
+        'title': titre_de_l_email,
+        'sub_title': _("Demande de paiement"),
+        'main_text': _("Vous avez une somme à régler. Vous pouvez payer en cliquant sur le bouton ci-dessous."),
+        'table_info': {
+            _('Référence'): demande.reference,
+            _('Libellé'): demande.libelle,
+            _('Montant'): montant_avec_la_devise,
+        },
+        'button': {
+            'text': _("Payer maintenant"),
+            'url': demande.lien_de_paiement(),
+        },
+        'end_text': _("Merci !"),
+        'signature': _("Marvin, le robot TiBillet"),
+    }
+
+    email_de_paiement = CeleryMailerClass(
+        demande.email,
+        titre_de_l_email,
+        template="emails/email_generique.html",
+        context=contexte_de_l_email,
     )
+
+    # Seules les erreurs du serveur d'e-mail sont rattrapées (SMTP, connexion).
+    # Une autre erreur est un bug de notre code : elle doit remonter.
+    # / Only mail server errors are caught (SMTP, connection). Anything else is a
+    # bug in our code and must surface.
+    try:
+        email_de_paiement.send()
+    except (smtplib.SMTPException, OSError):
+        logger.exception(
+            f"envoyer_la_demande_de_paiement : demande {demande.reference}, échec de "
+            f"l'envoi vers @{domaine_de_l_email}. date_envoi reste vide."
+        )
+        return False
+
+    if not email_de_paiement.sended:
+        logger.error(
+            f"envoyer_la_demande_de_paiement : demande {demande.reference}, e-mail "
+            f"non envoyé vers @{domaine_de_l_email}. date_envoi reste vide."
+        )
+        return False
+
+    # 6. L'e-mail est parti. / 6. The e-mail was sent.
+    demande.date_envoi = timezone.now()
+    demande.save(update_fields=["date_envoi"])
+    logger.info(
+        f"envoyer_la_demande_de_paiement : demande {demande.reference} envoyée "
+        f"vers @{domaine_de_l_email}."
+    )
+    return True

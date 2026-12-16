@@ -1294,6 +1294,107 @@ paths:
           description: Asset category is not refillable (fiat/subscription), or amount above the cap
         '503':
           description: Fedow service unavailable
+  /api/v2/payment-requests/:
+    post:
+      operationId: createPaymentRequest
+      summary: Ask the venue to collect an amount from a customer
+      description: >
+        Stores a payment request and returns its payment link, as a schema.org
+        Invoice. The content is sorted by its shape: a body with `event` or
+        `data.payment_method` is read as an OpenFoodNetwork webhook
+        (`OfnBalanceDueWebhook`); any other body is the generic format
+        (`PaymentRequestInput`). One request per `identifier` in the venue: the
+        same `identifier` sent again returns 200 with the same Invoice, and
+        nothing changes. With `"sendEmail": true` (generic format), and always for
+        OFN, Lespass also e-mails the link to the customer (Celery task). The
+        payment page behind `url` is not built yet: the link is a placeholder.
+        The key needs the "Demandes de paiement" right (`payment_request`).
+      tags: [PaymentRequest]
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/PaymentRequestInput'
+                - $ref: '#/components/schemas/OfnBalanceDueWebhook'
+            examples:
+              generic:
+                summary: Generic format
+                value:
+                  identifier: FACT-2026-0042
+                  description: Votre commande chez TEST Enterprise
+                  totalPaymentDue: {price: "20.00", priceCurrency: EUR}
+                  customer: {email: test@example.com}
+                  sendEmail: true
+      responses:
+        '201':
+          description: Request created; returns the Invoice with its payment link
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '200':
+          description: >
+            Either a duplicate (same `identifier`): the stored Invoice, unchanged,
+            and no new e-mail. Or an OFN webhook that does not concern Lespass
+            (another `event`, or another payment method than "TiBillet"): empty
+            body, nothing stored. OFN resends any non-2xx answer, so such a webhook
+            never gets a 4xx, even if the rest of its content is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          description: >
+            Invalid content: a missing field, an invalid e-mail, an amount that is
+            not > 0 and <= 9999.99 with at most two decimals, a currency other than
+            the venue's, or a `sendEmail` that is not a boolean. The body gives the
+            errors per field.
+        '403':
+          description: No key, wrong key, or key without the `payment_request` right
+  /api/v2/payment-requests/{key}/key/:
+    post:
+      operationId: createPaymentRequestWithKeyInPath
+      summary: Same as POST /api/v2/payment-requests/, with the key in the URL (temporary)
+      description: >
+        TEMPORARY. Exactly the same work as `POST /api/v2/payment-requests/`; only
+        the place of the key changes. It exists for OpenFoodNetwork, whose webhooks
+        cannot send an `Authorization` header yet. The key gets the same checks as
+        in the header (exists in the venue, IP if the key sets one, right). Prefer
+        the header whenever the tool can send it: a key in a URL can end up in logs.
+      tags: [PaymentRequest]
+      security: []
+      parameters:
+        - in: path
+          name: key
+          required: true
+          schema:
+            type: string
+          description: The full API key (`prefix.secret`; the dot is accepted)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/PaymentRequestInput'
+                - $ref: '#/components/schemas/OfnBalanceDueWebhook'
+      responses:
+        '201':
+          description: Request created; returns the Invoice with its payment link
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '200':
+          description: Duplicate (same Invoice), or OFN webhook that does not concern Lespass (empty body)
+        '400':
+          description: Invalid content (see POST /api/v2/payment-requests/)
+        '403':
+          description: Wrong key, or key without the `payment_request` right
   /api/v2/closures/:
     get:
       summary: Daily closures to import into an accounting software
@@ -3476,6 +3577,158 @@ components:
             email:
               type: string
               format: email
+    PaymentRequestInput:
+      type: object
+      description: >
+        Generic format: a schema.org Invoice. `@context` and `@type` are accepted
+        but not read, and not required.
+      required: [identifier, description, totalPaymentDue, customer]
+      properties:
+        '@context':
+          type: string
+          example: https://schema.org
+        '@type':
+          type: string
+          example: Invoice
+        identifier:
+          type: string
+          maxLength: 50
+          description: The tool's reference. Unique in the venue; key of the duplicates.
+          example: FACT-2026-0042
+        description:
+          type: string
+          maxLength: 255
+          description: Label shown to the customer (in the e-mail).
+          example: Votre commande chez TEST Enterprise
+        totalPaymentDue:
+          type: object
+          required: [price, priceCurrency]
+          properties:
+            price:
+              type: string
+              description: Decimal amount, > 0, <= 9999.99, at most two decimals.
+              example: "20.00"
+            priceCurrency:
+              type: string
+              maxLength: 3
+              description: Must be the venue's currency.
+              example: EUR
+        customer:
+          type: object
+          required: [email]
+          properties:
+            email:
+              type: string
+              format: email
+              example: test@example.com
+        sendEmail:
+          type: boolean
+          default: false
+          description: >
+            Lespass option, not a schema.org property. true: Lespass also e-mails
+            the payment link to the customer. false: the tool passes the link on
+            itself.
+    Invoice:
+      type: object
+      description: A stored payment request, with its payment link and status.
+      properties:
+        '@context':
+          type: string
+          example: https://schema.org
+        '@type':
+          type: string
+          example: Invoice
+        identifier:
+          type: string
+          example: FACT-2026-0042
+        description:
+          type: string
+          example: Votre commande chez TEST Enterprise
+        totalPaymentDue:
+          type: object
+          properties:
+            '@type':
+              type: string
+              example: PriceSpecification
+            price:
+              type: string
+              example: "20.00"
+            priceCurrency:
+              type: string
+              example: EUR
+        customer:
+          type: object
+          properties:
+            '@type':
+              type: string
+              example: Person
+            email:
+              type: string
+              format: email
+        paymentStatus:
+          type: string
+          enum: [PaymentDue, PaymentComplete]
+          description: schema.org PaymentStatusType value.
+        url:
+          type: string
+          format: uri
+          description: Payment link (placeholder until the payment page exists).
+          example: https://lespass.tibillet.localhost/payer/3fa85f64-5717-4562-b3fc-2c963f66afa6/
+    OfnBalanceDueWebhook:
+      type: object
+      description: >
+        OpenFoodNetwork `order.balance_due` webhook, sent as is by OFN. Only the
+        fields below are read; the others are ignored. Lespass handles it only
+        when `data.payment_method.name` is "TiBillet" (exact case). The request
+        reference is `data.order.number`; the label is "Votre commande chez " +
+        `data.enterprise.name`. Unlike the generic format, the e-mail is always
+        sent.
+      required: [id, event, at, data]
+      properties:
+        id:
+          type: string
+          example: 713169fb-cd46-4911-be56-b9e9597575a0
+        event:
+          type: string
+          example: order.balance_due
+        at:
+          type: string
+          example: "2026-10-05 13:54:18 +0200"
+        data:
+          type: object
+          required: [payment_method]
+          properties:
+            payment_method:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: TiBillet
+            order:
+              type: object
+              properties:
+                number:
+                  type: string
+                  maxLength: 50
+                  example: R555555555
+                email:
+                  type: string
+                  format: email
+                outstanding_balance:
+                  type: string
+                  description: Amount to collect (same rules as totalPaymentDue.price).
+                  example: "20.0"
+                currency:
+                  type: string
+                  description: Must be the venue's currency.
+                  example: EUR
+            enterprise:
+              type: object
+              properties:
+                name:
+                  type: string
+                  example: TEST Enterprise
     WebPage:
       type: object
       description: "schema.org/WebPage — page publique composée de blocs"

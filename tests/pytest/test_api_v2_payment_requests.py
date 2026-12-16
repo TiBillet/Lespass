@@ -54,6 +54,19 @@ RÈGLES MÉTIER TESTÉES / BUSINESS RULES TESTED
    diffère.
 7. GET → 405.
 
+LA TÂCHE CELERY `envoyer_la_demande_de_paiement` (classe à part, appelée directement)
+/ THE CELERY TASK (separate class, called directly)
+8. Elle trouve ou crée le compte du client à partir de l'e-mail, sans e-mail de
+   validation, et le rattache à la demande.
+9. Adresse connue comme invalide (`email_error`) : aucun e-mail, rien n'est rempli,
+   un avertissement dans les logs (le domaine seulement, jamais l'adresse entière).
+10. L'e-mail part vers l'e-mail de la demande, avec le lien, le montant, la
+    référence et le libellé. `date_envoi` est alors remplie.
+11. `date_envoi` déjà remplie (tâche relancée) : aucun e-mail.
+12. Demande introuvable : pas de plantage, une erreur dans les logs.
+13. Échec de l'envoi (SMTP) : pas de plantage, `date_envoi` reste vide pour qu'un
+    nouvel essai reste possible, une erreur dans les logs.
+
 LE CONTRAT LU PAR CES TESTS / THE CONTRACT READ BY THESE TESTS
 --------------------------------------------------------------
 - Routes : `api_v2/urls.py`, basename `paymentrequest`.
@@ -68,8 +81,11 @@ LE CONTRAT LU PAR CES TESTS / THE CONTRACT READ BY THESE TESTS
 
 LES SIMULACRES / THE FAKES
 --------------------------
-- `envoyer_la_demande_de_paiement` : simulée LÀ OÙ la vue la lit. On compte ses
-  `.delay(...)` sans l'exécuter : la tâche sera testée à part (lot 2).
+- `envoyer_la_demande_de_paiement` : dans la classe de la vue, simulée LÀ OÙ la vue
+  la lit. On compte ses `.delay(...)` sans l'exécuter. Dans la classe de la tâche,
+  elle est vraie et appelée comme une fonction. Les e-mails vont dans
+  `django.core.mail.outbox` (boîte de test de Django).
+  / Mocked in the view class; real and called as a function in the task class.
 - `Configuration.get_solo` : rend une configuration modifiée et JAMAIS sauvée
   (tests/PIEGES.md 13.5). Un `save()` mettrait la valeur dans memcached, et
   l'annulation du test ne l'enlèverait pas.
@@ -98,15 +114,22 @@ import django
 django.setup()
 
 import copy
+import smtplib
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
+from uuid import uuid4
 
+from django.core import mail
 from django.db import connection
+from django.utils import timezone
 from django_tenants.test.cases import FastTenantTestCase
 from rest_framework.test import APIClient
 from rest_framework_api_key.models import APIKey
 
+from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration, DemandeDePaiement, ExternalApiKey
+from BaseBillet.tasks import envoyer_la_demande_de_paiement
 from fabriques_panier import identifiant_unique
 
 DOMAINE_DU_LIEU_DE_TEST = "test-payment-requests.tibillet.localhost"
@@ -119,6 +142,9 @@ TACHE_LUE_PAR_LA_VUE = "api_v2.views_payment_requests.envoyer_la_demande_de_paie
 
 # Le journal de la vue. / The view's logger.
 JOURNAL_DE_LA_VUE = "api_v2.views_payment_requests"
+
+# Le journal de la tâche Celery. / The Celery task's logger.
+JOURNAL_DE_LA_TACHE = "BaseBillet.tasks"
 
 REFERENCE_GENERIQUE = "FACT-2026-0042"
 NUMERO_DE_COMMANDE_OFN = "R555555555"
@@ -860,3 +886,249 @@ class TestDemandesDePaiementReponsesDeLaVue(FastTenantTestCase):
         self.assertEqual(demande.statut, DemandeDePaiement.PAYMENT_COMPLETE)
         self.assertEqual(self._nombre_de_taches_lancees(), 0)
         self._verifier_la_reponse_de_la_demande(reponse, demande)
+
+
+class TestTacheEnvoyerLaDemandeDePaiement(FastTenantTestCase):
+    """
+    La tâche Celery `envoyer_la_demande_de_paiement`, appelée directement comme une
+    fonction : elle tourne tout de suite, dans le lieu de test.
+    / The Celery task, called directly as a function, in the test venue.
+
+    Chaque demande est créée directement en base, sans passer par l'API.
+    / Each request is created directly in the database, not through the API.
+    """
+
+    @classmethod
+    def get_test_schema_name(cls):
+        # Le même lieu de test que la classe de la vue. / Same test venue as the view class.
+        return "test_api_v2_payment_requests"
+
+    @classmethod
+    def get_test_tenant_domain(cls):
+        return DOMAINE_DU_LIEU_DE_TEST
+
+    @classmethod
+    def setup_tenant(cls, tenant):
+        """`Client.name` est unique et obligatoire. / Client.name is unique."""
+        tenant.name = "Test demandes de paiement"
+
+    def setUp(self):
+        """
+        Le lieu de test, avec une configuration modifiée mais JAMAIS sauvée
+        (tests/PIEGES.md 13.5).
+        / The test venue, with a modified but NEVER saved configuration.
+        """
+        # `set_tenant` et pas `schema_context` : le lien de paiement lit le domaine
+        # du lieu dans `connection.tenant` (tests/PIEGES.md, FakeTenant).
+        # / `set_tenant`, not `schema_context`: the link reads the tenant's domain.
+        connection.set_tenant(self.tenant)
+
+        self.configuration = Configuration.get_solo()
+        self.configuration.currency_code = "EUR"
+        self.configuration.organisation = "Lieu de test des demandes de paiement"
+        simulacre_de_la_configuration = patch.object(
+            Configuration, "get_solo", return_value=self.configuration,
+        )
+        simulacre_de_la_configuration.start()
+        self.addCleanup(simulacre_de_la_configuration.stop)
+
+        # La boîte de test commence vide. / The test outbox starts empty.
+        mail.outbox = []
+
+    # ------------------------------------------------------------------
+    # Outils du test / Test helpers
+    # ------------------------------------------------------------------
+
+    def _creer_une_demande(self, **changements):
+        """
+        Une demande neuve, avec une référence et un e-mail uniques.
+        Les champs de `changements` remplacent les valeurs par défaut.
+        / A new request with a unique reference and e-mail.
+        """
+        code_unique = identifiant_unique()
+        champs_de_la_demande = {
+            "reference": f"FACT-{code_unique}",
+            "montant": Decimal("20.00"),
+            "email": f"client-{code_unique}@example.com",
+            "libelle": "Votre commande chez TEST Enterprise",
+        }
+        for nom_du_champ, valeur in changements.items():
+            champs_de_la_demande[nom_du_champ] = valeur
+        return DemandeDePaiement.objects.create(**champs_de_la_demande)
+
+    def _creer_un_utilisateur(self, email, adresse_invalide=False):
+        """
+        Un compte qui existe déjà avant la tâche.
+        / An account that exists before the task runs.
+        """
+        return TibilletUser.objects.create(
+            email=email,
+            username=email,
+            espece=TibilletUser.TYPE_HUM,
+            email_error=adresse_invalide,
+        )
+
+    def _lancer_la_tache(self, demande):
+        """
+        Appelle la tâche comme une fonction, avec l'uuid en texte comme le fait la
+        vue. / Calls the task as a function, with the uuid as text like the view.
+        """
+        envoyer_la_demande_de_paiement(str(demande.uuid))
+
+    # ------------------------------------------------------------------
+    # Le compte du client / The customer's account
+    # ------------------------------------------------------------------
+
+    def test_email_inconnu_cree_le_compte_et_le_rattache_a_la_demande(self):
+        """
+        Personne n'a cet e-mail : la tâche crée un compte inactif et le rattache.
+        Un seul e-mail part : celui de la demande. Pas d'e-mail de validation.
+        / Unknown e-mail: an inactive account is created and attached. Only one
+        e-mail is sent: the payment one, no validation e-mail.
+        """
+        demande = self._creer_une_demande()
+
+        self._lancer_la_tache(demande)
+
+        demande.refresh_from_db()
+        compte_cree = TibilletUser.objects.get(email=demande.email)
+        self.assertEqual(demande.utilisateur, compte_cree)
+        self.assertFalse(compte_cree.is_active)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_email_connu_rattache_le_compte_existant(self):
+        """
+        Un compte a déjà cet e-mail : c'est lui qui est rattaché. Aucun autre compte
+        n'est créé.
+        / Known e-mail: the existing account is attached, no new account.
+        """
+        demande = self._creer_une_demande()
+        compte_existant = self._creer_un_utilisateur(demande.email)
+
+        self._lancer_la_tache(demande)
+
+        demande.refresh_from_db()
+        self.assertEqual(demande.utilisateur, compte_existant)
+        self.assertEqual(TibilletUser.objects.filter(email=demande.email).count(), 1)
+
+    def test_adresse_connue_comme_invalide_n_envoie_rien_et_avertit(self):
+        """
+        Un envoi précédent vers cette adresse a échoué (`email_error`). La tâche
+        n'envoie rien et ne remplit rien. Elle avertit dans les logs, avec le domaine
+        seulement : jamais l'adresse entière dans les logs.
+        / Address known as invalid: nothing sent, nothing filled. A warning with the
+        domain only, never the full address.
+        """
+        demande = self._creer_une_demande()
+        self._creer_un_utilisateur(demande.email, adresse_invalide=True)
+
+        with self.assertLogs(JOURNAL_DE_LA_TACHE, level="WARNING") as journal:
+            self._lancer_la_tache(demande)
+
+        demande.refresh_from_db()
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertIsNone(demande.utilisateur)
+        self.assertIsNone(demande.date_envoi)
+        self.assertEqual(demande.statut, DemandeDePaiement.PAYMENT_DUE)
+
+        tout_le_journal = "\n".join(journal.output)
+        self.assertIn("@example.com", tout_le_journal)
+        self.assertNotIn(demande.email, tout_le_journal)
+
+    # ------------------------------------------------------------------
+    # L'e-mail / The e-mail
+    # ------------------------------------------------------------------
+
+    def test_l_email_part_vers_le_client_avec_le_lien_le_montant_la_reference_et_le_libelle(self):
+        """
+        L'e-mail part vers l'adresse de la demande. Son sujet nomme le lieu. Son
+        contenu HTML donne le lien de paiement, le montant, la devise, la référence et
+        le libellé.
+        / The e-mail goes to the request's address, names the venue in its subject,
+        and shows the link, amount, currency, reference and label.
+        """
+        demande = self._creer_une_demande()
+
+        self._lancer_la_tache(demande)
+
+        self.assertEqual(len(mail.outbox), 1)
+        email_envoye = mail.outbox[0]
+        self.assertEqual(email_envoye.to, [demande.email])
+        self.assertIn(self.configuration.organisation, email_envoye.subject)
+
+        contenu_html = email_envoye.alternatives[0][0]
+        self.assertIn(demande.lien_de_paiement(), contenu_html)
+        self.assertIn("20.00", contenu_html)
+        self.assertIn("EUR", contenu_html)
+        self.assertIn(demande.reference, contenu_html)
+        self.assertIn(demande.libelle, contenu_html)
+
+    def test_date_envoi_est_remplie_apres_l_envoi(self):
+        """
+        Une fois l'e-mail parti, `date_envoi` donne le moment de l'envoi.
+        / Once the e-mail is sent, `date_envoi` holds the sending time.
+        """
+        demande = self._creer_une_demande()
+        moment_avant_la_tache = timezone.now()
+
+        self._lancer_la_tache(demande)
+
+        moment_apres_la_tache = timezone.now()
+        demande.refresh_from_db()
+        self.assertIsNotNone(demande.date_envoi)
+        self.assertGreaterEqual(demande.date_envoi, moment_avant_la_tache)
+        self.assertLessEqual(demande.date_envoi, moment_apres_la_tache)
+
+    def test_demande_deja_envoyee_n_envoie_rien_de_plus(self):
+        """
+        `date_envoi` est déjà remplie : la tâche a été relancée. Elle s'arrête tout
+        de suite : aucun e-mail, rien ne change, pas même le compte.
+        / Already sent (the task was retried): it stops at once, nothing changes.
+        """
+        date_du_premier_envoi = timezone.now() - timedelta(hours=1)
+        demande = self._creer_une_demande(date_envoi=date_du_premier_envoi)
+
+        self._lancer_la_tache(demande)
+
+        demande.refresh_from_db()
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(demande.date_envoi, date_du_premier_envoi)
+        self.assertIsNone(demande.utilisateur)
+
+    # ------------------------------------------------------------------
+    # Les erreurs / Errors
+    # ------------------------------------------------------------------
+
+    def test_demande_introuvable_ne_plante_pas_et_ecrit_une_erreur(self):
+        """
+        Aucune demande n'a cet uuid : la tâche écrit une erreur et s'arrête.
+        / No request with this uuid: the task logs an error and stops.
+        """
+        uuid_inconnu = str(uuid4())
+
+        with self.assertLogs(JOURNAL_DE_LA_TACHE, level="ERROR"):
+            envoyer_la_demande_de_paiement(uuid_inconnu)
+
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_echec_de_l_envoi_laisse_date_envoi_vide_et_ecrit_une_erreur(self):
+        """
+        Le serveur d'e-mail refuse l'envoi. La tâche ne plante pas et écrit une
+        erreur. Le compte reste rattaché, car il l'est avant l'envoi. `date_envoi`
+        reste vide : un nouvel essai pourra envoyer l'e-mail.
+        / The mail server fails. No crash, an error is logged. The account stays
+        attached; `date_envoi` stays empty so a new attempt can send the e-mail.
+        """
+        demande = self._creer_une_demande()
+        envoi_qui_echoue = patch(
+            "BaseBillet.tasks.CeleryMailerClass.send",
+            side_effect=smtplib.SMTPException("Serveur d'e-mail indisponible"),
+        )
+
+        with envoi_qui_echoue:
+            with self.assertLogs(JOURNAL_DE_LA_TACHE, level="ERROR"):
+                self._lancer_la_tache(demande)
+
+        demande.refresh_from_db()
+        self.assertIsNotNone(demande.utilisateur)
+        self.assertIsNone(demande.date_envoi)
