@@ -61,6 +61,10 @@ from api_v2.serializers_payment_requests import (
     EnveloppeWebhookOFNSerializer,
 )
 from BaseBillet.models import Configuration, DemandeDePaiement
+from BaseBillet.services_vente import (
+    arrondir_au_centime_demi_haut,
+    creer_la_ligne_de_paiement_qrcode,
+)
 from BaseBillet.tasks import envoyer_la_demande_de_paiement
 
 logger = logging.getLogger(__name__)
@@ -173,6 +177,8 @@ class PaymentRequestViewSet(viewsets.ViewSet):
         FLUX :
         1. Lire le contenu avec le bon format (OFN ou générique).
         2. Une demande par référence : un doublon est rendu tel quel.
+           Une demande neuve reçoit sa ligne de paiement QR, avec le même uuid, dans
+           la même transaction : il n'existe jamais de demande sans sa ligne.
         3. Une demande neuve : lancer l'envoi de l'e-mail si le contenu le demande,
            puis répondre 201.
         """
@@ -202,15 +208,28 @@ class PaymentRequestViewSet(viewsets.ViewSet):
         # 2. Une demande par référence. Si l'outil renvoie la même demande, on
         # retrouve celle qui existe au lieu d'en créer une seconde.
         # / 2. One request per reference. A resent request finds the existing one.
-        demande, demande_creee = DemandeDePaiement.objects.get_or_create(
-            reference=reference,
-            defaults={
-                "montant": montant,
-                "email": email,
-                "libelle": demande_lue["libelle"],
-                "cle_api": cle_api,
-            },
-        )
+        # Une demande neuve reçoit sa ligne de paiement QR, avec le même uuid : son
+        # lien de paiement (`lien_de_paiement`) est celui de cette ligne. Le bloc
+        # `atomic` crée les deux ensemble, ou aucun des deux.
+        # / A new request gets its QR payment line, with the same uuid. Both are
+        # created together, or neither.
+        with transaction.atomic():
+            demande, demande_creee = DemandeDePaiement.objects.get_or_create(
+                reference=reference,
+                defaults={
+                    "montant": montant,
+                    "email": email,
+                    "libelle": demande_lue["libelle"],
+                    "cle_api": cle_api,
+                },
+            )
+            if demande_creee:
+                montant_en_centimes = arrondir_au_centime_demi_haut(montant * 100)
+                creer_la_ligne_de_paiement_qrcode(
+                    montant_en_centimes,
+                    {"demande_de_paiement": reference},
+                    uuid_de_la_ligne=demande.uuid,
+                )
 
         if not demande_creee:
             # La commande a peut-être été modifiée chez l'outil après le premier
