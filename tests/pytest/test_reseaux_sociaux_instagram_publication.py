@@ -838,9 +838,9 @@ class TestPublierUneAnnonceInstagram(PublicationInstagramTestCase):
         """
         Le compte Instagram a été déconnecté après la programmation : rien ne part,
         la Publication passe à « échec » avec un message lisible, et l'événement
-        revient à « Com' à faire ».
+        passe à « En erreur ».
         / Instagram disconnected after scheduling: nothing goes, the Publication
-        fails with a readable message, the event goes back to pending.
+        fails with a readable message, the event is in error.
         """
         configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
         configuration_reseaux.instagram_jeton = None
@@ -865,5 +865,5 @@ class TestPublierUneAnnonceInstagram(PublicationInstagramTestCase):
         assert "Instagram n'est pas connecté" in publication.message_d_erreur
         assert (
             self.lire_le_statut_en_base(publication.event)
-            == Event.COMMUNICATION_A_FAIRE
+            == Event.COMMUNICATION_EN_ERREUR
         )

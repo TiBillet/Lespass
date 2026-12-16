@@ -374,6 +374,67 @@ def test_un_terminal_sans_responsable_ne_peut_pas_preparer_un_paiement(lieu):
     assert reponse.headers.get("HX-Redirect", "").startswith(URL_DE_L_ECRAN_D_OUVERTURE)
 
 
+@pytest.mark.parametrize(
+    "url_du_bouton",
+    [
+        "/laboutik/commande/ajouter_a_la_table/",
+        "/laboutik/commande/reimprimer/",
+        "/laboutik/pause/mettre_en_pause/",
+        "/laboutik/pause/supprimer/",
+    ],
+)
+def test_un_bouton_de_table_ou_de_pause_sans_responsable_renvoie_vers_l_ouverture(
+    lieu, url_du_bouton
+):
+    """
+    Sans responsable dans la session (deploiement en plein service, session perdue),
+    les boutons de table et de pause renvoient vers l'ecran d'ouverture. Sans ce
+    renvoi, DRF repond un 403 que htmx n'affiche pas : le bouton ne fait rien.
+    / Without a manager, table and pause buttons redirect to the opening screen
+    instead of a silent 403.
+    """
+    point_de_vente = creer_un_point_de_vente_visible()
+    client_du_terminal = creer_un_terminal_connecte(lieu)
+
+    reponse = client_du_terminal.post(
+        url_du_bouton,
+        {"uuid_pv": str(point_de_vente.uuid)},
+        HTTP_HX_REQUEST="true",
+    )
+
+    assert reponse.headers.get("HX-Redirect", "").startswith(URL_DE_L_ECRAN_D_OUVERTURE)
+
+
+def test_chaque_viewset_qui_exige_un_responsable_renvoie_vers_l_ouverture():
+    """
+    Un ViewSet de la caisse qui exige HasResponsableCaisseEnSession doit avoir son
+    propre handle_exception : sinon ses boutons restent muets quand la session n'a
+    plus de responsable. Ce test echoue des qu'un nouveau ViewSet l'oublie.
+    / Every POS ViewSet requiring a manager must define handle_exception.
+    """
+    import inspect
+
+    from rest_framework import viewsets
+
+    from laboutik import views as vues_de_la_caisse
+    from laboutik.permissions import HasResponsableCaisseEnSession
+
+    viewsets_sans_renvoi = []
+    for nom_de_la_classe, classe in inspect.getmembers(vues_de_la_caisse, inspect.isclass):
+        est_un_viewset_de_la_caisse = (
+            issubclass(classe, viewsets.ViewSet)
+            and classe.__module__ == vues_de_la_caisse.__name__
+        )
+        if not est_un_viewset_de_la_caisse:
+            continue
+        exige_un_responsable = HasResponsableCaisseEnSession in classe.permission_classes
+        a_son_handle_exception = "handle_exception" in vars(classe)
+        if exige_un_responsable and not a_son_handle_exception:
+            viewsets_sans_renvoi.append(nom_de_la_classe)
+
+    assert viewsets_sans_renvoi == []
+
+
 def test_un_admin_du_lieu_sans_responsable_est_renvoye_vers_l_ouverture(lieu):
     """Un admin du lieu n'a pas de passe-droit : sans responsable dans sa session, il
     est renvoyé vers l'écran d'ouverture, comme un terminal.

@@ -321,18 +321,42 @@ class TestLignesDesLaCommande(FastTenantTestCase):
             ligne.hmac_hash, calculer_hmac(ligne, cle_hmac, ligne.previous_hmac or "")
         )
 
-    def test_une_addition_abandonnee_ne_sort_pas_de_stock(self):
-        """Une addition abandonnee a la cloture : aucun mouvement, stock reel 10 et
-        stock disponible revenu a 10.
-        / An abandoned bill: no movement, real and available stock back to 10."""
+    def test_une_addition_abandonnee_sort_son_stock_en_perte(self):
+        """
+        Une addition abandonnee a la cloture : ses articles ont ete servis sans etre
+        payes. 2 burgers sur 10 sortent en « Perte/casse », avec la table dans le
+        motif. Stock reel 8, stock disponible 8 (la reservation a disparu).
+        / An abandoned bill: its 2 served burgers leave as a loss. Real stock 8,
+        available stock 8.
+        """
+        from inventaire.models import TypeMouvement
+
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
 
         abandonner_les_additions_ouvertes()
 
-        self.assertFalse(MouvementStock.objects.filter(stock=self.stock_du_burger).exists())
+        mouvement = MouvementStock.objects.get(stock=self.stock_du_burger)
+        self.assertEqual(mouvement.type_mouvement, TypeMouvement.PE)
+        self.assertEqual(mouvement.quantite, -2)
+        self.assertIn(self.table.name, mouvement.motif)
         self.stock_du_burger.refresh_from_db()
-        self.assertEqual(self.stock_du_burger.quantite, 10)
-        self.assertEqual(quantite_disponible_a_la_caisse(self.stock_du_burger), 10)
+        self.assertEqual(self.stock_du_burger.quantite, 8)
+        self.assertEqual(quantite_disponible_a_la_caisse(self.stock_du_burger), 8)
+
+    def test_une_addition_partiellement_payee_ne_sort_pas_en_perte(self):
+        """Une addition dont une part est payee est epargnee par l'abandon : pas de
+        perte, son stock reste reserve.
+        / A bill with a paid part is spared: no loss."""
+        from BaseBillet.models import PaymentMethod
+        from BaseBillet.services_vente import ajouter_reglement
+
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+        ajouter_reglement(vente, moyen=PaymentMethod.CASH, montant=100)
+
+        abandonner_les_additions_ouvertes()
+
+        self.assertFalse(MouvementStock.objects.filter(stock=self.stock_du_burger).exists())
 
     def test_l_api_des_ventes_ne_montre_pas_une_addition_en_cours(self):
         """/api/v2/sales/?status=ALL ne renvoie aucune ligne d'une addition en
@@ -378,6 +402,59 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         reponse_apres = self.client_http.get("/api/v2/sales/", periode, **entetes)
         self.assertEqual(reponse_apres.status_code, 200)
         self.assertIn(uuid_de_la_ligne, reponse_apres.content.decode())
+
+    def test_l_api_place_une_table_payee_apres_minuit_au_jour_de_l_encaissement(self):
+        """
+        Une table commandee la veille et payee aujourd'hui sort dans la fenetre
+        d'aujourd'hui (heure d'encaissement de la vente), pas dans celle de la veille
+        (heure de la commande). Sinon elle ne sortirait dans aucune fenetre.
+        / A table ordered yesterday and paid today is listed today, not yesterday.
+        """
+        from datetime import timedelta
+
+        from django.core.cache import cache
+        from django.utils import timezone
+        from rest_framework_api_key.models import APIKey
+
+        from BaseBillet.models import ExternalApiKey
+
+        self.caissier.is_superuser = True
+        self.caissier.save(update_fields=["is_superuser"])
+        api_key_obj, cle_claire = APIKey.objects.create_key(name="ventes-minuit-test")
+        ExternalApiKey.objects.create(
+            name="ventes-minuit-test", user=self.caissier, key=api_key_obj, sale=True
+        )
+        entetes = {"HTTP_AUTHORIZATION": f"Api-Key {cle_claire}"}
+
+        self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        vente = vente_de_l_addition_de_la_table(self.table)
+        ligne = LigneArticle.objects.get(vente=vente)
+        # La commande date de la veille. `.update()` : la date seule change.
+        # / The order is from yesterday. update(): only the date changes.
+        maintenant = timezone.now()
+        hier = maintenant - timedelta(days=1)
+        LigneArticle.objects.filter(pk=ligne.pk).update(datetime=hier)
+        self._payer_la_table("espece", [], 1400)
+        cache.clear()
+
+        fenetre_d_aujourd_hui = {
+            "start": (maintenant - timedelta(hours=1)).isoformat(),
+            "end": (maintenant + timedelta(hours=1)).isoformat(),
+        }
+        fenetre_de_la_veille = {
+            "start": (hier - timedelta(hours=1)).isoformat(),
+            "end": (hier + timedelta(hours=1)).isoformat(),
+        }
+        reponse_d_aujourd_hui = self.client_http.get(
+            "/api/v2/sales/", fenetre_d_aujourd_hui, **entetes
+        )
+        reponse_de_la_veille = self.client_http.get(
+            "/api/v2/sales/", fenetre_de_la_veille, **entetes
+        )
+
+        self.assertEqual(reponse_d_aujourd_hui.status_code, 200)
+        self.assertIn(str(ligne.uuid), reponse_d_aujourd_hui.content.decode())
+        self.assertNotIn(str(ligne.uuid), reponse_de_la_veille.content.decode())
 
     def test_aucune_vente_de_caisse_reglee_ne_garde_une_ligne_creee(self):
         """Comptoir, table : apres l'encaissement, aucune vente LABOUTIK reglee n'a

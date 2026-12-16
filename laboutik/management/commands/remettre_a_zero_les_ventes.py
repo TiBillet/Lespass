@@ -164,11 +164,11 @@ def decompter_les_ventes_et_la_caisse(lieu):
     from crowds.models import Contribution, GlobalFunding
     from laboutik.models import (
         ClotureCaisse as AncienneClotureCaisse,
-        CommandeSauvegarde,
         CorrectionPaiement,
         ImpressionLog,
         JournalOperation,
         SortieCaisse,
+        Table,
     )
 
     ventes = Vente.objects.all()
@@ -187,7 +187,10 @@ def decompter_les_ventes_et_la_caisse(lieu):
         "impressions": impressions_liees.count(),
         "corrections": CorrectionPaiement.objects.count(),
         "commandes": Commande.objects.count(),
-        "tables_ouvertes": CommandeSauvegarde.objects.count(),
+        # Une table occupee a une addition : une Vente EN_ATTENTE, supprimee avec
+        # les ventes. La table elle-meme reste (plan de salle), elle redevient libre.
+        # / An occupied table's bill is a pending sale; the table stays, freed.
+        "tables_ouvertes": Table.objects.exclude(statut=Table.LIBRE).count(),
         "paiements_stripe": paiements_stripe.count(),
         "sorties_de_caisse": SortieCaisse.objects.count(),
         "journal_des_operations": JournalOperation.objects.count(),
@@ -331,9 +334,10 @@ def supprimer_les_ventes_et_la_caisse(lieu):
     L'ORDRE est imposé par les clés PROTECT (fiche §3.1) :
     1. impressions (clôture ou ligne) et corrections de paiement ;
     2. clôtures (une seule chaîne, tous niveaux) et anciennes clôtures ;
-    3. règlements ;
+    3. règlements (leurs `PartDesArticles` partent avec eux, en CASCADE : ces parts
+       protègent les lignes, elles doivent disparaître avant l'étape 4) ;
     4. lignes d'articles ;
-    5. commandes et tables du mode restaurant ;
+    5. commandes ; les tables du mode restaurant redeviennent libres ;
     6. paiements Stripe : AVANT les ventes (`Paiement_stripe.vente` est en PROTECT) ;
     7. ventes ;
     8. sorties de caisse et journal des opérations.
@@ -355,11 +359,11 @@ def supprimer_les_ventes_et_la_caisse(lieu):
     from comptabilite.models import ClotureCaisse
     from laboutik.models import (
         ClotureCaisse as AncienneClotureCaisse,
-        CommandeSauvegarde,
         CorrectionPaiement,
         ImpressionLog,
         JournalOperation,
         SortieCaisse,
+        Table,
     )
 
     nombres_supprimes = {}
@@ -392,8 +396,12 @@ def supprimer_les_ventes_et_la_caisse(lieu):
     # 5. Commandes et tables. / Orders and tables.
     nombres_supprimes["commandes"] = Commande.objects.count()
     Commande.objects.all().delete()
-    nombres_supprimes["tables_ouvertes"] = CommandeSauvegarde.objects.count()
-    CommandeSauvegarde.objects.all().delete()
+    # Les additions des tables sont des ventes EN_ATTENTE (supprimees a l'etape 7).
+    # Les tables restent : elles redeviennent libres.
+    # / Table bills are pending sales (deleted at step 7). Tables stay, freed.
+    tables_ouvertes = Table.objects.exclude(statut=Table.LIBRE)
+    nombres_supprimes["tables_ouvertes"] = tables_ouvertes.count()
+    tables_ouvertes.update(statut=Table.LIBRE)
 
     # 6. Paiements Stripe, AVANT les ventes. / Stripe payments, BEFORE the sales.
     nombres_supprimes["paiements_stripe"] = Paiement_stripe.objects.count()

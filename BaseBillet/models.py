@@ -2667,23 +2667,34 @@ class Event(models.Model):
     )
 
     # Le statut de la communication de l'événement sur les réseaux sociaux.
+    # Posés par une personne :
     # N : pas besoin de com' (valeur par défaut).
-    # A : com' à faire. L'admin le pose quand les textes sont prêts.
-    # P : programmée. Lespass le pose quand les publications sont créées.
-    # F : faite.
-    # Sans le module « Réseaux sociaux », l'admin propose N, A et F (pas P) :
+    # A : com' à faire. On attend les images, les textes, etc. Rien ne part.
+    # R : à programmer. Les textes sont prêts : à l'enregistrement, Lespass
+    #     programme les publications.
+    # Posés par Lespass (reseaux_sociaux/programmation.py et publication.py) :
+    # P : programmée. Les publications sont créées.
+    # F : publiée. La dernière annonce prévue est partie.
+    # E : en erreur. Une publication a échoué, ou la reprogrammation après un
+    #     changement de date a été refusée. Pour relancer, une personne repasse
+    #     l'événement à « À programmer ».
+    # Sans le module « Réseaux sociaux », l'admin propose N, A et F (pas R, P, E) :
     # voir EventAdmin.formfield_for_choice_field (Administration/admin_tenant.py).
-    # / Communication status on social networks. Without the social networks
-    # module, the admin offers N, A and F (not P).
+    # / Communication status on social networks. Set by a person: N, A, R.
+    # Set by Lespass: P, F, E. Without the module, the admin offers N, A and F.
     COMMUNICATION_PAS_BESOIN = "N"
     COMMUNICATION_A_FAIRE = "A"
+    COMMUNICATION_A_PROGRAMMER = "R"
     COMMUNICATION_PROGRAMMEE = "P"
     COMMUNICATION_FAITE = "F"
+    COMMUNICATION_EN_ERREUR = "E"
     CHOIX_DU_STATUT_DE_COMMUNICATION = [
         (COMMUNICATION_PAS_BESOIN, _("Pas besoin de com'")),
         (COMMUNICATION_A_FAIRE, _("Com' à faire")),
+        (COMMUNICATION_A_PROGRAMMER, _("À programmer")),
         (COMMUNICATION_PROGRAMMEE, _("Programmée")),
-        (COMMUNICATION_FAITE, _("Faite")),
+        (COMMUNICATION_FAITE, _("Publiée")),
+        (COMMUNICATION_EN_ERREUR, _("En erreur")),
     ]
     statut_communication = models.CharField(
         max_length=1,

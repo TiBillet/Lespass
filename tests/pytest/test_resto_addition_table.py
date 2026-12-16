@@ -686,6 +686,64 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertIn("manageReset();", reponse.content.decode())
 
     # ------------------------------------------------------------------ #
+    #  Un 2e appui n'ajoute pas deux fois
+    #  A second tap does not add twice
+    # ------------------------------------------------------------------ #
+
+    def _ajouter_a_la_table_avec_la_cle(self, articles, cle_de_l_envoi):
+        """POST « Ajouter a la table » avec une cle d'envoi, impression simulee.
+        / POST add-to-table with a send key, printing faked."""
+        donnees = self._formulaire_d_addition(articles)
+        donnees["cle_idempotence_envoi"] = str(cle_de_l_envoi)
+        with mock.patch("laboutik.views.imprimer_commande"):
+            return self.client_http.post(
+                "/laboutik/commande/ajouter_a_la_table/", data=donnees
+            )
+
+    def test_deux_appuis_avec_la_meme_cle_n_ajoutent_qu_une_fois(self):
+        """
+        La reponse du 1er appui s'est perdue (wifi de la salle) : le caissier appuie
+        de nouveau, avec la meme cle. Une seule ligne sur l'addition, et le 2e appui
+        renvoie le bandeau de la table a jour.
+        / Same key twice: one line on the bill; the second tap sends the banner back.
+        """
+        cle_de_l_envoi = uuid_module.uuid4()
+        un_burger = [(self.burger, self.prix_du_burger, 1)]
+
+        premier_appui = self._ajouter_a_la_table_avec_la_cle(un_burger, cle_de_l_envoi)
+        deuxieme_appui = self._ajouter_a_la_table_avec_la_cle(un_burger, cle_de_l_envoi)
+
+        self.assertEqual(premier_appui.status_code, 200, premier_appui.content.decode()[:500])
+        self.assertEqual(deuxieme_appui.status_code, 200, deuxieme_appui.content.decode()[:500])
+        lignes_de_la_table = LigneArticle.objects.filter(vente__table=self.table)
+        self.assertEqual(lignes_de_la_table.count(), 1)
+        self.assertEqual(lignes_de_la_table.get().uuid_transaction, cle_de_l_envoi)
+        self.assertIn("manageReset();", deuxieme_appui.content.decode())
+
+    def test_deux_paniers_avec_deux_cles_ajoutent_deux_envois(self):
+        """Deux cles differentes = deux paniers : deux envois sur l'addition.
+        / Two keys = two carts: two sends on the bill."""
+        un_burger = [(self.burger, self.prix_du_burger, 1)]
+
+        self._ajouter_a_la_table_avec_la_cle(un_burger, uuid_module.uuid4())
+        self._ajouter_a_la_table_avec_la_cle(un_burger, uuid_module.uuid4())
+
+        self.assertEqual(LigneArticle.objects.filter(vente__table=self.table).count(), 2)
+
+    def test_un_ajout_reussi_renvoie_une_nouvelle_cle(self):
+        """La reponse remplace le champ #addition-cle-envoi par une autre cle.
+        / The success response replaces the key field with another key."""
+        cle_de_l_envoi = uuid_module.uuid4()
+
+        reponse = self._ajouter_a_la_table_avec_la_cle(
+            [(self.burger, self.prix_du_burger, 1)], cle_de_l_envoi
+        )
+
+        contenu = reponse.content.decode()
+        self.assertIn('id="addition-cle-envoi"', contenu)
+        self.assertNotIn(str(cle_de_l_envoi), contenu)
+
+    # ------------------------------------------------------------------ #
     #  Articles sans preparation / Articles without preparation
     # ------------------------------------------------------------------ #
 

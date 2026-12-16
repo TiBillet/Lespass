@@ -114,30 +114,35 @@ class StatutDeCommunicationTestCase(FastTenantTestCase):
         assert evenement.statut_communication == "N"
         assert evenement.statut_communication == Event.COMMUNICATION_PAS_BESOIN
 
-    def test_sans_le_module_pas_besoin_a_faire_et_faite_sont_proposes(self):
+    def test_sans_le_module_pas_besoin_a_faire_et_publiee_sont_proposes(self):
         """
-        Module éteint : « Pas besoin », « À faire » et « Faite ». « Programmée »
-        n'est pas proposé : sans le module, rien ne publie.
-        / Module off: "No need", "To do" and "Done"; not "Scheduled".
+        Module éteint : « Pas besoin », « Com' à faire » et « Publiée ».
+        « À programmer », « Programmée » et « En erreur » ne sont pas proposés :
+        sans le module, rien ne publie.
+        / Module off: "No need", "To do" and "Published" only.
         """
         self.regler_le_module_reseaux_sociaux(False)
 
-        # Précondition : aucun événement « Programmée » dans le lieu. Sinon les
-        # quatre choix restent proposés (test suivant).
-        # / Precondition: no scheduled event in the venue.
-        aucun_evenement_programme = not Event.objects.filter(
-            statut_communication=Event.COMMUNICATION_PROGRAMMEE
+        # Précondition : aucun événement du lieu n'a un statut du module. Sinon les
+        # six choix restent proposés (tests suivants).
+        # / Precondition: no event of the venue has a module status.
+        aucun_evenement_avec_un_statut_du_module = not Event.objects.filter(
+            statut_communication__in=[
+                Event.COMMUNICATION_A_PROGRAMMER,
+                Event.COMMUNICATION_PROGRAMMEE,
+                Event.COMMUNICATION_EN_ERREUR,
+            ]
         ).exists()
-        assert aucun_evenement_programme
+        assert aucun_evenement_avec_un_statut_du_module
 
         assert self.valeurs_proposees_pour_le_statut() == ["N", "A", "F"]
 
     def test_sans_le_module_un_statut_programme_existant_reste_propose(self):
         """
         Module éteint, mais un événement du lieu est déjà « Programmée » : les
-        quatre statuts restent proposés. Sinon le menu n'aurait pas sa valeur et
+        six statuts restent proposés. Sinon le menu n'aurait pas sa valeur et
         l'enregistrement remettrait le statut à « Pas besoin » sans prévenir.
-        / Module off but an event is already scheduled: the four statuses stay.
+        / Module off but an event is already scheduled: the six statuses stay.
         """
         self.regler_le_module_reseaux_sociaux(False)
         Event.objects.create(
@@ -145,15 +150,29 @@ class StatutDeCommunicationTestCase(FastTenantTestCase):
             datetime=timezone.now() + timedelta(days=10),
             statut_communication=Event.COMMUNICATION_PROGRAMMEE,
         )
-        assert self.valeurs_proposees_pour_le_statut() == ["N", "A", "P", "F"]
+        assert self.valeurs_proposees_pour_le_statut() == ["N", "A", "R", "P", "F", "E"]
 
-    def test_avec_le_module_les_quatre_statuts_sont_proposes(self):
+    def test_sans_le_module_un_statut_en_erreur_existant_reste_propose(self):
         """
-        Module allumé : les quatre statuts sont proposés, dans l'ordre.
-        / Module on: the four statuses are offered, in order.
+        Module éteint, mais un événement du lieu est « En erreur » : les six
+        statuts restent proposés, pour ne pas effacer ce statut à l'enregistrement.
+        / Module off but an event is in error: the six statuses stay.
+        """
+        self.regler_le_module_reseaux_sociaux(False)
+        Event.objects.create(
+            name="TEST_statut_com evenement en erreur",
+            datetime=timezone.now() + timedelta(days=10),
+            statut_communication=Event.COMMUNICATION_EN_ERREUR,
+        )
+        assert self.valeurs_proposees_pour_le_statut() == ["N", "A", "R", "P", "F", "E"]
+
+    def test_avec_le_module_les_six_statuts_sont_proposes(self):
+        """
+        Module allumé : les six statuts sont proposés, dans l'ordre.
+        / Module on: the six statuses are offered, in order.
         """
         self.regler_le_module_reseaux_sociaux(True)
-        assert self.valeurs_proposees_pour_le_statut() == ["N", "A", "P", "F"]
+        assert self.valeurs_proposees_pour_le_statut() == ["N", "A", "R", "P", "F", "E"]
 
     def test_un_evenement_duplique_repart_sans_besoin_de_com(self):
         """

@@ -262,6 +262,76 @@ class TestVentesEnPause(FastTenantTestCase):
 
         self.assertIn("manageReset();", reponse.content.decode())
 
+    # ------------------------------------------------------------------ #
+    #  Un 2e appui ne met pas en pause deux fois
+    #  A second tap does not pause twice
+    # ------------------------------------------------------------------ #
+
+    def _mettre_en_pause_avec_la_cle(self, cle_de_l_envoi):
+        """POST « Mettre en pause » du panier biere + burger, avec une cle d'envoi.
+        / POST of the pause button with a send key."""
+        donnees = {
+            "uuid_pv": str(self.comptoir.uuid),
+            "id_table": "",
+            "type_app": "unknown",
+            "cle_idempotence_envoi": str(cle_de_l_envoi),
+        }
+        for cle_du_panier, quantite in self._panier_biere_et_burger():
+            donnees[f"repid-{cle_du_panier}"] = str(quantite)
+        return self.client_http.post("/laboutik/pause/mettre_en_pause/", data=donnees)
+
+    def test_deux_appuis_avec_la_meme_cle_ne_font_qu_une_pause(self):
+        """
+        La reponse du 1er appui s'est perdue : le caissier appuie de nouveau, avec la
+        meme cle. Une seule vente en pause, et le 2e appui vide aussi le panier.
+        / Same key twice: one paused sale only; the second tap empties the cart too.
+        """
+        cle_de_l_envoi = uuid_module.uuid4()
+
+        premier_appui = self._mettre_en_pause_avec_la_cle(cle_de_l_envoi)
+        deuxieme_appui = self._mettre_en_pause_avec_la_cle(cle_de_l_envoi)
+
+        self.assertEqual(premier_appui.status_code, 200, premier_appui.content.decode()[:500])
+        self.assertEqual(deuxieme_appui.status_code, 200, deuxieme_appui.content.decode()[:500])
+        self.assertEqual(ventes_en_pause_du_lieu().count(), 1)
+        self.assertEqual(LigneArticle.objects.filter(uuid_transaction=cle_de_l_envoi).count(), 2)
+        self.assertIn("manageReset();", deuxieme_appui.content.decode())
+
+    def test_deux_paniers_avec_deux_cles_font_deux_pauses(self):
+        """Deux cles differentes = deux paniers differents : deux ventes en pause.
+        / Two keys = two carts: two paused sales."""
+        self._mettre_en_pause_avec_la_cle(uuid_module.uuid4())
+        self._mettre_en_pause_avec_la_cle(uuid_module.uuid4())
+
+        self.assertEqual(ventes_en_pause_du_lieu().count(), 2)
+
+    def test_une_pause_reussie_renvoie_une_nouvelle_cle(self):
+        """
+        Le panier suivant doit partir avec une autre cle : la reponse remplace le
+        champ #addition-cle-envoi (hors bande) par une cle differente.
+        / The success response replaces the key field with a different key.
+        """
+        cle_de_l_envoi = uuid_module.uuid4()
+
+        reponse = self._mettre_en_pause_avec_la_cle(cle_de_l_envoi)
+
+        contenu = reponse.content.decode()
+        self.assertIn('id="addition-cle-envoi"', contenu)
+        self.assertIn('hx-swap-oob="true"', contenu)
+        self.assertNotIn(str(cle_de_l_envoi), contenu)
+
+    def test_la_caisse_pose_une_cle_d_envoi_dans_le_formulaire_du_panier(self):
+        """Sans cle au rendu, l'envoi part sans protection : elle doit etre posee.
+        / Without a key at render, sends are unprotected: it must be there."""
+        contenu = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/", {"uuid_pv": str(self.comptoir.uuid)}
+        ).content.decode()
+
+        self.assertRegex(
+            contenu,
+            r'name="cle_idempotence_envoi" value="[0-9a-f]{8}-[0-9a-f]{4}-',
+        )
+
     def test_mettre_en_pause_un_panier_vide_est_refuse(self):
         reponse = self._mettre_en_pause([])
 

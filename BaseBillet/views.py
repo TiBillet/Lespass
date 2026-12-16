@@ -5737,20 +5737,13 @@ class MembershipMVT(viewsets.ViewSet):
         Utilise uuid comme pk (non standard — historique). Ne pas modifier.
         / Uses uuid as pk (non-standard — legacy). Do not modify.
 
+        DROITS : vérifiés par get_permissions (TenantAdminPermission), avant la vue.
+        / Rights: checked by get_permissions (TenantAdminPermission), before the view.
+
         DÉPENDANCES :
         - Celery : send_membership_payment_link_user (BaseBillet/tasks.py)
         - Template : admin/membership/partials/admin_accept_success.html
         """
-        user = request.user
-        tenant = request.tenant
-
-        try:
-            est_admin = user.is_authenticated and hasattr(user, 'is_tenant_admin') and user.is_tenant_admin(tenant)
-        except Exception:
-            est_admin = False
-        if not est_admin:
-            return Response({"detail": "Forbidden"}, status=status.HTTP_403_FORBIDDEN)
-
         membership = get_object_or_404(Membership, uuid=uuid.UUID(pk))
 
         # Première validation : statut AW → AV
@@ -5961,31 +5954,12 @@ class MembershipMVT(viewsets.ViewSet):
 
         return form_fields
 
-    def _check_tenant_admin(self, request):
-        """
-        Vérifie que l'utilisateur est admin du tenant courant.
-        Check that the user is admin of the current tenant.
-        Retourne True/False.
-        """
-        user = request.user
-        tenant = request.tenant
-        try:
-            user_is_authenticated = user.is_authenticated
-            user_has_method = hasattr(user, 'is_tenant_admin')
-            user_is_tenant_admin = user.is_tenant_admin(tenant) if user_has_method else False
-            return user_is_authenticated and user_has_method and user_is_tenant_admin
-        except Exception:
-            return False
-
     @action(detail=True, methods=['GET'])
     def admin_edit_json_form(self, request, pk):
         """
         Point d'entrée HTMX pour afficher le formulaire d'édition des champs JSON custom_form.
         HTMX endpoint to display the edit form for custom_form JSON fields.
         """
-        if not self._check_tenant_admin(request):
-            return HttpResponse(_("Accès refusé"), status=403)
-
         membership_uuid = uuid.UUID(pk)
         membership = get_object_or_404(Membership, uuid=membership_uuid)
 
@@ -6004,9 +5978,6 @@ class MembershipMVT(viewsets.ViewSet):
         Point d'entrée HTMX pour annuler l'édition et retourner à la vue en lecture seule.
         HTMX endpoint to cancel editing and return to read-only view.
         """
-        if not self._check_tenant_admin(request):
-            return HttpResponse(_("Accès refusé"), status=403)
-
         membership_uuid = uuid.UUID(pk)
         membership = get_object_or_404(Membership, uuid=membership_uuid)
 
@@ -6021,9 +5992,6 @@ class MembershipMVT(viewsets.ViewSet):
         Point d'entrée HTMX pour sauvegarder les modifications du custom_form.
         HTMX endpoint to save changes to custom_form JSON fields.
         """
-        if not self._check_tenant_admin(request):
-            return HttpResponse(_("Accès refusé"), status=403)
-
         membership_uuid = uuid.UUID(pk)
         membership = get_object_or_404(Membership, uuid=membership_uuid)
 
@@ -6132,9 +6100,6 @@ class MembershipMVT(viewsets.ViewSet):
         Point d'entrée HTMX pour afficher le mini-formulaire d'ajout d'un champ libre.
         HTMX endpoint to display the form for adding a free-form custom field.
         """
-        if not self._check_tenant_admin(request):
-            return HttpResponse(_("Accès refusé"), status=403)
-
         membership_uuid = uuid.UUID(pk)
         membership = get_object_or_404(Membership, uuid=membership_uuid)
 
@@ -6153,9 +6118,6 @@ class MembershipMVT(viewsets.ViewSet):
         Permet d'ajouter une paire clé/valeur qui n'est pas définie dans ProductFormField.
         Allows adding a key/value pair not defined in ProductFormField.
         """
-        if not self._check_tenant_admin(request):
-            return HttpResponse(_("Accès refusé"), status=403)
-
         membership_uuid = uuid.UUID(pk)
         membership = get_object_or_404(Membership, uuid=membership_uuid)
 
@@ -6796,6 +6758,10 @@ class MembershipMVT(viewsets.ViewSet):
         return HttpResponse("")
 
     def get_permissions(self):
+        # Cette liste est le SEUL contrôle de droits des actions d'admin : les vues
+        # ne revérifient rien. Toute nouvelle action d'admin doit y être ajoutée.
+        # La règle est celle de l'admin Unfold : superuser, ou admin actif du lieu.
+        # / This list is the ONLY rights check of the admin actions. Add every new one.
         if self.action in [
             'invoice_to_mail', 'admin_accept',
             'admin_edit_json_form', 'admin_cancel_edit', 'admin_change_json_form',

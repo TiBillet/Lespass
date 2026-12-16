@@ -619,7 +619,7 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
 
     def test_enregistrer_en_attente_depuis_la_fiche_programme_les_annonces(self):
         """
-        Mastodon connecté, textes prêts : enregistrer la fiche en « En attente »
+        Mastodon connecté, textes prêts : enregistrer la fiche en « À programmer »
         programme les annonces. Le statut passe à « Programmée ». Un message de succès
         nomme l'événement et mène à la liste des publications, cherchée sur son nom.
         Le formulaire complet est posté, comme le fait le navigateur.
@@ -639,7 +639,7 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         # / Opening the page creates the preparation and its texts.
         client_de_l_admin.get(adresse_de_la_fiche)
         donnees_postees = self.donnees_postees_de_la_fiche(
-            evenement, Event.COMMUNICATION_A_FAIRE
+            evenement, Event.COMMUNICATION_A_PROGRAMMER
         )
 
         reponse = client_de_l_admin.post(adresse_de_la_fiche, donnees_postees)
@@ -667,10 +667,10 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
 
     def test_un_refus_de_programmation_nomme_l_evenement_avec_un_lien(self):
         """
-        Événement enregistré non publié en « En attente » : un seul message d'erreur,
+        Événement enregistré non publié en « À programmer » : un seul message d'erreur,
         qui nomme l'événement en lien vers son onglet « Réseaux sociaux » et liste ce
         qui manque. Rien n'est programmé.
-        / Saved unpublished as "pending": one error message, naming the event with a
+        / Saved unpublished as "to schedule": one error message, naming the event with a
         link to its tab and listing what is missing.
         """
         self.connecter_mastodon()
@@ -682,7 +682,7 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         )
         client_de_l_admin.get(adresse_de_la_fiche)
         donnees_postees = self.donnees_postees_de_la_fiche(
-            evenement, Event.COMMUNICATION_A_FAIRE, publie=False
+            evenement, Event.COMMUNICATION_A_PROGRAMMER, publie=False
         )
 
         reponse = client_de_l_admin.post(adresse_de_la_fiche, donnees_postees)

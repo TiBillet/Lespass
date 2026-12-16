@@ -221,8 +221,8 @@ def prevenir_les_admins_si_le_post_d_annonce_echoue(publication):
 
 def passer_l_evenement_a_faite_s_il_ne_reste_rien_de_prevu(event):
     """
-    L'événement « Programmée » qui n'a plus aucune Publication prévue passe à « Faite ».
-    / A scheduled event with no planned Publication left becomes "done".
+    L'événement « Programmée » qui n'a plus aucune Publication prévue passe à « Publiée ».
+    / A scheduled event with no planned Publication left becomes "published".
 
     LOCALISATION : reseaux_sociaux/publication.py
 
@@ -300,7 +300,7 @@ def publier_une_annonce(publication_uuid):
          -> « échec », sans appel au réseau ni e-mail, sans toucher au statut.
        - L'événement a commencé -> « échec » (« Trop tard »), sans appel au réseau.
          Le statut ne revient PAS à « Com' à faire » : relancer ne servirait à
-         rien. L'événement « Programmée » sans autre annonce prévue passe à « Faite »
+         rien. L'événement « Programmée » sans autre annonce prévue passe à « Publiée »
          (pas pour une copie Mobilizon, qui ne touche pas le statut).
        - Sinon, la Publication passe à « En cours ».
     2. Publier. Mobilizon : publier_la_copie_mobilizon() crée la copie, écrit le
@@ -318,9 +318,12 @@ def publier_une_annonce(publication_uuid):
        Sans aucune image, c'est un échec : Instagram ne publie pas de texte seul.
        Une story n'a pas de permalink : son lien est la page des stories du compte.
     3. Succès -> « publiée », avec le lien et l'identifiant du post ; l'événement
-       « Programmée » sans autre annonce prévue passe à « Faite ».
-       Erreur du réseau -> « échec », avec le message, et l'événement revient à
-       « Com' à faire ». Pas de nouvel essai automatique.
+       « Programmée » sans autre annonce prévue passe à « Publiée ».
+       Erreur du réseau -> « échec », avec le message, et l'événement passe à
+       « En erreur ». Pas de nouvel essai automatique : une personne repasse
+       l'événement à « À programmer ». Les autres annonces prévues partent à leur
+       heure. L'échec apparaît dans le récap du matin (Administration/recap_quotidien.py,
+       rubrique « Communication publiée »).
        Un post « avant l'événement » en échec (erreur du réseau ou « Trop tard »)
        envoie un e-mail aux admins du lieu (prevenir_les_admins_si_le_post_d_annonce_echoue).
 
@@ -578,9 +581,9 @@ def publier_une_annonce(publication_uuid):
             publication.save(update_fields=["etat", "message_d_erreur", "traitee_le"])
 
             Event.objects.filter(pk=event.pk).update(
-                statut_communication=Event.COMMUNICATION_A_FAIRE
+                statut_communication=Event.COMMUNICATION_EN_ERREUR
             )
-        event.statut_communication = Event.COMMUNICATION_A_FAIRE
+        event.statut_communication = Event.COMMUNICATION_EN_ERREUR
         prevenir_les_admins_si_le_post_d_annonce_echoue(publication)
         return
 

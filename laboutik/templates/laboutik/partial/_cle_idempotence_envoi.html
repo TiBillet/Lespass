@@ -1,0 +1,19 @@
+{% comment %}
+NOUVELLE CLE D'IDEMPOTENCE DES ENVOIS DU PANIER (hors bande)
+/ New idempotency key for cart sends (out-of-band)
+
+LOCALISATION : laboutik/templates/laboutik/partial/_cle_idempotence_envoi.html
+
+htmx remplace le champ #addition-cle-envoi de #addition-form (cotton/addition.html).
+Ajoute a la reponse de chaque envoi reussi : « Ajouter a la table » et « Mettre en
+pause » (laboutik/views.py, _ajouter_la_cle_d_envoi_suivante). Le panier suivant
+part donc avec une nouvelle cle. Si la reponse se perd, l'ancienne cle reste : un
+2e appui est reconnu comme le meme envoi et n'ecrit rien une 2e fois.
+/ Added to each successful send. If the response is lost, the old key stays and a
+second tap is recognised as the same send.
+{% endcomment %}
+<input type="hidden"
+       id="addition-cle-envoi"
+       name="cle_idempotence_envoi"
+       value="{{ cle_idempotence_envoi }}"
+       hx-swap-oob="true" />

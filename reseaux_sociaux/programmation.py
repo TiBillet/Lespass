@@ -317,23 +317,30 @@ def synchroniser_les_publications(event, la_date_a_change):
     Appelée après chaque enregistrement de l'événement dans l'admin.
 
     LA MACHINE D'ÉTATS (statut de communication) :
-    - « Pas besoin » (N) ou « Faite » (F) : les Publication prévues sont supprimées ;
-    - « En attente » (A) : on vérifie, puis on programme. Le statut passe à « Programmée »,
-      ou à « Faite » s'il ne reste aucune annonce à créer ;
+    - « Pas besoin » (N), « Com' à faire » (A) ou « Publiée » (F) : les Publication
+      prévues sont supprimées. « Com' à faire » ne programme jamais : on attend les
+      images et les textes ;
+    - « À programmer » (R) : on vérifie, puis on programme. Le statut passe à
+      « Programmée », ou à « Publiée » s'il ne reste aucune annonce à créer ;
     - « Programmée » (P), événement dépublié ou archivé : les Publication prévues sont
-      supprimées, le statut revient à « En attente » ;
-    - « Programmée » (P) et la date a changé : on reprogramme, comme pour « En attente ».
+      supprimées, le statut revient à « Com' à faire ». Une personne le repassera à
+      « À programmer » quand l'événement sera de nouveau visible ;
+    - « Programmée » (P) et la date a changé : on reprogramme, comme pour « À programmer » ;
+    - « En erreur » (E) : rien n'est programmé. Les annonces prévues restantes partent
+      à leur heure. Si la date a changé, elles sont supprimées : elles ont été
+      calculées pour l'ancienne date. Pour relancer, une personne repasse
+      l'événement à « À programmer ».
 
     PROGRAMMER :
     1. verifier_avant_de_programmer() : s'il y a des erreurs, on les renvoie. Depuis
-       « En attente », on ne touche à rien. Depuis « Programmée » (date changée), les
-       Publication prévues sont supprimées et le statut revient à « En attente » ;
+       « À programmer », on ne touche à rien. Depuis « Programmée » (date changée), les
+       Publication prévues sont supprimées et le statut passe à « En erreur » ;
     2. on supprime les Publication prévues ;
     3. on crée une Publication par annonce de calculer_les_annonces(), sauf si le couple
        (réseau, moment) a déjà une Publication publiée ou « En cours » : une annonce
        ne part jamais deux fois ;
     4. le statut passe à « Programmée » si au moins une Publication est créée, sinon
-       à « Faite ».
+       à « Publiée ».
 
     Une Publication publiée, en cours ou en échec n'est jamais supprimée : elle reste
     pour l'historique.
@@ -357,15 +364,29 @@ def synchroniser_les_publications(event, la_date_a_change):
     )
     statut = event.statut_communication
 
-    # « Pas besoin » ou « Faite » : plus rien ne doit partir.
-    # / "No need" or "Done": nothing must be sent anymore.
-    if statut in (Event.COMMUNICATION_PAS_BESOIN, Event.COMMUNICATION_FAITE):
+    # « Pas besoin », « Com' à faire » ou « Publiée » : plus rien ne doit partir.
+    # / "No need", "To do" or "Published": nothing must be sent anymore.
+    statuts_sans_aucune_annonce = (
+        Event.COMMUNICATION_PAS_BESOIN,
+        Event.COMMUNICATION_A_FAIRE,
+        Event.COMMUNICATION_FAITE,
+    )
+    if statut in statuts_sans_aucune_annonce:
         publications_prevues_de_l_evenement.delete()
         return []
 
+    # « En erreur » : on ne programme rien. Les annonces prévues restantes partent à
+    # leur heure, sauf si la date a changé : elles visaient l'ancienne date.
+    # / In error: nothing is scheduled. Remaining planned announcements still go,
+    # unless the date changed.
+    if statut == Event.COMMUNICATION_EN_ERREUR:
+        if la_date_a_change:
+            publications_prevues_de_l_evenement.delete()
+        return []
+
     # « Programmée » mais dépublié ou archivé : on retire les annonces prévues,
-    # et le statut revient à « En attente ».
-    # / Scheduled but unpublished or archived: planned announcements removed, back to pending.
+    # et le statut revient à « Com' à faire ».
+    # / Scheduled but unpublished or archived: planned announcements removed, back to "to do".
     l_evenement_est_visible = event.published and not event.archived
     if statut == Event.COMMUNICATION_PROGRAMMEE and not l_evenement_est_visible:
         with transaction.atomic():
@@ -376,7 +397,7 @@ def synchroniser_les_publications(event, la_date_a_change):
         event.statut_communication = Event.COMMUNICATION_A_FAIRE
         return []
 
-    il_faut_programmer = statut == Event.COMMUNICATION_A_FAIRE or (
+    il_faut_programmer = statut == Event.COMMUNICATION_A_PROGRAMMER or (
         statut == Event.COMMUNICATION_PROGRAMMEE and la_date_a_change
     )
     if not il_faut_programmer:
@@ -387,16 +408,18 @@ def synchroniser_les_publications(event, la_date_a_change):
     if erreurs:
         # « Programmée » dont la date a changé, mais la reprogrammation est refusée :
         # les annonces prévues ont été calculées pour l'ancienne date. On les
-        # supprime, sinon elles partiraient quand même. Le statut revient à
-        # « En attente ». Pour « En attente », on ne touche à rien.
-        # / Scheduled, date changed, but refused: old-date announcements removed, back to pending.
+        # supprime, sinon elles partiraient quand même. Le statut passe à
+        # « En erreur ». Pour « À programmer », on ne touche à rien : la personne
+        # voit les erreurs à l'écran et corrige.
+        # / Scheduled, date changed, but refused: old-date announcements removed,
+        # status set to "in error".
         if statut == Event.COMMUNICATION_PROGRAMMEE:
             with transaction.atomic():
                 publications_prevues_de_l_evenement.delete()
                 Event.objects.filter(pk=event.pk).update(
-                    statut_communication=Event.COMMUNICATION_A_FAIRE
+                    statut_communication=Event.COMMUNICATION_EN_ERREUR
                 )
-            event.statut_communication = Event.COMMUNICATION_A_FAIRE
+            event.statut_communication = Event.COMMUNICATION_EN_ERREUR
         return erreurs
 
     annonces = calculer_les_annonces(event, configuration_reseaux, timezone.now())
@@ -438,7 +461,7 @@ def synchroniser_les_publications(event, la_date_a_change):
             )
             nombre_de_publications_creees += 1
 
-        # Au moins une annonce créée : « Programmée ». Aucune : « Faite ». Une
+        # Au moins une annonce créée : « Programmée ». Aucune : « Publiée ». Une
         # « Programmée » sans annonce prévue ne changerait plus jamais de statut.
         # / At least one created: scheduled. None: done.
         if nombre_de_publications_creees > 0:

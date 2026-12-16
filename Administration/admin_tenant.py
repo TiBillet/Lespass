@@ -5109,11 +5109,11 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
     def formfield_for_choice_field(self, db_field, request, **kwargs):
         """
         Restreint les choix du « Statut de la com' » quand le module
-        « Réseaux sociaux » est éteint : « Pas besoin », « À faire » et « Faite ».
-        « Programmée » n'a pas de sens sans le module : rien ne publie.
-        Avec le module, les quatre statuts sont proposés.
-        / Without the social networks module, "No need", "To do" and "Done" are
-        offered: "Scheduled" means nothing without the module.
+        « Réseaux sociaux » est éteint : « Pas besoin », « Com' à faire » et « Publiée ».
+        « À programmer », « Programmée » et « En erreur » n'ont pas de sens sans le
+        module : rien ne publie. Avec le module, les six statuts sont proposés.
+        / Without the social networks module, "No need", "To do" and "Published" are
+        offered: the other statuses mean nothing without the module.
 
         LOCALISATION : Administration/admin_tenant.py
 
@@ -5125,19 +5125,26 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         if champ_est_le_statut_de_communication:
             module_reseaux_sociaux_actif = Configuration.get_solo().module_reseaux_sociaux
 
-            # Si un événement du lieu est déjà « Programmée », « Programmée » reste
-            # proposé. Sinon son menu n'aurait pas sa valeur : le navigateur enverrait
-            # le premier choix et l'enregistrement effacerait le statut sans prévenir.
-            # / If an event is already scheduled, keep "Scheduled": otherwise saving
-            # would silently reset its status.
-            un_evenement_est_programme = Event.objects.filter(
-                statut_communication=Event.COMMUNICATION_PROGRAMMEE
+            statuts_reserves_au_module = [
+                Event.COMMUNICATION_A_PROGRAMMER,
+                Event.COMMUNICATION_PROGRAMMEE,
+                Event.COMMUNICATION_EN_ERREUR,
+            ]
+
+            # Si un événement du lieu a déjà un de ces statuts (le module a été éteint
+            # après coup), tous les choix restent proposés. Sinon son menu n'aurait
+            # pas sa valeur : le navigateur enverrait le premier choix et
+            # l'enregistrement effacerait le statut sans prévenir.
+            # / If an event already has one of these statuses, keep every choice:
+            # otherwise saving would silently reset its status.
+            un_evenement_a_un_statut_du_module = Event.objects.filter(
+                statut_communication__in=statuts_reserves_au_module
             ).exists()
 
-            if not module_reseaux_sociaux_actif and not un_evenement_est_programme:
+            if not module_reseaux_sociaux_actif and not un_evenement_a_un_statut_du_module:
                 choix_sans_le_module = []
                 for valeur_du_choix, libelle_du_choix in Event.CHOIX_DU_STATUT_DE_COMMUNICATION:
-                    if valeur_du_choix != Event.COMMUNICATION_PROGRAMMEE:
+                    if valeur_du_choix not in statuts_reserves_au_module:
                         choix_sans_le_module.append((valeur_du_choix, libelle_du_choix))
                 kwargs["choices"] = choix_sans_le_module
         return super().formfield_for_choice_field(db_field, request, **kwargs)

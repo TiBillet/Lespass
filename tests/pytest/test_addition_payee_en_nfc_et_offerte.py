@@ -31,6 +31,7 @@ Lancer / Run : poetry run pytest tests/pytest/test_addition_payee_en_nfc_et_offe
 import uuid as uuid_module
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from django.utils import translation
@@ -154,6 +155,46 @@ def ligne_du_tarif(vente, tarif):
 # --------------------------------------------------------------------------
 # Cashless / Cashless card
 # --------------------------------------------------------------------------
+
+
+def test_une_table_encaissee_ailleurs_pendant_la_lecture_du_solde_n_est_pas_debitee(salle):
+    """
+    La carte du client n'a rien en local : l'ancien Fedow paie tout. Pendant la
+    lecture de son solde (appel reseau), un autre terminal encaisse la table. Le
+    paiement est refuse AVANT le debit reseau : la carte n'est pas debitee sans vente.
+    / While the old Fedow balance is read, another terminal settles the table: the
+    payment is refused BEFORE the network debit.
+    """
+    envoyer_a_la_table(salle, [(salle.biere, 1)])
+    vente_de_l_addition = vente_de_l_addition_de_la_table(salle.table)
+    carte_du_client = creer_une_carte_nfc_chargee(salle.lieu, solde_en_centimes=0)
+
+    def solde_lu_pendant_qu_un_autre_terminal_encaisse(carte):
+        # Pendant cet appel reseau, un autre terminal encaisse la table.
+        # `.update()` : seul le statut change, comme vu par ce terminal.
+        # / During this network call, another terminal settles the table.
+        Vente.objects.filter(pk=vente_de_l_addition.pk).update(
+            statut=Vente.Statut.REGLEE
+        )
+        return (10000, True)
+
+    with (
+        mock.patch(
+            "laboutik.views.lire_depensable_fed_frais",
+            side_effect=solde_lu_pendant_qu_un_autre_terminal_encaisse,
+        ),
+        mock.patch("laboutik.views._debiter_legacy") as debit_sur_l_ancien_fedow,
+        mock.patch("laboutik.views.FedowConfig") as configuration_fedow,
+        mock.patch("laboutik.views.FedowAPI"),
+    ):
+        configuration_fedow.get_solo.return_value.can_fedow.return_value = False
+        reponse = payer_la_table(
+            salle, "nfc", 500, autres_champs={"tag_id": carte_du_client.tag_id}
+        )
+
+    assert debit_sur_l_ancien_fedow.call_count == 0
+    assert reponse.status_code == 400
+    assert "Cette table vient d" in reponse.content.decode()
 
 
 def test_une_table_se_paie_en_nfc_sans_nouvelle_ligne(salle):

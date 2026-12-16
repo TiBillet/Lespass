@@ -56,7 +56,12 @@ from django.utils.translation import gettext as _
 from BaseBillet.models import LigneArticle, Product, SaleOrigin
 from BaseBillet.models_vente import PartDesArticles, Reglement, Vente
 from BaseBillet.services_vente import annuler_vente, ouvrir_vente
-from laboutik.validation_des_lignes import prevenir_les_caisses_du_stock_libere
+from inventaire.models import TypeMouvement, stock_suivi_du_produit_ou_none
+from inventaire.services import StockService
+from laboutik.validation_des_lignes import (
+    prevenir_les_caisses_du_stock_libere,
+    quantite_de_stock_d_une_ligne,
+)
 from laboutik.models import ImprimanteDeCategorie, Table
 
 # Methodes de caisse des recharges : elles demandent la carte du client.
@@ -610,6 +615,43 @@ def noms_des_imprimantes_desactivees(uuids_des_envois):
     return sorted(set(noms_trouves))
 
 
+def l_addition_a_change_depuis_sa_lecture(table, vente, total_de_l_addition_lu_centimes):
+    """
+    Vrai si l'addition a ete encaissee, partagee ou modifiee depuis que le paiement
+    l'a lue. Controle SANS verrou, fait juste avant un debit sur l'ancien Fedow.
+    / True if the bill was settled, shared or changed since the payment read it.
+    Unlocked check, made right before a debit on the old Fedow.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Le debit sur l'ancien Fedow est un appel reseau : il se fait HORS de la
+    transaction du paiement. Si l'addition a bouge (autre terminal), le paiement
+    echouerait ensuite sous verrou (reprendre_la_vente_de_l_addition), mais la carte
+    serait deja debitee, sans vente. Ce controle refuse AVANT le debit dans le cas
+    courant. Il ne remplace pas celui sous verrou : les memes regles y sont
+    relues, et elles seules font foi.
+    / Refuses before the network debit in the usual case. The locked check in
+    reprendre_la_vente_de_l_addition still applies and is the one that counts.
+
+    Appelee par / Called by : laboutik/views.py (_refus_si_l_addition_a_bouge_avant_le_debit)
+
+    :param table: la `Table` de l'addition
+    :param vente: la `Vente` de l'addition, lue au debut du paiement
+    :param total_de_l_addition_lu_centimes: le total lu par le paiement
+    :return: bool
+    """
+    vente.refresh_from_db(fields=["statut"])
+    if vente.statut != Vente.Statut.EN_ATTENTE:
+        return True
+
+    une_part_est_deja_payee = Reglement.objects.filter(vente=vente).exists()
+    if une_part_est_deja_payee:
+        return True
+
+    total_de_l_addition_relu = resume_de_l_addition(table)["total_centimes"]
+    return total_de_l_addition_relu != total_de_l_addition_lu_centimes
+
+
 def reprendre_la_vente_de_l_addition(
     table,
     vente,
@@ -797,6 +839,52 @@ def additions_de_tables_non_encaissees():
     return additions
 
 
+def _sortir_le_stock_de_l_addition_en_perte(vente, table):
+    """
+    Sort en perte le stock des articles d'une addition abandonnee.
+    / Takes the stock of an abandoned bill's items out as a loss.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Une ligne O d'une addition reserve son stock, sans le sortir. A l'abandon, les
+    articles ont ete servis mais pas payes : chaque ligne d'un produit au stock
+    suivi sort en « Perte/casse » (StockService.creer_mouvement), avec la meme
+    quantite que l'encaissement aurait sortie (quantite_de_stock_d_une_ligne).
+    Un retour de consigne ne sort rien, comme a l'encaissement.
+    / Each line of a tracked product leaves as a loss, same quantity as a sale.
+
+    A appeler DANS la transaction de l'abandon, avant `annuler_vente`.
+    Appelee par / Called by : abandonner_les_additions_ouvertes()
+
+    :param vente: la `Vente` EN_ATTENTE de l'addition (verrouillee)
+    :param table: la `Table` de l'addition (pour le motif)
+    """
+    lignes_de_l_addition = (
+        LigneArticle.objects.filter(vente=vente, status=LigneArticle.CREATED)
+        .select_related("pricesold__price", "pricesold__productsold__product")
+        .order_by("datetime", "uuid")
+    )
+    motif_de_la_perte = _("Addition abandonnée à la clôture : %(table)s") % {
+        "table": table.name
+    }
+    for ligne in lignes_de_l_addition:
+        produit = ligne.pricesold.productsold.product
+        if produit.methode_caisse == Product.RETOUR_CONSIGNE:
+            continue
+        stock_du_produit = stock_suivi_du_produit_ou_none(produit)
+        if stock_du_produit is None:
+            continue
+        quantite_perdue = quantite_de_stock_d_une_ligne(
+            ligne, ligne.pricesold.price.contenance
+        )
+        StockService.creer_mouvement(
+            stock_du_produit,
+            TypeMouvement.PE,
+            quantite_perdue,
+            motif=motif_de_la_perte,
+        )
+
+
 def abandonner_les_additions_ouvertes():
     """
     Cloture forcee : les additions de table non encaissees sont abandonnees.
@@ -806,11 +894,14 @@ def abandonner_les_additions_ouvertes():
 
     Pour chaque addition : la vente est annulee (ses lignes restent dans une vente
     ANNULEE, que les rapports ne lisent pas), la table redevient LIBRE si elle ne
-    doit plus rien. Rien a remettre en stock : les lignes
-    d'une vente non encaissee sont au statut O, leur stock n'est jamais sorti
-    (laboutik/validation_des_lignes.py). Leur reservation disparait avec la vente.
-    / Each bill: sale cancelled, table FREE if nothing else is due.
-    Nothing to restore: an unsettled sale's lines never took their stock out.
+    doit plus rien.
+    STOCK : les articles d'une addition abandonnee ont ete servis, mais jamais
+    payes. Leur stock sort en PERTE (mouvement « Perte/casse », motif = la table).
+    Les lignes d'une vente non encaissee sont au statut O : leur stock etait
+    seulement reserve (laboutik/validation_des_lignes.py). Sans cette perte,
+    l'inventaire compterait encore des articles qui ont ete consommes.
+    / Each bill: sale cancelled, table FREE if nothing else is due. Its served but
+    unpaid items leave the stock as a LOSS: their stock was only reserved.
 
     La vente est relue SOUS VERROU (table, puis vente : meme ordre que les paiements).
     La cloture a fait ses controles avant de creer la J, sans verrou : entre-temps, un
@@ -840,6 +931,7 @@ def abandonner_les_additions_ouvertes():
                 ventes_epargnees.append(vente)
                 continue
 
+            _sortir_le_stock_de_l_addition_en_perte(vente, table)
             annuler_vente(vente)
             prevenir_les_caisses_du_stock_libere(vente)
 

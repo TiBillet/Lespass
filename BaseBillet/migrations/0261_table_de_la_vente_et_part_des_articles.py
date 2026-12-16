@@ -3,7 +3,7 @@ Caisse LaBoutik : table de la vente, part des articles, fin de l'imprimante par
 categorie.
 / LaBoutik register: sale's table, articles share, end of the per-category printer.
 
-LOCALISATION : BaseBillet/migrations/0258_table_de_la_vente_et_part_des_articles.py
+LOCALISATION : BaseBillet/migrations/0261_table_de_la_vente_et_part_des_articles.py
 
 1. CategorieProduct.printer est supprime. L'imprimante de preparation se regle
    maintenant par categorie ET par point de vente (laboutik.ImprimanteDeCategorie).
@@ -24,7 +24,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("BaseBillet", "0257_event_invitation_benevolat"),
+        ("BaseBillet", "0260_texte_mail_adhesion_par_produit"),
         # La copie des imprimantes lit CategorieProduct.printer : elle passe avant.
         # / The printer copy reads CategorieProduct.printer: it runs first.
         ("laboutik", "0010_imprimante_de_categorie_et_suppression_des_commandes"),

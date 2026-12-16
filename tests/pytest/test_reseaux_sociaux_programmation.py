@@ -358,11 +358,11 @@ class TestLaProgrammation(ProgrammationTestCase):
 
     def test_programmer_passe_le_statut_a_programmee(self):
         """
-        Statut « en attente », textes remplis : cinq annonces prévues, statut « programmée ».
+        Statut « à programmer », textes remplis : cinq annonces prévues, statut « programmée ».
         / Pending status, texts filled: five planned announcements, status scheduled.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
 
@@ -378,11 +378,11 @@ class TestLaProgrammation(ProgrammationTestCase):
 
     def test_programmer_sans_texte_renvoie_une_erreur_et_ne_cree_rien(self):
         """
-        Texte Mastodon vide : une erreur, aucune Publication, statut toujours « en attente ».
-        / Empty Mastodon text: one error, no Publication, status still pending.
+        Texte Mastodon vide : une erreur, aucune Publication, statut toujours « à programmer ».
+        / Empty Mastodon text: one error, no Publication, status still "to schedule".
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         preparation = self.creer_une_preparation_complete(evenement)
         preparation.texte_mastodon = ""
@@ -392,16 +392,16 @@ class TestLaProgrammation(ProgrammationTestCase):
 
         assert len(erreurs) == 1
         assert Publication.objects.filter(event=evenement).count() == 0
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_PROGRAMMER
 
     def test_programmer_sans_preparation_renvoie_une_erreur(self):
         """
-        Passé « en attente » depuis la liste, sans jamais ouvrir la fiche : une
+        Passé « à programmer » depuis la liste, sans jamais ouvrir la fiche : une
         erreur, aucune Publication, et aucune préparation créée à la place de l'admin.
-        / Set to pending from the list, never opened: one error, nothing created.
+        / Set to "to schedule" from the list, never opened: one error, nothing created.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
 
         erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -410,7 +410,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         assert "n'ont jamais été préparés : ouvrez la fiche de l'événement" in erreurs[0]
         assert Publication.objects.filter(event=evenement).count() == 0
         assert PreparationCommunication.objects.filter(event=evenement).count() == 0
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_PROGRAMMER
 
     def test_une_description_courte_vide_utilisee_par_un_modele_bloque_la_programmation(
         self,
@@ -423,7 +423,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         self.configuration_reseaux.modele_texte_mastodon = "{nom}\n{description_courte}"
         self.configuration_reseaux.save()
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         Event.objects.filter(pk=evenement.pk).update(short_description="")
         evenement.refresh_from_db()
@@ -446,7 +446,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         self.configuration_reseaux.modele_texte_relance_mastodon = "{nom} ce soir"
         self.configuration_reseaux.save()
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         Event.objects.filter(pk=evenement.pk).update(
             short_description="", long_description=""
@@ -470,7 +470,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         )
         self.configuration_reseaux.save()
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         Event.objects.filter(pk=evenement.pk).update(long_description="<p> </p>")
         evenement.refresh_from_db()
@@ -487,7 +487,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Unpublished event: one error, no Publication.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
         Event.objects.filter(pk=evenement.pk).update(published=False)
@@ -509,7 +509,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         self.configuration_reseaux.instagram_jeton = None
         self.configuration_reseaux.save()
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
 
@@ -524,7 +524,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Instagram connected, no image: one error, no Publication.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
 
@@ -542,7 +542,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         error, the announcements are scheduled.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         preparation = self.creer_une_preparation_complete(evenement)
         preparation.image_post = "reseaux_sociaux/remplacements/image-du-post.jpg"
@@ -562,7 +562,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / No event or venue image, a post image only: one error about the story.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         preparation = self.creer_une_preparation_complete(evenement)
         preparation.image_post = "reseaux_sociaux/remplacements/image-du-post.jpg"
@@ -583,7 +583,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         nor recreates it.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
         annonce_en_cours = Publication.objects.create(
@@ -617,7 +617,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / The Mastodon "before" post is already published: it is not created again.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
         Publication.objects.create(
@@ -651,7 +651,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / Scheduled then "no need": planned announcements go, the published one stays.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -681,13 +681,13 @@ class TestLaProgrammation(ProgrammationTestCase):
             == 1
         )
 
-    def test_depublier_un_evenement_programme_le_remet_en_attente(self):
+    def test_depublier_un_evenement_programme_le_remet_en_com_a_faire(self):
         """
-        Un événement « programmée » dépublié : plus d'annonce prévue, statut « en attente ».
-        / A scheduled event unpublished: no planned announcement, status pending.
+        Un événement « programmée » dépublié : plus d'annonce prévue, statut « com' à faire ».
+        / A scheduled event unpublished: no planned announcement, status "to do".
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -713,7 +713,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / A scheduled event postponed by 10 days: planned announcements follow.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -764,7 +764,7 @@ class TestLaProgrammation(ProgrammationTestCase):
         / All five announcements already published: nothing created, status done.
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
         couples_deja_publies = [
@@ -820,12 +820,12 @@ class TestLaProgrammation(ProgrammationTestCase):
         """
         Un événement « programmée » change de date, mais un texte est vide : la
         reprogrammation est refusée. Les annonces calculées pour l'ancienne date
-        sont supprimées, et le statut revient à « en attente ».
+        sont supprimées, et le statut passe à « en erreur ».
         / A scheduled event's date changes but a text is empty: old announcements
-        are removed and the status goes back to pending.
+        are removed and the status becomes "in error".
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         preparation = self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -844,16 +844,16 @@ class TestLaProgrammation(ProgrammationTestCase):
             ).count()
             == 0
         )
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
-        assert evenement.statut_communication == Event.COMMUNICATION_A_FAIRE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ERREUR
+        assert evenement.statut_communication == Event.COMMUNICATION_EN_ERREUR
 
-    def test_archiver_un_evenement_programme_le_remet_en_attente(self):
+    def test_archiver_un_evenement_programme_le_remet_en_com_a_faire(self):
         """
-        Un événement « programmée » archivé : plus d'annonce prévue, statut « en attente ».
-        / A scheduled event archived: no planned announcement, status pending.
+        Un événement « programmée » archivé : plus d'annonce prévue, statut « com' à faire ».
+        / A scheduled event archived: no planned announcement, status "to do".
         """
         evenement = self.creer_un_evenement(
-            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
         )
         self.creer_une_preparation_complete(evenement)
         synchroniser_les_publications(evenement, la_date_a_change=False)
@@ -871,3 +871,82 @@ class TestLaProgrammation(ProgrammationTestCase):
         )
         assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
         assert evenement.statut_communication == Event.COMMUNICATION_A_FAIRE
+
+    def test_com_a_faire_ne_programme_rien(self):
+        """
+        « Com' à faire » : on attend les images et les textes. Même avec des textes
+        remplis, rien n'est programmé, aucune erreur n'est affichée, et le statut
+        ne bouge pas.
+        / "To do": waiting for assets. Nothing is scheduled, no error, status unchanged.
+        """
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_A_FAIRE
+        )
+        self.creer_une_preparation_complete(evenement)
+
+        erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert erreurs == []
+        assert Publication.objects.filter(event=evenement).count() == 0
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+
+    def test_en_erreur_ne_reprogramme_pas_et_garde_les_annonces_prevues(self):
+        """
+        « En erreur » : enregistrer l'événement ne reprogramme rien. Les annonces
+        prévues restantes sont gardées : elles partiront à leur heure.
+        / In error: saving does not reschedule; remaining planned announcements stay.
+        """
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
+        )
+        self.creer_une_preparation_complete(evenement)
+        synchroniser_les_publications(evenement, la_date_a_change=False)
+        nombre_d_annonces_prevues_avant = Publication.objects.filter(
+            event=evenement, etat=Publication.ETAT_PREVUE
+        ).count()
+
+        Event.objects.filter(pk=evenement.pk).update(
+            statut_communication=Event.COMMUNICATION_EN_ERREUR
+        )
+        evenement.statut_communication = Event.COMMUNICATION_EN_ERREUR
+        erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert erreurs == []
+        assert nombre_d_annonces_prevues_avant > 0
+        assert (
+            Publication.objects.filter(
+                event=evenement, etat=Publication.ETAT_PREVUE
+            ).count()
+            == nombre_d_annonces_prevues_avant
+        )
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ERREUR
+
+    def test_en_erreur_avec_une_nouvelle_date_supprime_les_annonces_prevues(self):
+        """
+        « En erreur » et la date change : les annonces prévues visaient l'ancienne
+        date, elles sont supprimées. Le statut reste « en erreur ».
+        / In error and the date changes: old-date announcements are removed.
+        """
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
+        )
+        self.creer_une_preparation_complete(evenement)
+        synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        nouvelle_date = evenement.datetime + timedelta(days=10)
+        Event.objects.filter(pk=evenement.pk).update(
+            datetime=nouvelle_date,
+            statut_communication=Event.COMMUNICATION_EN_ERREUR,
+        )
+        evenement.datetime = nouvelle_date
+        evenement.statut_communication = Event.COMMUNICATION_EN_ERREUR
+        erreurs = synchroniser_les_publications(evenement, la_date_a_change=True)
+
+        assert erreurs == []
+        assert (
+            Publication.objects.filter(
+                event=evenement, etat=Publication.ETAT_PREVUE
+            ).count()
+            == 0
+        )
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ERREUR

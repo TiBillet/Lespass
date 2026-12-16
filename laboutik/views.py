@@ -153,6 +153,7 @@ from laboutik.services_table import (
     articles_panier_de_l_addition,
     cloturer_l_addition,
     envois_a_reimprimer_de_la_table,
+    l_addition_a_change_depuis_sa_lecture,
     l_envoi_demande_une_preparation,
     noms_des_imprimantes_desactivees,
     ouvrir_l_addition_de_la_table,
@@ -3869,8 +3870,11 @@ def _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(viewset, exc):
 
     LOCALISATION : laboutik/views.py
 
-    Appelée par le `handle_exception` des 4 ViewSets de la caisse (Caisse, Paiement,
-    Commande, ArticlePanel). Quand la permission HasResponsableCaisseEnSession
+    Appelée par le `handle_exception` des ViewSets de la caisse qui demandent un
+    responsable : Caisse, Paiement, Partage, VentesEnPause, Commande, ArticlePanel,
+    ModeEdition. Un ViewSet qui exige HasResponsableCaisseEnSession sans ce
+    `handle_exception` laisse ses boutons muets (test :
+    test_caisse_responsable_ouverture.py). Quand la permission HasResponsableCaisseEnSession
     refuse (aucun responsable dans la session, admin du lieu compris), un 403 JSON
     ne s'afficherait pas : htmx ne remplace rien sur un 403, le bouton ne ferait
     rien. Cas réel : le déploiement en plein service, ou un responsable supprimé.
@@ -4514,6 +4518,11 @@ class CaisseViewSet(viewsets.ViewSet):
 
         context = {
             "hostname_client": "",
+            # Cle d'idempotence des envois du panier (« Ajouter a la table », « Mettre
+            # en pause ») : posee dans #addition-form (cotton/addition.html), renouvelee
+            # par chaque envoi reussi. Voir _executer_un_envoi_une_seule_fois().
+            # / Idempotency key of cart sends, renewed by each successful send.
+            "cle_idempotence_envoi": uuid_module.uuid4(),
             "state": state,
             "stateJson": dumps(state),
             # "pv" et "card" : noms courts imposés par les templates cotton et JS existants
@@ -4706,8 +4715,9 @@ class CaisseViewSet(viewsets.ViewSet):
 
         LOCALISATION : laboutik/views.py
 
-        1. Additions non encaissees abandonnees : ventes annulees, commandes CANCEL,
-           tables LIBRES. Le stock n'est pas remis : les articles ont ete servis.
+        1. Additions non encaissees abandonnees : ventes annulees, tables LIBRES.
+           Leurs articles ont ete servis sans etre payes : leur stock sort en perte
+           (services_table._sortir_le_stock_de_l_addition_en_perte).
            Une addition reglee ou partiellement payee entre-temps sur un autre
            terminal est epargnee (services_table.abandonner_les_additions_ouvertes).
         2. Ventes en pause effacees : leurs lignes O et leur vente (rien n'avait ete
@@ -4857,7 +4867,7 @@ class CaisseViewSet(viewsets.ViewSet):
             )
 
         # --- 3 ter. Des tables ne sont pas encaissees ---
-        # Leurs lignes sont deja ecrites et leur stock est sorti. Sans « forcer=1 »,
+        # Leurs lignes sont deja ecrites et leur stock est reserve. Sans « forcer=1 »,
         # on montre les tables au caissier (hx_cloture_tables_ouvertes.html) et rien
         # n'est cloture. Avec, elles sont abandonnees a l'etape 5.
         # / 3c. Unpaid tables: shown to the cashier unless forced; given up at step 5.
@@ -7485,6 +7495,125 @@ def _executer_avec_cle_idempotence(request, fonction_de_paiement):
             curseur.execute(
                 "SELECT pg_advisory_unlock(hashtext(%s))", [numero_de_verrou]
             )
+
+
+def _lire_cle_idempotence_envoi(donnees_post):
+    """
+    Lit la cle d'idempotence d'un envoi du panier.
+    / Reads the idempotency key of a cart send.
+
+    LOCALISATION : laboutik/views.py
+
+    La cle est posee dans #addition-form (champ cle_idempotence_envoi) au rendu de
+    la caisse, puis remplacee apres chaque envoi reussi
+    (partial/_cle_idempotence_envoi.html).
+    / Set at render in #addition-form, replaced after each successful send.
+
+    :param donnees_post: QueryDict du POST
+    :return: uuid.UUID, ou None si absente ou mal formee (page ouverte avant le
+        deploiement)
+    """
+    valeur_recue = donnees_post.get("cle_idempotence_envoi", "")
+    if not valeur_recue:
+        return None
+    try:
+        return uuid_module.UUID(str(valeur_recue))
+    except ValueError:
+        return None
+
+
+def _ajouter_la_cle_d_envoi_suivante(request, reponse):
+    """
+    Ajoute a la reponse une nouvelle cle d'envoi, hors bande.
+    / Appends a new send key to the response, out-of-band.
+
+    LOCALISATION : laboutik/views.py
+
+    Le panier suivant doit partir avec une autre cle : sinon son envoi serait pris
+    pour un 2e appui sur le panier precedent, et il ne serait pas enregistre.
+    / The next cart needs another key, or its send would be taken for a repeat.
+
+    :param request: requete Django
+    :param reponse: HttpResponse de l'envoi
+    :return: la meme reponse, avec le champ hors bande a la fin
+    """
+    reponse_de_la_nouvelle_cle = render(
+        request,
+        "laboutik/partial/_cle_idempotence_envoi.html",
+        {"cle_idempotence_envoi": uuid_module.uuid4()},
+    )
+    reponse.content = (
+        reponse.content.decode() + reponse_de_la_nouvelle_cle.content.decode()
+    ).encode()
+    return reponse
+
+
+def _executer_un_envoi_une_seule_fois(
+    request, fonction_d_envoi, fonction_de_reponse_deja_envoye
+):
+    """
+    Execute un envoi du panier une seule fois par cle d'idempotence.
+    / Runs a cart send only once per idempotency key.
+
+    LOCALISATION : laboutik/views.py
+
+    Appelee par CommandeViewSet (ajouter_a_la_table, envoyer_en_preparation) et
+    VentesEnPauseViewSet.mettre_en_pause.
+
+    LE PROBLEME : en salle, le wifi est souvent faible. Si la reponse d'un envoi se
+    perd, le panier reste plein et le caissier appuie de nouveau. Sans protection,
+    les lignes sont ecrites deux fois : la table paie deux fois, et le stock est
+    reserve deux fois.
+    / Weak wifi: a lost response makes the cashier tap again, writing lines twice.
+
+    LA SOLUTION (meme principe que _executer_avec_cle_idempotence pour le paiement) :
+    1. Un verrou PostgreSQL sur la cle : un 2e envoi attend la fin du 1er.
+    2. Les lignes d'un envoi portent la cle comme uuid_transaction. Si une ligne
+       porte deja cette cle, l'envoi est deja fait : on ne reecrit rien.
+    3. Sinon, on execute l'envoi avec cette cle.
+    4. Un envoi reussi (statut 200) renvoie une nouvelle cle, hors bande, pour le
+       panier suivant.
+    5. On retire le verrou, meme en cas d'erreur (finally).
+    / 1. Lock on the key. 2. A line already carries it: replay nothing. 3. Otherwise
+    send with this key. 4. A successful send returns a new key. 5. Always unlock.
+
+    Sans cle (page ouverte avant le deploiement) : l'envoi se fait sans protection.
+    / No key (page opened before the deployment): sent without protection.
+
+    :param request: requete Django (POST de #addition-form)
+    :param fonction_d_envoi: fonction (request, cle_de_l_envoi) -> HttpResponse
+    :param fonction_de_reponse_deja_envoye: fonction (request) -> HttpResponse, la
+        reponse quand l'envoi est deja enregistre
+    :return: HttpResponse
+    """
+    cle_de_l_envoi = _lire_cle_idempotence_envoi(request.POST)
+    if cle_de_l_envoi is None:
+        return fonction_d_envoi(request, None)
+
+    numero_de_verrou = f"laboutik-envoi:{connection.schema_name}:{cle_de_l_envoi}"
+    with connection.cursor() as curseur:
+        curseur.execute("SELECT pg_advisory_lock(hashtext(%s))", [numero_de_verrou])
+    try:
+        envoi_deja_enregistre = LigneArticle.objects.filter(
+            uuid_transaction=cle_de_l_envoi
+        ).exists()
+        if envoi_deja_enregistre:
+            logger.warning(
+                f"Envoi du panier en double ignore (cle {cle_de_l_envoi}) : "
+                f"les lignes existent deja"
+            )
+            reponse = fonction_de_reponse_deja_envoye(request)
+        else:
+            reponse = fonction_d_envoi(request, cle_de_l_envoi)
+    finally:
+        with connection.cursor() as curseur:
+            curseur.execute(
+                "SELECT pg_advisory_unlock(hashtext(%s))", [numero_de_verrou]
+            )
+
+    if reponse.status_code == 200:
+        _ajouter_la_cle_d_envoi_suivante(request, reponse)
+    return reponse
 
 
 def _diviseur_de_la_quantite_saisie(produit):
@@ -10866,6 +10995,53 @@ def _total_de_l_addition_lu(articles_panier):
     return _calculer_total_panier_centimes(articles_deja_commandes_sur_l_addition)
 
 
+def _refus_si_l_addition_a_bouge_avant_le_debit(request, articles_panier):
+    """
+    Refuse un paiement d'addition de table AVANT un debit sur l'ancien Fedow, si
+    l'addition a bouge depuis sa lecture.
+    / Refuses a table bill payment BEFORE an old-Fedow debit if the bill moved.
+
+    LOCALISATION : laboutik/views.py
+
+    Le debit sur l'ancien Fedow est un appel reseau, hors de la transaction du
+    paiement. Le controle sous verrou (reprendre_la_vente_de_l_addition) arrive
+    apres : s'il echoue, la carte est deja debitee sans vente. Ce controle, sans
+    verrou, evite ce cas quand un autre terminal a deja encaisse, partage ou
+    modifie l'addition (services_table.l_addition_a_change_depuis_sa_lecture).
+    / Old-Fedow debit is a network call outside the payment transaction; this
+    unlocked check avoids a debit without sale in the usual case.
+
+    Appelee par / Called by : _payer_par_nfc(), _executer_paiement_complementaire(),
+    juste avant le premier debit sur l'ancien Fedow.
+
+    :param request: POST de #addition-form
+    :param articles_panier: liste de `_articles_du_panier_et_de_l_addition`
+    :return: reponse d'erreur, ou None si le paiement peut continuer
+    """
+    # Les articles « deja commandes » viennent de l'addition lue au debut du
+    # paiement. Sans eux, ce paiement ne porte pas sur une addition de table.
+    # / "Already ordered" articles come from the bill read at the start.
+    le_paiement_porte_sur_une_addition = False
+    for article in articles_panier:
+        if article.get("deja_commande", False):
+            le_paiement_porte_sur_une_addition = True
+    if not le_paiement_porte_sur_une_addition:
+        return None
+
+    table_de_l_addition, vente_de_l_addition = _addition_de_table_postee(request.POST)
+    # Plus de vente en attente pour cette table : un autre terminal l'a encaissee.
+    # / No pending sale left for this table: another terminal settled it.
+    if vente_de_l_addition is None:
+        return _reponse_table_deja_encaissee(request)
+
+    total_de_l_addition_lu = _total_de_l_addition_lu(articles_panier)
+    if l_addition_a_change_depuis_sa_lecture(
+        table_de_l_addition, vente_de_l_addition, total_de_l_addition_lu
+    ):
+        return _reponse_addition_modifiee(request)
+    return None
+
+
 def _reponse_addition_modifiee(request):
     """
     Message du paiement refuse : l'addition a change sous le verrou de la table.
@@ -13291,6 +13467,13 @@ class PaiementViewSet(viewsets.ViewSet):
         lignes_legacy = []
         transactions_legacy = []
         if legacy_couvre_tout:
+            # Juste avant le debit reseau : l'addition de table n'a pas bouge (autre terminal).
+            # / Right before the network debit: the table bill has not moved.
+            reponse_addition_qui_a_bouge = _refus_si_l_addition_a_bouge_avant_le_debit(
+                request, articles_panier
+            )
+            if reponse_addition_qui_a_bouge is not None:
+                return reponse_addition_qui_a_bouge
             lignes_complement = [t for t in lignes_nfc if t[1] is None]
             try:
                 transactions_legacy = _debiter_legacy(
@@ -14832,6 +15015,13 @@ class PaiementViewSet(viewsets.ViewSet):
                 )
 
             if montant_legacy > 0:
+                # Juste avant le debit reseau : l'addition de table n'a pas bouge (autre terminal).
+                # / Right before the network debit: the table bill has not moved.
+                reponse_addition_qui_a_bouge = _refus_si_l_addition_a_bouge_avant_le_debit(
+                    request, articles_panier
+                )
+                if reponse_addition_qui_a_bouge is not None:
+                    return reponse_addition_qui_a_bouge
                 lignes_pour_fed, lignes_reste = _decouper_lignes_complement(
                     lignes_complement_c1, montant_legacy
                 )
@@ -15453,6 +15643,17 @@ class PaiementViewSet(viewsets.ViewSet):
                 and depensable_legacy_c2 >= total_reste_apres_carte2
             ):
                 montant_legacy_c2 = total_reste_apres_carte2
+            # Un seul controle, avant le 1er debit reseau de cette branche : celui de
+            # carte2, puis celui (differe) de carte1.
+            # / One check, before this branch's first network debit (card2, then card1).
+            if montant_legacy_c2 > 0 or montant_legacy_c1 > 0:
+                # Juste avant le debit reseau : l'addition de table n'a pas bouge (autre terminal).
+                # / Right before the network debit: the table bill has not moved.
+                reponse_addition_qui_a_bouge = _refus_si_l_addition_a_bouge_avant_le_debit(
+                    request, articles_panier
+                )
+                if reponse_addition_qui_a_bouge is not None:
+                    return reponse_addition_qui_a_bouge
             if montant_legacy_c2 > 0:
                 # Les lignes complément (asset=None) de la carte2 sont entièrement couvertes par le FED.
                 # / The card2 complement lines (asset=None) are fully covered by FED.
@@ -18152,6 +18353,16 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
 
     permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
 
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture (voir la fonction).
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
+
     def _message(self, request, texte, type_de_message="warning", action="", statut_http=400):
         """Message dans #messages. / Message in #messages."""
         context_du_message = {
@@ -18206,6 +18417,39 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
            (services_ventes_en_pause.ouvrir_la_vente_en_pause), puis ses lignes O
            (_ecrire_les_lignes_dans_la_vente). Le stock est reserve, pas sorti.
         4. Message de succes ; le bouton Retour vide le panier (manageReset).
+
+        Un 2e appui avec la meme cle (reponse perdue) n'ecrit rien une 2e fois :
+        voir _executer_un_envoi_une_seule_fois.
+        / A second tap with the same key writes nothing twice.
+        """
+        return _executer_un_envoi_une_seule_fois(
+            request,
+            self._mettre_en_pause_avec_la_cle,
+            self._reponse_pause_deja_enregistree,
+        )
+
+    def _reponse_pause_deja_enregistree(self, request):
+        """
+        La pause de ce panier est deja enregistree : on le dit, et le panier se vide.
+        / This cart's pause is already saved: say so, and empty the cart.
+        """
+        return self._message(
+            request,
+            _("Cette vente est déjà en pause. Retrouvez-la dans l'écran Ventes."),
+            type_de_message="success",
+            action="manageReset();",
+            statut_http=200,
+        )
+
+    def _mettre_en_pause_avec_la_cle(self, request, cle_de_l_envoi):
+        """
+        Ecrit la vente en pause. Ses lignes portent la cle de l'envoi
+        (uuid_transaction), ou un nouvel uuid si la page n'a pas de cle.
+        / Writes the paused sale. Its lines carry the send key, or a new uuid.
+
+        :param request: POST de #addition-form
+        :param cle_de_l_envoi: uuid.UUID, ou None
+        :return: HttpResponse (message dans #messages)
         """
         uuid_pv = request.POST.get("uuid_pv")
         try:
@@ -18240,13 +18484,20 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
         if erreurs_stock:
             return self._message(request, _formater_erreurs_stock(erreurs_stock))
 
+        # La cle de l'envoi devient l'uuid_transaction des lignes : c'est la trace
+        # que _executer_un_envoi_une_seule_fois relit.
+        # / The send key becomes the lines' uuid_transaction (the replay trace).
+        uuid_des_lignes = cle_de_l_envoi
+        if uuid_des_lignes is None:
+            uuid_des_lignes = uuid_module.uuid4()
+
         with db_transaction.atomic():
             vente_en_pause = ouvrir_la_vente_en_pause(
                 point_de_vente,
                 _operateur_de_la_caisse(request),
             )
             _ecrire_les_lignes_dans_la_vente(
-                vente_en_pause, articles_du_panier, point_de_vente, uuid_module.uuid4()
+                vente_en_pause, articles_du_panier, point_de_vente, uuid_des_lignes
             )
         reponse = self._message(
             request,
@@ -18357,6 +18608,16 @@ class CommandeViewSet(viewsets.ViewSet):
     """
 
     permission_classes = [HasLaBoutikTerminalAccess, HasResponsableCaisseEnSession]
+
+    def handle_exception(self, exc):
+        # Caisse pas encore ouverte : retour à l'écran d'ouverture (voir la fonction).
+        # / Register not opened yet: back to the opening screen.
+        reponse_caisse_fermee = _renvoyer_vers_l_ecran_d_ouverture_si_caisse_fermee(
+            self, exc
+        )
+        if reponse_caisse_fermee is not None:
+            return reponse_caisse_fermee
+        return super().handle_exception(exc)
 
     # ----------------------------------------------------------------------- #
     #  2 bis. Ajouter le panier de la caisse a l'addition d'une table          #
@@ -18508,8 +18769,19 @@ class CommandeViewSet(viewsets.ViewSet):
 
         Le panier part en preparation par defaut : le serveur commande en un appui.
         Voir _ajouter_le_panier_et_envoyer pour le flux.
+        Un 2e appui avec la meme cle (reponse perdue) n'ecrit rien une 2e fois :
+        voir _executer_un_envoi_une_seule_fois.
+        / A second tap with the same key writes nothing twice.
         """
-        return self._ajouter_le_panier_et_envoyer(request, panier_vide_accepte=False)
+
+        def ajouter_avec_la_cle(request, cle_de_l_envoi):
+            return self._ajouter_le_panier_et_envoyer(
+                request, panier_vide_accepte=False, cle_de_l_envoi=cle_de_l_envoi
+            )
+
+        return _executer_un_envoi_une_seule_fois(
+            request, ajouter_avec_la_cle, self._reponse_envoi_deja_enregistre
+        )
 
     @action(
         detail=False,
@@ -18531,10 +18803,44 @@ class CommandeViewSet(viewsets.ViewSet):
         Accepte un panier vide : la touche rattrape les articles de l'addition qui
         n'ont pas encore ete envoyes.
         Voir _ajouter_le_panier_et_envoyer pour le flux.
+        Meme protection contre un 2e appui que ajouter_a_la_table().
+        / Same protection against a second tap as ajouter_a_la_table().
         """
-        return self._ajouter_le_panier_et_envoyer(request, panier_vide_accepte=True)
 
-    def _ajouter_le_panier_et_envoyer(self, request, panier_vide_accepte):
+        def envoyer_avec_la_cle(request, cle_de_l_envoi):
+            return self._ajouter_le_panier_et_envoyer(
+                request, panier_vide_accepte=True, cle_de_l_envoi=cle_de_l_envoi
+            )
+
+        return _executer_un_envoi_une_seule_fois(
+            request, envoyer_avec_la_cle, self._reponse_envoi_deja_enregistre
+        )
+
+    def _reponse_envoi_deja_enregistre(self, request):
+        """
+        L'envoi de ce panier est deja enregistre : on le dit, avec le bandeau de la
+        table a jour, et le panier se vide.
+        / This cart's send is already saved: say so, with the table banner up to date.
+
+        La reponse du 1er envoi s'est perdue : le bandeau affiche encore l'addition
+        d'avant. On le renvoie donc, comme apres un envoi reussi.
+        / The first response was lost: the banner is stale, so it is sent again.
+        """
+        table, reponse_d_erreur = self._lire_la_table_postee(request)
+        if reponse_d_erreur is not None:
+            return reponse_d_erreur
+        return self._reponse_de_succes_de_table(
+            request,
+            table,
+            _(
+                "Déjà ajouté à la table %(nom)s. Rien n'a été envoyé une deuxième fois."
+            )
+            % {"nom": table.name},
+        )
+
+    def _ajouter_le_panier_et_envoyer(
+        self, request, panier_vide_accepte, cle_de_l_envoi=None
+    ):
         """
         Ajoute le panier a l'addition, puis envoie en preparation ce qui ne l'est pas.
         / Adds the cart to the bill, then sends to preparation what was not sent yet.
@@ -18561,6 +18867,9 @@ class CommandeViewSet(viewsets.ViewSet):
 
         :param request: POST de #addition-form
         :param panier_vide_accepte: False = un panier vide est une erreur
+        :param cle_de_l_envoi: uuid.UUID de #addition-form (cle_idempotence_envoi),
+            ou None. Elle devient l'uuid de l'envoi : c'est la trace que relit
+            _executer_un_envoi_une_seule_fois.
         :return: message de succes ou d'erreur, dans #messages
         """
         point_de_vente, table, articles_du_panier, reponse_d_erreur = (
@@ -18588,9 +18897,13 @@ class CommandeViewSet(viewsets.ViewSet):
                 point_de_vente,
                 _operateur_de_la_caisse(request),
             )
-            # Les lignes d'un envoi partagent son uuid (uuid_transaction).
-            # / A send's lines share its uuid.
-            uuid_de_l_envoi = str(uuid_module.uuid4())
+            # Les lignes d'un envoi partagent son uuid (uuid_transaction) : la cle de
+            # l'envoi, ou un nouvel uuid si la page n'a pas de cle.
+            # / A send's lines share its uuid: the send key, or a new uuid.
+            if cle_de_l_envoi is not None:
+                uuid_de_l_envoi = str(cle_de_l_envoi)
+            else:
+                uuid_de_l_envoi = str(uuid_module.uuid4())
             _ecrire_les_lignes_dans_la_vente(
                 vente_de_l_addition, articles_du_panier, point_de_vente, uuid_de_l_envoi
             )

@@ -11,10 +11,10 @@ LOCALISATION : laboutik/migrations/0010_imprimante_de_categorie_et_suppression_d
    (CategorieProduct.printer) la garde, pour chaque point de vente qui propose cette
    categorie.
 3. Suppression de CommandeSauvegarde et ArticleCommandeSauvegarde. Les ventes en
-   pause utilisent maintenant Vente.table et PartDesArticles (BaseBillet 0258).
+   pause utilisent maintenant Vente.table et PartDesArticles (BaseBillet 0261).
 
-CategorieProduct.printer est supprime ensuite, par BaseBillet 0258.
-/ CategorieProduct.printer is removed afterwards, by BaseBillet 0258.
+CategorieProduct.printer est supprime ensuite, par BaseBillet 0261.
+/ CategorieProduct.printer is removed afterwards, by BaseBillet 0261.
 """
 
 import uuid
@@ -73,10 +73,10 @@ def recopier_les_imprimantes_par_point_de_vente(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        # CategorieProduct.printer existe encore a 0257 : la reprise le lit.
-        # BaseBillet 0258 le supprime APRES cette migration.
-        # / CategorieProduct.printer still exists at 0257: the copy reads it.
-        ("BaseBillet", "0257_event_invitation_benevolat"),
+        # CategorieProduct.printer existe encore a 0260 : la reprise le lit.
+        # BaseBillet 0261 le supprime APRES cette migration.
+        # / CategorieProduct.printer still exists at 0260: the copy reads it.
+        ("BaseBillet", "0260_texte_mail_adhesion_par_produit"),
         ("laboutik", "0009_cacher_les_points_de_vente_cashless"),
     ]
 

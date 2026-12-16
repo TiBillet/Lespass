@@ -225,11 +225,11 @@ class TestPublierUneAnnonce(PublicationTestCase):
         assert "@artiste@pouet.example" in texte_envoye
         assert "{mentions}" not in texte_envoye
 
-    def test_un_echec_remet_l_evenement_en_attente(self):
+    def test_un_echec_met_l_evenement_en_erreur(self):
         """
         Mastodon refuse le post : la Publication passe à « échec » avec le message,
-        et l'événement revient à « Com' à faire ».
-        / Mastodon refuses: the Publication fails with its message, the event goes back to pending.
+        et l'événement passe à « En erreur ».
+        / Mastodon refuses: the Publication fails with its message, the event is in error.
         """
         evenement = self.creer_un_evenement_programme()
         self.creer_une_preparation_avec_une_mention(evenement)
@@ -249,7 +249,7 @@ class TestPublierUneAnnonce(PublicationTestCase):
         assert publication.etat == Publication.ETAT_ECHEC
         assert "401" in publication.message_d_erreur
         assert publication.traitee_le is not None
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ERREUR
 
     def test_l_echec_du_post_d_annonce_previent_les_admins_par_email(self):
         """
@@ -432,7 +432,7 @@ class TestPublierUneAnnonce(PublicationTestCase):
         """
         Le compte Mastodon a été déconnecté après la programmation : rien ne part,
         la Publication passe à « échec » avec un message lisible, et l'événement
-        revient à « Com' à faire ».
+        passe à « En erreur ».
         / Mastodon disconnected after scheduling: nothing goes, the Publication fails
         with a readable message, the event goes back to pending.
         """
@@ -458,7 +458,7 @@ class TestPublierUneAnnonce(PublicationTestCase):
         publication.refresh_from_db()
         assert publication.etat == Publication.ETAT_ECHEC
         assert "Mastodon n'est pas connecté" in publication.message_d_erreur
-        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_FAIRE
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_EN_ERREUR
 
     def test_les_images_sont_le_fichier_d_origine_puis_le_carrousel_dans_l_ordre_4_au_plus(
         self,
@@ -653,10 +653,10 @@ class TestPublierUneAnnonce(PublicationTestCase):
     def test_une_annonce_due_apres_le_debut_de_l_evenement_ne_part_pas(self):
         """
         L'événement a déjà commencé : l'annonce passe à « échec » (« Trop tard »),
-        sans appel au réseau. L'événement ne revient pas à « Com' à faire » :
-        sans autre annonce prévue, il passe à « Faite ».
+        sans appel au réseau. Relancer ne servirait à rien : sans autre annonce
+        prévue, l'événement passe à « Publiée ».
         / The event has started: the announcement fails ("too late") without any
-        network call; the event becomes "done", not "pending".
+        network call; the event becomes "published".
         """
         evenement = Event.objects.create(
             name="TEST_publication concert commencé",

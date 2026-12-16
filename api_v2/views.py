@@ -1342,6 +1342,31 @@ class SaleViewSet(viewsets.ViewSet):
         if cached is not None:
             return Response(cached)
 
+        # Quelle date place une ligne dans la fenêtre :
+        # - une ligne de la caisse rattachée à une vente : l'heure d'ENCAISSEMENT de sa
+        #   vente. Ses lignes sont écrites dès la commande (addition de table, vente en
+        #   pause) : une table servie à 23h50 et payée à 00h30 est une vente du
+        #   lendemain. Avec l'heure de la ligne, elle ne serait dans aucune fenêtre :
+        #   la veille, sa vente n'est pas encore réglée ; le lendemain, sa ligne est
+        #   datée de la veille.
+        # - toute autre ligne : son heure (datetime).
+        # / Which date puts a line in the window: a register line with a sale uses
+        #   its sale's settlement time; any other line uses its own datetime.
+        est_une_ligne_de_vente_de_caisse = Q(sale_origin=SaleOrigin.LABOUTIK) & Q(
+            vente__isnull=False
+        )
+        ligne_de_caisse_encaissee_dans_la_fenetre = est_une_ligne_de_vente_de_caisse & Q(
+            vente__datetime_encaissement__gte=start_dt,
+            vente__datetime_encaissement__lte=end_dt,
+        )
+        autre_ligne_dans_la_fenetre = ~est_une_ligne_de_vente_de_caisse & Q(
+            datetime__gte=start_dt,
+            datetime__lte=end_dt,
+        )
+        ligne_dans_la_fenetre = (
+            ligne_de_caisse_encaissee_dans_la_fenetre | autre_ligne_dans_la_fenetre
+        )
+
         # Filtre des lignes de vente dans l'intervalle inclusif, avec select_related pour éviter le N+1
         queryset = (
             LigneArticle.objects
@@ -1351,7 +1376,7 @@ class SaleViewSet(viewsets.ViewSet):
                 'pricesold__productsold__product',
                 'pricesold__price',
             )
-            .filter(datetime__gte=start_dt, datetime__lte=end_dt)
+            .filter(ligne_dans_la_fenetre)
             .order_by('-datetime')
         )
 

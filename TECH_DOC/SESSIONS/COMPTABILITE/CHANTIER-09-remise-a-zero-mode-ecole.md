@@ -107,8 +107,9 @@ paiements Stripe, ni tables, ni sorties de caisse, ni journal des opérations.
    `BaseBillet/models.py`) refuse la suppression d'une ligne d'une vente réglée, et
    `.update()` ne passe pas par elle. Puis les avoirs (`credit_note_for` non vide), puis
    le reste ;
-5. toutes les `Commande` (panier) ; toutes les `laboutik.CommandeSauvegarde` (tables du
-   mode restaurant ; leurs articles partent en cascade) ;
+5. toutes les `Commande` (panier) ; les tables du mode restaurant repassent « libres »
+   (leur addition est une `Vente` en attente, supprimée à l'étape 7 ; les `PartDesArticles`
+   sont partis avec les règlements, en cascade) ;
 6. tous les `Paiement_stripe`. **Avant les ventes** : `Paiement_stripe.vente` est en
    `PROTECT` (`related_name="paiements_stripe"`) ;
 7. toutes les `Vente` : d'abord celles qui ont une `vente_liee`, puis les autres ;

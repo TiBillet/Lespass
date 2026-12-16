@@ -1058,10 +1058,16 @@ paths:
         (exemple: 2025-01-31T23:59:59+01:00). La réponse est une `ItemList`
         de `Product` (schema.org), avec des propriétés additionnelles utiles
         (`sale_line_uuid`, `quantity`, `vat`, `payment_method`, `status`).
+        Une ligne de la caisse est dans la fenêtre selon l'heure où sa vente a été
+        encaissée, pas l'heure de la commande : une table commandée à 23h50 et
+        payée à 00h30 sort le lendemain. Une ligne de caisse dont la vente n'est
+        pas encore encaissée (table ouverte, vente en pause) ne sort pas.
 
         EN: List sales in a date window. Requires `start` and `end` query
         parameters as ISO‑8601 TZ‑aware datetimes. Returns an `ItemList` of
         schema.org `Product` items, each representing the sold product.
+        A register line is placed in the window by its sale's settlement time,
+        not its order time. Lines of unsettled register sales are not listed.
       tags: [Sale]
       security:
         - ApiKeyAuth: []
