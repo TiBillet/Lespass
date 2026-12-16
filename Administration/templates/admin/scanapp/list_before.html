@@ -5,12 +5,14 @@ BOUTON ET QR CODE « TÉLÉCHARGER L'APPLICATION DE SCAN »
 
 LOCALISATION : Administration/templates/admin/scanapp/list_before.html
 
-Le lien pointe vers l'APK de la release scan-vX.Y.Z du dépôt Lespass (dossier scan-app/).
-À chaque nouvelle release de l'application Scan, mettre à jour ce lien
+Le lien pointe vers le partage Nextcloud de Code Commun (nuage.codecommun.coop).
+Ce partage garde la même adresse : à chaque nouvelle release de l'application Scan,
+on y dépose le nouvel APK, sans toucher à ce lien ni au QR code
 (voir scan-app/README.md, « Publier une release »).
-/ Points to the APK of the latest scan-vX.Y.Z release; update it on each Scan release.
+/ Points to the Code Commun Nextcloud share. Its address never changes:
+a new Scan release only replaces the APK in the share.
 {% endcomment %}
-{% with lien_de_telechargement_de_l_apk="https://github.com/TiBillet/Lespass/releases/download/scan-v1.1.2/tibillet-scan-1.1.2.apk" %}
+{% with lien_de_telechargement_de_l_apk="https://nuage.codecommun.coop/s/zaG9wqHBfjaqj38" %}
 <div class="mb-4 flex flex-row gap-4">
     <div class="flex flex-col">
         <a

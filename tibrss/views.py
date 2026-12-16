@@ -42,10 +42,23 @@ class LatestEntriesEvent(Feed):
 
     def items(self):
         """
+        Les 20 derniers évènements créés, visibles du public.
+        / The 20 latest created events that the public may see.
 
-        :return: list
+        LOCALISATION : tibrss/views.py
+
+        Le flux est public : il suit les mêmes règles que l'agenda.
+        Un évènement non publié n'y apparaît pas.
+        Un évènement archivé non plus : il est retiré de l'agenda.
+        / The feed is public: same rules as the agenda (published, not archived).
+
+        :return: QuerySet d'Event (20 au plus)
         """
-        return Event.objects.order_by('-created')[:20]
+        evenements_visibles_du_public = Event.objects.filter(
+            published=True,
+            archived=False,
+        )
+        return evenements_visibles_du_public.order_by('-created')[:20]
 
     def item_title(self, item: Event):
         return f"{item.name} : {item.datetime.strftime('%D %R')}"

@@ -1029,6 +1029,10 @@ class Configuration(SingletonModel):
             logger.error(_("Stripe error, check admin"))
             return format_html("<p>" + _("Stripe error, check admin") + "</p>")
 
+    # Libellé affiché par l'admin, qui montre cette méthode en champ en lecture seule.
+    # / Label shown by the admin, which displays this method as a read-only field.
+    onboard_stripe.short_description = _("Compte Stripe")
+
     def clean_product_stripe_id(self):
         ProductSold.objects.all().update(id_product_stripe=None)
         PriceSold.objects.all().update(id_price_stripe=None)
@@ -2428,9 +2432,10 @@ class Price(models.Model):
         related_name="adhesions_obligatoires",
         verbose_name=_("Subscriptions required"),
         help_text=_(
-            "Rate available to subscribers only (OR logic: having at least one of the selected subscriptions is enough). "
-            "Only works for reservation-type products. "
-            "The rate will be visible if the user is logged in AND has paid at least one of these membership fees."
+            "Tarif réservé aux adhérent·e·s : avoir une seule des adhésions choisies suffit. "
+            "Ne marche que pour les produits de type réservation. "
+            "Le tarif reste affiché pour tout le monde. Il ne peut être choisi que par une personne connectée "
+            "qui a l'une de ces adhésions, ou qui l'a mise dans son panier."
         ),
         blank=True,
     )
@@ -3969,13 +3974,13 @@ class Reservation(models.Model):
                               verbose_name=_("Order status"))
 
     # Doit-on envoyer le ticket par mail ?
-    to_mail = models.BooleanField(default=True)
+    to_mail = models.BooleanField(default=True, verbose_name=_("Envoi des billets par e-mail"))
 
     # Mail bien parti ?
-    mail_send = models.BooleanField(default=False)
+    mail_send = models.BooleanField(default=False, verbose_name=_("E-mail envoyé"))
 
     # Mail parti, mais retour en erreur ?
-    mail_error = models.BooleanField(default=False)
+    mail_error = models.BooleanField(default=False, verbose_name=_("E-mail en erreur"))
 
     # paiement = models.OneToOneField(Paiement_stripe, on_delete=models.PROTECT, blank=True, null=True,
     #                                 related_name='reservation')

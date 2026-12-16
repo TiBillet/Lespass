@@ -166,9 +166,9 @@ Lespass (pas dans le conteneur de dev).
      --title "Scan v1.2.0-beta.1" --notes "..."
    ```
    Une pré-version ne devient pas la « dernière release » sur GitHub.
-10. **Mettre à jour le lien de téléchargement** du bouton et du QR code de l'admin Lespass
-   (page « Scan App ») : `Administration/templates/admin/scanapp/list_before.html`, variable
-   `lien_de_telechargement_de_l_apk`. Elle pointe vers l'APK de la release :
-   `https://github.com/TiBillet/Lespass/releases/download/scan-vX.Y.Z/tibillet-scan-X.Y.Z.apk`
+10. **Déposer le nouvel APK sur le partage Nextcloud** `https://nuage.codecommun.coop/s/zaG9wqHBfjaqj38`.
+   Le bouton et le QR code de l'admin Lespass (page « Scan App »,
+   `Administration/templates/admin/scanapp/list_before.html`) pointent toujours vers ce partage :
+   ne pas changer ce lien.
 11. **Supprimer les copies locales** `tibillet-scan-X.Y.Z.apk` et `scan-app/sortie-release/`
     une fois la release publiée.

@@ -4472,7 +4472,7 @@ class EventDateFilter(admin.SimpleListFilter):
 
     def choices(self, changelist):
         choices = list(super().choices(changelist))
-        choices[0]['display'] = _('Dans le futer')
+        choices[0]['display'] = _('Dans le futur')
         return choices
 
     def lookups(self, request, model_admin):
