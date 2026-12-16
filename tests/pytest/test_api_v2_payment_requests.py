@@ -53,6 +53,12 @@ RÈGLES MÉTIER TESTÉES / BUSINESS RULES TESTED
    pas de nouvelle tâche, même si le doublon demande l'e-mail. Avertissement dans les logs si le montant ou l'e-mail
    diffère.
 7. GET → 405.
+8. Une demande neuve crée aussi sa ligne de paiement QR (`LigneArticle`
+   CREATED, origine `QRCODE_MA`), avec LE MÊME uuid que la demande et le montant en
+   centimes. Un doublon ou un contenu refusé n'en crée pas. Le lien de paiement est
+   celui de cette ligne : `https://<lieu>/qrcodescanpay/<uuid hex>/process_qrcode/`.
+   / Lot 3: a new request also creates its QR payment line, with the SAME uuid; the
+   payment link is that line's QR link.
 
 LA TÂCHE CELERY `envoyer_la_demande_de_paiement` (classe à part, appelée directement)
 / THE CELERY TASK (separate class, called directly)
@@ -76,8 +82,10 @@ LE CONTRAT LU PAR CES TESTS / THE CONTRACT READ BY THESE TESTS
   `date_envoi` (vide), `cle_api`.
 - `api_v2/views_payment_requests.py` : son journal `logging.getLogger(__name__)` et la
   tâche `envoyer_la_demande_de_paiement` importée dans ce module.
-- Le lien de paiement est provisoire jusqu'au lot 3 : on vérifie seulement qu'il
-  contient l'uuid de la demande, pas son chemin.
+- `BaseBillet.models.LigneArticle` : la ligne de paiement QR de la demande (même
+  uuid, `status` CREATED, `sale_origin` et `payment_method` `QRCODE_MA`, `amount` en
+  centimes, `qty` 1, métadonnées JSON qui nomment la référence).
+- Le lien de paiement : `https://<domaine du lieu>/qrcodescanpay/<uuid hex>/process_qrcode/`.
 
 LES SIMULACRES / THE FAKES
 --------------------------
@@ -114,6 +122,7 @@ import django
 django.setup()
 
 import copy
+import json
 import smtplib
 from datetime import timedelta
 from decimal import Decimal
@@ -128,7 +137,14 @@ from rest_framework.test import APIClient
 from rest_framework_api_key.models import APIKey
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import Configuration, DemandeDePaiement, ExternalApiKey
+from BaseBillet.models import (
+    Configuration,
+    DemandeDePaiement,
+    ExternalApiKey,
+    LigneArticle,
+    PaymentMethod,
+    SaleOrigin,
+)
 from BaseBillet.tasks import envoyer_la_demande_de_paiement
 from fabriques_panier import identifiant_unique
 
@@ -371,16 +387,46 @@ class TestDemandesDePaiementReponsesDeLaVue(FastTenantTestCase):
     def _nombre_de_taches_lancees(self):
         return self.tache_simulee.delay.call_count
 
+    def _lignes_de_paiement_qrcode(self):
+        """Les lignes de paiement QR du lieu de test. / The test venue's QR payment lines."""
+        return LigneArticle.objects.filter(sale_origin=SaleOrigin.QRCODE_MA)
+
     def _verifier_que_rien_n_a_ete_fait(self):
         self.assertEqual(self._nombre_de_demandes(), 0)
         self.assertEqual(self._nombre_de_taches_lancees(), 0)
+        # Pas de demande, donc pas de ligne de paiement QR (lot 3).
+        # / No request, hence no QR payment line (lot 3).
+        self.assertEqual(self._lignes_de_paiement_qrcode().count(), 0)
+
+    def _verifier_la_ligne_de_paiement_qrcode(self, demande, montant_en_centimes):
+        """
+        La ligne de paiement QR d'une demande neuve : une seule, au statut CREATED,
+        avec le même uuid que la demande et le montant en centimes. Ses métadonnées
+        nomment la référence de la demande.
+        / A new request's QR payment line: one, CREATED, same uuid, amount in cents,
+        metadata naming the reference.
+        """
+        lignes = self._lignes_de_paiement_qrcode()
+        self.assertEqual(lignes.count(), 1)
+        ligne = lignes.get()
+        self.assertEqual(ligne.uuid, demande.uuid)
+        self.assertEqual(ligne.status, LigneArticle.CREATED)
+        self.assertEqual(ligne.payment_method, PaymentMethod.QRCODE_MA)
+        self.assertEqual(ligne.amount, montant_en_centimes)
+        self.assertEqual(ligne.qty, Decimal("1"))
+
+        # `process_qrcode` lit les métadonnées comme un texte JSON (`json.loads`).
+        # / process_qrcode reads the metadata as JSON text.
+        metadonnees = ligne.metadata
+        if isinstance(metadonnees, str):
+            metadonnees = json.loads(metadonnees)
+        self.assertEqual(metadonnees.get("demande_de_paiement"), demande.reference)
 
     def _verifier_la_reponse_de_la_demande(self, reponse, demande):
         """
         Le contenu d'une réponse 201 ou d'un doublon : un `Invoice` schema.org qui
-        reprend la demande enregistrée, avec le lien de paiement. Le lien est
-        provisoire jusqu'au lot 3 : on vérifie seulement qu'il désigne la demande,
-        par son uuid.
+        reprend la demande enregistrée, avec le lien de paiement. Le lien est celui
+        de la ligne de paiement QR de la demande (même uuid).
         / A 201 or duplicate body: a schema.org Invoice with the stored request and
         the payment link.
         """
@@ -402,7 +448,11 @@ class TestDemandesDePaiementReponsesDeLaVue(FastTenantTestCase):
         # Le statut est déjà une valeur schema.org : il est renvoyé tel quel.
         # / The status is already a schema.org value: returned as is.
         self.assertEqual(contenu_de_la_reponse["paymentStatus"], demande.statut)
-        self.assertIn(str(demande.uuid), contenu_de_la_reponse["url"])
+        lien_attendu = (
+            f"https://{DOMAINE_DU_LIEU_DE_TEST}/qrcodescanpay/"
+            f"{demande.uuid.hex}/process_qrcode/"
+        )
+        self.assertEqual(contenu_de_la_reponse["url"], lien_attendu)
 
     # ------------------------------------------------------------------
     # 1. La clé / The key
@@ -646,6 +696,33 @@ class TestDemandesDePaiementReponsesDeLaVue(FastTenantTestCase):
         self.assertEqual(self._nombre_de_demandes(), 1)
         self.assertEqual(self._nombre_de_taches_lancees(), 0)
 
+    def test_demande_generique_creee_cree_sa_ligne_de_paiement_qrcode(self):
+        """
+        Lot 3 : la demande se paie par un lien de paiement QR. Sa ligne (CREATED,
+        origine QR code) naît avec elle, avec le même uuid et 20,00 € en centimes.
+        / Lot 3: the request is paid through a QR payment link; its line is born with
+        it, same uuid, 20.00 € in cents.
+        """
+        reponse = self._poster_avec_la_cle_dans_l_en_tete(_contenu_generique())
+
+        self.assertEqual(reponse.status_code, 201)
+        demande = DemandeDePaiement.objects.get(reference=REFERENCE_GENERIQUE)
+        self._verifier_la_ligne_de_paiement_qrcode(demande, montant_en_centimes=2000)
+
+    def test_doublon_ne_cree_pas_une_seconde_ligne_de_paiement_qrcode(self):
+        """
+        Un doublon retrouve la demande existante : toujours une seule ligne de
+        paiement QR, celle de la demande.
+        / A duplicate finds the existing request: still one QR payment line.
+        """
+        premiere_reponse = self._poster_avec_la_cle_dans_l_en_tete(_contenu_generique())
+        seconde_reponse = self._poster_avec_la_cle_dans_l_en_tete(_contenu_generique())
+
+        self.assertEqual(premiere_reponse.status_code, 201)
+        self.assertEqual(seconde_reponse.status_code, 200)
+        demande = DemandeDePaiement.objects.get(reference=REFERENCE_GENERIQUE)
+        self._verifier_la_ligne_de_paiement_qrcode(demande, montant_en_centimes=2000)
+
     # ------------------------------------------------------------------
     # 3. Format OFN : l'enveloppe / OFN format: the envelope
     # ------------------------------------------------------------------
@@ -797,6 +874,18 @@ class TestDemandesDePaiementReponsesDeLaVue(FastTenantTestCase):
 
         self.tache_simulee.delay.assert_called_once_with(str(demande.uuid))
         self._verifier_la_reponse_de_la_demande(reponse, demande)
+
+    def test_commande_ofn_creee_cree_sa_ligne_de_paiement_qrcode(self):
+        """
+        Une commande OFN crée aussi sa ligne de paiement QR, de même uuid, au
+        montant du solde dû (20,00 €) en centimes.
+        / An OFN order also creates its QR payment line, same uuid, 20.00 €.
+        """
+        reponse = self._poster_avec_la_cle_dans_l_adresse(_contenu_ofn())
+
+        self.assertEqual(reponse.status_code, 201)
+        demande = DemandeDePaiement.objects.get(reference=NUMERO_DE_COMMANDE_OFN)
+        self._verifier_la_ligne_de_paiement_qrcode(demande, montant_en_centimes=2000)
 
     def test_contenu_ofn_avec_la_cle_dans_l_en_tete_cree_la_demande(self):
         """
