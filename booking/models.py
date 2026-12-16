@@ -124,7 +124,7 @@ class Resource(models.Model):
         'Calendar',
         on_delete=models.PROTECT,
         related_name='resources',
-        verbose_name=_('Calendar'),
+        verbose_name=_("Calendrier"),
     )
 
     weekly_opening = models.ForeignKey(
@@ -230,8 +230,11 @@ class Calendar(models.Model):
     )
 
     class Meta:
-        verbose_name = _('Calendar')
-        verbose_name_plural = _('Calendars')
+        # Msgids en français : « Calendar » est traduit « Agenda » pour l'agenda public des
+        # évènements. Ici, c'est le calendrier des fermetures (« Calendriers » au menu).
+        # / French msgids: "Calendar" means the public events agenda elsewhere.
+        verbose_name = _("Calendrier")
+        verbose_name_plural = _("Calendriers")
         ordering = ['name']
 
     def __str__(self):
@@ -254,7 +257,7 @@ class ClosedPeriod(models.Model):
         Calendar,
         on_delete=models.PROTECT,
         related_name='closed_periods',
-        verbose_name=_('Calendar'),
+        verbose_name=_("Calendrier"),
     )
     start_date = models.DateField(
         verbose_name=_('Start date'),
@@ -273,8 +276,8 @@ class ClosedPeriod(models.Model):
         max_length=200,
         blank=True,
         default='',
-        verbose_name=_('Label'),
-        help_text=_('e.g. "Summer closure", "Public holiday"'),
+        verbose_name=_("Nom de la fermeture"),
+        help_text=_("Par exemple « Fermeture d'été », « Jour férié »."),
     )
 
     class Meta:
@@ -323,7 +326,7 @@ class WeeklyOpening(models.Model):
 
     class Meta:
         verbose_name = _('Weekly opening')
-        verbose_name_plural = _('Weekly openings')
+        verbose_name_plural = _("Ouvertures hebdomadaires")
         ordering = ['name']
 
     def __str__(self):

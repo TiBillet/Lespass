@@ -362,9 +362,20 @@ class BookingAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFi
         'user',
         'resource',
         'status',
-        'total_time',
-        'total_paid',
+        'duree_totale',
+        'montant_paye',
     )
+
+    # Libellés français des deux colonnes calculées : les méthodes du modèle
+    # (Booking.total_time, Booking.total_paid) n'en ont pas.
+    # / French headers for the two computed columns: the model methods have none.
+    @admin.display(description=_("Durée totale"))
+    def duree_totale(self, obj):
+        return obj.total_time()
+
+    @admin.display(description=_("Montant payé"))
+    def montant_paye(self, obj):
+        return obj.total_paid()
 
 
     # search_fields = ['event__name', 'user_commande__email', 'datetime', 'custom_form']

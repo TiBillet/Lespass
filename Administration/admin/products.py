@@ -1281,6 +1281,15 @@ class ResourcePriceInlineForm(BasePriceInlineForm):
                 "Le créneau est retenu jusqu'à la validation ou au refus par un administrateur. "
                 "La personne reçoit ensuite une confirmation ou un lien de paiement par mail."
             )
+        # Le prix d'un tarif de ressource est horaire (booking/montants.py). Le site
+        # affiche, lui, le prix d'un créneau : sans cette aide, le gérant croit saisir
+        # le prix d'un créneau.
+        # / A resource price is hourly; the website shows the price of one slot.
+        if "prix" in self.fields:
+            self.fields["prix"].help_text = _(
+                "Prix à l'heure. Le site affiche le prix d'un créneau : prix × durée du "
+                "créneau. Si prix libre : le minimum accepté, à l'heure."
+            )
         # Pas de bouton "+" pour creer un produit depuis ce champ
         # / No "add" button to create a product from this field
         if "adhesions_obligatoires" in self.fields:
