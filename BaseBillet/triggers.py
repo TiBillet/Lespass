@@ -12,6 +12,7 @@ from BaseBillet.templatetags.tibitags import dround
 # NOTE : plus aucun appel Fedow dans ce module depuis le retrait du push d'adhesion.
 # / NOTE: no Fedow call left in this module since the membership push was removed.
 from booking.models import Booking
+from booking.tasks import send_booking_confirmed_user
 from root_billet.models import RootConfiguration
 
 logger = logging.getLogger(__name__)
@@ -376,8 +377,15 @@ class TRIGGER_LigneArticlePaid_ActionByCategorie:
                 f"(statut {booking.status}). Statut inchangé : rembourser à la main."
             )
         else:
+            # Le mail « réservation confirmée » part au passage à « payé », une seule fois :
+            # un webhook Stripe rejoué ne le renvoie pas.
+            # / The "booking confirmed" mail is sent once, when the booking becomes paid.
+            booking_deja_paye = booking.status == Booking.PAID_BY_USER
             booking.status = Booking.PAID_BY_USER
             booking.save()
+            if not booking_deja_paye:
+                pk_du_booking = str(booking.pk)
+                transaction.on_commit(lambda: send_booking_confirmed_user.delay(pk_du_booking))
 
 
         logger.info(f"        TRIGGER_C BOOKING PAID -> set ligne_article VALID (no save)")

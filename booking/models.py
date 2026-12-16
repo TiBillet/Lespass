@@ -56,6 +56,17 @@ class Resource(models.Model):
                     "et en haut de sa page de réservation."),
     )
 
+    # Texte riche ajouté au mail qui confirme une réservation de cette ressource
+    # (booking/tasks.py, send_booking_confirmed_user). Nettoyé par clean_html à l'envoi.
+    # / Rich text added to the mail confirming a booking of this resource.
+    texte_du_mail_de_confirmation = models.TextField(
+        blank=True,
+        null=True,
+        verbose_name=_("Texte du mail de confirmation"),
+        help_text=_("Ajouté au mail qui confirme une réservation de cette ressource : "
+                    "consignes, accès, contact… Laisser vide : le mail part sans texte en plus."),
+    )
+
     # Badges donnés à la personne quand sa réservation est confirmée (app openbadge).
     # / Badges given when the booking is confirmed (openbadge app).
     badges_a_donner = models.ManyToManyField(

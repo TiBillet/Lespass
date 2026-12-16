@@ -23,6 +23,7 @@ from BaseBillet.models_vente import Vente
 from BaseBillet.services_panier import InvalidItemError
 from BaseBillet.services_vente import ajouter_article, annuler_vente, encaisser_vente, ouvrir_vente
 from booking.models import Resource, Booking
+from booking.tasks import send_booking_confirmed_user
 from laboutik.views import _taux_tva_de_la_ligne_de_caisse
 
 logger = logging.getLogger(__name__)
@@ -662,6 +663,15 @@ class CommandeService:
                 Booking.FREERES_USERACTIV if user.is_active else Booking.FREERES
             )
             booking.save()
+
+            # Mail « réservation confirmée », après le commit. Le pk passe en argument
+            # par défaut du lambda : sinon, tous les lambdas de la boucle liraient le
+            # dernier booking.
+            # / "Booking confirmed" mail after commit. The pk is a lambda default argument,
+            # otherwise every lambda of the loop would read the last booking.
+            transaction.on_commit(
+                lambda pk_du_booking=str(booking.pk): send_booking_confirmed_user.delay(pk_du_booking)
+            )
 
 
         # LigneArticle → payment_method=FREE, puis :

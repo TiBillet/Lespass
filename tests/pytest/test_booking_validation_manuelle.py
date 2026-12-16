@@ -868,7 +868,10 @@ def test_accepter_une_demande_gratuite_la_confirme_et_encaisse_la_vente_a_zero(
     assert ligne_du_creneau.status == LigneArticle.VALID
     assert ligne_du_creneau.payment_method == PaymentMethod.FREE
     assert ligne_du_creneau.vente.statut == Vente.Statut.REGLEE
-    assert noms_des_taches(taches_demandees) == ["send_booking_accepted_user"]
+    # Gratuite, la demande est confirmée tout de suite : mail de confirmation, pas
+    # le mail « acceptée » (réservé aux demandes qui restent à payer).
+    # / Free: confirmed at once, so the confirmation mail, not the "accepted" one.
+    assert noms_des_taches(taches_demandees) == ["send_booking_confirmed_user"]
 
 
 def test_un_double_clic_sur_valider_n_envoie_qu_un_mail(
@@ -1130,27 +1133,6 @@ def test_le_mail_d_acceptation_d_une_demande_payante_porte_le_lien_de_paiement(t
 
         contexte_du_mail = envoi_du_mail.call_args.kwargs["context"]
         assert contexte_du_mail["button"]["url"].endswith(f"/booking/{demande.pk}/pay/")
-
-
-def test_le_mail_d_acceptation_d_une_demande_gratuite_n_a_pas_de_lien_de_paiement(
-    tenant,
-):
-    from unittest.mock import patch
-    from booking.models import Booking
-    from booking.tasks import send_booking_accepted_user
-
-    with tenant_context(tenant):
-        location = creer_ressource_a_validation_manuelle(prix="0.00")
-        _est_cree, demande, _checkout_url = demander_le_creneau(
-            location, creer_utilisateur()
-        )
-        Booking.objects.filter(pk=demande.pk).update(status=Booking.FREERES_USERACTIV)
-
-        with patch("BaseBillet.tasks.send_email_generique") as envoi_du_mail:
-            send_booking_accepted_user(str(demande.pk))
-
-        contexte_du_mail = envoi_du_mail.call_args.kwargs["context"]
-        assert "/pay/" not in contexte_du_mail["button"]["url"]
 
 
 def test_le_mail_de_refus_reprend_le_motif_sans_le_marquer_sur(tenant):

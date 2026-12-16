@@ -52,6 +52,90 @@
     <link rel="stylesheet" href="{% static 'commun/css/vars.css' %}">
     {% block feuilles_de_style %}{% endblock feuilles_de_style %}
 
+    {% comment %}
+      Blocs « Mode dev » du guichet (email admin, code en clair) : contour
+      arc-en-ciel qui défile, comme le service offert de la tireuse
+      (controlvanne/static/controlvanne/css/tireuse.css), et petites étincelles
+      qui clignotent autour. Pour les démonstrations. Ces blocs n'existent qu'en
+      DEBUG et TEST.
+      Placé APRÈS feuilles_de_style, et ciblé par #sso-contenu : la règle doit
+      battre le `.alert` de chaque habillage (V2, faire_festival, reunion).
+      Couleurs : les 7 couleurs pures de l'arc-en-ciel, en bandes franches à 45°,
+      seulement sur le contour. L'intérieur reste clair : texte encre, contraste AAA.
+      Utilisé par : sso/partials/etape_email.html, sso/partials/etape_code.html.
+      / Dev-mode blocks: scrolling rainbow border (like the tap's free service)
+      and twinkling sparkles, for
+      demos. Placed after the skin styles, scoped by #sso-contenu to win.
+    {% endcomment %}
+    <style>
+        #sso-contenu .sso-mode-dev {
+            position: relative;
+            overflow: visible;
+            color: #17141a;
+            border: 4px solid transparent;
+            border-radius: 1rem;
+            /* Deux calques de fond : */
+            /* 1. un aplat clair, limité à l'intérieur (padding-box) ; */
+            /* 2. les bandes arc-en-ciel sur tout le bloc (border-box) : on ne les */
+            /*    voit que là où l'aplat ne va pas, c'est-à-dire sur la bordure. */
+            /* / Two layers: a light fill inside, rainbow bands showing on the border. */
+            background:
+                linear-gradient(#fbf8f2, #fbf8f2) padding-box,
+                repeating-linear-gradient(45deg,
+                    #ff0000 0 12px,
+                    #ff8000 12px 24px,
+                    #ffff00 24px 36px,
+                    #00ff00 36px 48px,
+                    #0000ff 48px 60px,
+                    #4b0082 60px 72px,
+                    #8f00ff 72px 84px) border-box;
+            /* Le motif est un carré de 84 px / √2 × 2 = 118,79 px : à 45°, sept */
+            /* bandes de 12 px y tombent juste, les carrés se raccordent sans couture. */
+            /* / 118.79px tile: the 84px band period fits exactly at 45°, no seam. */
+            background-size: 100% 100%, 118.79px 118.79px;
+            animation: sso-arc-en-ciel 1.5s linear infinite;
+        }
+
+        /* Les bandes avancent d'un carré entier puis repartent : la boucle ne saute pas. */
+        /* / Bands move by one whole tile then loop: no visible jump. */
+        @keyframes sso-arc-en-ciel {
+            from { background-position: 0 0, 0 0; }
+            to { background-position: 0 0, 118.79px 0; }
+        }
+
+        /* Étincelle : une étoile à quatre branches dessinée en CSS (clip-path). */
+        /* Chacune a sa place, sa couleur et son retard, posés dans le gabarit. */
+        /* / Sparkle: a four-point star drawn with clip-path. */
+        #sso-contenu .sso-etincelle {
+            position: absolute;
+            width: 1.2rem;
+            height: 1.2rem;
+            pointer-events: none;
+            clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+            opacity: 0;
+            animation: sso-etincelle 1.8s ease-in-out infinite;
+        }
+        #sso-contenu .sso-etincelle--1 { top: -0.6rem; left: 8%; background: #e93363; animation-delay: 0s; }
+        #sso-contenu .sso-etincelle--2 { top: -0.6rem; right: 14%; background: #e9b322; animation-delay: 0.45s; width: 1.5rem; height: 1.5rem; }
+        #sso-contenu .sso-etincelle--3 { bottom: -0.6rem; right: 4%; background: #4296cc; animation-delay: 0.9s; }
+        #sso-contenu .sso-etincelle--4 { bottom: -0.45rem; left: 30%; background: #259d49; animation-delay: 1.35s; width: 1rem; height: 1rem; }
+        #sso-contenu .sso-etincelle--5 { top: 30%; right: -0.6rem; background: #8b5fb0; animation-delay: 0.7s; width: 1.1rem; height: 1.1rem; }
+
+        /* Clignotement : l'étincelle apparaît en tournant un peu, puis s'éteint. */
+        /* / Twinkle: the sparkle appears with a small turn, then fades out. */
+        @keyframes sso-etincelle {
+            0%, 100% { opacity: 0; transform: scale(0.3) rotate(0deg); }
+            50% { opacity: 1; transform: scale(1) rotate(45deg); }
+        }
+
+        /* Mouvement réduit demandé par le système : fond fixe, étincelles fixes et visibles. */
+        /* / Reduced motion: still background, still visible sparkles. */
+        @media (prefers-reduced-motion: reduce) {
+            #sso-contenu .sso-mode-dev { animation: none; }
+            #sso-contenu .sso-etincelle { animation: none; opacity: 1; }
+        }
+    </style>
+
     <script src="{% static 'mvt_htmx/js/htmx.min.1.9.12.js' %}"></script>
 </head>
 <body class="{% block classes_du_body %}{% endblock classes_du_body %}">

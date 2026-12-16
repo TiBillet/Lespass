@@ -36,16 +36,39 @@
 
 {% comment %}
   Serveur de dev ou de démo seulement (DEBUG et TEST) : le code est affiché ici,
-  pour se connecter sans ouvrir le mail. Vide en production.
-  / Dev or demo server only (DEBUG and TEST): the code is shown here.
+  pour se connecter sans ouvrir le mail. Un clic sur le code l'envoie, comme
+  si on l'avait tapé. Vide en production.
+  {% csrf_token %} : le formulaire marche aussi sans JavaScript (même choix
+  que etape_email.html).
+  / Dev or demo server only (DEBUG and TEST): the code is shown here. One
+  click sends it, as if typed.
 {% endcomment %}
 {% if code_affiche_en_dev %}
-<div class="alert alert-secondary" role="status" data-testid="login-code-dev">
+<form class="alert alert-secondary sso-mode-dev"
+      method="post"
+      action="{% url 'sso-code-verifier' %}"
+      hx-post="{% url 'sso-code-verifier' %}"
+      hx-target="#sso-contenu"
+      hx-swap="innerHTML"
+      role="status"
+      data-testid="login-code-dev">
+    {% csrf_token %}
+    {# Étincelles décoratives, style dans sso/guichet.html. / Decorative sparkles. #}
+    <span class="sso-etincelle sso-etincelle--1" aria-hidden="true"></span>
+    <span class="sso-etincelle sso-etincelle--2" aria-hidden="true"></span>
+    <span class="sso-etincelle sso-etincelle--3" aria-hidden="true"></span>
+    <span class="sso-etincelle sso-etincelle--4" aria-hidden="true"></span>
+    <span class="sso-etincelle sso-etincelle--5" aria-hidden="true"></span>
+    <input type="hidden" name="lieu" value="{{ lieu }}">
+    <input type="hidden" name="state" value="{{ state }}">
+    <input type="hidden" name="email" value="{{ email }}">
+    <input type="hidden" name="code" value="{{ code_affiche_en_dev }}">
     <i class="bi bi-bug me-1" aria-hidden="true"></i>
-    {% blocktranslate trimmed with code=code_affiche_en_dev %}
-        Mode dev : le code est <strong>{{ code }}</strong>.
-    {% endblocktranslate %}
-</div>
+    {% translate "Mode dev : pour vous connecter, cliquez sur le code :" %}
+    <button type="submit"
+            class="btn btn-link p-0 align-baseline fw-bold"
+            data-testid="login-code-dev-bouton">{{ code_affiche_en_dev }}</button>
+</form>
 {% endif %}
 
 <form id="loginCodeForm"

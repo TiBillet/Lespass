@@ -1,6 +1,7 @@
 import datetime
 import logging
 
+from Administration.utils import clean_html
 from BaseBillet.models import Configuration, LigneArticle
 from django.db import connection
 from django.db.models import F
@@ -207,16 +208,16 @@ def send_booking_request_user(booking_pk: str):
 @app.task
 def send_booking_accepted_user(booking_pk: str):
     """
-    Dit à la personne que sa demande est acceptée.
-    / Tells the person their request was accepted.
+    Dit à la personne que sa demande est acceptée, et qu'il reste à payer.
+    / Tells the person their request was accepted, and that payment is still due.
 
     LOCALISATION : booking/tasks.py
 
-    Appelée par booking/views.py (admin_accept), après le commit : le statut lu ici
-    est donc celui posé par l'admin.
-    - ADMIN_VALID (il reste à payer) : bouton « Payer ma réservation » (BookingViewSet.pay).
-    - Sinon (gratuit, FREERES ou FREERES_USERACTIV) : « Votre réservation est confirmée ».
-    / Called after commit. To pay: "Pay my booking" button. Free: "confirmed".
+    Appelée par booking/views.py (admin_accept), après le commit, pour une demande
+    PAYANTE (statut ADMIN_VALID) : bouton « Payer ma réservation » (BookingViewSet.pay).
+    Une demande gratuite acceptée est confirmée tout de suite : elle reçoit
+    send_booking_confirmed_user, pas ce mail.
+    / Called after commit for a PAID request only. A free request gets the confirmation mail.
     """
     from BaseBillet.tasks import send_email_generique
 
@@ -231,36 +232,84 @@ def send_booking_accepted_user(booking_pk: str):
 
     domaine_du_lieu = _domaine_du_lieu()
 
-    reste_a_payer = booking.status == Booking.ADMIN_VALID
-    if reste_a_payer:
-        titre = _("Votre demande de réservation est acceptée")
-        texte = _("Bonne nouvelle : l'équipe a accepté votre demande. Il reste à payer pour confirmer la réservation.")
-        bouton = {
+    context = {
+        "username": booking.first_name or booking.user.email,
+        "title": f"{config.organisation} : " + _("Votre demande de réservation est acceptée"),
+        "sub_title": _("Réservation"),
+        "main_text": _("Bonne nouvelle : l'équipe a accepté votre demande. Il reste à payer pour confirmer la réservation."),
+        "table_info": {
+            _("Ressource"): booking.resource.name,
+            _("Créneau"): _creneau_de_la_demande(booking, config),
+            _("Montant"): f"{booking.to_pay()} {config.currency_code}",
+        },
+        "button": {
             "text": _("Payer ma réservation"),
             "url": f"https://{domaine_du_lieu}/booking/{booking.pk}/pay/",
-        }
-    else:
-        titre = _("Votre réservation est confirmée")
-        texte = _("Bonne nouvelle : l'équipe a accepté votre demande. Votre réservation est confirmée.")
-        bouton = {
-            "text": _("Voir mes réservations"),
-            "url": f"https://{domaine_du_lieu}/my_account/my_bookings/",
-        }
+        },
+        "end_text": _("Merci"),
+        "signature": _("Marvin, le TiBillet robot"),
+    }
+    send_email_generique(context=context, email=booking.user.email)
+    return True
+
+
+@app.task
+def send_booking_confirmed_user(booking_pk: str):
+    """
+    Confirme à la personne que sa réservation de ressource est acquise.
+    / Confirms to the person that their resource booking is secured.
+
+    LOCALISATION : booking/tasks.py
+
+    Demandée après le commit, une seule fois, quand le booking devient confirmé :
+    - réservation directe gratuite, ou demande gratuite acceptée par l'admin :
+      booking/booking_engine.py, confirmer_booking_gratuit ;
+    - panier gratuit : BaseBillet/services_commande.py ;
+    - paiement Stripe : BaseBillet/triggers.py, trigger_C ;
+    - réservation créée par l'admin : booking/booking_engine.py, creer_booking_par_admin.
+
+    Le texte de la ressource (Resource.texte_du_mail_de_confirmation) va dans
+    main_text_2, rendu avec |safe : il passe donc par clean_html.
+    / Requested after commit, once, when the booking becomes confirmed.
+    The resource text goes to main_text_2 (rendered |safe), so it is cleaned.
+    """
+    from BaseBillet.tasks import send_email_generique
+
+    config = Configuration.get_solo()
+    activate(config.language)
+
+    try:
+        booking = Booking.objects.select_related("resource", "user").get(pk=booking_pk)
+    except Booking.DoesNotExist:
+        logger.error(f"send_booking_confirmed_user : booking {booking_pk} introuvable")
+        return False
+
+    domaine_du_lieu = _domaine_du_lieu()
 
     table_info = {
         _("Ressource"): booking.resource.name,
         _("Créneau"): _creneau_de_la_demande(booking, config),
     }
-    if reste_a_payer:
-        table_info[_("Montant")] = f"{booking.to_pay()} {config.currency_code}"
+    montant_paye = booking.total_paid()
+    if montant_paye > 0:
+        table_info[_("Montant payé")] = f"{montant_paye} {config.currency_code}"
+
+    texte_de_la_ressource = booking.resource.texte_du_mail_de_confirmation
+    texte_ajoute_au_mail = None
+    if texte_de_la_ressource:
+        texte_ajoute_au_mail = clean_html(texte_de_la_ressource)
 
     context = {
         "username": booking.first_name or booking.user.email,
-        "title": f"{config.organisation} : " + titre,
+        "title": f"{config.organisation} : " + _("Votre réservation est confirmée"),
         "sub_title": _("Réservation"),
-        "main_text": texte,
+        "main_text": _("Votre réservation est confirmée."),
+        "main_text_2": texte_ajoute_au_mail,
         "table_info": table_info,
-        "button": bouton,
+        "button": {
+            "text": _("Voir mes réservations"),
+            "url": f"https://{domaine_du_lieu}/my_account/my_bookings/",
+        },
         "end_text": _("Merci"),
         "signature": _("Marvin, le TiBillet robot"),
     }

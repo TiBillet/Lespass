@@ -770,8 +770,9 @@ class ResourceAdmin(ModelAdmin):
             super().get_inlines(request, obj), BadgesDeLaRessourceInline
         )
 
-    # La description est du texte riche : éditeur WYSIWYG d'Unfold.
-    # / The description is rich text: Unfold WYSIWYG editor.
+    # La description et le texte du mail de confirmation sont du texte riche :
+    # éditeur WYSIWYG d'Unfold.
+    # / The description and the confirmation mail text are rich text: Unfold WYSIWYG.
     formfield_overrides = {
         models.TextField: {
             "widget": WysiwygWidget,

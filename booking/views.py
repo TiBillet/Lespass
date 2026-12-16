@@ -1515,7 +1515,7 @@ class BookingViewSet(viewsets.ViewSet):
         FLUX :
         - ADMIN_WAITING, reste à payer -> ADMIN_VALID + mail « Payer ma réservation ».
         - ADMIN_WAITING, gratuit -> confirmer_booking_gratuit (FREERES / FREERES_USERACTIV,
-          vente encaissée à 0) + mail « réservation confirmée ».
+          vente encaissée à 0), qui demande lui-même le mail « réservation confirmée ».
         - ADMIN_VALID non payée, avec renvoyer_le_lien=true -> renvoie seulement le mail.
         - Sinon -> rien, un avertissement.
 
@@ -1534,10 +1534,13 @@ class BookingViewSet(viewsets.ViewSet):
         with transaction.atomic():
             booking = get_object_or_404(Booking.objects.select_for_update(), pk=pk)
 
+            pk_du_booking = str(booking.pk)
+
             if booking.status == Booking.ADMIN_WAITING:
                 if booking.to_pay() > 0:
                     booking.status = Booking.ADMIN_VALID
                     booking.save(update_fields=["status"])
+                    transaction.on_commit(lambda: send_booking_accepted_user.delay(pk_du_booking))
                     message_pour_l_admin = _("Demande acceptée. La personne a reçu le lien de paiement par mail.")
                 else:
                     ligne_du_creneau = booking.lignearticles.get()
@@ -1545,14 +1548,12 @@ class BookingViewSet(viewsets.ViewSet):
                     message_pour_l_admin = _("Demande acceptée. La réservation gratuite est confirmée, la personne a reçu un mail.")
 
             elif booking.status == Booking.ADMIN_VALID and demande_de_renvoi_du_lien and booking.est_une_demande_non_payee():
+                transaction.on_commit(lambda: send_booking_accepted_user.delay(pk_du_booking))
                 message_pour_l_admin = _("Le lien de paiement a été renvoyé par mail.")
 
             else:
                 messages.warning(request, _("Cette réservation n'est pas en attente de validation."))
                 return self._recharger_la_fiche_admin()
-
-            pk_du_booking = str(booking.pk)
-            transaction.on_commit(lambda: send_booking_accepted_user.delay(pk_du_booking))
 
         messages.success(request, message_pour_l_admin)
         return self._recharger_la_fiche_admin()

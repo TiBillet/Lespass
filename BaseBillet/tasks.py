@@ -588,16 +588,26 @@ def context_for_membership_email(membership: "Membership"):
     if deadline_adhesion:
         date_fin_validite = date_format(deadline_adhesion, format='DATE_FORMAT', use_l10n=True)
 
+    # Le texte ajouté au mail : celui du produit s'il en a un, sinon celui du lieu.
+    # Le texte du produit REMPLACE celui du lieu : les deux ne partent jamais ensemble.
+    # Un champ vide vaut None ou "" : dans les deux cas, on passe au texte du lieu.
+    # / Mail extra text: the product's own text if set, otherwise the venue's. Never both.
+    produit_de_l_adhesion = membership.price.product
+    texte_ajoute_au_mail = (
+        produit_de_l_adhesion.additional_text_in_membership_mail
+        or config.additional_text_in_membership_mail
+    )
+
     context = {
         'username': membership.member_name(),
-        'title': f"{config.organisation} : {membership.price.product.name}",
+        'title': f"{config.organisation} : {produit_de_l_adhesion.name}",
         'sub_title': _("Welcome aboard !"),
-        'main_text': _("Your payment for ") + f"{membership.price.product.name}" + _(" has been received."),
-        'main_text_2': clean_html(config.additional_text_in_membership_mail) if config.additional_text_in_membership_mail else None,
+        'main_text': _("Your payment for ") + f"{produit_de_l_adhesion.name}" + _(" has been received."),
+        'main_text_2': clean_html(texte_ajoute_au_mail) if texte_ajoute_au_mail else None,
         'main_text_3': additionnal_text_3,
         'table_info': {
             _('Receipt for:'): f'{membership.member_name()}',
-            _('Product'): f'{membership.price.product.name} - {membership.price.name}',
+            _('Product'): f'{produit_de_l_adhesion.name} - {membership.price.name}',
             _('Contribution'): f'{membership.contribution_value} {config.currency_code}',
         },
         'button': {

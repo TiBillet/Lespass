@@ -936,6 +936,7 @@ def confirmer_booking_gratuit(booking, ligne_article, vente, member):
     :param member: la personne qui réserve (son statut is_active choisit le statut gratuit)
     """
     from booking.models import Booking
+    from booking.tasks import send_booking_confirmed_user
 
     # Statut gratuit, selon que la personne a validé son adresse mail ou non — même
     # règle qu'au panier (CommandeService._finaliser_gratuit).
@@ -950,6 +951,11 @@ def confirmer_booking_gratuit(booking, ligne_article, vente, member):
     # règlement (c'est une opération enregistrée).
     # / The free sale is settled at 0 after its line: settled, numbered, no payment.
     encaisser_vente(vente)
+
+    # Mail « réservation confirmée », après le commit : la tâche Celery relit le booking.
+    # / "Booking confirmed" mail, after commit: the Celery task re-reads the booking.
+    pk_du_booking = str(booking.pk)
+    transaction.on_commit(lambda: send_booking_confirmed_user.delay(pk_du_booking))
 
 def get_checkout_stripe(booking, vente=None):
     """
@@ -1439,6 +1445,8 @@ def creer_booking_par_admin(
     :return: le Booking créé
     :raises ValueError: si la période n'est pas libre (le formulaire l'a déjà vérifié)
     """
+    from booking.tasks import send_booking_confirmed_user
+
     refus = verifier_que_l_admin_peut_poser_sur(resource, start_datetime, end_datetime, bloquer)
     if refus is not None:
         raise ValueError(refus)
@@ -1526,4 +1534,10 @@ def creer_booking_par_admin(
         else:
             booking.status = Booking.PAID_BY_USER
         booking.save()
+
+        # Mail « réservation confirmée », même si l'admin a la personne en face de lui :
+        # ce n'est pas toujours le cas (réservation prise par téléphone, par mail…).
+        # / "Booking confirmed" mail: the person is not always in front of the admin.
+        pk_du_booking = str(booking.pk)
+        transaction.on_commit(lambda: send_booking_confirmed_user.delay(pk_du_booking))
         return booking

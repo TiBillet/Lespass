@@ -1056,7 +1056,7 @@ def test_le_clic_sur_l_email_admin_affiche_l_etape_code_avec_le_code(
     contenu = reponse.content.decode()
     assert 'data-testid="login-code"' in contenu
     assert 'data-testid="login-code-dev"' in contenu
-    assert f"<strong>{code_envoye}</strong>" in contenu
+    assert f'name="code" value="{code_envoye}"' in contenu
 
 
 @pytest.mark.parametrize(
@@ -1141,7 +1141,7 @@ def test_en_dev_toute_une_salle_se_connecte_avec_le_meme_email(
         contenu = reponse.content.decode()
         assert 'data-testid="login-code-envoye"' in contenu
         assert 'data-testid="login-code-attendre"' not in contenu
-        codes_affiches.append(re.search(r"<strong>(\d{6})</strong>", contenu).group(1))
+        codes_affiches.append(re.search(r'name="code" value="(\d{6})"', contenu).group(1))
 
     assert len(set(codes_affiches)) == 1
     assert taches_patchees["mail"].delay.call_count == 1

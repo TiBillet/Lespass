@@ -1411,6 +1411,10 @@ class ProductAdmin(ModelAdmin):
 
     form = ProductAdminCustomForm
 
+    # Sans le texte du bouton d'adhésion ni le lien vers les mentions légales : seules les
+    # pages d'adhésion les lisent. MembershipProductAdmin les ajoute dans sa propre copie.
+    # / Without the membership button text and the terms link: only membership pages read
+    # them. MembershipProductAdmin adds them in its own copy.
     fieldsets = (
         (
             _("General"),
@@ -1424,8 +1428,6 @@ class ProductAdmin(ModelAdmin):
                     "short_description",
                     "long_description",
                     "max_per_user",
-                    "validate_button_text",
-                    "legal_link",
                     "publish",
                     "archive",
                 ),
@@ -2259,6 +2261,36 @@ class MembershipProductAdmin(HelpDisplayMixin, ProductAdmin):
 
     form = MembershipProductForm
     inlines = [MembershipPriceInline, ProductFormFieldInline]
+    # Copie des fieldsets de ProductAdmin, plus trois champs qui ne servent qu'aux
+    # adhésions : le texte du mail d'adhésion, le texte du bouton d'adhésion et le lien
+    # vers les mentions légales. Une modification de ProductAdmin.fieldsets n'arrive donc
+    # PAS ici toute seule : la reporter à la main.
+    # Le formulaire est construit à partir de ces fieldsets : pas besoin d'ajouter les
+    # champs dans MembershipProductForm.Meta.fields.
+    # / Copy of ProductAdmin.fieldsets plus three membership-only fields.
+    # A change to ProductAdmin.fieldsets must be copied here by hand.
+    fieldsets = (
+        (
+            _("General"),
+            {
+                "fields": (
+                    "name",
+                    "categorie_article",
+                    "tva",
+                    "img",
+                    "poids",
+                    "short_description",
+                    "long_description",
+                    "additional_text_in_membership_mail",
+                    "max_per_user",
+                    "validate_button_text",
+                    "legal_link",
+                    "publish",
+                    "archive",
+                ),
+            },
+        ),
+    )
     # change_form_after_template + changeform_view : herites de ProductAdmin (base)
     # / change_form_after_template + changeform_view: inherited from ProductAdmin (base)
 

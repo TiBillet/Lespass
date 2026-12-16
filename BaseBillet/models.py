@@ -833,12 +833,19 @@ class Configuration(SingletonModel):
     # NEW V2 END
     currency_code = models.CharField(max_length=3, default="EUR", verbose_name=_("Code devise"))
 
+    # Texte par défaut du mail d'adhésion, pour tout le lieu.
+    # Un produit d'adhésion peut avoir son propre texte (Product, même nom de champ).
+    # Dans ce cas, c'est le texte du produit qui part, et celui-ci n'est pas envoyé.
+    # Voir BaseBillet/tasks.py, context_for_membership_email().
+    # / Default membership mail text for the venue. A product's own text replaces it.
     additional_text_in_membership_mail = models.TextField(
         blank=True,
         null=True,
         verbose_name=_("Additional text in membership mail"),
         help_text=_(
-        "You can add additional information that will be e-mailed to you when you sign up."
+            "Texte ajouté au mail envoyé après une adhésion. "
+            "Si un produit d'adhésion a son propre texte, c'est celui du produit qui part : "
+            "ce texte-ci n'apparaît pas dans son mail."
         )
     )
 
@@ -1319,6 +1326,33 @@ class Product(models.Model):
         null=True,
         verbose_name=_("Long description"),
         help_text=_("Displayed only for membership/subscription products.")
+    )
+
+    # Texte du mail d'adhésion propre à ce produit. Sert seulement aux adhésions.
+    # S'il est rempli, il REMPLACE le texte de la configuration du lieu
+    # (Configuration.additional_text_in_membership_mail) : les deux ne s'ajoutent pas.
+    # Voir BaseBillet/tasks.py, context_for_membership_email().
+    # Le texte d'aide contient un lien HTML : l'admin Unfold l'affiche tel quel
+    # (help_text|safe). Le lien ouvre les Paramètres dans un nouvel onglet du navigateur,
+    # pour ne pas perdre la saisie de la fiche produit. Il n'y a pas d'ancre vers l'onglet
+    # « Personnalisation » : Unfold n'ouvre pas les onglets de fieldsets par l'URL. Le texte
+    # nomme donc l'onglet.
+    # Le soulignement est en style en ligne : le CSS d'Unfold ne distingue pas les liens
+    # dans les textes d'aide.
+    # / Membership mail text for this product only. When set, it REPLACES the venue text.
+    # / The help text holds an HTML link (rendered as is by Unfold).
+    additional_text_in_membership_mail = models.TextField(
+        blank=True,
+        null=True,
+        verbose_name=_("Texte du mail d'adhésion"),
+        help_text=_(
+            "Envoyé dans le mail de confirmation, à la personne qui prend cette adhésion. "
+            "Il remplace le texte personnalisé du mail, défini dans la "
+            '<a href="/admin/BaseBillet/configuration/" target="_blank" '
+            'rel="noopener" style="text-decoration: underline;">configuration générale</a> (onglet « Personnalisation ») : '
+            "ce texte-là n'est pas envoyé pour ce produit. "
+            "Laisser vide pour garder le texte de la configuration générale."
+        ),
     )
 
     publish = models.BooleanField(default=True, verbose_name=_("Publish"))
