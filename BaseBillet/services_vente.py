@@ -42,6 +42,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db import connection, transaction
 from django.db.models import Max
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 
 from BaseBillet.models import (
     CategorieProduct,
@@ -59,6 +60,7 @@ from BaseBillet.services_refund import (
     get_or_create_pricesold_refund,
     get_or_create_product_virement_recu,
 )
+from fedow_connect.utils import dround
 from fedow_public.models import AssetFedowPublic
 from laboutik.integrity import calculer_hmac_vente
 from laboutik.models import LaboutikConfiguration
@@ -2119,6 +2121,106 @@ def obtenir_ou_creer_produit_vendu(produit, evenement):
             categorie_article=produit.categorie_article,
         )
     return produit_vendu_cree
+
+
+def creer_la_ligne_de_paiement_qrcode(
+    montant_en_centimes,
+    metadonnees,
+    uuid_de_la_ligne=None,
+):
+    """
+    Crée une ligne de paiement QR : une `LigneArticle` en attente (CREATED), qu'un
+    client paie avec son portefeuille en ouvrant le lien
+    `/qrcodescanpay/<uuid hex>/process_qrcode/`.
+    / Creates a QR payment line: a pending `LigneArticle` that a customer pays with
+    their wallet through the `process_qrcode` link.
+
+    LOCALISATION : BaseBillet/services_vente.py
+
+    APPELÉE PAR :
+    - `QrCodeScanPay.generate_qrcode` (BaseBillet/views.py) : un encaisseur génère
+      un QR code ;
+    - `PaymentRequestViewSet._traiter_la_demande` (api_v2/views_payment_requests.py) :
+      une demande de paiement de l'API v2 crée sa ligne, avec SON uuid.
+
+    La ligne n'est pas une vente : elle n'a ni vente, ni empreinte. Au paiement,
+    `QrCodeScanPay._ecrire_la_vente_payee` la remplace par une vente encaissée qui
+    garde le même uuid.
+    / The line is not a sale. On payment it is replaced by a settled sale with the
+    same uuid.
+
+    CONTRAINTE : les métadonnées sont écrites en TEXTE JSON, jamais en dictionnaire.
+    `process_qrcode` les relit avec `json.loads`.
+    / The metadata is written as JSON TEXT: `process_qrcode` reads it with json.loads.
+
+    :param montant_en_centimes: le montant à payer (int, centimes)
+    :param metadonnees: dict recopié dans la ligne (ex. `{"admin": email}`)
+    :param uuid_de_la_ligne: l'uuid à donner à la ligne, ou None pour un uuid neuf
+    :return: la `LigneArticle` créée
+    """
+    # Le produit système des paiements QR. `get_or_create` convient : la contrainte
+    # `unique_product_non_archive_par_categorie_et_nom` empêche un doublon, et
+    # `get_or_create` rattrape l'`IntegrityError` d'une création concurrente.
+    # / The QR payment system product. A unique constraint prevents duplicates.
+    produit_du_paiement_qrcode = Product.objects.get_or_create(
+        name=_("Sale via QR code link"),
+        categorie_article=Product.QRCODE_MA,
+    )[0]
+    produit_vendu = obtenir_ou_creer_produit_vendu(
+        produit=produit_du_paiement_qrcode,
+        evenement=None,
+    )
+
+    # Le tarif et le tarif vendu sont lus avec `filter().order_by("uuid").first()`,
+    # JAMAIS avec `get_or_create`. Ces deux tables n'ont pas de contrainte
+    # d'unicité. Deux créations au même instant (double appui sur un téléphone lent)
+    # créent chacune leur ligne. Avec `get_or_create`, le `get()` suivant trouverait
+    # deux lignes et lèverait `MultipleObjectsReturned` : ce montant ne pourrait
+    # plus jamais être encaissé dans ce lieu. Avec `.first()`, un doublon est sans
+    # effet : on prend toujours celui qui a le plus petit uuid.
+    # / Price and PriceSold: filter().order_by("uuid").first(), NEVER get_or_create.
+    # No unique constraint: get_or_create would raise MultipleObjectsReturned.
+    montant_en_euros = dround(montant_en_centimes)
+    nom_du_tarif = f"{montant_en_euros}€"
+
+    tarif = Price.objects.filter(
+        name=nom_du_tarif,
+        product=produit_du_paiement_qrcode,
+        prix=montant_en_euros,
+    ).order_by("uuid").first()
+    if tarif is None:
+        tarif = Price.objects.create(
+            name=nom_du_tarif,
+            product=produit_du_paiement_qrcode,
+            prix=montant_en_euros,
+        )
+
+    tarif_vendu = PriceSold.objects.filter(
+        productsold=produit_vendu,
+        price=tarif,
+        prix=montant_en_euros,
+    ).order_by("uuid").first()
+    if tarif_vendu is None:
+        tarif_vendu = PriceSold.objects.create(
+            productsold=produit_vendu,
+            price=tarif,
+            prix=montant_en_euros,
+        )
+
+    champs_de_la_ligne = {
+        "pricesold": tarif_vendu,
+        "qty": 1,
+        "amount": montant_en_centimes,
+        "payment_method": PaymentMethod.QRCODE_MA,
+        "status": LigneArticle.CREATED,
+        "metadata": json.dumps(metadonnees),
+        "sale_origin": SaleOrigin.QRCODE_MA,
+    }
+    if uuid_de_la_ligne is not None:
+        champs_de_la_ligne["uuid"] = uuid_de_la_ligne
+
+    ligne_de_paiement_qrcode = LigneArticle.objects.create(**champs_de_la_ligne)
+    return ligne_de_paiement_qrcode
 
 
 def tarif_vendu_d_ecart_d_encaissement(nom_du_produit):

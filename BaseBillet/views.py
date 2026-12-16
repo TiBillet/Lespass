@@ -56,9 +56,9 @@ from AuthBillet.utils import get_or_create_user, get_client_ip
 from fedow_core.exceptions import CarteIntrouvable
 from AuthBillet.views import activate
 from BaseBillet.models import Configuration, Ticket, Product, Event, Tag, Paiement_stripe, Membership, Reservation, \
-    FormbricksConfig, FormbricksForms, FederatedPlace, Carrousel, LigneArticle, PriceSold, \
+    FormbricksConfig, FormbricksForms, FederatedPlace, Carrousel, LigneArticle, \
     Price, PaymentMethod, PostalAddress, SaleOrigin, ProductFormField, GhostConfig, BrevoConfig, \
-    FederationConfiguration, MembershipProduct
+    FederationConfiguration, MembershipProduct, DemandeDePaiement
 from BaseBillet.tasks import create_membership_invoice_pdf, send_membership_invoice_to_email, \
     contact_mailer, send_to_ghost_email, \
     send_payment_success_admin, send_payment_success_user, send_reservation_cancellation_user, \
@@ -78,11 +78,11 @@ from BaseBillet.services_vente import (
     ajouter_article,
     ajouter_reglement,
     choix_du_champ_rembourse_par,
+    creer_la_ligne_de_paiement_qrcode,
     encaisser_vente,
     ligne_payee_en_points,
     ligne_sans_argent_a_rendre,
     moyen_d_origine_de_la_ligne,
-    obtenir_ou_creer_produit_vendu,
     ouvrir_vente,
 )
 from Administration.utils import clean_html as admin_clean_html
@@ -2562,6 +2562,38 @@ class QrCodeScanPay(viewsets.ViewSet):
     authentication_classes = [SessionAuthentication, ]
 
     @staticmethod
+    def _demande_adressee_a_un_autre_compte(uuid_de_la_ligne, utilisateur):
+        """
+        Dit si la ligne de paiement QR est une demande de paiement de l'API v2
+        adressée à un autre compte que celui de l'utilisateur.
+        / Tells whether the QR payment line is an API v2 payment request addressed
+        to another account than the user's.
+
+        LOCALISATION : BaseBillet/views.py (QrCodeScanPay)
+
+        Une demande de paiement et sa ligne QR ont le même uuid
+        (api_v2/views_payment_requests.py). Seul le compte de l'e-mail de la demande
+        peut la payer. La comparaison ignore les majuscules : les comptes sont créés
+        avec un e-mail en minuscules, l'outil extérieur peut l'écrire autrement.
+        Un QR code ordinaire (sans demande) reste payable par tout compte.
+        / A payment request and its QR line share the uuid. Only the request's
+        e-mail account may pay; case is ignored. A plain QR code stays open to all.
+
+        APPELÉ PAR : process_qrcode, valid_payment
+
+        :param uuid_de_la_ligne: l'uuid de la `LigneArticle`
+        :param utilisateur: le compte connecté
+        :return: True si la demande existe et vise un autre compte
+        """
+        demande_de_paiement = DemandeDePaiement.objects.filter(uuid=uuid_de_la_ligne).first()
+        if demande_de_paiement is None:
+            return False
+
+        email_de_la_demande = demande_de_paiement.email.strip().lower()
+        email_du_compte = str(utilisateur.email).strip().lower()
+        return email_de_la_demande != email_du_compte
+
+    @staticmethod
     def _moyens_des_monnaies_debitees(fedow_api, transactions):
         """
         Lit sur l'ancien Fedow la catégorie de chaque monnaie débitée, et la traduit en
@@ -2641,11 +2673,14 @@ class QrCodeScanPay(viewsets.ViewSet):
            article « Écart d'encaissement » (reçu en moins ou reçu en plus, D26). Le
            débit ne s'annule pas : l'article garde son prix, l'écart fait tenir les
            deux égalités.
-        6. `encaisser_vente` EN DERNIER : il pose le verrou du lieu jusqu'au commit.
+        6. La ligne vient d'une demande de paiement de l'API v2 (même uuid) : la
+           demande passe à « payée », avec le payeur comme utilisateur. Une erreur
+           plus loin annule aussi ce changement.
+        7. `encaisser_vente` EN DERNIER : il pose le verrou du lieu jusqu'au commit.
         Aucun appel réseau ici : ils sont tous faits avant.
         / Delete the request, open the sale, ONE item at the requested amount with the
         request uuid, one payment per remote transaction, a gap item if Fedow debited
-        another amount, settle LAST. No network.
+        another amount, mark the API v2 payment request as paid, settle LAST. No network.
 
         APPELÉ PAR : process_with_nfc, valid_payment
 
@@ -2737,6 +2772,14 @@ class QrCodeScanPay(viewsets.ViewSet):
             ecart_en_centimes = argent_debite - montant_demande
             ajouter_l_article_d_ecart_d_encaissement(vente, ecart_en_centimes)
 
+            # La demande de paiement de l'API v2 qui a le même uuid, s'il y en a
+            # une : elle est payée. Rien ne change pour un QR code ordinaire.
+            # / The API v2 payment request with the same uuid, if any, is paid.
+            DemandeDePaiement.objects.filter(uuid=uuid_de_la_demande).update(
+                statut=DemandeDePaiement.PAYMENT_COMPLETE,
+                utilisateur=client,
+            )
+
             vente_encaissee = encaisser_vente(vente)
 
         return vente_encaissee
@@ -2819,57 +2862,12 @@ class QrCodeScanPay(viewsets.ViewSet):
             messages.add_message(request, messages.ERROR, _("Amount and asset type are required"))
             return redirect('qrcodescanpay-get-generator')
 
-        # `get_or_create` convient au produit : la contrainte
-        # `unique_product_non_archive_par_categorie_et_nom` empeche un doublon, et
-        # `get_or_create` rattrape l'`IntegrityError` d'une creation concurrente.
-        # / get_or_create fits the product: a unique constraint prevents duplicates.
-        product = Product.objects.get_or_create(name=_('Sale via QR code link'), categorie_article=Product.QRCODE_MA)[0]
-        product_sold = obtenir_ou_creer_produit_vendu(produit=product, evenement=None)
-
-        # Le tarif et le tarif vendu sont lus avec `filter().order_by("uuid").first()`,
-        # JAMAIS avec `get_or_create`. Ces deux tables n'ont pas de contrainte
-        # d'unicite. Deux POST qui arrivent en meme temps (double appui sur un
-        # telephone lent) creent chacun leur ligne. Avec `get_or_create`, le `get()`
-        # suivant trouve alors deux lignes et leve `MultipleObjectsReturned` : ce
-        # montant ne peut plus jamais etre encaisse dans ce lieu. Avec `.first()`,
-        # un doublon est sans effet : on prend toujours le meme, celui qui a le
-        # plus petit uuid.
-        # / Price and PriceSold: filter().order_by("uuid").first(), NEVER
-        # get_or_create. No unique constraint, so concurrent POSTs can create
-        # duplicates, and get_or_create would then raise MultipleObjectsReturned.
-        price =Price.objects.filter(
-            name=f"{dround(amount)}€",
-            product=product,
-            prix=dround(amount),
-        ).order_by("uuid").first()
-        if price is None:
-            price = Price.objects.create(
-                name=f"{dround(amount)}€",
-                product=product,
-                prix=dround(amount),
-            )
-
-        price_sold = PriceSold.objects.filter(
-            productsold=product_sold,
-            price=price,
-            prix=dround(amount),
-        ).order_by("uuid").first()
-        if price_sold is None:
-            price_sold = PriceSold.objects.create(
-                productsold=product_sold,
-                price=price,
-                prix=dround(amount),
-            )
-
-        # Create LigneArticle with metadata containing admin email
-        ligne_article = LigneArticle.objects.create(
-            pricesold=price_sold,
-            qty=1,
-            amount=amount,
-            payment_method=PaymentMethod.QRCODE_MA,
-            status=LigneArticle.CREATED,
-            metadata=json.dumps({"admin": str(request.user.email)}),
-            sale_origin=SaleOrigin.QRCODE_MA,
+        # La ligne de paiement QR, avec l'e-mail de l'encaisseur dans ses
+        # métadonnées. Même fonction que les demandes de paiement de l'API v2.
+        # / The QR payment line, with the cashier's e-mail in its metadata.
+        ligne_article = creer_la_ligne_de_paiement_qrcode(
+            amount,
+            {"admin": str(request.user.email)},
         )
 
         # Use the UUID directly in the QR code
@@ -3168,6 +3166,15 @@ class QrCodeScanPay(viewsets.ViewSet):
                 template_context['error_message'] = _("This payment has already been processed")
                 return render(request, "fonctionnel/qrcode_scan_pay/payment_error.html", context=template_context)
 
+            # Une demande de paiement de l'API v2 ne se paie que depuis le compte de
+            # son e-mail. Le message ne montre pas cet e-mail : la page ne doit pas
+            # le révéler à un autre compte.
+            # / An API v2 payment request is paid only from its e-mail's account.
+            # The message never shows that e-mail.
+            if self._demande_adressee_a_un_autre_compte(ligne_article.uuid, user):
+                template_context['error_message'] = _("Cette demande de paiement est adressée à un autre compte.")
+                return render(request, "fonctionnel/qrcode_scan_pay/payment_error.html", context=template_context)
+
             # Update metadata with user email and uuid hex for Fedow.
             # update_fields : on n'ecrit que les metadonnees, jamais le statut.
             # / update_fields: only the metadata is written, never the status.
@@ -3247,6 +3254,16 @@ class QrCodeScanPay(viewsets.ViewSet):
             metadata = dict(ligne_article.metadata)
         else:
             metadata = json.loads(ligne_article.metadata) if ligne_article.metadata else {}
+
+        # Même contrôle que `process_qrcode`, refait ici : le POST peut arriver sans
+        # passer par la page de validation. Il se fait AVANT tout appel à Fedow et
+        # avant la réservation de la ligne.
+        # / Same check as process_qrcode, repeated: the POST can skip the validation
+        # page. Done BEFORE any Fedow call and before reserving the line.
+        if self._demande_adressee_a_un_autre_compte(ligne_article.uuid, user):
+            template_context['error_message'] = _("Cette demande de paiement est adressée à un autre compte.")
+            return render(request, "fonctionnel/qrcode_scan_pay/payment_error.html", context=template_context)
+
         # Check the wallet on fedow
         user = request.user
         from fedow_connect.fedow_api import FedowAPI

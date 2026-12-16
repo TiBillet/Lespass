@@ -7185,6 +7185,12 @@ class DemandeDePaiement(models.Model):
         rien n'est stocké.
         / The link the customer opens to pay, computed from the uuid.
 
+        C'est le lien de paiement QR de `QrCodeScanPay.process_qrcode`
+        (BaseBillet/views.py) : la demande a une ligne de paiement QR avec le même
+        uuid, créée en même temps qu'elle. Le client paie avec son portefeuille.
+        / It is the QR payment link: the request has a QR payment line with the same
+        uuid. The customer pays with their wallet.
+
         LOCALISATION : BaseBillet/models.py
 
         Utilisé par la réponse de l'API (api_v2/views_payment_requests.py) et par
@@ -7197,13 +7203,9 @@ class DemandeDePaiement(models.Model):
         Doit tourner dans le contexte du lieu (`connection.tenant` réel, pas un
         FakeTenant de `schema_context`).
         / Must run in the tenant context.
-
-        TODO : remplacer `/payer/` par la vraie route de la page de paiement (lot 3).
-        Cette page n'existe pas encore : le lien répond 404 en attendant.
-        / TODO: use the real payment page route (lot 3). It does not exist yet (404).
         """
         domaine_du_lieu = connection.tenant.get_primary_domain().domain
-        return f"https://{domaine_du_lieu}/payer/{self.uuid}/"
+        return f"https://{domaine_du_lieu}/qrcodescanpay/{self.uuid.hex}/process_qrcode/"
 
 
 # Les modèles `Vente` et `Reglement` vivent dans BaseBillet/models_vente.py (ce fichier
