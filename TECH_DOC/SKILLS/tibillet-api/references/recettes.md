@@ -186,7 +186,9 @@ champs). Repères :
   de `api_v2/GUIDELINES.md`. Corps = un `Invoice` schema.org ; réponse 201 avec le lien de
   paiement (`url`). Même `identifier` renvoyé → 200, même réponse, rien ne change.
   `"sendEmail": true` → Lespass envoie aussi le lien par e-mail. La devise doit être celle
-  du lieu.
+  du lieu. Le client paie avec son portefeuille TiBillet (`url` = lien de paiement QR),
+  connecté avec l'e-mail de la demande. Paiement possible seulement dans un lieu legacy
+  (`festival` en dev) tant que le paiement QR n'est pas passé en V2.
   ```bash
   curl -sk -X POST "https://lespass.tibillet.localhost/api/v2/payment-requests/" \
     -H "Authorization: Api-Key $TIBILLET_API_KEY" -H "Content-Type: application/json" \

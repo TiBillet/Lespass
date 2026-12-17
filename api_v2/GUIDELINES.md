@@ -214,10 +214,23 @@ E-mail and customer account
 - The view only stores the request and queues `envoyer_la_demande_de_paiement(str(uuid))`
   (`BaseBillet/tasks.py`) with `transaction.on_commit`. The task finds or creates the customer account, attaches
   it, sends the e-mail, and fills `date_envoi` (a retried task sends nothing twice).
-- The payment page behind `url` (`/payer/<uuid>/`) is not built yet.
+
+Payment (TiBillet wallet, through the existing QR payment flow)
+- `url` is a QR payment link: `https://<venue>/qrcodescanpay/<uuid hex>/process_qrcode/`
+  (`DemandeDePaiement.lien_de_paiement()`). There is no payment page of our own.
+- A new request gets a QR payment `LigneArticle` (CREATED, `sale_origin` `QRCODE_MA`) with **the same uuid**, in
+  the same transaction (`creer_la_ligne_de_paiement_qrcode()`, `BaseBillet/services_vente.py`, shared with
+  `QrCodeScanPay.generate_qrcode`). A duplicate creates no second line. No extra field: the request is always
+  found by `DemandeDePaiement.objects.filter(uuid=ligne.uuid)`.
+- `QrCodeScanPay.process_qrcode` and `valid_payment` refuse an account whose e-mail is not the request's
+  (case ignored); the error page does not show the request's address. A plain QR code (no request) is unchanged.
+- `_ecrire_la_vente_payee` sets the request to `PaymentComplete` and attaches the payer, in the same transaction
+  as the sale.
+- Limit: `QrCodeScanPay` only debits the legacy Fedow. Requests can be paid in a legacy venue, not in a V2 venue,
+  until CHANTIER-01 of `TECH_DOC/SESSIONS/BASCULE_V2/` (QR payment in V2) is done.
 
 Design notes: `CONCEPTION_DEV.md` (repo root, until the branch is merged).
-Tests: `tests/pytest/test_api_v2_payment_requests.py`.
+Tests: `tests/pytest/test_api_v2_payment_requests.py`, `tests/pytest/test_qrcode_demande_de_paiement.py`.
 
 ---
 

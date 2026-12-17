@@ -1307,7 +1307,9 @@ paths:
         same `identifier` sent again returns 200 with the same Invoice, and
         nothing changes. With `"sendEmail": true` (generic format), and always for
         OFN, Lespass also e-mails the link to the customer (Celery task). The
-        payment page behind `url` is not built yet: the link is a placeholder.
+        customer pays with their TiBillet wallet: `url` is a QR payment link,
+        and only the account with the request's e-mail can pay. Once paid,
+        `paymentStatus` is `PaymentComplete`.
         The key needs the "Demandes de paiement" right (`payment_request`).
       tags: [PaymentRequest]
       security:
@@ -3672,8 +3674,10 @@ components:
         url:
           type: string
           format: uri
-          description: Payment link (placeholder until the payment page exists).
-          example: https://lespass.tibillet.localhost/payer/3fa85f64-5717-4562-b3fc-2c963f66afa6/
+          description: >
+            QR payment link. The customer logs in with the request's e-mail and
+            pays with their TiBillet wallet.
+          example: https://lespass.tibillet.localhost/qrcodescanpay/3fa85f6457174562b3fc2c963f66afa6/process_qrcode/
     OfnBalanceDueWebhook:
       type: object
       description: >
