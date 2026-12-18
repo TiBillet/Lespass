@@ -973,6 +973,20 @@ function texteDuBoutonDeLaReservation(nombreDAutresBillets) {
 }
 
 /**
+ * Question posée avant de valider la réservation
+ * / Question asked before validating the reservation.
+ *
+ * @param {number} nombreDAutresBillets
+ * @returns {string}
+ */
+function questionDeLaConfirmationDeLaReservation(nombreDAutresBillets) {
+  if (nombreDAutresBillets === 1) {
+    return "Faire entrer l'autre billet ?";
+  }
+  return "Faire entrer les " + nombreDAutresBillets + " autres billets ?";
+}
+
+/**
  * Classe la réponse de POST /scan/validate_reservation/.
  * / Classifies the validate_reservation answer.
  *
@@ -1080,6 +1094,7 @@ if (typeof module !== "undefined" && module.exports) {
     lireLesChiffresDuCompteur,
     nombreDAutresBilletsAProposer,
     texteDuBoutonDeLaReservation,
+    questionDeLaConfirmationDeLaReservation,
     classerLaReponseDeLaReservation,
     compterLesBilletsHorsLigne,
     codeDErreurDAppairage,

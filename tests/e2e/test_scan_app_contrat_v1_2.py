@@ -328,10 +328,12 @@ def test_valider_les_autres_billets_de_la_reservation(
     """
     #539 : après le scan valide d'un billet d'une réservation de plusieurs billets,
     l'écran propose « Valider les N autres billets » (N = remaining_count = 3 :
-    Bruno, Dora, le prénom piégé ; le billet annulé ne compte pas). Le toucher valide
-    la réservation (POST /scan/validate_reservation/). Le billet annulé reste annulé.
+    Bruno, Dora, le prénom piégé ; le billet annulé ne compte pas). Le toucher ouvre
+    la confirmation « Faire entrer les 3 autres billets ? » ; « Non » revient au
+    bouton, « Oui, valider » valide la réservation (POST /scan/validate_reservation/).
+    Le billet annulé reste annulé.
     data-testid de la maquette 05-scan-valide.html.
-    / #539: « Validate the N other tickets » validates the rest of the reservation.
+    / #539: the button asks for confirmation, then validates the rest of the reservation.
     """
     banc.ouvrir_le_scanner_de_l_evenement(billetterie_du_banc)
 
@@ -339,9 +341,28 @@ def test_valider_les_autres_billets_de_la_reservation(
     bouton_valider_la_reservation = banc.page.locator(
         '[data-testid="retour-scan-valider-reservation"]'
     )
+    question_de_la_confirmation = banc.page.locator(
+        '[data-testid="retour-scan-question-reservation"]'
+    )
     expect(bouton_valider_la_reservation).to_be_visible(timeout=15_000)
     expect(bouton_valider_la_reservation).to_contain_text("3")
+
+    # « Non » : rien n'est validé, le bouton revient.
+    # / "No": nothing validated, the button comes back.
     bouton_valider_la_reservation.click()
+    expect(question_de_la_confirmation).to_have_text(
+        "Faire entrer les 3 autres billets ?"
+    )
+    banc.page.locator('[data-testid="retour-scan-annuler-reservation"]').click()
+    expect(question_de_la_confirmation).to_be_hidden()
+    expect(bouton_valider_la_reservation).to_be_visible()
+
+    # « Oui, valider » ignore un toucher arrivé moins de 500 ms après l'ouverture
+    # (protection contre le double toucher) : on attend avant de confirmer.
+    # / "Yes" ignores taps within 500 ms of opening (double-tap guard): wait first.
+    bouton_valider_la_reservation.click()
+    banc.page.wait_for_timeout(600)
+    banc.page.locator('[data-testid="retour-scan-confirmer-reservation"]').click()
 
     for uuid_du_billet in (
         billetterie_du_banc.uuid_valide_2,
