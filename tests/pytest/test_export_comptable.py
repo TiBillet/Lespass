@@ -31,6 +31,7 @@ from django.utils import timezone
 from django_tenants.test.cases import FastTenantTestCase
 
 from AuthBillet.models import TibilletUser
+from BaseBillet.models_vente import Reglement
 from BaseBillet.models import (
     CategorieProduct, LigneArticle, Price, PriceSold, Product, ProductSold,
     SaleOrigin, PaymentMethod,
@@ -71,6 +72,9 @@ class TestExportComptable(FastTenantTestCase):
         MappingMonnaie.objects.all().delete()
         MappingMoyenDePaiement.objects.all().delete()
         CompteComptable.objects.all().delete()
+        # Le marqueur d'avance des règlements est en PROTECT : on le détache avant de
+        # supprimer les clôtures. / The advance flag is PROTECT: detach it first.
+        Reglement.objects.update(cloture_de_l_avance=None)
         ClotureCaisse.objects.all().delete()
         LigneArticle.objects.all().delete()
         PriceSold.objects.all().delete()

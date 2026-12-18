@@ -20,6 +20,7 @@
 | 07 | Seed de démo : des ventes réelles (vrai moteur de vente, 24 mois, clôtures J/H/M/A, reset sous garde-fou) | ✅ **CODÉ** (2026-11-12, non commité) | [`CHANTIER-07-seed-ventes-reelles.md`](CHANTIER-07-seed-ventes-reelles.md) |
 | 08 | Rapport de clôture lisible (en-tête allégé, tiroir avec recharges en espèces, détail façon V1 avec marge HT, annexes visibles, aide à la lecture) | 🟡 **CODÉ** (2026-12-13, non commité), spec relue Fable | [`CHANTIER-08-rapport-cloture-lisible.md`](CHANTIER-08-rapport-cloture-lisible.md) |
 | 09 | Remise à zéro des ventes d'un lieu (fin du mode école) : commande `remettre_a_zero_les_ventes <schema>`, 8 catégories, OUI par catégorie + confirmation globale | ✅ **CODÉ** (2026-12-16, non commité) : commande + 13 tests vérifiés par mutation | [`CHANTIER-09-remise-a-zero-mode-ecole.md`](CHANTIER-09-remise-a-zero-mode-ecole.md) |
+| 10 | Clôtures et additions ouvertes : l'argent reçu (parts d'addition) va dans le Z du jour reçu, le CA reste au solde ; clôture « garder » / « abandonner » ; règlement intouchable une fois clôturé ; avances clients au FEC | ✅ **CODÉ 2026-12-17, non commité** (tâches 1 à 8 relues ; migrations BaseBillet 0263 et laboutik 0011 appliquées en dev) ; reste : captures, doc publiée, i18n, suite complète | [`CHANTIER-10-clotures-et-additions-ouvertes.md`](CHANTIER-10-clotures-et-additions-ouvertes.md) |
 | — | (futur) Versements bancaires inter-tenants + monnaies locales | 📋 SPEC EN ATTENTE Fedow V2 | [`../TODO/COMPTABILITE-inter-tenants.md`](../TODO/COMPTABILITE-inter-tenants.md) |
 
 ---

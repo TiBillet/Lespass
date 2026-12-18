@@ -137,6 +137,17 @@ COMPTES_DU_PLAN_PAR_DEFAUT = [
         "nature": "TIERS",
         "taux_de_tva": None,
     },
+    # L'argent reçu sur une addition encore ouverte (une part payée avant le solde).
+    # Distinct du 419100 : une avance sur addition se solde au jour du solde, pas
+    # quand une carte est dépensée.
+    # / Money received on a still-open bill (a part paid before settlement). Distinct
+    # from 419100: it is cleared on the settlement day, not when a card is spent.
+    {
+        "numero": "419800",
+        "libelle": "Avances reçues sur additions",
+        "nature": "TIERS",
+        "taux_de_tva": None,
+    },
     {
         "numero": "471000",
         "libelle": "Compte d'attente (à reclasser)",
@@ -181,6 +192,11 @@ COMPTE_PAR_DEFAUT = {
     "cotisations": "756000",
     "dons": "754000",
     "avances_clients": "419100",
+    # Les parts payées sur une addition encore ouverte (CHANTIER 10, §5.6) : crédit le
+    # jour de la part, débit le jour du solde.
+    # / Parts paid on a still-open bill: credited on the part's day, debited on the
+    # settlement day.
+    "avances_sur_additions": "419800",
     "reseau_federe": "467000",
     "ecart_recu_en_plus": "758000",
     "ecart_recu_en_moins": "658000",

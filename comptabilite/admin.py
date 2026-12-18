@@ -10,9 +10,10 @@ FLUX :
 - fiche d'une clôture : `changeform_view` → `sections_pour_affichage(rapport_json)`
   (comptabilite/presentation.py) → gabarit `comptabilite/admin/change_form_before.html`
   → `_sections_rapport.html` ;
-- rapport temps réel : `rapport_temps_reel` → `RapportDesVentes(debut, fin).rapport_x()`
-  (comptabilite/rapport.py) → `sections_pour_affichage` → gabarit
-  `comptabilite/views/rapport_temps_reel.html` → `_sections_rapport.html`.
+- rapport temps réel : `rapport_temps_reel` →
+  `RapportDesVentes(debut, fin, mode=...).rapport_x()` (comptabilite/rapport.py)
+  → `sections_pour_affichage` → gabarit `comptabilite/views/rapport_temps_reel.html`
+  → `_sections_rapport.html`.
 / Flow: closure page and real-time report both go through sections_pour_affichage.
 """
 from django import forms
@@ -35,7 +36,12 @@ from AuthBillet.utils import get_or_create_user
 from comptabilite.fec import generer_fec_cloture
 from comptabilite.models import ClotureCaisse, ConfigurationDesRapports
 from comptabilite.presentation import euros_a_la_francaise, sections_pour_affichage
-from comptabilite.rapport import RapportDesVentes
+from comptabilite.rapport import (
+    MODE_CALENDAIRE,
+    MODE_SERVICE,
+    RapportDesVentes,
+    heure_de_la_premiere_avance_non_cloturee,
+)
 from comptabilite.ventilation import EcritureDesequilibree
 from laboutik.plan_comptable import CompteComptableManquant
 
@@ -304,8 +310,9 @@ class ClotureCaisseAdmin(ModelAdmin):
         / Custom admin view: the X report (never stored) over a chosen period.
 
         Bornes par defaut : le service en cours, de la fin de la derniere cloture
-        journaliere (J) a maintenant ; sans J, de la premiere vente reglee du lieu ; sans
-        vente, maintenant -> maintenant (rapport vide).
+        journaliere (J) a maintenant ; sans J, du plus ancien entre la premiere vente
+        reglee du lieu et la premiere part recue sur une addition encore ouverte ; sans
+        l'une ni l'autre, maintenant -> maintenant (rapport vide).
         L'utilisateur peut surcharger via les GET params datetime_debut /
         datetime_fin (format ISO 'YYYY-MM-DDTHH:MM', input HTML5 datetime-local).
         Les heures saisies et affichees sont en HEURE DU LIEU
@@ -337,8 +344,16 @@ class ClotureCaisseAdmin(ModelAdmin):
             premiere_heure_d_encaissement = Vente.objects.filter(
                 statut=Vente.Statut.REGLEE
             ).aggregate(premiere_heure=Min("datetime_encaissement"))["premiere_heure"]
+            premiere_heure_d_avance = heure_de_la_premiere_avance_non_cloturee(
+                fin_defaut
+            )
+            heures_connues = []
             if premiere_heure_d_encaissement is not None:
-                debut_defaut = premiere_heure_d_encaissement
+                heures_connues.append(premiere_heure_d_encaissement)
+            if premiere_heure_d_avance is not None:
+                heures_connues.append(premiere_heure_d_avance)
+            if len(heures_connues) > 0:
+                debut_defaut = min(heures_connues)
             else:
                 debut_defaut = fin_defaut
 
@@ -358,9 +373,26 @@ class ClotureCaisseAdmin(ModelAdmin):
         if datetime_debut > datetime_fin:
             datetime_debut, datetime_fin = datetime_fin, datetime_debut
 
+        # Le mode de lecture de la période (CHANTIER 10 §4.4) :
+        # - bornes par défaut = le service en cours, depuis la fin de la dernière J :
+        #   mode service (l'argent d'une part déjà comptée par une J n'est pas recompté) ;
+        # - une borne saisie = une fenêtre libre : mode calendaire (par les dates des
+        #   règlements). Le mode service y compterait mal une part reçue dans la fenêtre
+        #   et marquée par une J de la fenêtre.
+        # / Default bounds: service mode. A typed bound: calendar mode.
+        une_borne_est_saisie = bool(
+            request.GET.get("datetime_debut") or request.GET.get("datetime_fin")
+        )
+        if une_borne_est_saisie:
+            mode_de_lecture = MODE_CALENDAIRE
+        else:
+            mode_de_lecture = MODE_SERVICE
+
         # Le rapport X du moteur unique : la borne de fin est exclue.
         # / The single engine's X report: the end bound is excluded.
-        rapport_x = RapportDesVentes(datetime_debut, datetime_fin).rapport_x()
+        rapport_x = RapportDesVentes(
+            datetime_debut, datetime_fin, mode=mode_de_lecture
+        ).rapport_x()
 
         context = {
             **self.admin_site.each_context(request),

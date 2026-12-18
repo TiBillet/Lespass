@@ -93,7 +93,7 @@ from BaseBillet.models import (  # noqa: E402
     Tva,
 )
 from BaseBillet.models_vente import Vente  # noqa: E402
-from comptabilite.rapport import RapportDesVentes  # noqa: E402
+from comptabilite.rapport import MODE_SERVICE, RapportDesVentes  # noqa: E402
 from fabriques_vente import verifier_egalites  # noqa: E402
 from fedow_core.models import Asset, Token  # noqa: E402
 from fedow_core.services import AssetService  # noqa: E402
@@ -305,7 +305,7 @@ class TestRapportUniqueComparaison(FastTenantTestCase):
             self.point_de_vente, self.debut_de_la_periode, self.fin_de_la_periode
         )
         nouveau_rapport = RapportDesVentes(
-            self.debut_de_la_periode, self.fin_de_la_periode
+            self.debut_de_la_periode, self.fin_de_la_periode, mode=MODE_SERVICE
         )
 
         tva_de_l_ancien = ancien_rapport.calculer_tva()
@@ -354,7 +354,7 @@ class TestRapportUniqueComparaison(FastTenantTestCase):
         total, and cashless by currency name.
         """
         nouveau_rapport = RapportDesVentes(
-            self.debut_de_la_periode, self.fin_de_la_periode
+            self.debut_de_la_periode, self.fin_de_la_periode, mode=MODE_SERVICE
         )
 
         reglements_du_nouveau = nouveau_rapport.section_reglements()
@@ -435,7 +435,7 @@ class TestRapportUniqueComparaison(FastTenantTestCase):
         # solde 1050.
         # / The new report's drawer: no float, 1050 received, no outflow, 1050.
         caisse_du_nouveau = RapportDesVentes(
-            self.debut_de_la_periode, self.fin_de_la_periode
+            self.debut_de_la_periode, self.fin_de_la_periode, mode=MODE_SERVICE
         ).section_caisse_especes()
         entrees_especes_du_nouveau = (
             caisse_du_nouveau["especes_recues_en_centimes"]

@@ -65,7 +65,7 @@ from BaseBillet.models import (  # noqa: E402
     ProductSold, SaleOrigin, Tva,
 )
 from comptabilite.models import ClotureCaisse  # noqa: E402
-from comptabilite.rapport import RapportDesVentes  # noqa: E402
+from comptabilite.rapport import MODE_SERVICE, RapportDesVentes  # noqa: E402
 from fabriques_vente import (  # noqa: E402
     creer_tarif_vendu,
     fabriquer_vente_encaissee,
@@ -275,7 +275,7 @@ class TestLesVentesRemontentAuTicketZ(FastTenantTestCase):
         debut_du_service = _calculer_datetime_ouverture_service()
         assert debut_du_service is not None, "Aucun service en cours."
         rapport_du_service = RapportDesVentes(
-            debut_du_service, timezone.now()
+            debut_du_service, timezone.now(), mode=MODE_SERVICE
         ).rapport_x()
         return formatter_ticket_x(rapport_du_service, debut_du_service)
 
@@ -291,7 +291,9 @@ class TestLesVentesRemontentAuTicketZ(FastTenantTestCase):
         / The single sales report over a window framing the whole test."""
         maintenant = timezone.now()
         return RapportDesVentes(
-            maintenant - timedelta(hours=1), maintenant + timedelta(hours=1)
+            maintenant - timedelta(hours=1),
+            maintenant + timedelta(hours=1),
+            mode=MODE_SERVICE,
         )
 
     def _argent_par_moyen_du_rapport_unique(self):

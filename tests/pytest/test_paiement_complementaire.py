@@ -340,7 +340,7 @@ class TestPaiementComplementaire(FastTenantTestCase):
         """
         from django.utils import timezone
         from datetime import timedelta
-        from comptabilite.rapport import RapportDesVentes
+        from comptabilite.rapport import MODE_SERVICE, RapportDesVentes
 
         with (
             mock.patch('laboutik.views.FedowConfig') as MockConfig,
@@ -360,7 +360,9 @@ class TestPaiementComplementaire(FastTenantTestCase):
 
         debut = timezone.now() - timedelta(hours=1)
         fin = timezone.now() + timedelta(hours=1)
-        reglements_du_rapport = RapportDesVentes(debut, fin).section_reglements()
+        reglements_du_rapport = RapportDesVentes(
+            debut, fin, mode=MODE_SERVICE
+        ).section_reglements()
         total_argent = reglements_du_rapport["argent"]["total_en_centimes"]
         total_cashless = reglements_du_rapport["cashless"]["total_en_centimes"]
         especes = reglements_du_rapport["argent"]["par_moyen"]["CA"]["total_en_centimes"]

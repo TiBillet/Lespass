@@ -80,8 +80,10 @@ signed raw sums of integer fields.
     section_reconciliation()   → "reconciliation"
         argent_recu_en_centimes, ventes_payees_en_argent_en_centimes,
         recharges_en_centimes, remboursements_en_centimes, cartes_videes_en_centimes,
-        ecarts_d_encaissement_en_centimes (des nombres seulement : la phrase est écrite
-        par l'affichage)
+        ecarts_d_encaissement_en_centimes, recu_sur_additions_ouvertes_en_centimes,
+        recu_les_jours_precedents_en_centimes (négatif) (des nombres seulement : la
+        phrase est écrite par l'affichage) ; en mode service, detail_des_avances
+        [{uuid, vente, moyen, montant_en_centimes, datetime}]
     section_offerts()          → "offerts"
         valeur_catalogue_en_centimes, cout_achat_en_centimes, quantite (texte),
         par_produit {uuid du produit: {nom, quantite, valeur_catalogue_en_centimes,
@@ -221,7 +223,7 @@ from comptabilite.presentation import (  # noqa: E402
     lignes_du_tiroir,
     sections_pour_affichage,
 )
-from comptabilite.rapport import RapportDesVentes  # noqa: E402
+from comptabilite.rapport import MODE_SERVICE, RapportDesVentes  # noqa: E402
 from fabriques_panier import (  # noqa: E402
     ajouter_un_tarif,
     creer_adhesion,
@@ -336,14 +338,15 @@ class TestRapportDesVentes(FastTenantTestCase):
 
     def _rapport(self, debut=None, fin=None):
         """
-        Le rapport des ventes de la période (par défaut, celle du test).
-        / The sales report of the period (by default, the test's).
+        Le rapport des ventes de la période (par défaut, celle du test), en mode
+        service : la lecture d'une J ou du service en cours.
+        / The sales report of the period (by default, the test's), in service mode.
         """
         if debut is None:
             debut = self.debut_de_la_periode
         if fin is None:
             fin = self.fin_de_la_periode
-        return RapportDesVentes(debut, fin)
+        return RapportDesVentes(debut, fin, mode=MODE_SERVICE)
 
     def _monnaie(self, nom, categorie):
         """
@@ -1350,28 +1353,33 @@ class TestRapportDesVentes(FastTenantTestCase):
     # / 13 and period — What the report reads
     # ------------------------------------------------------------------
 
-    def test_vente_en_attente_hors_rapport(self):
+    def test_vente_en_attente_hors_ca_mais_argent_compte(self):
         """
-        Fiche F §6, test 13 : une vente réglée (un jus, 350 en espèces), une vente
-        EN_ATTENTE (5,00 €, jamais encaissée) et une vente ANNULEE (7,00 €). Seule la
-        vente réglée est dans le rapport : chiffre d'affaires 350, espèces 350, une
-        vente, plage [son numéro, son numéro].
-        / A settled sale, a pending one and a cancelled one: only the settled sale is
-        in the report.
+        Fiche F §6, test 13, et CHANTIER 10 (§4.2, §9 test 11) : une vente réglée (un
+        jus, 350 en espèces), une addition de la caisse encore EN_ATTENTE (5,00 €, une
+        part de 5,00 € déjà reçue en espèces) et une vente ANNULEE (7,00 €, sans
+        règlement). Le chiffre d'affaires ne lit que la vente réglée : 350, une vente,
+        plage [son numéro, son numéro]. L'argent, lui, compte la part reçue sur
+        l'addition ouverte (R2) : espèces 350 + 500 = 850, dont 500 « reçu sur des
+        additions ouvertes ».
+        / Revenue reads the settled sale only; money also counts the part received on
+        the open bill (R2).
         """
         vente_reglee = self._vendre_un_jus_en_especes()
 
-        vente_en_attente = ouvrir_vente(
+        addition_ouverte = ouvrir_vente(
             origine=SaleOrigin.LABOUTIK, nature=Vente.Nature.VENTE
         )
         ajouter_article(
-            vente_en_attente,
+            addition_ouverte,
             pricesold=self.tarif_du_jus,
             quantite=Decimal("1"),
             prix_unitaire=500,
             taux_tva=Decimal("20"),
         )
-        ajouter_reglement(vente_en_attente, moyen=PaymentMethod.CASH, montant=500)
+        part_recue = ajouter_reglement(
+            addition_ouverte, moyen=PaymentMethod.CASH, montant=500
+        )
 
         vente_annulee = ouvrir_vente(
             origine=SaleOrigin.LABOUTIK, nature=Vente.Nature.VENTE
@@ -1383,19 +1391,25 @@ class TestRapportDesVentes(FastTenantTestCase):
             prix_unitaire=350,
             taux_tva=Decimal("20"),
         )
-        ajouter_reglement(vente_annulee, moyen=PaymentMethod.CASH, montant=700)
+        # Sans règlement : une vente qui a un règlement ne s'annule pas.
+        # / No payment: a sale with a payment is not cancelled.
         annuler_vente(vente_annulee)
 
         rapport = self._rapport()
         en_tete = rapport.section_en_tete()
         reglements = rapport.section_reglements()
+        reconciliation = rapport.section_reconciliation()
 
         assert rapport.section_chiffre_affaires()["total_ttc_en_centimes"] == 350
-        assert reglements["argent"]["par_moyen"]["CA"]["total_en_centimes"] == 350
-        assert reglements["argent"]["total_en_centimes"] == 350
         assert en_tete["nombre_de_ventes"] == 1
         assert en_tete["numero_premiere_vente"] == vente_reglee.numero
         assert en_tete["numero_derniere_vente"] == vente_reglee.numero
+
+        assert reglements["argent"]["par_moyen"]["CA"]["total_en_centimes"] == 850
+        assert reglements["argent"]["total_en_centimes"] == 850
+        assert reconciliation["argent_recu_en_centimes"] == 850
+        assert reconciliation["recu_sur_additions_ouvertes_en_centimes"] == 500
+        assert rapport.uuids_des_avances_recues() == [part_recue.uuid]
 
     def test_vente_encaissee_a_la_borne_de_fin_hors_periode(self):
         """
@@ -1622,6 +1636,8 @@ class TestRapportDesVentes(FastTenantTestCase):
             + reconciliation["remboursements_en_centimes"]
             + reconciliation["cartes_videes_en_centimes"]
             + reconciliation["ecarts_d_encaissement_en_centimes"]
+            + reconciliation["recu_sur_additions_ouvertes_en_centimes"]
+            + reconciliation["recu_les_jours_precedents_en_centimes"]
         )
         assert somme_des_termes == reconciliation["argent_recu_en_centimes"]
 
@@ -2309,6 +2325,10 @@ class TestRapportDesVentes(FastTenantTestCase):
             "quantite": "2.000000",
             "valeur_catalogue_en_centimes": 700,
             "cout_achat_en_centimes": 240,
+            "dont_offert_en_partie": {
+                "quantite": "0",
+                "valeur_catalogue_en_centimes": 0,
+            },
             "par_produit": {
                 str(produit_du_jus.uuid): {
                     "nom": produit_du_jus.name,
@@ -3251,6 +3271,9 @@ class TestRapportDesVentes(FastTenantTestCase):
             "remboursements_en_centimes": -5000,
             "cartes_videes_en_centimes": -700,
             "ecarts_d_encaissement_en_centimes": 2,
+            "recu_sur_additions_ouvertes_en_centimes": 0,
+            "recu_les_jours_precedents_en_centimes": 0,
+            "detail_des_avances": [],
         }
 
         somme_des_termes = (
@@ -3259,6 +3282,8 @@ class TestRapportDesVentes(FastTenantTestCase):
             + reconciliation["remboursements_en_centimes"]
             + reconciliation["cartes_videes_en_centimes"]
             + reconciliation["ecarts_d_encaissement_en_centimes"]
+            + reconciliation["recu_sur_additions_ouvertes_en_centimes"]
+            + reconciliation["recu_les_jours_precedents_en_centimes"]
         )
         assert somme_des_termes == reconciliation["argent_recu_en_centimes"]
 
@@ -5304,6 +5329,7 @@ class TestRapportDesVentes(FastTenantTestCase):
             "marge_brute",
             "detail",
             "integrite",
+            "additions_ouvertes",
         }
 
         # `json.dumps` lève TypeError sur un Decimal, un UUID ou une date.

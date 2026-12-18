@@ -108,7 +108,7 @@ from BaseBillet.services_vente import EgaliteDeVenteRompue, ouvrir_vente
 from comptabilite.excel_export import generer_excel_cloture
 from comptabilite.models import ClotureCaisse as ClotureCaisseUnique
 from comptabilite.presentation import sections_pour_affichage
-from comptabilite.rapport import RapportDesVentes
+from comptabilite.rapport import MODE_SERVICE, RapportDesVentes
 from laboutik.printing.sunmi_inner import ticket_data_to_json_commands
 from laboutik.utils.test_helpers import reset_carte
 from laboutik.views import _creer_lignes_articles_cascade, _extraire_articles_du_panier
@@ -514,6 +514,7 @@ def rapport_de_l_instant_de_la_vente(vente):
     return RapportDesVentes(
         debut=instant_de_l_encaissement,
         fin=instant_de_l_encaissement + timedelta(microseconds=1),
+        mode=MODE_SERVICE,
     )
 
 

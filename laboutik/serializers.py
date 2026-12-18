@@ -229,6 +229,18 @@ class ClotureSerializer(serializers.Serializer):
             "invalid": _("UUID du point de vente invalide"),
         },
     )
+    # Le choix du caissier devant l'alerte des ventes non terminees.
+    # « 1 » est l'ancienne valeur d'une page ouverte avant le deploiement : elle vaut
+    # « abandonner ». Absent : l'alerte s'affiche s'il reste quelque chose.
+    # / The cashier's choice on the "unfinished sales" alert. "1" is the legacy value
+    # and means "abandonner". Absent: the alert is shown if anything is left.
+    forcer = serializers.ChoiceField(
+        choices=["garder", "abandonner", "1"],
+        required=False,
+        error_messages={
+            "invalid_choice": _("Choix de clôture invalide"),
+        },
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -1371,3 +1383,36 @@ class AjoutArticleAuPointDeVenteSerializer(serializers.Serializer):
             )
         attrs["produit"] = produit
         return attrs
+
+
+class OffrirLeResteSerializer(serializers.Serializer):
+    """
+    Valide le POST de « Offrir le reste » d'une addition partagée.
+    / Validates the POST of "Offer the rest" of a shared bill.
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilisé par PartageViewSet.offrir_le_reste() (laboutik/views.py), envoyé par le
+    formulaire #partage-offrir-le-reste-form (partial/hx_partage_addition.html).
+    L'addition (champs id_table ou uuid_addition) et le point de vente (uuid_pv) sont
+    lus par la vue, comme pour une part (PartageViewSet._lire_l_addition).
+    Le reste annoncé ne sert qu'à vérifier que l'écran du caissier est à jour : le
+    serveur relit le reste sous verrou, et c'est lui qui est offert.
+    La clé d'idempotence est obligatoire : elle devient l'uuid du règlement FREE, ce
+    qui empêche d'offrir deux fois sur un double appui.
+    / The announced remainder only checks the screen is up to date; the idempotency
+    key is required (it becomes the FREE payment's uuid).
+    """
+
+    reste_annonce_centimes = serializers.IntegerField(
+        error_messages={
+            "required": _("Rechargez l'écran de partage."),
+            "invalid": _("Rechargez l'écran de partage."),
+        },
+    )
+    cle_idempotence_paiement = serializers.UUIDField(
+        error_messages={
+            "required": _("Rechargez l'écran de partage."),
+            "invalid": _("Rechargez l'écran de partage."),
+        },
+    )

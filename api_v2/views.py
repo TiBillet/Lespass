@@ -1801,7 +1801,11 @@ class ClosureViewSet(viewsets.ViewSet):
 
     @action(detail=True, methods=["get"])
     def entries(self, request, uuid=None):
-        from comptabilite.ventilation import EcritureDesequilibree, ecritures_de_l_export
+        from comptabilite.ventilation import (
+            EcritureDesequilibree,
+            date_de_debut_de_service,
+            ecritures_de_l_export,
+        )
         from laboutik.plan_comptable import (
             CompteComptableManquant,
             s_assurer_que_le_plan_existe,
@@ -1836,12 +1840,17 @@ class ClosureViewSet(viewsets.ViewSet):
                 status.HTTP_409_CONFLICT,
             )
 
+        # `accountingDate` = la date des écritures (`date_de_debut_de_service`), comme
+        # la liste et `sales`. Ce n'est pas la date du nom du fichier FEC : pour une J
+        # qui n'a que des avances, le fichier prend sa date de fin.
+        # / accountingDate = the entries' date, like the list and sales; not the FEC
+        # file name date (end date for an advances-only J).
         ecritures = EcritureComptableSerializer(export["ecritures"], many=True).data
         return Response(
             {
                 "closure": str(cloture.uuid),
                 "number": cloture.numero_sequentiel,
-                "accountingDate": export["date_du_nom_du_fichier"].isoformat(),
+                "accountingDate": date_de_debut_de_service(cloture).isoformat(),
                 "currency": "EUR",
                 "amountUnit": "cent",
                 "entries": ecritures,
@@ -2013,18 +2022,20 @@ class ClosureViewSet(viewsets.ViewSet):
     def _cloture_a_exporter(self, uuid_de_la_cloture):
         """
         La cloture demandee si elle est a importer, sinon la reponse 404 du refus.
-        Une cloture a importer est une J avec des ventes, que la regle de mise en
-        service ne refuse pas (la J « reprise » est refusee, spec 06-A A10).
+        Une cloture a importer est une J avec des ventes ou des avances sur additions
+        (`la_journee_a_des_ventes_ou_des_avances`), que la regle de mise en service ne
+        refuse pas (la J « reprise » est refusee, spec 06-A A10).
         / The requested closure if importable, else the 404 refusal response.
 
         :return: (cloture, None) ou (None, reponse de refus)
         """
         from comptabilite.models import ClotureCaisse
         from comptabilite.tasks import refus_du_fec_avant_la_mise_en_service
+        from comptabilite.ventilation import la_journee_a_des_ventes_ou_des_avances
 
         phrase_de_la_cloture_absente = _(
             "Cette clôture n'a pas d'écritures à importer : seules les clôtures "
-            "journalières qui ont des ventes en ont."
+            "journalières qui ont des ventes ou des avances sur additions en ont."
         )
         refus_cloture_absente = _reponse_de_refus(
             phrase_de_la_cloture_absente,
@@ -2042,11 +2053,9 @@ class ClosureViewSet(viewsets.ViewSet):
             return None, refus_cloture_absente
 
         la_cloture_est_une_j = cloture.niveau == ClotureCaisse.NIVEAU_JOURNALIER
-        la_j_a_des_ventes = (
-            cloture.numero_premiere_vente is not None
-            and cloture.numero_derniere_vente is not None
-        )
-        if not la_cloture_est_une_j or not la_j_a_des_ventes:
+        if not la_cloture_est_une_j:
+            return None, refus_cloture_absente
+        if not la_journee_a_des_ventes_ou_des_avances(cloture):
             return None, refus_cloture_absente
 
         phrase_du_refus_de_mise_en_service = refus_du_fec_avant_la_mise_en_service(cloture)

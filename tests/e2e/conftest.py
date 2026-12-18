@@ -882,6 +882,16 @@ def rapports_comptables(django_shell):
     / A fixed lower bound: the window holds only what the test produced, and the
     amounts are exact.
 
+    LE MODE CALENDAIRE / CALENDAR MODE
+    ----------------------------------
+    La fenetre [depuis, maintenant[ est lue en mode calendaire (par les dates des
+    reglements). En mode service, l'argent d'une addition ouverte n'a pas de borne
+    basse : une part payee avant le test sur la base de dev entrerait dans
+    `caisse.especes`. La borne est posee AVANT l'action : les reglements du test
+    sont tous dates apres elle, aucun n'est retire comme « recu avant la periode ».
+    / Calendar mode: in service mode an open bill's money has no lower bound. The
+    bound is set before the action, so no payment of the test is dated before it.
+
     :param depuis: borne basse, chaine ISO 8601 rendue par `instant_serveur()`.
     :param nom_du_point_de_vente: garde pour les appelants. Le rapport unique est
         celui du lieu entier (la cloture est globale au lieu, PIEGES 9.64) : ce
@@ -898,10 +908,10 @@ def rapports_comptables(django_shell):
             "import json\n"
             "from django.utils.dateparse import parse_datetime\n"
             "from django.utils import timezone\n"
-            "from comptabilite.rapport import RapportDesVentes\n"
+            "from comptabilite.rapport import MODE_CALENDAIRE, RapportDesVentes\n"
             "fin = timezone.localtime()\n"
             f"debut = parse_datetime('{depuis}')\n"
-            "rapport = RapportDesVentes(debut, fin)\n"
+            "rapport = RapportDesVentes(debut, fin, mode=MODE_CALENDAIRE)\n"
             "tiroir = rapport.section_caisse_especes()\n"
             "totaux = rapport.totaux_caisse_et_en_ligne()\n"
             "print('RAPPORTS_JSON=' + json.dumps({\n"
@@ -965,10 +975,10 @@ def rapports_qui_voient_la_ligne(django_shell):
             "import json\n"
             "from django.utils.dateparse import parse_datetime\n"
             "from django.utils import timezone\n"
-            "from comptabilite.rapport import RapportDesVentes\n"
+            "from comptabilite.rapport import MODE_CALENDAIRE, RapportDesVentes\n"
             "fin = timezone.localtime()\n"
             f"debut = parse_datetime('{depuis}')\n"
-            "rapport = RapportDesVentes(debut, fin)\n"
+            "rapport = RapportDesVentes(debut, fin, mode=MODE_CALENDAIRE)\n"
             f"perimetre = rapport.perimetre_de_l_article('{uuid_de_la_ligne}')\n"
             "print('SITUATION_JSON=' + json.dumps({\n"
             "    'caisse': perimetre == 'caisse',\n"

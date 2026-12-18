@@ -3234,7 +3234,8 @@ class ClotureAImporterSerializer(serializers.Serializer):
     """
     Une cloture J de la liste a importer. `startDate` / `endDate` sont ecrites dans
     le fuseau fige dans le rapport de la J, comme `accountingDate` (la date des
-    ecritures : le jour local de sa premiere vente). `entries` et `fec` sont les
+    ecritures : le jour local de sa premiere vente, ou de son debut pour une J qui
+    n'a que des avances sur additions). `entries` et `fec` sont les
     adresses des deux routes de la cloture.
     / A J closure of the list to import, dates in the J's frozen time zone.
 

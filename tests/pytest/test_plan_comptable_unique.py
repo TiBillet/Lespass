@@ -196,6 +196,9 @@ NATURE_ATTENDUE_PAR_NUMERO = {
     # / Third parties (467000: the FED currency's account, not a method's)
     "467000": CompteComptable.TIERS,
     "419100": CompteComptable.TIERS,
+    # Avances reçues sur additions (CHANTIER 10, §5.6, Q2)
+    # / Advances received on bills
+    "419800": CompteComptable.TIERS,
     "471000": CompteComptable.TIERS,
     # Charges / Expenses
     "623400": CompteComptable.CHARGE,

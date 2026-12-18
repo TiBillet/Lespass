@@ -28,8 +28,13 @@ UN PARTAGE COMMENCE PEUT ATTENDRE. On quitte la page de partage avec « Reprendr
 tard », table ou comptoir. Une table se reprend depuis son bandeau. Une addition du
 comptoir attend dans l'encadre « ventes en attente » de l'ecran Ventes
 (`additions_partagees_en_cours`) : « Reprendre » rouvre sa page de partage. Elle ne
-se supprime pas (de l'argent est encaisse) et bloque la cloture tant qu'elle n'est
-pas terminee (`une_addition_est_en_cours_de_partage`).
+se supprime pas (de l'argent est encaisse). La cloture ne la refuse pas : elle la
+liste dans son alerte, et « Clôturer en gardant les additions ouvertes » la laisse en place.
+
+OFFRIR LE RESTE (mode gerant) : une addition qui a deja une part payee se solde en
+offrant ce qui reste du. Le reste est reparti en part offerte sur les articles
+(`repartir_le_reste_offert`), un seul reglement FREE le couvre, puis la vente est
+encaissee (views.py, PartageViewSet.offrir_le_reste).
 
 Ce module contient les regles et les ecritures des parts « articles ». Les reglements
 et l'encaissement sont ecrits par la vue (laboutik/views.py, PartageViewSet), qui
@@ -301,6 +306,68 @@ def enregistrer_les_unites_payees(vente, quantites_par_cle, reglement):
             )
 
 
+def repartir_le_reste_offert(vente, reste_en_centimes):
+    """
+    « Offrir le reste » : quelle part offerte poser sur chaque article de l'addition.
+    / "Offer the rest": which offered part goes on each item of the bill.
+
+    LOCALISATION : laboutik/services_addition_partagee.py
+
+    REGLE (spec CHANTIER 10, §5.10) :
+    - on prend les lignes dans l'ordre d'ecriture (`datetime`, puis `uuid`) ;
+    - chaque ligne recoit au plus son total catalogue, MOINS la valeur des unites deja
+      payees par une part « articles » (`PartDesArticles`) : ces unites sont payees,
+      on ne les offre pas ;
+    - une part « montant » ne paie aucun article precis : elle baisse le reste, pas
+      le plafond d'une ligne ;
+    - la somme des parts offertes vaut exactement le reste.
+    Quand les lignes ont des taux de TVA differents, l'ordre d'ecriture decide : c'est
+    arbitraire, mais toujours le meme.
+    / Lines in write order; each gets at most its catalogue total minus its units paid
+    by an "articles" part; the sum equals the remainder.
+
+    A appeler DANS la transaction de l'offre, la vente deja verrouillee : les lignes
+    sont verrouillees a leur tour (ordre des verrous : table, vente, lignes).
+    Rien n'est ecrit ici : l'appelant pose chaque part offerte
+    (BaseBillet/services_vente.py:appliquer_le_paiement_a_un_article).
+
+    Appele par / Called by : laboutik/views.py (PartageViewSet.offrir_le_reste)
+
+    :param vente: `Vente` EN_ATTENTE de l'addition (deja verrouillee)
+    :param reste_en_centimes: le reste du a offrir (int > 0), relu sous verrou
+    :return: liste de tuples (ligne, part offerte en centimes), sans les lignes qui ne
+        recoivent rien
+    :raises ValueError: si les lignes ne peuvent pas recevoir tout le reste (la vente
+        est incoherente : ses reglements depassent ce qui est paye par articles)
+    """
+    lignes_avec_leurs_unites = _lignes_encore_dues_de_la_vente(vente, verrouiller=True)
+
+    parts_offertes_par_ligne = []
+    reste_a_repartir = reste_en_centimes
+    for ligne, _unites_dues, unites_payees in lignes_avec_leurs_unites:
+        if reste_a_repartir == 0:
+            break
+
+        # Le plafond de la ligne : ce qui n'est pas deja paye par une part « articles ».
+        # Une addition n'a que des quantites entieres (pas de tarif au poids).
+        # / The line's cap: what is not already paid by an "articles" part.
+        valeur_des_unites_payees = ligne.amount * unites_payees
+        plafond_de_la_ligne = ligne.total_catalogue - valeur_des_unites_payees
+        if plafond_de_la_ligne <= 0:
+            continue
+
+        part_offerte_de_la_ligne = min(plafond_de_la_ligne, reste_a_repartir)
+        parts_offertes_par_ligne.append((ligne, part_offerte_de_la_ligne))
+        reste_a_repartir = reste_a_repartir - part_offerte_de_la_ligne
+
+    if reste_a_repartir != 0:
+        raise ValueError(
+            f"Vente {vente.uuid} : {reste_a_repartir} centimes du reste ne trouvent "
+            f"aucun article a offrir."
+        )
+    return parts_offertes_par_ligne
+
+
 def articles_panier_de_la_vente(vente):
     """
     Les articles encore dus d'une addition, au format du panier de la caisse.
@@ -407,17 +474,3 @@ def additions_partagees_en_cours():
             }
         )
     return additions
-
-
-def une_addition_est_en_cours_de_partage():
-    """
-    Vrai si une vente EN_ATTENTE a deja recu une part.
-    La cloture de caisse est alors refusee : cet argent n'apparaitrait dans aucun Z.
-    / True if a pending sale already has a part: the closure is refused.
-
-    :return: bool
-    """
-    return Vente.objects.filter(
-        statut=Vente.Statut.EN_ATTENTE,
-        reglements__isnull=False,
-    ).exists()

@@ -2312,13 +2312,14 @@ class TestFecEquilibre(FastTenantTestCase):
         a 2 J, mars en a 4, avec les mêmes moyens (monnaie locale du lieu sans compte
         propre, CB) et le même taux (20 %) ; l'entrée (type billet, sans catégorie)
         prend son compte dans le plan par défaut. L'écart de requêtes entre les deux
-        FEC est borné par J : 2 J de plus × 4 requêtes par J (la première vente de la
-        J pour sa date, puis ses ventes, leurs règlements et leurs articles) = 8 au
-        plus. Si les comptes étaient relus à chaque J, l'écart serait bien plus grand
-        (compte du plan par défaut, comptes des moyens et de la monnaie, compte de TVA).
+        FEC est borné par J : 2 J de plus × 5 requêtes par J (la première vente de la
+        J pour sa date, puis ses ventes, leurs règlements, leurs articles, et ses
+        avances sur additions) = 10 au plus. Si les comptes étaient relus à chaque J,
+        l'écart serait bien plus grand (compte du plan par défaut, comptes des moyens
+        et de la monnaie, compte de TVA).
         Un premier export, non compté, remplit les caches de Django.
         / Accounts are read once per export: the query gap between a 2-J and a 4-J
-        month is bounded by 4 queries per extra J.
+        month is bounded by 5 queries per extra J.
         """
         monnaie_locale = self._monnaie(NOM_DE_LA_MONNAIE_LOCALE, Asset.TLF)
         tarif_de_l_entree = creer_tarif_vendu(
@@ -2355,10 +2356,10 @@ class TestFecEquilibre(FastTenantTestCase):
         with CaptureQueriesContext(connection) as requetes_du_mois_de_4_j:
             generer_fec_cloture(mois_de_mars)
 
-        # 2 J de plus, 4 requêtes au plus par J : un écart de 8 au plus.
-        # / 2 more J, at most 4 queries per J: a gap of 8 at most.
+        # 2 J de plus, 5 requêtes au plus par J : un écart de 10 au plus.
+        # / 2 more J, at most 5 queries per J: a gap of 10 at most.
         nombre_de_j_en_plus = 2
-        requetes_au_plus_par_j = 4
+        requetes_au_plus_par_j = 5
         ecart_de_requetes = len(requetes_du_mois_de_4_j.captured_queries) - len(
             requetes_du_mois_de_2_j.captured_queries
         )

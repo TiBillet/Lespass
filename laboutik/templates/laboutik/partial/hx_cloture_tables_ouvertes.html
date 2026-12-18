@@ -12,12 +12,15 @@ RENDU PAR : CaisseViewSet.cloturer (laboutik/views.py), dans #messages
 Les lignes de ces additions sont deja ecrites et leur stock est sorti. Le caissier
 choisit :
 - « Retour » : rien n'est cloture, il encaisse les tables d'abord ;
-- « Tout clôturer quand même » : repost de la cloture avec forcer=1. Chaque addition
-  est abandonnee (vente annulee, table libre, stock non remis), chaque vente en pause
-  est supprimee (rien n'avait ete vendu), puis le Z est fait.
+- « Clôturer en gardant les additions ouvertes » : repost avec forcer=garder. Le Z est
+  fait, les additions et les ventes en pause restent et passent au service suivant ;
+- « Clôturer et abandonner » : repost avec forcer=abandonner. Chaque addition sans part
+  payee est abandonnee (vente annulee, table libre, stock en perte), chaque vente en
+  pause est supprimee (rien n'avait ete vendu), puis le Z est fait.
 
-CONTEXTE : additions (liste de {table, vente, reste_centimes}), ventes_en_pause
-(services_ventes_en_pause.ventes_en_pause), uuid_pv.
+CONTEXTE : additions (liste de {table, vente, reste_centimes, deja_paye_centimes}),
+additions_du_comptoir (services_addition_partagee.additions_partagees_en_cours),
+ventes_en_pause (services_ventes_en_pause.ventes_en_pause), uuid_pv.
 {% endcomment %}
 <div id="messages">
   <div class="card-modal"
@@ -44,7 +47,29 @@ CONTEXTE : additions (liste de {table, vente, reste_centimes}), ventes_en_pause
         {% for addition in additions %}
           <div class="card-confirm-row">
             <span>{{ addition.table.name }}</span>
-            <b>{{ addition.reste_centimes|euros }}</b>
+            <b>
+              {% blocktranslate with reste=addition.reste_centimes|euros %}reste {{ reste }}{% endblocktranslate %}
+              {% if addition.deja_paye_centimes %}
+                · {% blocktranslate with recu=addition.deja_paye_centimes|euros %}déjà reçu {{ recu }}{% endblocktranslate %}
+              {% endif %}
+            </b>
+          </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if additions_du_comptoir %}
+      <div class="cloture-tables-liste" data-testid="cloture-additions-du-comptoir">
+        <h3 class="cloture-tables-sous-titre">
+          {% blocktrans count nombre=additions_du_comptoir|length %}{{ nombre }} addition partagée du comptoir{% plural %}{{ nombre }} additions partagées du comptoir{% endblocktrans %}
+        </h3>
+        {% for addition in additions_du_comptoir %}
+          <div class="card-confirm-row">
+            <span>{{ addition.heure|time:"H:i" }}, {{ addition.point_de_vente.name|default:"" }}</span>
+            <b>
+              {% blocktranslate with reste=addition.reste_centimes|euros %}reste {{ reste }}{% endblocktranslate %}
+              · {% blocktranslate with recu=addition.deja_paye_centimes|euros %}déjà reçu {{ recu }}{% endblocktranslate %}
+            </b>
           </div>
         {% endfor %}
       </div>
@@ -64,28 +89,42 @@ CONTEXTE : additions (liste de {table, vente, reste_centimes}), ventes_en_pause
       </div>
       {% endif %}
 
-      <p class="cloture-tables-aide">
-        {% translate "Tout clôturer quand même annule les additions des tables et supprime les ventes en pause : elles ne seront jamais encaissées. Leur stock réservé redevient disponible." %}
+      <p class="cloture-tables-aide" data-testid="cloture-aide-garder">
+        {% translate "Garder : les additions restent ouvertes et passent à demain." %}
+      </p>
+      <p class="cloture-tables-aide" data-testid="cloture-aide-abandonner">
+        {% translate "Abandonner : les additions sans part payée sont annulées (stock en perte), les ventes en pause supprimées." %}
       </p>
 
-      <div class="card-confirm-acts">
+      <div class="card-confirm-acts cloture-tables-actions">
+        <button type="button"
+                class="card-valider"
+                hx-post="{% url 'laboutik-caisse-cloturer' %}"
+                hx-vals='{"uuid_pv": "{{ uuid_pv }}", "forcer": "garder"}'
+                hx-target="#ventes-zone"
+                hx-swap="innerHTML"
+                hx-on::after-request="hideAndEmptyElement('#messages')"
+                data-loading-disable
+                data-testid="cloture-garder">
+          {% translate "Clôturer en gardant les additions ouvertes" %}
+        </button>
+        <button type="button"
+                class="card-confirm-cancel"
+                hx-post="{% url 'laboutik-caisse-cloturer' %}"
+                hx-vals='{"uuid_pv": "{{ uuid_pv }}", "forcer": "abandonner"}'
+                hx-target="#ventes-zone"
+                hx-swap="innerHTML"
+                hx-on::after-request="hideAndEmptyElement('#messages')"
+                data-loading-disable
+                data-testid="cloture-abandonner">
+          {% translate "Clôturer et abandonner" %}
+        </button>
         <button type="button"
                 class="card-confirm-cancel"
                 onclick="hideAndEmptyElement('#messages')"
                 autofocus
                 data-testid="cloture-retour">
           {% translate "Retour" %}
-        </button>
-        <button type="button"
-                class="card-valider cloture-forcer"
-                hx-post="{% url 'laboutik-caisse-cloturer' %}"
-                hx-vals='{"uuid_pv": "{{ uuid_pv }}", "forcer": "1"}'
-                hx-target="#ventes-zone"
-                hx-swap="innerHTML"
-                hx-on::after-request="hideAndEmptyElement('#messages')"
-                data-loading-disable
-                data-testid="cloture-forcer">
-          {% translate "Tout clôturer quand même" %}
         </button>
       </div>
     </div>

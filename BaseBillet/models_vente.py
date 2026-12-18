@@ -37,7 +37,9 @@ import uuid
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.db.models import ProtectedError, Q
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 
 # Cet import lit `BaseBillet/models.py` pendant son chargement : il marche parce que
@@ -375,6 +377,21 @@ class Reglement(models.Model):
     )
     datetime = models.DateTimeField(auto_now_add=True, verbose_name=_("Date"))
 
+    # La clôture J qui a compté ce règlement comme « argent reçu sur une addition encore
+    # ouverte » (une part payée avant le solde). Posé par `.update()` au moment de la
+    # clôture, jamais par `save()`. PROTECT : une J qui a marqué un règlement ne se
+    # supprime pas sans détacher le marqueur d'abord. Hors empreinte de la vente.
+    # / The J closure that counted this payment as an advance on a still-open bill.
+    # Set by .update() at closure time. PROTECT. Not part of the sale fingerprint.
+    cloture_de_l_avance = models.ForeignKey(
+        "comptabilite.ClotureCaisse",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="avances",
+        verbose_name=_("Clôture de l'avance"),
+    )
+
     class Meta:
         ordering = ("datetime",)
         verbose_name = _("Règlement")
@@ -388,11 +405,52 @@ class Reglement(models.Model):
             ),
         ]
 
+    def est_couvert_par_une_cloture(self):
+        """
+        Vrai si une clôture J couvre ce règlement : il porte le marqueur
+        `cloture_de_l_avance`, OU sa date est avant la fin de la dernière J du lieu.
+        / True when a J closure covers this payment: it carries the flag, or its date
+        is before the end of the venue's last J.
+
+        LOCALISATION : BaseBillet/models_vente.py
+
+        LUE PAR : `Reglement.save()` (refus de modifier) et la garde `pre_delete`
+        `refuser_la_suppression_d_un_reglement_couvert` (refus de supprimer).
+        Le statut de la vente n'entre PAS en jeu : une part payée sur une addition
+        encore EN_ATTENTE est couverte dès qu'une J passe après elle.
+        On lit le marqueur et la date EN BASE : modifier l'objet en mémoire ne sort pas
+        de la garde.
+        / The sale status plays no part. Flag and date are read from the database.
+        """
+        # Import local : `comptabilite.models` importe `BaseBillet`.
+        # / Local import: comptabilite.models imports BaseBillet.
+        from comptabilite.models import ClotureCaisse
+
+        reglement_en_base = (
+            Reglement.objects.filter(pk=self.pk)
+            .values("cloture_de_l_avance_id", "datetime")
+            .first()
+        )
+        reglement_pas_encore_en_base = reglement_en_base is None
+        if reglement_pas_encore_en_base:
+            return False
+
+        reglement_marque = reglement_en_base["cloture_de_l_avance_id"] is not None
+        if reglement_marque:
+            return True
+
+        derniere_j = ClotureCaisse.derniere_journaliere()
+        aucune_j_dans_le_lieu = derniere_j is None
+        if aucune_j_dans_le_lieu:
+            return False
+        return reglement_en_base["datetime"] < derniere_j.datetime_fin
+
     def save(self, *args, **kwargs):
         """
-        Garde d'immutabilité : un règlement d'une vente REGLEE refuse toute
-        modification.
-        / Immutability guard: a payment of a SETTLED sale refuses any change.
+        Garde d'immutabilité : un règlement d'une vente REGLEE, ou couvert par une
+        clôture J, refuse toute modification.
+        / Immutability guard: a payment of a SETTLED sale, or covered by a J closure,
+        refuses any change.
 
         LOCALISATION : BaseBillet/models_vente.py
 
@@ -414,7 +472,37 @@ class Reglement(models.Model):
                     f"Le règlement {self.uuid} appartient à une vente réglée : il ne "
                     f"peut plus être modifié."
                 )
+            if self.est_couvert_par_une_cloture():
+                raise ValueError(
+                    f"Le règlement {self.uuid} est couvert par une clôture : il ne "
+                    f"peut plus être modifié."
+                )
         super().save(*args, **kwargs)
+
+
+@receiver(pre_delete, sender=Reglement)
+def refuser_la_suppression_d_un_reglement_couvert(sender, instance, **kwargs):
+    """
+    Garde de suppression : un règlement couvert par une clôture J ne se supprime pas.
+    / Delete guard: a payment covered by a J closure is never deleted.
+
+    LOCALISATION : BaseBillet/models_vente.py
+
+    « Couvert » : voir `Reglement.est_couvert_par_une_cloture`. Le statut de la vente ne
+    compte pas : les purges (`remettre_a_zero_les_ventes`, données de démo) suppriment
+    des règlements de ventes réglées, mais elles suppriment les clôtures AVANT.
+    Les suppressions par queryset et en cascade passent aussi ici.
+    On lève `ProtectedError`, l'erreur de Django pour une suppression interdite.
+    / Queryset and cascade deletes also pass here. Raises ProtectedError.
+    """
+    if not instance.est_couvert_par_une_cloture():
+        return
+
+    raise ProtectedError(
+        f"Le règlement {instance.uuid} est couvert par une clôture : il ne peut pas "
+        f"être supprimé.",
+        {instance},
+    )
 
 
 class PartDesArticles(models.Model):

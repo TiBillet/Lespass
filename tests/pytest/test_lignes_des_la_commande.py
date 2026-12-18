@@ -592,7 +592,7 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
 
     def test_cloture_forcee_abandonne_l_addition(self):
-        """« Tout clôturer quand même » : vente annulee, table libre, Z fait.
+        """« Clôturer et abandonner » : vente annulee, table libre, Z fait.
         / Forced closure: sale cancelled, table free, closure done."""
         self._vendre_au_comptoir()
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
@@ -608,11 +608,12 @@ class TestLignesDesLaCommande(FastTenantTestCase):
         self.assertEqual(self.table.statut, Table.LIBRE)
         self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant + 1)
 
-    def test_cloture_forcee_refusee_pendant_un_partage(self):
-        """Une part deja payee : meme forcee, la cloture est refusee.
-        / A part already paid: even forced, the closure is refused."""
+    def test_cloture_forcee_epargne_une_addition_a_part_payee(self):
+        """Une part deja payee : « abandonner » ne l'annule pas, la J est faite.
+        / A part already paid: "abandonner" does not cancel it, the J is made."""
         self._vendre_au_comptoir()
         self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 2)])
+        vente = vente_de_l_addition_de_la_table(self.table)
         self.client_http.post(
             "/laboutik/partage/payer_une_part/",
             data={
@@ -625,11 +626,15 @@ class TestLignesDesLaCommande(FastTenantTestCase):
                 "montant_centimes": "1000",
             },
         )
+        nombre_de_clotures_avant = ClotureCaisse.objects.count()
 
         reponse = self._cloturer(forcer=True)
 
-        self.assertEqual(reponse.status_code, 400)
-        self.assertIn("en cours de partage", reponse.content.decode())
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
+        self.assertEqual(Reglement.objects.filter(vente=vente).count(), 1)
+        self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant + 1)
 
     def test_cloture_forcee_sans_vente_reglee_libere_quand_meme_les_tables(self):
         """

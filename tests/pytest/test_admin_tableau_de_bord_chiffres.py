@@ -28,7 +28,7 @@ from django_tenants.utils import tenant_context
 from Administration.admin import tableau_de_bord
 from BaseBillet.models import LigneArticle, PaymentMethod, Product, SaleOrigin
 from BaseBillet.models_vente import Vente
-from comptabilite.rapport import RapportDesVentes
+from comptabilite.rapport import MODE_CALENDAIRE, RapportDesVentes
 
 FUSEAU_DE_PARIS = ZoneInfo("Europe/Paris")
 
@@ -711,9 +711,9 @@ def test_le_total_des_apps_egale_le_chiffre_d_affaires_du_rapport(tenant):
         total_par_app_et_par_moyen = (
             tableau_de_bord._chiffre_d_affaires_par_app_et_par_moyen(debut, fin)
         )
-        total_du_rapport = RapportDesVentes(debut, fin).section_chiffre_affaires()[
-            "total_ttc_en_centimes"
-        ]
+        total_du_rapport = RapportDesVentes(
+            debut, fin, mode=MODE_CALENDAIRE
+        ).section_chiffre_affaires()["total_ttc_en_centimes"]
 
     if not total_du_rapport:
         pytest.fail(
@@ -920,7 +920,9 @@ def test_le_montant_d_un_evenement_suit_la_definition_du_rapport(tenant):
             ]
 
         montant_du_rapport = (
-            RapportDesVentes(debut_de_toutes_les_ventes, maintenant)
+            RapportDesVentes(
+                debut_de_toutes_les_ventes, maintenant, mode=MODE_CALENDAIRE
+            )
             ._articles_du_chiffre_d_affaires()
             .filter(reservation__event=evenement_avec_des_ventes)
             .aggregate(total=Sum("total_ttc"))["total"]

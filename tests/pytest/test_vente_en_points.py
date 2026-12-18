@@ -88,7 +88,7 @@ from BaseBillet.services_vente import (  # noqa: E402
 import comptabilite.tasks  # noqa: E402
 from comptabilite.models import ClotureCaisse as ClotureCaisseUnique  # noqa: E402
 from comptabilite.presentation import sections_pour_affichage  # noqa: E402
-from comptabilite.rapport import RapportDesVentes  # noqa: E402
+from comptabilite.rapport import MODE_SERVICE, RapportDesVentes  # noqa: E402
 from fedow_core.models import Asset  # noqa: E402
 from fabriques_ecran import (  # noqa: E402
     texte_sans_espaces_en_trop,
@@ -1596,7 +1596,7 @@ class TestVenteEnPoints(FastTenantTestCase):
         maintenant = timezone.now()
         debut_du_service = maintenant - timedelta(hours=1)
         rapport_du_service = RapportDesVentes(
-            debut_du_service, maintenant + timedelta(hours=1)
+            debut_du_service, maintenant + timedelta(hours=1), mode=MODE_SERVICE
         ).rapport_x()
 
         ticket = formatter_ticket_x(rapport_du_service, debut_du_service)

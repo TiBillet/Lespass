@@ -52,6 +52,7 @@ from BaseBillet.models import Configuration, PaymentMethod, Product, SaleOrigin 
 from comptabilite.management.commands.verify_clotures import (  # noqa: E402
     Command as CommandeVerifyClotures,
 )
+from BaseBillet.models_vente import Reglement  # noqa: E402
 from comptabilite.models import ClotureCaisse  # noqa: E402
 from Customers.models import Client  # noqa: E402
 from comptabilite.tasks import generer_cloture_pour_tenant  # noqa: E402
@@ -253,6 +254,11 @@ class TestVerifyClotures(FastTenantTestCase):
         )
         self._vendre_un_jus_puis_cloturer(
             heure_de_paris(2026, 3, 10, 14, 0), heure_de_paris(2026, 3, 10, 15, 0)
+        )
+        # Le marqueur d'avance est en PROTECT : on le détache avant de supprimer la J.
+        # / The advance flag is PROTECT: detach it before deleting the J.
+        Reglement.objects.filter(cloture_de_l_avance=j_du_milieu).update(
+            cloture_de_l_avance=None
         )
         ClotureCaisse.objects.filter(pk=j_du_milieu.pk).delete()
 

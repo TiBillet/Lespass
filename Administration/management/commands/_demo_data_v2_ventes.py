@@ -962,6 +962,9 @@ def reinitialiser_les_ventes_du_lieu(passage_a_blanc):
         corrections.delete()
 
         # 2. Les clôtures. / Closures.
+        # Le marqueur d'avance d'un règlement est en PROTECT : on le détache d'abord.
+        # / A payment's advance flag is PROTECT: detach it first.
+        Reglement.objects.update(cloture_de_l_avance=None)
         nombres["clotures"] = ClotureCaisse.objects.count()
         ClotureCaisse.objects.all().delete()
 

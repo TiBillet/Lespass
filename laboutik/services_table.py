@@ -819,7 +819,8 @@ def additions_de_tables_non_encaissees():
     leur stock est reserve. La cloture de caisse les montre au caissier avant de clore
     (views.py:CaisseViewSet.cloturer).
 
-    :return: liste de dicts (table, vente, reste_centimes), triee par nom de table
+    :return: liste de dicts (table, vente, reste_centimes, deja_paye_centimes), triee par
+             nom de table
     """
     additions = []
     ventes_en_attente = (
@@ -834,6 +835,7 @@ def additions_de_tables_non_encaissees():
                 "table": vente.table,
                 "vente": vente,
                 "reste_centimes": montants["reste_centimes"],
+                "deja_paye_centimes": montants["deja_paye_centimes"],
             }
         )
     return additions

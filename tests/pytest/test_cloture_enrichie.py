@@ -97,6 +97,7 @@ SECTIONS_DU_RAPPORT_D_UNE_J = {
     "marge_brute",
     "detail",
     "integrite",
+    "additions_ouvertes",
 }
 
 

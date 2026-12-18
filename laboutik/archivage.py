@@ -75,6 +75,18 @@ COLONNES_CLOTURES = [
     'point_de_vente', 'rapport_json', 'previous_hmac', 'hmac_hash',
 ]
 
+# Les avances : les règlements reçus sur une addition encore ouverte, que la clôture J
+# de la période a comptés (`Reglement.cloture_de_l_avance`). Leur vente n'est pas encore
+# réglée : elle n'est donc pas dans `ventes.csv`, et ces règlements non plus.
+# `cloture_uuid` relie chaque avance à la J qui l'a comptée (`clotures.csv`).
+# / Advances: payments received on a still-open bill, counted by a J closure of the
+# period. Their sale is not settled yet, so neither it nor they are in the sales files.
+COLONNES_AVANCES = [
+    'uuid', 'vente_uuid', 'vente_numero', 'vente_statut', 'moyen', 'montant',
+    'asset', 'carte', 'fedow_transaction_uuid', 'reference_externe', 'datetime',
+    'cloture_uuid', 'cloture_numero_sequentiel',
+]
+
 COLONNES_IMPRESSIONS = [
     'uuid', 'datetime', 'type_justificatif', 'is_duplicata',
     'format_emission', 'ligne_article_uuid', 'cloture_uuid',
@@ -403,6 +415,56 @@ def _extraire_clotures(debut, fin):
     return resultats
 
 
+def _extraire_avances(debut, fin):
+    """
+    Extrait les avances : les règlements dont `cloture_de_l_avance` est une clôture
+    dont la fin tombe dans ]debut, fin] (la même règle que `_extraire_clotures`),
+    avec leur date (`Reglement.datetime`) et leur vente. Montant signé, en centimes.
+    / Extracts the advances: payments flagged by a closure ending in ]debut, fin],
+    with their date and their sale. Signed amount, in cents.
+
+    Ces règlements ne sont dans aucun autre bloc tant que leur addition est ouverte.
+    Une fois l'addition soldée, ils sont aussi dans `reglements.csv` : le fichier des
+    avances dit seulement dans quelle J ils ont été comptés.
+    / Once the bill is settled they are also in reglements.csv; this file only says
+    which J counted them.
+    """
+    from BaseBillet.models_vente import Reglement
+
+    avances = Reglement.objects.filter(
+        cloture_de_l_avance__isnull=False,
+    ).select_related('vente', 'cloture_de_l_avance').order_by(
+        'cloture_de_l_avance__numero_sequentiel', 'datetime', 'uuid'
+    )
+
+    if debut is not None:
+        avances = avances.filter(cloture_de_l_avance__datetime_fin__gt=debut)
+    if fin is not None:
+        avances = avances.filter(cloture_de_l_avance__datetime_fin__lte=fin)
+
+    resultats = []
+    for avance in avances.iterator():
+        resultats.append({
+            'uuid': str(avance.uuid),
+            'vente_uuid': str(avance.vente_id),
+            'vente_numero': _texte_ou_vide(avance.vente.numero),
+            'vente_statut': avance.vente.statut,
+            'moyen': avance.moyen,
+            'montant': str(avance.montant),
+            'asset': _texte_ou_vide(avance.asset),
+            'carte': _texte_ou_vide(avance.carte_id),
+            'fedow_transaction_uuid': _texte_ou_vide(avance.fedow_transaction_uuid),
+            'reference_externe': avance.reference_externe or '',
+            'datetime': avance.datetime.isoformat() if avance.datetime else '',
+            'cloture_uuid': str(avance.cloture_de_l_avance_id),
+            'cloture_numero_sequentiel': str(
+                avance.cloture_de_l_avance.numero_sequentiel
+            ),
+        })
+
+    return resultats
+
+
 def _lignes_csv_des_clotures(clotures):
     """
     Les lignes du CSV des clôtures : comme les clôtures extraites, avec le rapport
@@ -640,6 +702,7 @@ def generer_fichiers_archive(schema, debut=None, fin=None):
     articles = _extraire_articles(identifiants_des_ventes)
     reglements = _extraire_reglements(identifiants_des_ventes)
     clotures = _extraire_clotures(debut, fin)
+    avances = _extraire_avances(debut, fin)
     impressions = _extraire_impressions(debut, fin)
     sorties_caisse = _extraire_sorties_caisse(debut, fin)
     historique_fond = _extraire_historique_fond(debut, fin)
@@ -652,6 +715,7 @@ def generer_fichiers_archive(schema, debut=None, fin=None):
     fichiers['clotures.csv'] = _ecrire_csv(
         COLONNES_CLOTURES, _lignes_csv_des_clotures(clotures)
     )
+    fichiers['avances.csv'] = _ecrire_csv(COLONNES_AVANCES, avances)
     fichiers['impressions.csv'] = _ecrire_csv(COLONNES_IMPRESSIONS, impressions)
     fichiers['sorties_caisse.csv'] = _ecrire_csv(COLONNES_SORTIES_CAISSE, sorties_caisse)
     fichiers['historique_fond.csv'] = _ecrire_csv(COLONNES_HISTORIQUE_FOND, historique_fond)
@@ -662,6 +726,7 @@ def generer_fichiers_archive(schema, debut=None, fin=None):
         'articles': articles,
         'reglements': reglements,
         'clotures': clotures,
+        'avances': avances,
         'impressions': impressions,
         'sorties_caisse': sorties_caisse,
         'historique_fond': historique_fond,
@@ -674,6 +739,7 @@ def generer_fichiers_archive(schema, debut=None, fin=None):
         'articles': len(articles),
         'reglements': len(reglements),
         'clotures': len(clotures),
+        'avances': len(avances),
         'impressions': len(impressions),
         'sorties_caisse': len(sorties_caisse),
         'historique_fond': len(historique_fond),
@@ -837,6 +903,10 @@ CONTENU DE L'ARCHIVE
 - clotures.csv : Les clotures (journalieres, hebdomadaires, mensuelles,
   annuelles), numerotees et chainees, avec leur rapport complet (colonne
   rapport_json, JSON canonique)
+- avances.csv : Les avances, c'est-a-dire l'argent recu sur une addition encore
+  ouverte (une part payee avant le solde), avec sa date, sa vente et la
+  cloture journaliere qui l'a comptee (cloture_uuid). La vente n'est pas encore
+  reglee : elle n'est pas dans ventes.csv
 - impressions.csv : Journal des impressions de justificatifs
 - sorties_caisse.csv : Retraits d'especes
 - historique_fond.csv : Historique des changements de fond de caisse

@@ -12,7 +12,7 @@ CE QUI EST COUVERT / WHAT IS COVERED :
 - La derniere part : la vente est encaissee, la table liberee.
 - Le service direct : la 1re part cree l'addition sans table ; la caisse rouvre son
   partage seulement avec ?partage=<uuid> (bouton Reprendre de l'ecran Ventes).
-- Les gardes : payer() refuse une addition en cours de partage, la cloture aussi.
+- Les gardes : payer() refuse une addition en cours de partage ; la cloture la liste dans son alerte.
 - La tuile « Partager » de l'ecran des moyens de paiement.
 
 Lancement / Run:
@@ -643,9 +643,10 @@ class TestAdditionPartagee(FastTenantTestCase):
         self.assertIn("en cours de partage", reponse.content.decode())
         self.assertEqual(Reglement.objects.count(), 1)
 
-    def test_cloture_refusee_pendant_un_partage(self):
-        """Une addition en partie payee bloque la cloture de caisse.
-        / A partly paid bill blocks the cash closure."""
+    def test_cloture_pendant_un_partage_montre_l_alerte(self):
+        """Une addition en partie payee ne bloque pas la cloture : l'alerte propose de
+        garder ou d'abandonner. / A partly paid bill does not block the closure: the
+        alert offers to keep or give up."""
         self._table_a_34_euros()
         self._payer_une_part("montant", "espece", 3400, montant=1000)
 
@@ -653,8 +654,10 @@ class TestAdditionPartagee(FastTenantTestCase):
             "/laboutik/caisse/cloturer/", {"uuid_pv": str(self.salle.uuid)}
         )
 
-        self.assertEqual(reponse.status_code, 400)
-        self.assertIn("en cours de partage", reponse.content.decode())
+        html = reponse.content.decode()
+        self.assertEqual(reponse.status_code, 200, html[:500])
+        self.assertNotIn("en cours de partage", html)
+        self.assertIn('data-testid="cloture-garder"', html)
 
     def test_bandeau_de_la_table_montre_le_deja_paye(self):
         """Le bandeau de la table dit ce qui est paye et ce qui reste.

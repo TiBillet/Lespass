@@ -198,6 +198,9 @@ FICHIERS_QUI_PEUVENT_CITER_L_ANCIENNE_CLOTURE = {
     Path("laboutik/management/commands/create_test_pos_data.py"),
     Path("inventaire/models.py"),
     Path("laboutik/models.py"),
+    # La remise à zéro compte puis supprime les anciennes clôtures.
+    # / The reset counts, then deletes, the old closures.
+    Path("laboutik/management/commands/remettre_a_zero_les_ventes.py"),
 }
 
 # Les tâches de clôture de la caisse jamais planifiées, retirées de laboutik/tasks.py.

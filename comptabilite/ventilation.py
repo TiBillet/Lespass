@@ -20,6 +20,21 @@ n'est figé dans la clôture). Chaque vente va entièrement dans un seul journal
 | Débit  | recharge offerte : cadeaux à la clientèle (623400)         | Σ part offerte    |
 | Crédit | recharge offerte : compte de la recharge (419100)          | Σ part offerte    |
 
+LES AVANCES SUR ADDITIONS (CHANTIER 10, §5.6). Une part payée sur une addition encore
+ouverte est une avance du client. Elle est lue par le MARQUEUR
+(`Reglement.cloture_de_l_avance`), jamais par sa date : le FEC retrouve exactement ce
+que le Z a compté.
+- J de la part : chaque règlement marqué par CETTE J (`cloture_j.avances`) écrit un
+  débit au compte de son moyen et un crédit au compte des avances sur additions
+  (419800), dans le journal de sa vente.
+- J du solde : un règlement d'une vente de la plage qui porte un marqueur (il a été
+  compté par une J passée) débite le 419800 au lieu du compte de son moyen.
+- Une J sans vente qui a des avances produit ses écritures ; elle est datée du jour
+  local de son DÉBUT.
+/ Bill advances, read by the marker, never by date: the part's J debits the method and
+credits 419800; the settlement J debits 419800 instead of the method for marked
+payments. A J without sales but with advances has entries, dated by its local start.
+
 - L'offert (FREE) et les points (NM) n'ont pas de compte : aucune ligne. Une vente en
   points n'est pas lue du tout.
 - Un taux de TVA de 0 n'écrit aucune ligne de TVA.
@@ -35,29 +50,35 @@ n'est figé dans la clôture). Chaque vente va entièrement dans un seul journal
 POURQUOI L'ÉCRITURE EST ÉQUILIBRÉE
 Pour toute vente réglée en euros : Σ règlements hors offert = Σ nets des articles
 (deuxième égalité, `encaisser_vente`) = Σ HT + Σ TVA (chiffre d'affaires) + Σ nets hors
-chiffre d'affaires. La recharge offerte écrit ses deux côtés. La vérification attrape
-une donnée altérée après l'encaissement.
+chiffre d'affaires. Un règlement marqué débite le 419800 au lieu de son moyen : la somme
+ne change pas. La recharge offerte et l'avance écrivent leurs deux côtés. La
+vérification attrape une donnée altérée après l'encaissement.
 / For every settled euro sale, payments (offered excluded) = nets = HT + VAT + off
 revenue nets. The check catches data altered after settlement.
 
 LE NOMBRE DE REQUÊTES NE GRANDIT PAS AVEC LE NOMBRE DE VENTES
-Les ventes d'une J, leurs règlements et leurs articles sont lus en trois requêtes.
+Les ventes d'une J, leurs règlements et leurs articles sont lus en trois requêtes ;
+ses avances en une.
 Les comptes sont gardés dans des dictionnaires, remplis au fil de la lecture et
 partagés par toutes les J d'un export : un compte par (moyen, monnaie), un compte de
 TVA par taux, les comptes du plan par défaut lus une fois. Il ne reste, par J, que sa
-première vente (la date) et ses trois requêtes de ventes. Un export d'un an (des
-centaines de J, des milliers de ventes) se fait dans une requête HTTP de l'admin.
+première vente (la date), ses trois requêtes de ventes et celle de ses avances. Un
+export d'un an (des centaines de J, des milliers de ventes) se fait dans une requête
+HTTP de l'admin.
 / A J's sales, payments and items are read in three queries; accounts are kept in
 dicts shared by every J of an export.
 
 L'EXPORT D'UNE CLÔTURE (le FEC)
 `ecritures_de_l_export(cloture)` rend les écritures à exporter, prêtes à écrire :
 - une J : ses écritures ; une H / M / A : celles des J DATÉES dans la période ;
+- seule une J qui a des ventes OU des avances a des écritures
+  (`journees_avec_des_ventes_ou_des_avances`, `la_journee_a_des_ventes_ou_des_avances`) ;
 - chaque écriture porte sa date (date de début de service de sa J, dans le fuseau
   figé dans l'en-tête du rapport de la J), son numéro (« n° de la J-code journal »),
   sa pièce (n° de la J) et son libellé ;
-- la date du nom du fichier : pour une J, sa date de début de service ; pour une
-  H / M / A, son dernier jour local, dans son fuseau ;
+- la date du nom du fichier : pour une J qui a des ventes, sa date de début de
+  service ; pour une J sans vente, la date locale de sa fin ; pour une H / M / A, son
+  dernier jour local, dans son fuseau ;
 - un compte manquant est relevé avec le numéro de la J en cause.
 
 APPELÉE PAR : `comptabilite/fec.py` (`generer_fec_cloture`), le seul export comptable
@@ -75,7 +96,7 @@ tests/pytest/test_rapport_unique.py (test 26 : aucun prix × quantité).
 from datetime import datetime, time, timedelta, timezone as fuseau_utc
 from zoneinfo import ZoneInfo
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 
 from BaseBillet.models import LigneArticle
 from BaseBillet.models_vente import Vente
@@ -84,6 +105,7 @@ from laboutik.plan_comptable import (
     LIBELLE_DU_JOURNAL_SANS_POINT_DE_VENTE,
     CompteComptableManquant,
     collisions_de_codes_journal,
+    compte_des_avances_sur_additions,
     compte_des_cadeaux_a_la_clientele,
     compte_des_ventes_reglees_en_jetons,
     compte_de_tva_pour_taux,
@@ -334,6 +356,31 @@ def _libelle_du_journal(vente, code_du_journal):
     return LIBELLE_DU_JOURNAL_SANS_POINT_DE_VENTE.get(code_du_journal, code_du_journal)
 
 
+def _soldes_du_journal_de_la_vente(
+    vente, codes_journal_refuses, soldes_par_journal, libelle_par_journal
+):
+    """
+    Les soldes par compte de l'écriture du journal d'une vente (`journal_pour`). Le
+    journal est créé à sa première vente. Un code journal refusé lève une erreur.
+    / The per-account balances of the entry of a sale's journal, created at its first
+    sale. A refused journal code raises.
+
+    :param soldes_par_journal: dict {code: soldes_par_numero}, rempli ici
+    :param libelle_par_journal: dict {code: libellé du journal}, rempli ici
+    :return: dict {numéro: {"compte", "solde"}} du journal de la vente
+    :raises CompteComptableManquant: si le code journal de la vente est refusé
+    """
+    code_du_journal = journal_pour(vente.point_de_vente, vente.origine)
+    if code_du_journal in codes_journal_refuses:
+        raise CompteComptableManquant(codes_journal_refuses[code_du_journal])
+    if code_du_journal not in soldes_par_journal:
+        soldes_par_journal[code_du_journal] = {}
+        libelle_par_journal[code_du_journal] = _libelle_du_journal(
+            vente, code_du_journal
+        )
+    return soldes_par_journal[code_du_journal]
+
+
 def ventiler_cloture(
     cloture_j,
     codes_journal_refuses=None,
@@ -349,11 +396,15 @@ def ventiler_cloture(
 
     FLUX :
     1. Les ventes réglées en euros de la plage de la J, avec leurs règlements et leurs
-       articles (lus en trois requêtes).
+       articles (lus en trois requêtes). Une J sans plage n'en a aucune.
     2. Pour chaque vente : son journal (`journal_pour`), refusé s'il est dans les codes
        refusés ; puis ses règlements et ses articles, ajoutés aux soldes par compte de
-       l'écriture de ce journal. Les comptes trouvés sont gardés dans des dict.
-    3. Pour chaque journal : les lignes (une par compte, côté du solde), puis la
+       l'écriture de ce journal. Un règlement marqué (compté comme avance par une J
+       passée) débite le compte des avances sur additions (419800) au lieu du compte
+       de son moyen. Les comptes trouvés sont gardés dans des dict.
+    3. Les avances de la J (les règlements qu'ELLE a marqués, `cloture_j.avances`) :
+       dans le journal de leur vente, débit du compte du moyen, crédit du 419800.
+    4. Pour chaque journal : les lignes (une par compte, côté du solde), puis la
        vérification de l'équilibre.
 
     LES DICT DES COMPTES DÉJÀ LUS : un appelant qui ventile plusieurs J (le FEC d'un
@@ -362,8 +413,9 @@ def ventiler_cloture(
     / Already-read account dicts: a caller ventilating several J creates them once and
     passes them; None creates them here, for this J only.
 
-    :param cloture_j: une `ClotureCaisse` de niveau J, avec sa plage de ventes (une J
-        sans plage ne donne rien : `ecritures_de_l_export` ne l'envoie pas ici)
+    :param cloture_j: une `ClotureCaisse` de niveau J. Sans plage de ventes, seules ses
+        avances sont écrites (une J sans vente ni avance ne donne rien :
+        `ecritures_de_l_export` ne l'envoie pas ici)
     :param codes_journal_refuses: dict {code: phrase du refus} de
         `codes_journal_refuses_a_l_export()`, ou None pour le lire ici
     :param comptes_du_plan_par_defaut: dict de `comptes_du_plan_par_defaut_du_lieu()`,
@@ -403,39 +455,57 @@ def ventiler_cloture(
         "pricesold__productsold__product__categorie_pos__compte_comptable",
         "pricesold__productsold__product__consigne_remboursee__categorie_pos__compte_comptable",
     )
-    ventes_de_la_j = (
-        Vente.objects.filter(
-            statut=Vente.Statut.REGLEE,
-            unite="EUR",
-            numero__gte=cloture_j.numero_premiere_vente,
-            numero__lte=cloture_j.numero_derniere_vente,
-        )
-        .select_related("point_de_vente")
-        .prefetch_related(
-            "reglements",
-            Prefetch("articles", queryset=articles_avec_leur_produit),
-        )
-        .order_by("numero")
+    # Une J sans vente (elle n'a que des avances) n'a pas de plage : aucune vente lue.
+    # / A J without sales has no range: no sale is read.
+    la_j_a_une_plage_de_ventes = (
+        cloture_j.numero_premiere_vente is not None
+        and cloture_j.numero_derniere_vente is not None
     )
+    ventes_de_la_j = []
+    if la_j_a_une_plage_de_ventes:
+        ventes_de_la_j = (
+            Vente.objects.filter(
+                statut=Vente.Statut.REGLEE,
+                unite="EUR",
+                numero__gte=cloture_j.numero_premiere_vente,
+                numero__lte=cloture_j.numero_derniere_vente,
+            )
+            .select_related("point_de_vente")
+            .prefetch_related(
+                "reglements",
+                Prefetch("articles", queryset=articles_avec_leur_produit),
+            )
+            .order_by("numero")
+        )
 
     soldes_par_journal = {}
     libelle_par_journal = {}
     for vente in ventes_de_la_j:
-        code_du_journal = journal_pour(vente.point_de_vente, vente.origine)
-        if code_du_journal in codes_journal_refuses:
-            raise CompteComptableManquant(codes_journal_refuses[code_du_journal])
-        if code_du_journal not in soldes_par_journal:
-            soldes_par_journal[code_du_journal] = {}
-            libelle_par_journal[code_du_journal] = _libelle_du_journal(
-                vente, code_du_journal
-            )
-        soldes_par_numero = soldes_par_journal[code_du_journal]
+        soldes_par_numero = _soldes_du_journal_de_la_vente(
+            vente, codes_journal_refuses, soldes_par_journal, libelle_par_journal
+        )
 
         reglements_de_la_vente = vente.reglements.all()
         for reglement in reglements_de_la_vente:
-            _ecrire_le_reglement(
-                soldes_par_numero, reglement, compte_par_moyen_et_monnaie
+            # Un règlement marqué a déjà été compté comme avance par une J passée : son
+            # argent est au 419800 depuis ce jour-là. Le solde le reprend du 419800,
+            # pas du compte de son moyen. Lu par le marqueur, jamais par la date.
+            # / A flagged payment was already counted as an advance by a past J: the
+            # settlement takes it from 419800, not from its method's account.
+            reglement_deja_compte_comme_avance = (
+                reglement.cloture_de_l_avance_id is not None
             )
+            if reglement_deja_compte_comme_avance:
+                compte_des_avances = compte_des_avances_sur_additions(
+                    comptes_du_plan_par_defaut
+                )
+                _ajouter_au_compte(
+                    soldes_par_numero, compte_des_avances, reglement.montant
+                )
+            else:
+                _ecrire_le_reglement(
+                    soldes_par_numero, reglement, compte_par_moyen_et_monnaie
+                )
 
         articles_de_la_vente = vente.articles.all()
         for ligne in articles_de_la_vente:
@@ -453,6 +523,25 @@ def ventiler_cloture(
                 _ecrire_la_tva_de_l_article(
                     soldes_par_numero, ligne, compte_de_tva_par_taux
                 )
+
+    # Les avances de cette J : les parts que son Z a comptées « reçu sur des additions
+    # encore ouvertes », marquées par elle. Débit du compte du moyen (l'argent est
+    # reçu), crédit du 419800 (une dette envers le client, jusqu'au solde). Le journal
+    # est celui de la vente : l'avance et le solde se soldent dans le même journal.
+    # / This J's advances, flagged by it: method debit, 419800 credit, in the sale's
+    # journal.
+    avances_de_la_j = cloture_j.avances.select_related(
+        "vente__point_de_vente"
+    ).order_by("datetime", "uuid")
+    for avance in avances_de_la_j:
+        soldes_par_numero = _soldes_du_journal_de_la_vente(
+            avance.vente, codes_journal_refuses, soldes_par_journal, libelle_par_journal
+        )
+        _ecrire_le_reglement(soldes_par_numero, avance, compte_par_moyen_et_monnaie)
+        compte_des_avances = compte_des_avances_sur_additions(
+            comptes_du_plan_par_defaut
+        )
+        _ajouter_au_compte(soldes_par_numero, compte_des_avances, -avance.montant)
 
     ecritures = []
     codes_des_journaux = sorted(soldes_par_journal.keys())
@@ -488,16 +577,67 @@ def _fuseau_de_la_cloture(cloture):
 
 def date_de_debut_de_service(cloture_j):
     """
-    La date de début de service d'une J : la date locale de sa première vente, dans
-    le fuseau de la clôture.
-    / A J's start-of-service date: the local date of its first sale.
+    La date de début de service d'une J, dans le fuseau de la clôture :
+    - une J qui a des ventes : la date locale de sa première vente ;
+    - une J sans vente (elle n'a que des avances) : la date locale de son début. Pas
+      celle de sa première avance : une avance n'a pas de borne basse, elle peut être
+      datée avant le début de la J (CHANTIER 10, §4.2 et §5.6).
+    / A J's start-of-service date: the local date of its first sale; for a J without
+    sales, the local date of its start.
 
-    :param cloture_j: une `ClotureCaisse` de niveau J, avec sa plage de ventes
+    :param cloture_j: une `ClotureCaisse` de niveau J
     :return: une date
     """
-    premiere_vente = Vente.objects.get(numero=cloture_j.numero_premiere_vente)
     fuseau_de_la_j = _fuseau_de_la_cloture(cloture_j)
+    la_j_a_une_plage_de_ventes = cloture_j.numero_premiere_vente is not None
+    if not la_j_a_une_plage_de_ventes:
+        return cloture_j.datetime_debut.astimezone(fuseau_de_la_j).date()
+    premiere_vente = Vente.objects.get(numero=cloture_j.numero_premiere_vente)
     return premiere_vente.datetime_encaissement.astimezone(fuseau_de_la_j).date()
+
+
+def journees_avec_des_ventes_ou_des_avances():
+    """
+    Les clôtures J qui ont des écritures : celles qui ont une plage de ventes, et
+    celles qui ont des avances (des règlements marqués par elles). Une J sans l'une ni
+    l'autre n'a aucune écriture. Une J peut avoir les deux : `distinct` ne la rend
+    qu'une fois.
+    / The J closures that have entries: a sales range, or advances.
+
+    LOCALISATION : comptabilite/ventilation.py
+
+    APPELÉE PAR : `_journees_datees_dans_la_periode`, `journees_datees_entre` (ce
+    module), `comptabilite/tasks.py` (`journees_a_importer`, l'API comptable).
+
+    :return: QuerySet de `ClotureCaisse` J (sans ordre)
+    """
+    filtre_plage_de_ventes = Q(
+        numero_premiere_vente__isnull=False,
+        numero_derniere_vente__isnull=False,
+    )
+    filtre_avances = Q(avances__isnull=False)
+    return ClotureCaisse.objects.filter(
+        filtre_plage_de_ventes | filtre_avances,
+        niveau=ClotureCaisse.NIVEAU_JOURNALIER,
+    ).distinct()
+
+
+def la_journee_a_des_ventes_ou_des_avances(cloture_j):
+    """
+    Vrai si la J a des écritures : une plage de ventes, ou des avances. Même règle que
+    `journees_avec_des_ventes_ou_des_avances`, pour une seule J.
+    / True if the J has entries: a sales range, or advances.
+
+    APPELÉE PAR : `ecritures_de_l_export` (ce module), `api_v2/views.py`
+    (`ClosureViewSet._cloture_a_exporter`).
+    """
+    la_j_a_une_plage_de_ventes = (
+        cloture_j.numero_premiere_vente is not None
+        and cloture_j.numero_derniere_vente is not None
+    )
+    if la_j_a_une_plage_de_ventes:
+        return True
+    return cloture_j.avances.exists()
 
 
 def _bornes_locales_de_la_periode(cloture_de_la_periode):
@@ -525,8 +665,8 @@ def _journees_datees_dans_la_periode(cloture_de_la_periode):
     / The J whose start-of-service date is inside an H / M / A period, by number,
     each with its date.
 
-    Les candidates ont une plage de ventes (une J sans vente n'a pas de date de début
-    de service) et chevauchent la période en temps ; la date de chacune est ensuite
+    Les candidates ont des écritures (une plage de ventes ou des avances) et
+    chevauchent la période en temps ; la date de chacune est ensuite
     comparée aux jours de la période. La date d'une J est prise dans le fuseau de la
     J, les jours de la période dans le fuseau de la période : si le lieu change de
     fuseau entre les deux (rare), une J de minuit peut tomber dans un mois voisin.
@@ -539,13 +679,14 @@ def _journees_datees_dans_la_periode(cloture_de_la_periode):
     premier_jour_de_la_periode, jour_qui_suit_la_periode = (
         _bornes_locales_de_la_periode(cloture_de_la_periode)
     )
-    journees_candidates = ClotureCaisse.objects.filter(
-        niveau=ClotureCaisse.NIVEAU_JOURNALIER,
-        numero_premiere_vente__isnull=False,
-        numero_derniere_vente__isnull=False,
-        datetime_debut__lt=cloture_de_la_periode.datetime_fin,
-        datetime_fin__gt=cloture_de_la_periode.datetime_debut,
-    ).order_by("numero_sequentiel")
+    journees_candidates = (
+        journees_avec_des_ventes_ou_des_avances()
+        .filter(
+            datetime_debut__lt=cloture_de_la_periode.datetime_fin,
+            datetime_fin__gt=cloture_de_la_periode.datetime_debut,
+        )
+        .order_by("numero_sequentiel")
+    )
 
     journees_datees_dans_la_periode = []
     for journee in journees_candidates:
@@ -607,9 +748,11 @@ def ecritures_de_l_export(cloture):
 
     LOCALISATION : comptabilite/ventilation.py
 
-    Une J sans plage de ventes (sans vente) ne donne aucune écriture ; le nom de son
-    fichier prend la date locale de sa fin.
-    / A J without sales range gives no entry; its file name takes its local end date.
+    Une J sans plage de ventes donne les écritures de ses avances, datées du jour
+    local de son début ; sans avance non plus, aucune écriture. Le nom du fichier d'une
+    J sans plage prend la date locale de sa fin.
+    / A J without sales range gives its advances' entries (dated by its local start),
+    or nothing; its file name takes its local end date.
 
     :param cloture: une `ClotureCaisse`
     :return: dict {"ecritures": liste d'écritures de `ventiler_cloture`, chacune avec
@@ -620,16 +763,18 @@ def ecritures_de_l_export(cloture):
     :raises EcritureDesequilibree: si une écriture n'est pas équilibrée
     """
     if cloture.niveau == ClotureCaisse.NIVEAU_JOURNALIER:
+        date_de_la_j = date_de_debut_de_service(cloture)
+        journees_de_l_export = []
+        if la_journee_a_des_ventes_ou_des_avances(cloture):
+            journees_de_l_export = [(cloture, date_de_la_j)]
+
         la_j_a_une_plage_de_ventes = (
             cloture.numero_premiere_vente is not None
             and cloture.numero_derniere_vente is not None
         )
         if la_j_a_une_plage_de_ventes:
-            date_de_la_j = date_de_debut_de_service(cloture)
-            journees_de_l_export = [(cloture, date_de_la_j)]
             date_du_nom_du_fichier = date_de_la_j
         else:
-            journees_de_l_export = []
             fuseau_de_la_j = _fuseau_de_la_cloture(cloture)
             date_du_nom_du_fichier = cloture.datetime_fin.astimezone(
                 fuseau_de_la_j
@@ -687,7 +832,9 @@ def journees_datees_entre(premier_jour, dernier_jour):
     Les J dont la date de début de service est entre deux dates (incluses), dans
     l'ordre des numéros, chacune avec sa date. Même règle de date que le FEC d'une
     semaine, d'un mois ou d'une année : une J est datée du jour local de sa première
-    vente, dans le fuseau figé dans son rapport (`date_de_debut_de_service`).
+    vente (sans vente : de son début), dans le fuseau figé dans son rapport
+    (`date_de_debut_de_service`). Seules les J qui ont des ventes ou des avances
+    sont candidates.
     / The J whose start-of-service date is between two dates (included), by number,
     each with its date. Same date rule as the FEC of a period.
 
@@ -711,13 +858,11 @@ def journees_datees_entre(premier_jour, dernier_jour):
     fin_large = datetime.combine(dernier_jour, time.min, tzinfo=fuseau_utc.utc) + (
         timedelta(days=2)
     )
-    journees_candidates = ClotureCaisse.objects.filter(
-        niveau=ClotureCaisse.NIVEAU_JOURNALIER,
-        numero_premiere_vente__isnull=False,
-        numero_derniere_vente__isnull=False,
-        datetime_debut__lt=fin_large,
-        datetime_fin__gt=debut_large,
-    ).order_by("numero_sequentiel")
+    journees_candidates = (
+        journees_avec_des_ventes_ou_des_avances()
+        .filter(datetime_debut__lt=fin_large, datetime_fin__gt=debut_large)
+        .order_by("numero_sequentiel")
+    )
 
     journees_datees_dans_la_periode = []
     for journee in journees_candidates:

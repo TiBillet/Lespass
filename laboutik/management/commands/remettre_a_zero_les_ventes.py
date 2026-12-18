@@ -378,6 +378,10 @@ def supprimer_les_ventes_et_la_caisse(lieu):
     CorrectionPaiement.objects.all().delete()
 
     # 2. Clôtures. / Closures.
+    # Le marqueur d'avance d'un règlement est en PROTECT : on le détache avant de
+    # supprimer les clôtures. `.update()` passe à côté de la garde des règlements.
+    # / A payment's advance flag is PROTECT: detach it before deleting the closures.
+    Reglement.objects.update(cloture_de_l_avance=None)
     nombres_supprimes["clotures"] = ClotureCaisse.objects.count()
     ClotureCaisse.objects.all().delete()
     nombres_supprimes["anciennes_clotures"] = AncienneClotureCaisse.objects.count()

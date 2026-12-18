@@ -139,7 +139,7 @@ from BaseBillet.services_vente import (
     ouvrir_vente,
 )
 from comptabilite.models import ClotureCaisse
-from comptabilite.rapport import RapportDesVentes
+from comptabilite.rapport import MODE_SERVICE, RapportDesVentes
 from comptabilite.ventilation import ventiler_cloture
 from fabriques_panier import (
     catalogue_stripe_simule,
@@ -768,6 +768,7 @@ def test_rapport_ca_par_taux_met_les_jetons_au_taux_zero(lieu):
     rapport = RapportDesVentes(
         debut=instant_de_l_encaissement,
         fin=instant_de_l_encaissement + timedelta(microseconds=1),
+        mode=MODE_SERVICE,
     )
 
     chiffre_affaires = rapport.section_chiffre_affaires()
@@ -891,6 +892,7 @@ def test_jetons_sur_un_produit_a_0_pourcent_une_ligne_au_z_et_au_ticket(lieu):
     rapport = RapportDesVentes(
         debut=instant_de_l_encaissement,
         fin=instant_de_l_encaissement + timedelta(microseconds=1),
+        mode=MODE_SERVICE,
     )
 
     chiffre_affaires = rapport.section_chiffre_affaires()
@@ -1510,6 +1512,7 @@ def test_taux_garde_si_ventes_et_avoirs_s_annulent(lieu):
     rapport = RapportDesVentes(
         debut=vente_en_jetons.vente.datetime_encaissement,
         fin=vente_d_avoir.datetime_encaissement + timedelta(microseconds=1),
+        mode=MODE_SERVICE,
     )
     chiffre_affaires = rapport.section_chiffre_affaires()
 

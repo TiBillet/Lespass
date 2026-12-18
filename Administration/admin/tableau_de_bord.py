@@ -54,6 +54,7 @@ from comptabilite.presentation import (
 )
 from comptabilite.rapport import (
     CLE_PLUSIEURS_MOYENS,
+    MODE_CALENDAIRE,
     MOYENS_CASHLESS,
     MOYENS_HORS_ARGENT,
     NATURES_DU_CHIFFRE_D_AFFAIRES,
@@ -318,8 +319,11 @@ def _chiffre_d_affaires_par_app_et_par_moyen(debut, fin):
     :param fin: fin de la période (datetime avec fuseau), exclue
     :return: dict {code de l'app: {(moyen, uuid de la monnaie ou ""): centimes}}
     """
+    # Seul le chiffre d'affaires est lu ici : le mode ne le change pas. Calendaire, car
+    # le tableau de bord lit des fenêtres de dates.
+    # / Only revenue is read: the mode does not change it. Calendar: date windows.
     articles_du_chiffre_d_affaires = RapportDesVentes(
-        debut, fin
+        debut, fin, mode=MODE_CALENDAIRE
     )._articles_du_chiffre_d_affaires()
     ventes_de_la_periode = articles_du_chiffre_d_affaires.values("vente")
 

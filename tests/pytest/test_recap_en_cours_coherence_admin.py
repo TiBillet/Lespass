@@ -108,6 +108,7 @@ from comptabilite.admin import ClotureCaisseAdmin  # noqa: E402
 from comptabilite.models import ClotureCaisse  # noqa: E402
 from comptabilite.rapport import (  # noqa: E402
     CLE_SANS_POINT_DE_VENTE,
+    MODE_SERVICE,
     RapportDesVentes,
 )
 from fabriques_ecran import (  # noqa: E402
@@ -733,7 +734,9 @@ class TestRecapEnCoursCoherentAvecLAdmin(FastTenantTestCase):
 
         maintenant = timezone.now()
         rapport = RapportDesVentes(
-            maintenant - timedelta(hours=1), maintenant + timedelta(hours=1)
+            maintenant - timedelta(hours=1),
+            maintenant + timedelta(hours=1),
+            mode=MODE_SERVICE,
         )
         par_point_de_vente = rapport.chiffre_affaires_par_point_de_vente()
 

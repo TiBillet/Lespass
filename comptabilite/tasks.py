@@ -23,7 +23,10 @@ LOCALISATION : comptabilite/tasks.py
 LES RÈGLES (fiche F §3 ; tronc D19, D28)
 - J demandée (le « Z de fin de service » : bouton, commande) : de la fin de la J
   précédente au moment de la clôture. La première J d'un lieu commence à sa première
-  vente réglée. Sans vente réglée dans la plage, aucune J n'est créée. La fin de la J
+  vente réglée, ou à sa première part reçue sur une addition encore ouverte si elle
+  est plus ancienne. Sans vente réglée dans la plage ni part en attente d'une J, aucune
+  J n'est créée. Une J marque les parts qu'elle compte (`Reglement.cloture_de_l_avance`,
+  CHANTIER 10 §4.1). La fin de la J
   est fixée sous le verrou du lieu des ventes (court) : aucune vente ne s'encaisse
   pendant qu'on fixe sa plage. Le rapport est calculé hors verrou ; la clôture est
   numérotée sous le verrou des clôtures du lieu, et deux appels ne créent jamais deux J.
@@ -31,14 +34,16 @@ LES RÈGLES (fiche F §3 ; tronc D19, D28)
   l'heure de fermeture du lieu + 2 h, en heure locale (`Configuration.heure_de_fermeture`,
   `Configuration.fuseau_horaire`) ; avant ce seuil, c'est le seuil de la veille. Le
   filet crée la J [fin de la dernière J, seuil[ si la dernière J finit avant le seuil
-  courant (ou n'existe pas) et qu'il y a une vente dans cette plage. La J du filet FINIT
+  courant (ou n'existe pas) et qu'il y a une vente dans cette plage ou une part en
+  attente d'une J. La J du filet FINIT
   AU SEUIL : les ventes d'après le seuil sont du service suivant, elles attendent la J
   suivante (un service n'est jamais coupé en deux). Jamais une égalité d'heure : une
   tâche manquée est rattrapée à l'heure suivante. Le seuil est comparé en UTC (les nuits
   de changement d'heure).
 - H, M, A : la semaine (lundi-dimanche), le mois, l'année, en heure locale du lieu.
   Calculés sur les ventes de la période, jamais comme la somme des J. Une période sans
-  aucune vente n'a pas de clôture. Une période déjà clôturée ne l'est pas deux fois
+  aucune vente ni part reçue sur une addition ouverte n'a pas de clôture. Une période
+  déjà clôturée ne l'est pas deux fois
   (unicité `(niveau, début, fin)`). Un lieu qui change de fuseau peut créer une seconde
   M du même mois (bornes différentes) : rare, accepté.
   Une période n'est clôturée qu'APRÈS LE FILET DU JOUR OÙ ELLE FINIT (le seuil de ce
@@ -49,8 +54,9 @@ LES RÈGLES (fiche F §3 ; tronc D19, D28)
   12 par passage (H, M et A ensemble) : le reste attend les passages suivants. Une
   tâche arrêtée quelques semaines rattrape tout au premier passage ; un lieu repris
   (des années d'historique) rattrape son historique petit à petit.
-- Le rapport stocké (`rapport_json`) = `RapportDesVentes(debut, fin)` (toutes les
-  sections), plus dans l'en-tête : niveau, numéro de clôture, perpétuels. Les sections
+- Le rapport stocké (`rapport_json`) = `RapportDesVentes(debut, fin, mode=...)` (toutes
+  les sections ; mode service pour une J, calendaire pour H / M / A), plus dans
+  l'en-tête : niveau, numéro de clôture, perpétuels. Les sections
   « caisse espèces » et « intégrité » ne sont stockées que dans une J : un fond de
   caisse n'a de sens que pour une journée, et chaque J a déjà vérifié la chaîne des
   ventes de sa plage (une année la revérifierait vente par vente).
@@ -90,7 +96,7 @@ from django.utils.translation import gettext
 from django_tenants.utils import tenant_context
 
 from BaseBillet.models import Configuration
-from BaseBillet.models_vente import Vente
+from BaseBillet.models_vente import Reglement, Vente
 
 # Import au niveau module pour que les tests puissent le mocker via
 # patch("comptabilite.tasks.CeleryMailerClass").
@@ -99,7 +105,13 @@ from BaseBillet.tasks import CeleryMailerClass
 from comptabilite.integrite import calculer_hmac_cloture
 from comptabilite.models import ClotureCaisse, ConfigurationDesRapports
 from comptabilite.presentation import euros_a_la_francaise
-from comptabilite.rapport import RapportDesVentes
+from comptabilite.rapport import (
+    MODE_CALENDAIRE,
+    MODE_SERVICE,
+    RapportDesVentes,
+    heure_de_la_premiere_avance_non_cloturee,
+    heure_du_premier_reglement_d_argent_d_une_addition,
+)
 from Customers.models import Client
 from laboutik.models import LaboutikConfiguration
 
@@ -331,6 +343,28 @@ def _ventes_reglees_entre(debut, fin):
     )
 
 
+def existe_une_avance_non_cloturee(fin):
+    """
+    Vrai s'il existe au moins un règlement d'argent reçu sur une addition encore
+    ouverte, daté avant `fin`, qu'aucune J n'a encore compté (R2 du mode service).
+    / True if some money received on a still-open bill, dated before `fin`, has not
+    been counted by any J yet (service-mode R2).
+
+    LOCALISATION : comptabilite/tasks.py
+
+    Une telle part doit entrer dans une J, même un jour sans aucune vente réglée :
+    sinon l'argent reçu ce jour-là ne serait dans aucun Z (CHANTIER 10 §5.2).
+    / Such a part must go into a J, even on a day without any settled sale.
+
+    LUE PAR : `_creer_la_cloture_journaliere` (faut-il une J ?) et `laboutik/views.py`
+    `_calculer_datetime_ouverture_service` (le service est-il en cours ?).
+
+    :param fin: datetime avec fuseau (exclue)
+    :return: bool
+    """
+    return heure_de_la_premiere_avance_non_cloturee(fin) is not None
+
+
 def _enregistrer_la_cloture(
     niveau,
     debut,
@@ -422,6 +456,36 @@ def _enregistrer_la_cloture(
     cle_du_lieu = LaboutikConfiguration.get_solo().get_or_create_hmac_key()
     cloture.hmac_hash = calculer_hmac_cloture(cloture, cle_du_lieu, empreinte_precedente)
     cloture.save()
+
+    # Une J marque les parts qu'elle compte comme « reçu sur des additions ouvertes » :
+    # au solde, la J du solde les retirera (« reçu les jours précédents »). La liste est
+    # le détail écrit dans le Z (`detail_des_avances`), celui des totaux : JAMAIS une
+    # nouvelle lecture en base, qui pourrait voir une part écrite après le calcul.
+    # `.update()` et non `save()` : la garde de `Reglement.save()` refuserait.
+    # Un nombre de lignes marquées différent du détail (part supprimée, ou déjà marquée
+    # pendant le calcul) lève une erreur : la transaction de l'appelant est annulée,
+    # rien n'est enregistré, la J sera refaite au passage suivant.
+    # / A J flags the parts it counts as received on open bills, from the detail stored
+    # in the Z (never a new read). A count mismatch raises: nothing is recorded.
+    if niveau == ClotureCaisse.NIVEAU_JOURNALIER:
+        detail_des_avances = sections_du_rapport["reconciliation"]["detail_des_avances"]
+        uuids_des_avances = []
+        for ligne_du_detail in detail_des_avances:
+            uuids_des_avances.append(ligne_du_detail["uuid"])
+
+        nombre_de_reglements_marques = Reglement.objects.filter(
+            uuid__in=uuids_des_avances,
+            cloture_de_l_avance__isnull=True,
+        ).update(cloture_de_l_avance=cloture)
+
+        marquage_incomplet = nombre_de_reglements_marques != len(uuids_des_avances)
+        if marquage_incomplet:
+            raise ValueError(
+                f"Clôture J n° {numero_de_la_cloture} : {len(uuids_des_avances)} "
+                f"avances à marquer, {nombre_de_reglements_marques} marquées. "
+                f"Rien n'est enregistré."
+            )
+
     return cloture
 
 
@@ -465,8 +529,9 @@ def _creer_la_cloture_journaliere(
     :param point_de_vente: le point de vente d'où le Z est demandé, ou None
     :param reprise: True pour la J « reprise » (commande `creer_la_cloture_de_reprise`) :
         elle est marquée dans l'en-tête de son rapport, avant l'empreinte
-    :return: la `ClotureCaisse` créée, ou None (aucune vente dans la plage, J déjà
-        faite depuis le seuil, ou J créée entre-temps par un autre appel)
+    :return: la `ClotureCaisse` créée, ou None (ni vente dans la plage ni part en
+        attente d'une J, J déjà faite depuis le seuil, ou J créée entre-temps par un
+        autre appel)
     """
     # 1. La fin et le début, sous le verrou des ventes (transaction courte, durable).
     # / 1. End and start, under the sales lock (short, durable transaction).
@@ -490,28 +555,45 @@ def _creer_la_cloture_journaliere(
         if filet_deja_passe:
             return None
 
-        # Le début : la fin de la J précédente, sinon la première vente réglée.
-        # / Start: the previous J's end, otherwise the first settled sale.
+        # Le début : la fin de la J précédente. Sans J : le plus ancien entre la
+        # première vente réglée et la première part reçue sur une addition encore
+        # ouverte (une part peut précéder toute vente réglée du lieu).
+        # / Start: the previous J's end. Without a J: the oldest of the first settled
+        # sale and the first part received on a still-open bill.
         if derniere_j_lue is not None:
             debut = derniere_j_lue.datetime_fin
         else:
-            debut = Vente.objects.filter(statut=Vente.Statut.REGLEE).aggregate(
-                premiere_heure=Min("datetime_encaissement")
-            )["premiere_heure"]
-            lieu_sans_aucune_vente = debut is None
-            if lieu_sans_aucune_vente:
-                return None
+            premiere_vente_reglee = Vente.objects.filter(
+                statut=Vente.Statut.REGLEE
+            ).aggregate(premiere_heure=Min("datetime_encaissement"))["premiere_heure"]
+            premiere_avance = heure_de_la_premiere_avance_non_cloturee(fin)
 
-        # Aucune vente dans [debut, fin[ : rien à clôturer. Pour le filet, une vente
-        # d'après le seuil n'y est pas : elle attend la J suivante.
-        # / No sale in [debut, fin[: nothing to close.
+            heures_connues = []
+            if premiere_vente_reglee is not None:
+                heures_connues.append(premiere_vente_reglee)
+            if premiere_avance is not None:
+                heures_connues.append(premiere_avance)
+            lieu_sans_vente_ni_avance = len(heures_connues) == 0
+            if lieu_sans_vente_ni_avance:
+                return None
+            debut = min(heures_connues)
+
+        # Ni vente réglée dans [debut, fin[, ni part en attente d'une J : rien à
+        # clôturer. Pour le filet, une vente d'après le seuil n'y est pas : elle attend
+        # la J suivante. Une part reçue un jour sans aucune vente fait une J à elle
+        # seule : sinon cet argent ne serait dans aucun Z.
+        # / No settled sale in [debut, fin[ and no part waiting for a J: nothing to
+        # close. A part alone makes a J.
         aucune_vente_dans_la_plage = not _ventes_reglees_entre(debut, fin).exists()
-        if aucune_vente_dans_la_plage:
+        if aucune_vente_dans_la_plage and not existe_une_avance_non_cloturee(fin):
             return None
 
-    # 2. Le rapport, hors de tout verrou : [debut, fin[ ne bouge plus.
-    # / 2. The report, with no lock: [debut, fin[ is frozen.
-    sections_du_rapport = RapportDesVentes(debut, fin).toutes_les_sections()
+    # 2. Le rapport, hors de tout verrou : [debut, fin[ ne bouge plus. Mode service :
+    #    la J commence à la fin de la J précédente.
+    # / 2. The report, with no lock: [debut, fin[ is frozen. Service mode.
+    sections_du_rapport = RapportDesVentes(
+        debut, fin, mode=MODE_SERVICE
+    ).toutes_les_sections()
 
     # 3. Numéro, perpétuels, empreinte, sous le verrou des clôtures.
     # / 3. Number, perpetual totals, fingerprint, under the closure lock.
@@ -562,7 +644,8 @@ def creer_la_cloture_journaliere_de_la_caisse(responsable, point_de_vente):
 
     :param responsable: l'utilisateur connecté, ou None
     :param point_de_vente: le `laboutik.PointDeVente` du bouton
-    :return: la `ClotureCaisse` créée, ou None (aucune vente depuis la dernière J)
+    :return: la `ClotureCaisse` créée, ou None (ni vente ni part en attente depuis la
+        dernière J)
     """
     return _creer_la_cloture_journaliere(
         responsable=responsable,
@@ -574,7 +657,7 @@ def _creer_la_cloture_d_une_periode(niveau, debut, fin):
     """
     Crée la clôture H, M ou A de [debut, fin[ dans le lieu courant, si elle n'existe
     pas, que le filet du jour où elle finit est passé, et que la période a au moins une
-    vente réglée.
+    vente réglée ou une part reçue sur une addition encore ouverte (mode calendaire).
     / Creates the H / M / A closure of [debut, fin[ if absent, after the net of its
     last day, and not empty.
 
@@ -601,7 +684,7 @@ def _creer_la_cloture_d_une_periode(niveau, debut, fin):
     (race).
 
     :return: la `ClotureCaisse` créée, ou None (période déjà clôturée, filet du jour de
-        la fin pas encore passé, ou période sans vente)
+        la fin pas encore passé, ou période sans vente ni part)
     """
     periode_deja_cloturee = ClotureCaisse.objects.filter(
         niveau=niveau, datetime_debut=debut, datetime_fin=fin
@@ -616,11 +699,20 @@ def _creer_la_cloture_d_une_periode(niveau, debut, fin):
     if not filet_du_jour_de_la_fin_passe:
         return None
 
-    # Pas de clôture vide : un lieu inactif accumulerait des clôtures à zéro.
-    # / No empty closure: an idle venue would pile up zero closures.
+    # Pas de clôture vide : un lieu inactif accumulerait des clôtures à zéro. Une
+    # période sans vente réglée mais avec une part reçue sur une addition encore
+    # ouverte (lue par ses dates, mode calendaire) n'est pas vide : cet argent doit
+    # être dans la période où il est reçu.
+    # / No empty closure. A period with no settled sale but a part received on a
+    # still-open bill (calendar mode) is not empty.
     periode_sans_vente = not _ventes_reglees_entre(debut, fin).exists()
     if periode_sans_vente:
-        return None
+        avances_de_la_periode = RapportDesVentes(
+            debut, fin, mode=MODE_CALENDAIRE
+        ).uuids_des_avances_recues()
+        periode_sans_avance = len(avances_de_la_periode) == 0
+        if periode_sans_avance:
+            return None
 
     # La barrière : tout encaissement commencé avant est terminé après elle.
     # / The barrier: every settlement started before is done after it.
@@ -633,7 +725,10 @@ def _creer_la_cloture_d_une_periode(niveau, debut, fin):
     # par vente, plusieurs requêtes par vente). Elles ne sont donc même pas calculées.
     # / A period's sections: a J's, without the cash drawer and without integrity (not
     # even computed).
-    rapport_de_la_periode = RapportDesVentes(debut, fin)
+    # Mode calendaire : une période H / M / A est une fenêtre de dates, sans lien avec
+    # la fin de la dernière J.
+    # / Calendar mode: an H / M / A period is a date window.
+    rapport_de_la_periode = RapportDesVentes(debut, fin, mode=MODE_CALENDAIRE)
     sections_du_rapport = {
         "en_tete": rapport_de_la_periode.section_en_tete(),
         "chiffre_affaires": rapport_de_la_periode.section_chiffre_affaires(),
@@ -768,35 +863,40 @@ def journees_a_importer(apres_le_numero=None):
     LOCALISATION : comptabilite/tasks.py
 
     Une J à importer (spec 06-A, A4) :
-    - a des ventes (sa plage de ventes est remplie) : une J sans vente n'a pas
-      d'écriture ;
+    - a des ventes (sa plage de ventes est remplie) ou des avances sur additions (des
+      règlements marqués par elle, CHANTIER 10 §5.6) : une J sans l'un ni l'autre n'a
+      pas d'écriture ;
     - n'est pas la J « reprise » : elle n'a pas de FEC (Q-R3).
     Les H / M / A ne sont jamais importées : leur FEC n'est que la suite de leurs J.
     `apres_le_numero` garde les J de numéro PLUS GRAND (le curseur du logiciel, A11) :
     les numéros ne font que monter, dans l'ordre de création des clôtures. Une J créée
     en retard par le filet, mais datée d'avant le passage précédent du logiciel, est
     donc quand même rendue.
-    / J with sales, without the "reprise" J; `apres_le_numero` keeps higher numbers.
+    / J with sales or advances, without the "reprise" J; `apres_le_numero` keeps
+    higher numbers.
 
     APPELÉE PAR : `api_v2/views.py` `ClosureViewSet.list`.
 
     :param apres_le_numero: entier ≥ 0, ou None pour toutes les J
     :return: liste de `ClotureCaisse` J
     """
-    journees_avec_ventes = ClotureCaisse.objects.filter(
-        niveau=ClotureCaisse.NIVEAU_JOURNALIER,
-        numero_premiere_vente__isnull=False,
-        numero_derniere_vente__isnull=False,
-    ).order_by("numero_sequentiel")
+    # Import local : `comptabilite.ventilation` lit le plan comptable de la caisse,
+    # inutile au chargement des tâches Celery.
+    # / Local import: the ventilation module reads the register's chart of accounts.
+    from comptabilite.ventilation import journees_avec_des_ventes_ou_des_avances
+
+    journees_avec_des_ecritures = journees_avec_des_ventes_ou_des_avances().order_by(
+        "numero_sequentiel"
+    )
     if apres_le_numero is not None:
-        journees_avec_ventes = journees_avec_ventes.filter(
+        journees_avec_des_ecritures = journees_avec_des_ecritures.filter(
             numero_sequentiel__gt=apres_le_numero
         )
 
     # La J reprise est écartée par la même règle que partout (`est_la_j_de_reprise`).
     # / The "reprise" J is removed by the same rule as everywhere.
     journees = []
-    for journee in journees_avec_ventes:
+    for journee in journees_avec_des_ecritures:
         if not est_la_j_de_reprise(journee):
             journees.append(journee)
     return journees
@@ -952,13 +1052,15 @@ def _bornes_donnees_verifiees(niveau, datetime_debut_iso, datetime_fin_iso, fuse
 def _periodes_finies_a_cloturer(niveau, fuseau_du_lieu, heure_de_fermeture):
     """
     Les périodes d'un niveau qui peuvent manquer, dans l'ordre chronologique : de la
-    période qui suit la dernière clôture du niveau (sinon de celle qui contient la
-    première vente réglée du lieu) jusqu'à la dernière période dont le filet du jour de
+    période qui suit la dernière clôture du niveau (sinon de celle qui contient la plus
+    ancienne de trois heures : la première vente réglée du lieu, le début de la première
+    J, le premier règlement d'argent d'une addition) jusqu'à la dernière période dont le filet du jour de
     la fin est passé. Une tâche arrêtée trois semaines a ainsi trois semaines à
     rattraper. Les périodes déjà clôturées ou sans vente en font partie : la création
     les écarte (`_creer_la_cloture_d_une_periode`).
     / The periods of a level that may be missing, in chronological order, from the
-    last closure of the level (or the venue's first sale) to the last finished one.
+    last closure of the level (or the earliest of the first settled sale, the start of
+    the first J and the first money payment of a bill) to the last finished one.
 
     :param niveau: "H", "M" ou "A"
     :param fuseau_du_lieu: le fuseau du lieu
@@ -971,12 +1073,44 @@ def _periodes_finies_a_cloturer(niveau, fuseau_du_lieu, heure_de_fermeture):
     if derniere_cloture_du_niveau is not None:
         moment_de_depart = derniere_cloture_du_niveau.datetime_fin
     else:
-        moment_de_depart = Vente.objects.filter(statut=Vente.Statut.REGLEE).aggregate(
-            premiere_heure=Min("datetime_encaissement")
-        )["premiere_heure"]
-        lieu_sans_aucune_vente = moment_de_depart is None
-        if lieu_sans_aucune_vente:
+        # Sans clôture du niveau : le plus ancien de trois heures.
+        # 1. La première vente réglée.
+        # 2. Le début de la toute première J : il précède la première vente quand une
+        #    part attendait une J à sa création.
+        # 3. Le premier règlement d'argent d'une addition, marqué ou non, soldé ou non.
+        #    Une part reçue avant toute vente, sur une addition soldée avant la première
+        #    J, n'est ni une vente réglée de sa période, ni une avance pour la J : seule
+        #    cette heure fait exister la période où elle est reçue. Sans elle, la période
+        #    suivante retirerait la part (reçue avant son début, R3) sans qu'aucune
+        #    période ne l'ait comptée.
+        # Partir plus tôt ne coûte que des périodes vides, que la création écarte. Ces
+        # lectures n'ont lieu que tant que le lieu n'a aucune clôture du niveau.
+        # / Without a closure of this level: the oldest of the first settled sale, the
+        # start of the very first J, and the first money payment of a bill (a part
+        # received before any sale and settled before the first J only exists here).
+        premiere_vente_reglee = Vente.objects.filter(
+            statut=Vente.Statut.REGLEE
+        ).aggregate(premiere_heure=Min("datetime_encaissement"))["premiere_heure"]
+        premiere_j_du_lieu = (
+            ClotureCaisse.objects.filter(niveau=ClotureCaisse.NIVEAU_JOURNALIER)
+            .order_by("numero_sequentiel")
+            .first()
+        )
+        premier_reglement_d_une_addition = (
+            heure_du_premier_reglement_d_argent_d_une_addition()
+        )
+
+        heures_connues = []
+        if premiere_vente_reglee is not None:
+            heures_connues.append(premiere_vente_reglee)
+        if premiere_j_du_lieu is not None:
+            heures_connues.append(premiere_j_du_lieu.datetime_debut)
+        if premier_reglement_d_une_addition is not None:
+            heures_connues.append(premier_reglement_d_une_addition)
+        aucune_heure_de_depart = len(heures_connues) == 0
+        if aucune_heure_de_depart:
             return []
+        moment_de_depart = min(heures_connues)
 
     periodes_finies = []
     jour_de_depart = moment_de_depart.astimezone(fuseau_du_lieu).date()

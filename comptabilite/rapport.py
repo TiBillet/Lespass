@@ -18,6 +18,14 @@ la même vente.
 / The period: debut <= settlement time < fin. Two consecutive periods never count a
 sale twice.
 
+UNE EXCEPTION, L'ARGENT D'UNE ADDITION OUVERTE (CHANTIER 10 §4) : les sections d'argent
+(règlements, tiroir, réconciliation) lisent aussi les règlements d'argent des additions
+de la caisse pas encore soldées (R2), et retirent l'argent des ventes de la période déjà
+compté avant (R3). Le mode de lecture (`MODE_SERVICE`, `MODE_CALENDAIRE`) dit comment.
+Le chiffre d'affaires n'en tient pas compte : il attend le solde.
+/ One exception: the money sections also read money received on open register bills
+(R2) and remove money already counted before (R3). Revenue waits for the settlement.
+
 LES DÉFINITIONS (fiche F §2) :
 - Toute somme en euros ne lit que les ventes en euros (`unite = EUR`). Une vente en
   points ou en temps (`unite` = uuid de sa monnaie) n'est comptée qu'en section 8 et
@@ -132,6 +140,21 @@ MOYENS_HORS_ARGENT = [PaymentMethod.FREE, PaymentMethod.NON_MONETAIRE]
 # Tout ce qui n'est pas de l'argent au sens strict.
 # / Everything that is not money in the strict sense.
 MOYENS_QUI_NE_SONT_PAS_DE_L_ARGENT = MOYENS_CASHLESS + MOYENS_HORS_ARGENT
+
+# Les deux façons de lire une période (CHANTIER 10 §4.4). Le mode change seulement les
+# sections d'argent (règlements, tiroir, réconciliation), jamais le chiffre d'affaires.
+# - « service » : la période commence à la fin de la dernière J. Une part payée sur une
+#   addition encore ouverte est comptée tant qu'aucune J ne l'a marquée (marqueur
+#   `Reglement.cloture_de_l_avance`). Pour la J, le tiroir, le ticket X, l'écran Ventes,
+#   le rapport temps réel de l'admin avec ses bornes par défaut.
+# - « calendaire » : n'importe quelle fenêtre, lue par les dates des règlements, sans
+#   marqueur. Pour les clôtures H / M / A, et le rapport temps réel de l'admin avec des
+#   bornes saisies.
+# / The two ways to read a period: "service" (since the last J, uses the flag) and
+# "calendaire" (any window, by payment dates). Only the money sections change.
+MODE_SERVICE = "service"
+MODE_CALENDAIRE = "calendaire"
+MODES_DE_LECTURE_D_UNE_PERIODE = [MODE_SERVICE, MODE_CALENDAIRE]
 
 # Les moyens Stripe d'un remboursement en ligne (carte, SEPA, abonnement).
 # / Stripe methods of an online refund.
@@ -427,22 +450,49 @@ class RapportDesVentes:
     LOCALISATION : comptabilite/rapport.py
 
     Utilisation / Usage :
-        rapport = RapportDesVentes(debut, fin)
+        rapport = RapportDesVentes(debut, fin, mode=MODE_SERVICE)
         rapport.section_chiffre_affaires()   # une section
         rapport.toutes_les_sections()        # le dictionnaire complet (JSON)
 
     Le rapport lit le lieu courant (schéma de la connexion) : l'appelant se place dans
     le lieu (`tenant_context`) avant de l'appeler.
     / Reads the current venue: the caller sets the tenant first.
+
+    L'ARGENT REÇU SUR LES ADDITIONS OUVERTES (CHANTIER 10 §4) : les sections d'argent
+    (règlements, tiroir, réconciliation) comptent l'argent le jour où il est reçu.
+        argent = R1 + R2 − R3
+    - R1 : les règlements des ventes réglées de la période (comme le chiffre d'affaires) ;
+    - R2 : l'argent reçu sur des additions encore ouvertes à la fin de la période
+      (« reçu sur des additions ouvertes ») ;
+    - R3 : l'argent des ventes de R1 déjà compté dans une période d'avant (« reçu les
+      jours précédents »).
+    Le mode (`MODE_SERVICE` ou `MODE_CALENDAIRE`) dit comment R2 et R3 sont choisis.
+    Le chiffre d'affaires et la TVA restent sur R1 : ils attendent le solde.
+    / Money sections count money the day it is received: R1 + R2 − R3. Revenue and VAT
+    stay on R1.
     """
 
-    def __init__(self, debut, fin):
+    def __init__(self, debut, fin, *, mode):
         """
         :param debut: début de la période (datetime avec fuseau), inclus
         :param fin: fin de la période (datetime avec fuseau), EXCLUE
+        :param mode: `MODE_SERVICE` ou `MODE_CALENDAIRE` (obligatoire, nommé). Une autre
+            valeur lève ValueError.
         """
+        mode_connu = mode in MODES_DE_LECTURE_D_UNE_PERIODE
+        if not mode_connu:
+            raise ValueError(
+                f"Mode de lecture inconnu : {mode!r}. Valeurs permises : "
+                f"{MODES_DE_LECTURE_D_UNE_PERIODE}."
+            )
         self.debut = debut
         self.fin = fin
+        self.mode = mode
+
+        # La liste des uuid de R2, lue en base au premier besoin puis gardée telle quelle
+        # (`uuids_des_avances_recues`). None = pas encore lue.
+        # / R2's uuid list, read once then kept. None = not read yet.
+        self._uuids_des_avances_recues_figes = None
 
     # ------------------------------------------------------------------
     # Ce que le rapport lit
@@ -731,6 +781,160 @@ class RapportDesVentes:
         return self._reglements_des_ventes_en_euros().exclude(
             moyen__in=MOYENS_QUI_NE_SONT_PAS_DE_L_ARGENT
         )
+
+    # ------------------------------------------------------------------
+    # L'argent reçu sur les additions ouvertes (R2) et déjà compté avant (R3)
+    # / Money received on open bills (R2) and already counted before (R3)
+    # ------------------------------------------------------------------
+
+    def _reglements_d_argent_des_additions(self):
+        """
+        Les règlements d'argent des ventes qui peuvent être des additions : ventes de la
+        caisse (`origine = LABOUTIK`), nature VENTE, en euros. Même exclusion que
+        `_reglements_d_argent` : ni cashless, ni offert, ni points. R2 et R3 ne lisent
+        que ces règlements : R3 ne retire jamais ce que R2 n'a pas pu compter.
+        / Money payments of register VENTE euro sales: the only population of R2 and R3.
+        """
+        return Reglement.objects.filter(
+            vente__origine=SaleOrigin.LABOUTIK,
+            vente__nature=Vente.Nature.VENTE,
+            vente__unite="EUR",
+        ).exclude(moyen__in=MOYENS_QUI_NE_SONT_PAS_DE_L_ARGENT)
+
+    def _avances_recues_lues_en_base(self):
+        """
+        R2, lu en base à l'instant de l'appel : l'argent reçu sur des additions encore
+        ouvertes à la fin de la période. Ne pas appeler directement pour les sections :
+        passer par `uuids_des_avances_recues`, qui ne lit qu'une fois. Seule exception :
+        `heure_de_la_premiere_avance_non_cloturee` (en bas de ce module), qui ne lit que
+        l'heure de la première avance (faut-il une J ? où commence le service ?) et
+        n'alimente aucune section.
+        / R2 read from the database now. Sections use `uuids_des_avances_recues` (reads
+        once). Only exception: `heure_de_la_premiere_avance_non_cloturee`, which reads
+        the first time only and feeds no section.
+
+        COMMUN AUX DEUX MODES :
+        - règlement daté avant la fin (`datetime < fin`) ;
+        - vente pas encaissée avant la fin : EN_ATTENTE, ou REGLEE à partir de la fin.
+          Une vente ANNULEE n'y entre jamais (une vente qui a un règlement ne s'annule
+          pas : filet).
+        MODE SERVICE : règlement pas encore marqué par une J (`cloture_de_l_avance`
+        vide). Pas de borne basse : une part qu'aucune J n'a comptée est comptée par
+        celle-ci, quelle que soit sa date.
+        MODE CALENDAIRE : règlement daté dans la période (`datetime >= debut`).
+        / Both modes: dated before the end, sale not settled before the end, not
+        cancelled. Service: not flagged yet. Calendar: dated in the period.
+        """
+        # « Pas encaissée avant la fin » s'écrit par le STATUT et l'heure
+        # d'encaissement, dans cet ordre : c'est l'index `vente_statut_encaissement`
+        # (statut, datetime_encaissement). Sans le statut, la base relirait tout
+        # l'historique du lieu (R2 n'a pas de borne basse en mode service).
+        # Cette écriture est juste grâce à une règle tenue par `encaisser_vente`
+        # (BaseBillet/services_vente.py) : une vente EN_ATTENTE n'a pas d'heure
+        # d'encaissement, une vente REGLEE en a toujours une (posée avec le statut).
+        # / "Not settled before the end" is written with status then settlement time,
+        # the `vente_statut_encaissement` index. Correct because encaisser_vente keeps:
+        # EN_ATTENTE has no settlement time, REGLEE always has one.
+        vente_pas_encaissee_avant_la_fin = Q(
+            vente__statut=Vente.Statut.EN_ATTENTE,
+            vente__datetime_encaissement__isnull=True,
+        ) | Q(
+            vente__statut=Vente.Statut.REGLEE,
+            vente__datetime_encaissement__gte=self.fin,
+        )
+
+        reglements_recus_avant_la_fin = (
+            self._reglements_d_argent_des_additions().filter(
+                vente_pas_encaissee_avant_la_fin, datetime__lt=self.fin
+            )
+        )
+
+        if self.mode == MODE_SERVICE:
+            return reglements_recus_avant_la_fin.filter(
+                cloture_de_l_avance__isnull=True
+            )
+        return reglements_recus_avant_la_fin.filter(datetime__gte=self.debut)
+
+    def uuids_des_avances_recues(self):
+        """
+        Les uuid des règlements de R2, dans l'ordre de leur date. Lus en base UNE SEULE
+        FOIS par rapport, puis gardés dans l'instance : toutes les sections et le détail
+        partent de cette liste.
+        / R2's payment uuids, by date. Read ONCE per report, then kept.
+
+        POURQUOI UNE SEULE LECTURE (spec §4.2) : une part peut être écrite pendant le
+        calcul du rapport. Relue par chaque section, elle serait dans le détail (donc
+        marquée par la J) sans être dans les totaux déjà calculés.
+        / A part written during the computation would be flagged without being counted.
+
+        LU PAR : les sections d'argent ci-dessous, et la J (`comptabilite/tasks.py`)
+        qui pose le marqueur sur exactement ces règlements.
+
+        :return: list[UUID]
+        """
+        liste_pas_encore_lue = self._uuids_des_avances_recues_figes is None
+        if liste_pas_encore_lue:
+            self._uuids_des_avances_recues_figes = list(
+                self._avances_recues_lues_en_base()
+                .order_by("datetime", "uuid")
+                .values_list("uuid", flat=True)
+            )
+        return self._uuids_des_avances_recues_figes
+
+    def _reglements_recus_sur_additions_ouvertes(self):
+        """
+        R2 : les règlements dont l'uuid est dans la liste figée
+        (`uuids_des_avances_recues`). « Reçu sur des additions ouvertes ».
+        / R2: the payments of the frozen uuid list.
+        """
+        return Reglement.objects.filter(uuid__in=self.uuids_des_avances_recues())
+
+    def _reglements_recus_avant_la_periode(self):
+        """
+        R3 : l'argent des ventes réglées de la période (R1) déjà compté dans une période
+        d'avant. « Reçu les jours précédents ». Il est retiré de l'argent de la période.
+        / R3: money of this period's settled sales already counted before.
+
+        MODE SERVICE : les règlements qui portent le marqueur d'une J
+        (`cloture_de_l_avance`). Marqué = compté par cette J.
+        MODE CALENDAIRE : les règlements datés avant le début de la période.
+        / Service: flagged payments. Calendar: payments dated before the start.
+        """
+        reglements_des_ventes_de_la_periode = (
+            self._reglements_d_argent_des_additions().filter(
+                vente__in=self._ventes_en_euros()
+            )
+        )
+        if self.mode == MODE_SERVICE:
+            return reglements_des_ventes_de_la_periode.filter(
+                cloture_de_l_avance__isnull=False
+            )
+        return reglements_des_ventes_de_la_periode.filter(datetime__lt=self.debut)
+
+    def _detail_des_avances_recues(self):
+        """
+        Le détail de R2, une ligne par règlement : uuid, vente, moyen, montant, date
+        (texte ISO). Écrit dans le Z, il est scellé par l'empreinte de la clôture : c'est
+        la liste des règlements que la J marque.
+        / R2's detail, one row per payment, sealed in the Z by its fingerprint.
+        """
+        reglements_de_r2 = (
+            self._reglements_recus_sur_additions_ouvertes()
+            .order_by("datetime", "uuid")
+            .values("uuid", "vente_id", "moyen", "montant", "datetime")
+        )
+        detail = []
+        for reglement in reglements_de_r2:
+            detail.append(
+                {
+                    "uuid": str(reglement["uuid"]),
+                    "vente": str(reglement["vente_id"]),
+                    "moyen": reglement["moyen"],
+                    "montant_en_centimes": reglement["montant"],
+                    "datetime": reglement["datetime"].isoformat(),
+                }
+            )
+        return detail
 
     # ------------------------------------------------------------------
     # Section 1 — En-tête
@@ -1320,6 +1524,11 @@ class RapportDesVentes:
         inconnu). Un moyen apparaît dès qu'il a un règlement, même si sa somme vaut 0
         (une correction qui l'annule).
         / Money in the strict sense, by method; a method shows even when it sums to 0.
+
+        Par moyen : R1 (les règlements des ventes réglées de la section) + R2 (reçu sur
+        des additions ouvertes) − R3 (reçu les jours précédents). Le bloc cashless et le
+        hors argent restent sur R1 : une part d'addition se paie en argent seulement.
+        / By method: R1 + R2 − R3. Cashless and non-money blocks stay on R1.
         """
         sommes_par_moyen = (
             reglements_en_euros_de_la_section.exclude(
@@ -1338,6 +1547,43 @@ class RapportDesVentes:
                 "total_en_centimes": somme_du_moyen["total_en_centimes"],
             }
             total_de_l_argent += somme_du_moyen["total_en_centimes"]
+
+        # R2 : l'argent reçu sur des additions encore ouvertes, ajouté à son moyen.
+        # / R2: money received on still-open bills, added to its method.
+        sommes_recues_sur_additions_ouvertes = (
+            self._reglements_recus_sur_additions_ouvertes()
+            .values("moyen")
+            .annotate(total_en_centimes=Sum("montant"))
+            .order_by("moyen")
+        )
+        for somme_du_moyen in sommes_recues_sur_additions_ouvertes:
+            code_du_moyen = somme_du_moyen["moyen"]
+            _ajouter_au_moyen(
+                par_moyen,
+                code_du_moyen,
+                nom_du_moyen_de_paiement(code_du_moyen),
+                somme_du_moyen["total_en_centimes"],
+            )
+            total_de_l_argent += somme_du_moyen["total_en_centimes"]
+
+        # R3 : l'argent des ventes de la période déjà compté avant, retiré de son moyen.
+        # / R3: this period's money already counted before, removed from its method.
+        sommes_recues_avant_la_periode = (
+            self._reglements_recus_avant_la_periode()
+            .values("moyen")
+            .annotate(total_en_centimes=Sum("montant"))
+            .order_by("moyen")
+        )
+        for somme_du_moyen in sommes_recues_avant_la_periode:
+            code_du_moyen = somme_du_moyen["moyen"]
+            _ajouter_au_moyen(
+                par_moyen,
+                code_du_moyen,
+                nom_du_moyen_de_paiement(code_du_moyen),
+                -somme_du_moyen["total_en_centimes"],
+            )
+            total_de_l_argent -= somme_du_moyen["total_en_centimes"]
+
         return {"total_en_centimes": total_de_l_argent, "par_moyen": par_moyen}
 
     def _bloc_cashless(self, reglements_en_euros_de_la_section):
@@ -1436,6 +1682,9 @@ class RapportDesVentes:
         - espèces reçues : Σ des règlements espèces positifs (≥ 0), hors corrections ;
         - espèces rendues : Σ des règlements espèces négatifs (≤ 0 : avoirs, vidages),
           hors corrections ;
+          pour ces deux lignes : R1 + R2 − R3 (CHANTIER 10). Les espèces d'une part
+          payée sur une addition ouverte entrent dans le tiroir le soir où elles sont
+          reçues, et sont retirées au solde de l'addition ;
         - corrections : le net en espèces des corrections de moyen de paiement (D14).
           Une correction ne fait pas entrer ni sortir d'argent du tiroir au moment où
           elle est faite : elle dit que l'argent compté à la vente n'était pas le bon.
@@ -1475,6 +1724,46 @@ class RapportDesVentes:
         corrections = reglements_en_especes_du_tiroir.filter(
             vente__nature=Vente.Nature.CORRECTION
         ).aggregate(total=Coalesce(Sum("montant"), 0))["total"]
+
+        # R2 et R3 en espèces, passés par le tiroir (même périmètre : un point de
+        # vente). R2 s'ajoute, R3 se retire : reçues avec les reçues, rendues avec les
+        # rendues.
+        # / Cash R2 and R3 through the drawer: R2 added, R3 removed, by sign.
+        avances_en_especes_du_tiroir = (
+            self._reglements_recus_sur_additions_ouvertes().filter(
+                moyen=PaymentMethod.CASH,
+                vente__point_de_vente__isnull=False,
+            )
+        )
+        especes_deja_comptees_du_tiroir = (
+            self._reglements_recus_avant_la_periode().filter(
+                moyen=PaymentMethod.CASH,
+                vente__point_de_vente__isnull=False,
+            )
+        )
+        especes_recues_sur_additions_ouvertes = avances_en_especes_du_tiroir.filter(
+            montant__gt=0
+        ).aggregate(total=Coalesce(Sum("montant"), 0))["total"]
+        especes_rendues_sur_additions_ouvertes = avances_en_especes_du_tiroir.filter(
+            montant__lt=0
+        ).aggregate(total=Coalesce(Sum("montant"), 0))["total"]
+        especes_recues_les_jours_precedents = especes_deja_comptees_du_tiroir.filter(
+            montant__gt=0
+        ).aggregate(total=Coalesce(Sum("montant"), 0))["total"]
+        especes_rendues_les_jours_precedents = especes_deja_comptees_du_tiroir.filter(
+            montant__lt=0
+        ).aggregate(total=Coalesce(Sum("montant"), 0))["total"]
+
+        especes_recues = (
+            especes_recues
+            + especes_recues_sur_additions_ouvertes
+            - especes_recues_les_jours_precedents
+        )
+        especes_rendues = (
+            especes_rendues
+            + especes_rendues_sur_additions_ouvertes
+            - especes_rendues_les_jours_precedents
+        )
 
         sorties = SortieCaisse.objects.filter(
             datetime__gte=self.debut,
@@ -1532,20 +1821,46 @@ class RapportDesVentes:
         - cartes vidées : l'argent des vidages (négatif) ;
         - ventes payées en argent : l'argent des ventes VENTE et CORRECTION, moins les
           recharges et les écarts en argent hors avoirs.
-        Argent reçu = somme des cinq termes, par construction.
+        Ces cinq termes lisent les ventes réglées de la période (R1). Deux termes
+        s'ajoutent (CHANTIER 10, D4) :
+        - reçu sur des additions ouvertes : R2, positif (ou négatif si de la monnaie a
+          été rendue sur une part) ;
+        - reçu les jours précédents : R3, écrit NÉGATIF (signé comme le reste du
+          rapport : c'est de l'argent retiré de la période).
+        Argent reçu = somme des sept termes signés, par construction.
+        En mode service, `detail_des_avances` donne le détail de R2 (une ligne par
+        règlement), scellé dans le Z : c'est la liste que la J marque.
         En plus, hors de la phrase : les recharges remboursées, le net (négatif) des
         articles de recharge des avoirs. Elles sont déjà dans « remboursements » ;
         les tickets X et Z les impriment sous le total, à côté des recharges (un
         montant brut).
-        / The terms; money received equals the sum of the five terms by construction.
-        Also, outside the sentence: refunded top-ups (already in refunds), printed
-        under the ticket total next to the gross top-ups.
+        / The five terms read the settled sales (R1); two more: received on open bills
+        (R2) and received on previous days (R3, written negative). Money received is the
+        sum of the seven signed terms. Service mode adds R2's detail. Also, outside the
+        sentence: refunded top-ups (already in refunds), printed under the ticket total
+        next to the gross top-ups.
         """
         reglements_d_argent = self._reglements_d_argent()
 
-        argent_recu = reglements_d_argent.aggregate(
+        argent_des_ventes_reglees = reglements_d_argent.aggregate(
             total=Coalesce(Sum("montant"), 0)
         )["total"]
+
+        recu_sur_additions_ouvertes = (
+            self._reglements_recus_sur_additions_ouvertes().aggregate(
+                total=Coalesce(Sum("montant"), 0)
+            )["total"]
+        )
+        recu_les_jours_precedents = -(
+            self._reglements_recus_avant_la_periode().aggregate(
+                total=Coalesce(Sum("montant"), 0)
+            )["total"]
+        )
+        argent_recu = (
+            argent_des_ventes_reglees
+            + recu_sur_additions_ouvertes
+            + recu_les_jours_precedents
+        )
         argent_des_ventes = reglements_d_argent.filter(
             vente__nature__in=[Vente.Nature.VENTE, Vente.Nature.CORRECTION]
         ).aggregate(total=Coalesce(Sum("montant"), 0))["total"]
@@ -1585,7 +1900,7 @@ class RapportDesVentes:
             argent_des_ventes - recharges - ecarts_en_argent_hors_avoirs
         )
 
-        return {
+        reconciliation = {
             "argent_recu_en_centimes": argent_recu,
             "ventes_payees_en_argent_en_centimes": ventes_payees_en_argent,
             "recharges_en_centimes": recharges,
@@ -1593,6 +1908,122 @@ class RapportDesVentes:
             "remboursements_en_centimes": remboursements,
             "cartes_videes_en_centimes": cartes_videes,
             "ecarts_d_encaissement_en_centimes": ecarts_en_argent,
+            "recu_sur_additions_ouvertes_en_centimes": recu_sur_additions_ouvertes,
+            "recu_les_jours_precedents_en_centimes": recu_les_jours_precedents,
+        }
+
+        # Le détail de R2 n'a de sens qu'en mode service : seule la J marque, et elle
+        # marque exactement les règlements de ce détail.
+        # / R2's detail only in service mode: only the J flags, exactly these.
+        if self.mode == MODE_SERVICE:
+            reconciliation["detail_des_avances"] = self._detail_des_avances_recues()
+
+        return reconciliation
+
+    # ------------------------------------------------------------------
+    # Additions ouvertes à la fin de la période (CHANTIER 10, D5)
+    # / Bills still open at the end of the period
+    # ------------------------------------------------------------------
+
+    def _ventes_des_additions_ouvertes(self):
+        """
+        Les ventes qui sont des additions encore ouvertes à la fin de la période.
+        / The sales that are bills still open at the end of the period.
+
+        LA RÈGLE (spec §5.1) : vente de la caisse (`origine = LABOUTIK`), de nature VENTE,
+        qui a une table OU au moins un règlement daté avant la fin. Elle est créée avant
+        la fin, pas encaissée avant la fin, et pas annulée au moment du calcul.
+        « À l'instant de la fin » : une J du filet est calculée après sa fin, une addition
+        soldée entre-temps y est donc encore ouverte.
+        Un panier en ligne abandonné (origine LESPASS) n'est jamais une addition. Une
+        vente en pause (ni table, ni règlement) non plus : elle est comptée à part.
+        / Register sale, VENTE, with a table or a payment dated before the end; created
+        before the end, not settled before the end, not cancelled. Paused sales and
+        abandoned online carts are not bills.
+        """
+        a_un_reglement_avant_la_fin = Exists(
+            Reglement.objects.filter(vente=OuterRef("pk"), datetime__lt=self.fin)
+        )
+        pas_encaissee_avant_la_fin = Q(datetime_encaissement__isnull=True) | Q(
+            datetime_encaissement__gte=self.fin
+        )
+        return (
+            Vente.objects.filter(
+                origine=SaleOrigin.LABOUTIK,
+                nature=Vente.Nature.VENTE,
+                datetime_creation__lt=self.fin,
+            )
+            .filter(pas_encaissee_avant_la_fin)
+            .exclude(statut=Vente.Statut.ANNULEE)
+            .annotate(a_un_reglement_avant_la_fin=a_un_reglement_avant_la_fin)
+            .filter(Q(table__isnull=False) | Q(a_un_reglement_avant_la_fin=True))
+            .select_related("table")
+            .order_by("datetime_creation", "uuid")
+        )
+
+    def section_additions_ouvertes(self):
+        """
+        Les additions encore ouvertes à la fin de la période : leur nombre, ce qui reste
+        à encaisser, ce qui est déjà reçu, et une ligne par addition. Les ventes en
+        pause sont comptées à part.
+        / Bills still open at the end: count, remaining to collect, already received,
+        one row per bill. Paused sales counted apart.
+
+        LOCALISATION : comptabilite/rapport.py
+
+        Par addition : `total_en_centimes` = total des articles datés avant la fin ;
+        `deja_recu_en_centimes` = règlements datés avant la fin ; `reste_en_centimes` =
+        total moins déjà reçu. En tout : `total_en_centimes`, `deja_recu_en_centimes` et
+        `reste_en_centimes` sont les sommes des additions.
+        `ventes_en_pause` est l'état PRÉSENT (au moment du calcul), pas l'état à la fin de
+        la période : une J du filet, calculée après sa fin, compte les pauses d'alors.
+        Lu par : la présentation, les tickets X et Z (`laboutik/printing/formatters.py`).
+        Un Z ancien n'a pas cette clé : les lecteurs la lisent avec une valeur par défaut.
+        / Per bill: total of items, received, remainder; overall: their sums. The pause
+        count is the present state, not the state at the end of the period.
+        """
+        # Import local : `laboutik.services_ventes_en_pause` lit les modèles de la caisse.
+        # / Local import: the paused sales service reads register models.
+        from laboutik.services_ventes_en_pause import ventes_en_pause_du_lieu
+
+        additions = []
+        total_general_en_centimes = 0
+        total_deja_recu_en_centimes = 0
+        # Deux sommes par addition : quelques tables ouvertes au plus, ce nombre de
+        # requêtes est accepté (N+1 voulu, code simple).
+        # / Two sums per bill: a handful of open tables at most, N+1 accepted.
+        for vente in self._ventes_des_additions_ouvertes():
+            total_de_l_addition_en_centimes = LigneArticle.objects.filter(
+                vente=vente, datetime__lt=self.fin
+            ).aggregate(total=Coalesce(Sum("total_catalogue"), 0))["total"]
+            deja_recu_en_centimes = Reglement.objects.filter(
+                vente=vente, datetime__lt=self.fin
+            ).aggregate(total=Coalesce(Sum("montant"), 0))["total"]
+
+            nom_de_la_table = ""
+            if vente.table is not None:
+                nom_de_la_table = vente.table.name
+            additions.append(
+                {
+                    "vente": str(vente.uuid),
+                    "table": nom_de_la_table,
+                    "total_en_centimes": total_de_l_addition_en_centimes,
+                    "deja_recu_en_centimes": deja_recu_en_centimes,
+                    "reste_en_centimes": (
+                        total_de_l_addition_en_centimes - deja_recu_en_centimes
+                    ),
+                }
+            )
+            total_general_en_centimes += total_de_l_addition_en_centimes
+            total_deja_recu_en_centimes += deja_recu_en_centimes
+
+        return {
+            "nombre": len(additions),
+            "total_en_centimes": total_general_en_centimes,
+            "deja_recu_en_centimes": total_deja_recu_en_centimes,
+            "reste_en_centimes": total_general_en_centimes - total_deja_recu_en_centimes,
+            "additions": additions,
+            "ventes_en_pause": ventes_en_pause_du_lieu().count(),
         }
 
     # ------------------------------------------------------------------
@@ -1661,10 +2092,32 @@ class RapportDesVentes:
         if quantite_totale is None:
             quantite_totale = Decimal("0")
 
+        # « Dont offert en partie » (D10) : les articles dont la part offerte est plus
+        # petite que le total catalogue. Leur quantité est celle de l'article ENTIER,
+        # leur valeur est la valeur réellement offerte.
+        # / "Of which partly offered": items whose offered part is below the catalogue
+        # total. Quantity = the whole item, value = the value really offered.
+        articles_offerts_en_partie = articles_offerts.filter(
+            part_offerte__lt=F("total_catalogue")
+        )
+        totaux_offerts_en_partie = articles_offerts_en_partie.aggregate(
+            quantite=Sum(quantite_en_nombre_d_articles()),
+            valeur_catalogue_en_centimes=Coalesce(Sum("part_offerte"), 0),
+        )
+        quantite_offerte_en_partie = totaux_offerts_en_partie["quantite"]
+        if quantite_offerte_en_partie is None:
+            quantite_offerte_en_partie = Decimal("0")
+
         return {
             "quantite": str(quantite_totale),
             "valeur_catalogue_en_centimes": totaux["valeur_catalogue_en_centimes"],
             "cout_achat_en_centimes": totaux["cout_achat_en_centimes"],
+            "dont_offert_en_partie": {
+                "quantite": str(quantite_offerte_en_partie),
+                "valeur_catalogue_en_centimes": totaux_offerts_en_partie[
+                    "valeur_catalogue_en_centimes"
+                ],
+            },
             "par_produit": par_produit,
         }
 
@@ -2596,7 +3049,7 @@ class RapportDesVentes:
         opérateurs : ils sont au rapport X seulement.
         / Z sections 1 to 11, JSON-serializable; no card habits nor operators.
         """
-        return {
+        sections = {
             "en_tete": self.section_en_tete(),
             "chiffre_affaires": self.section_chiffre_affaires(),
             "indicateurs": self.section_indicateurs(),
@@ -2610,6 +3063,12 @@ class RapportDesVentes:
             "detail": self.section_detail(),
             "integrite": self.section_integrite(),
         }
+        # Les additions ouvertes n'existent qu'en mode service (une J) : une clôture
+        # H / M / A est une fenêtre de dates, elle ne liste pas d'additions.
+        # / Open bills only in service mode (a J); H / M / A closures do not list them.
+        if self.mode == MODE_SERVICE:
+            sections["additions_ouvertes"] = self.section_additions_ouvertes()
+        return sections
 
     def rapport_x(self):
         """
@@ -2632,6 +3091,67 @@ class RapportDesVentes:
             "points": self.section_points(),
             "marge_brute": self.section_marge_brute(),
             "detail": self.section_detail(),
+            "additions_ouvertes": self.section_additions_ouvertes(),
             "habitus_cartes": self.section_habitus_cartes(),
             "operateurs": self.section_operateurs(),
         }
+
+
+def heure_de_la_premiere_avance_non_cloturee(fin):
+    """
+    L'heure du plus ancien règlement d'argent reçu sur une addition encore ouverte et
+    qu'aucune J n'a encore compté (R2 du mode service, à l'instant `fin`), ou None s'il
+    n'y en a aucun.
+    / The time of the oldest money payment received on a still-open bill that no J has
+    counted yet (service-mode R2 at `fin`), or None.
+
+    LOCALISATION : comptabilite/rapport.py
+
+    La règle de R2 reste celle du rapport (`RapportDesVentes._avances_recues_lues_en_base`,
+    appelée ici directement : exception nommée dans sa docstring) : elle n'est écrite
+    qu'à un seul endroit. En mode service, R2 n'a pas de borne basse :
+    le début passé au rapport ne compte pas, on lui donne `fin`.
+    / R2's rule stays in the report, written once. Service-mode R2 has no lower bound.
+
+    LUE PAR :
+    - `comptabilite/tasks.py` : faut-il une J ? Où commence la toute première J ?
+      (`existe_une_avance_non_cloturee`, `_creer_la_cloture_journaliere`) ;
+    - `laboutik/views.py` `_calculer_datetime_ouverture_service` : le service est en
+      cours dès qu'une part attend une J ;
+    - `comptabilite/admin.py` : le début par défaut du rapport temps réel.
+
+    :param fin: datetime avec fuseau (exclue)
+    :return: datetime, ou None
+    """
+    rapport_du_service = RapportDesVentes(fin, fin, mode=MODE_SERVICE)
+    return rapport_du_service._avances_recues_lues_en_base().aggregate(
+        premiere_heure=Min("datetime")
+    )["premiere_heure"]
+
+
+def heure_du_premier_reglement_d_argent_d_une_addition():
+    """
+    L'heure du plus ancien règlement d'argent d'une vente qui peut être une addition
+    (caisse, nature VENTE, euros, ni cashless ni offert ni points), marqué ou non, soldé
+    ou non. None s'il n'y en a aucun.
+    / The time of the oldest money payment of a sale that can be a bill, flagged or
+    not, settled or not. None if there is none.
+
+    LOCALISATION : comptabilite/rapport.py
+
+    C'est la population de R2 et R3 (`RapportDesVentes._reglements_d_argent_des_additions`),
+    sans condition de marqueur ni d'encaissement : la période fermée qui a reçu une part
+    doit exister, même si l'addition est soldée depuis.
+    / R2 and R3's population, with no flag nor settlement condition.
+
+    LUE PAR : `comptabilite/tasks.py` `_periodes_finies_a_cloturer`, seulement tant que
+    le lieu n'a aucune clôture du niveau (le coût d'une lecture de la table reste borné).
+
+    :return: datetime, ou None
+    """
+    # Cette population ne lit pas les bornes du rapport : il est créé sans période.
+    # / This population does not read the report bounds: no period is given.
+    rapport_sans_periode = RapportDesVentes(None, None, mode=MODE_CALENDAIRE)
+    return rapport_sans_periode._reglements_d_argent_des_additions().aggregate(
+        premiere_heure=Min("datetime")
+    )["premiere_heure"]

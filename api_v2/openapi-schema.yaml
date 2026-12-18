@@ -1304,8 +1304,10 @@ paths:
     get:
       summary: Daily closures to import into an accounting software
       description: >
-        The venue's daily (J) closures that have sales, without the "reprise" J,
-        by number. Not paginated. Cursor: pass the `number` of the last imported
+        The venue's daily (J) closures that have sales or advances received on
+        still-open bills (account 419800), without the "reprise" J, by number.
+        `accountingDate` is the date of the closure's entries: the local day of its
+        first sale, or of its start for a closure with advances only. Not paginated. Cursor: pass the `number` of the last imported
         closure in `after_number` (never a date: the automatic J can be created
         late but dated earlier). Requires the "comptabilite" right on the API key.
       security:
@@ -2536,7 +2538,8 @@ components:
     AccountingNotExportable:
       description: >
         This closure is never to be imported (unknown uuid, weekly / monthly /
-        yearly closure, J without sales, "reprise" J). The software forgets it.
+        yearly closure, J without sales nor advances, "reprise" J). The software
+        forgets it.
       content:
         application/json:
           schema:

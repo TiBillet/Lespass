@@ -654,7 +654,7 @@ class TestVentesEnPause(FastTenantTestCase):
         self.assertTrue(ventes_en_pause_du_lieu().exists())
 
     def test_cloture_forcee_supprime_les_ventes_en_pause(self):
-        """« Tout clôturer quand même » : la vente en pause est effacee, le Z est fait.
+        """« Clôturer et abandonner » : la vente en pause est effacee, le Z est fait.
         / Forced closure: the paused sale is deleted, the closure is done."""
         self._vendre_au_comptoir()
         self._une_vente_en_pause()

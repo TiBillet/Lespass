@@ -130,6 +130,7 @@ from comptabilite.presentation import (
 from comptabilite.tasks import (
     creer_la_cloture_journaliere_de_la_caisse,
     demander_l_email_automatique_si_configure,
+    existe_une_avance_non_cloturee,
 )
 from laboutik.models import (
     CartePrimaire,
@@ -181,7 +182,7 @@ from laboutik.services_addition_partagee import (
     enregistrer_les_unites_payees,
     montant_des_unites_choisies,
     ouvrir_l_addition_du_panier,
-    une_addition_est_en_cours_de_partage,
+    repartir_le_reste_offert,
     ventes_partagees_du_comptoir,
 )
 from laboutik.services_ventes_en_pause import (
@@ -194,8 +195,10 @@ from laboutik.services_ventes_en_pause import (
 )
 from comptabilite.rapport import (
     CLE_SANS_POINT_DE_VENTE,
+    MODE_SERVICE,
     MOYENS_CASHLESS,
     RapportDesVentes,
+    heure_de_la_premiere_avance_non_cloturee,
     nom_du_moyen_de_paiement,
     quantite_en_nombre_d_articles,
 )
@@ -226,6 +229,7 @@ from laboutik.plan_comptable import (
 from laboutik.printing.tasks import imprimer_async, imprimer_commande
 from laboutik.serializers import (
     ClientIdentificationSerializer,
+    OffrirLeResteSerializer,
     CartePrimaireSerializer,
     OuvertureParResponsableSerializer,
     PanierSerializer,
@@ -4708,20 +4712,27 @@ class CaisseViewSet(viewsets.ViewSet):
     #  Cash register closure (Phase 5)                                         #
     # ----------------------------------------------------------------------- #
 
-    def _terminer_le_service(self, additions_non_encaissees, ventes_en_pause_a_la_cloture):
+    def _terminer_le_service(
+        self,
+        additions_non_encaissees,
+        ventes_en_pause_a_la_cloture,
+        abandonner,
+    ):
         """
         Les effets de fin de service du bouton de cloture.
         / The end-of-service effects of the closure button.
 
         LOCALISATION : laboutik/views.py
 
-        1. Additions non encaissees abandonnees : ventes annulees, tables LIBRES.
+        1. Seulement si `abandonner` : additions non encaissees abandonnees, ventes
+           annulees, tables LIBRES.
            Leurs articles ont ete servis sans etre payes : leur stock sort en perte
            (services_table._sortir_le_stock_de_l_addition_en_perte).
            Une addition reglee ou partiellement payee entre-temps sur un autre
            terminal est epargnee (services_table.abandonner_les_additions_ouvertes).
-        2. Ventes en pause effacees : leurs lignes O et leur vente (rien n'avait ete
-           encaisse, leur stock reserve redevient disponible).
+        2. Seulement si `abandonner` : ventes en pause effacees, leurs lignes O et leur
+           vente (rien n'avait ete encaisse, leur stock reserve redevient disponible).
+           Avec « garder », les points 1 et 2 sont sautes : additions et pauses restent.
         3. Tables OCCUPEE/SERVIE → LIBRE, sauf celles qui ont une vente EN_ATTENTE
            (`Vente.table`) : une table a pu commander apres les controles de la
            cloture, son addition reste a encaisser.
@@ -4732,8 +4743,9 @@ class CaisseViewSet(viewsets.ViewSet):
 
         :param additions_non_encaissees: liste lue avant la J (additions_de_tables_non_encaissees)
         :param ventes_en_pause_a_la_cloture: ventes en pause lues avant la J
+        :param abandonner: True = abandonner additions et pauses, False = les garder
         """
-        if additions_non_encaissees:
+        if abandonner and additions_non_encaissees:
             resultat_de_l_abandon = abandonner_les_additions_ouvertes()
             for vente_epargnee in resultat_de_l_abandon["epargnees"]:
                 logger.warning(
@@ -4741,7 +4753,7 @@ class CaisseViewSet(viewsets.ViewSet):
                     f"{vente_epargnee.uuid} est épargnée (statut {vente_epargnee.statut}"
                     f" ou part déjà payée)."
                 )
-        if ventes_en_pause_a_la_cloture:
+        if abandonner and ventes_en_pause_a_la_cloture:
             supprimer_toutes_les_ventes_en_pause()
 
         tables_qui_ont_une_addition_en_attente = Vente.objects.filter(
@@ -4771,22 +4783,25 @@ class CaisseViewSet(viewsets.ViewSet):
         1. Validation (point de vente, carte primaire en mode gerant : refus en 400
            dans #messages sinon).
         2. `comptabilite.tasks.creer_la_cloture_journaliere_de_la_caisse` : la J, avec
-           l'operateur et le point de vente. Rien a cloturer (aucune vente reglee
-           depuis la derniere J) : 400, aucun autre effet, sauf avec forcer=1.
-        3. Les effets de fin de service (`_terminer_le_service`) : commandes ouvertes
-           annulees, tables libres. Avant la J : refus pendant un partage d'addition ;
-           s'il reste des tables non encaissees ou des ventes en pause, une alerte
+           l'operateur et le point de vente. Rien a cloturer (aucune vente reglee ni
+           part recue depuis la derniere J) : 400, aucun autre effet, sauf avec
+           forcer=abandonner.
+        3. Avant la J : s'il reste des tables non encaissees, des additions partagees
+           du comptoir ou des ventes en pause, une alerte
            (hx_cloture_tables_ouvertes.html) et rien n'est cloture, sauf avec
-           forcer=1 (additions abandonnees, ventes en pause supprimees). Avec
-           forcer=1 et sans J : ces effets ont lieu, puis un message (pas de Z).
+           `forcer` : « garder » (tout reste ouvert, les tables sans addition se
+           liberent) ou « abandonner » / « 1 » (additions sans part payee abandonnees,
+           ventes en pause supprimees). Les effets de fin de service sont dans
+           `_terminer_le_service`. Avec « abandonner » et sans J : ces effets ont lieu,
+           puis un message (pas de Z).
         4. Les demandes au broker, chacune protegee (un echec est journalise) : le
            ticket Z, sur l'imprimante du terminal, trace (type CLOT, lien vers la J) ;
            la demande d'e-mail automatique (aucun pour une J : son Z part dans le
            recap du matin des admins).
         5. L'ecran du Z : l'essentiel du rapport stocke dans la J.
         """
-        # --- 1. Valider les donnees (uuid_pv uniquement) ---
-        # --- 1. Validate input (uuid_pv only) ---
+        # --- 1. Valider les donnees (uuid_pv, forcer) ---
+        # --- 1. Validate input (uuid_pv, forcer) ---
         serializer = ClotureSerializer(data=request.data)
         if not serializer.is_valid():
             premiere_erreur = next(iter(serializer.errors.values()))[0]
@@ -4847,42 +4862,33 @@ class CaisseViewSet(viewsets.ViewSet):
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=404
             )
 
-        # --- 3 bis. Pas de cloture pendant un partage d'addition ---
-        # Une part deja payee est un reglement d'une vente encore EN_ATTENTE. Les
-        # clotures ne lisent que les ventes REGLEES : cet argent n'apparaitrait dans
-        # aucun Z. On termine d'abord l'addition (services_addition_partagee.py).
-        # / 3b. No closure while a bill is being shared: its paid parts sit on a pending
-        #   sale, which no closure reads.
-        if une_addition_est_en_cours_de_partage():
-            context_erreur = {
-                "msg_type": "warning",
-                "msg_content": _(
-                    "Une addition est en cours de partage : terminez-la avant de "
-                    "clôturer."
-                ),
-                "selector_bt_retour": "#messages",
-            }
-            return render(
-                request, "laboutik/partial/hx_messages.html", context_erreur, status=400
-            )
-
-        # --- 3 ter. Des tables ne sont pas encaissees ---
-        # Leurs lignes sont deja ecrites et leur stock est reserve. Sans « forcer=1 »,
-        # on montre les tables au caissier (hx_cloture_tables_ouvertes.html) et rien
-        # n'est cloture. Avec, elles sont abandonnees a l'etape 5.
-        # / 3c. Unpaid tables: shown to the cashier unless forced; given up at step 5.
-        # Les ventes en pause sont listees avec : meme alerte, meme bouton.
-        # / Paused sales are listed too: same alert, same button.
-        cloture_forcee = request.POST.get("forcer") == "1"
+        # --- 3 bis. Des additions ou des pauses restent ouvertes ---
+        # Les lignes des tables sont deja ecrites et leur stock est reserve. Une addition
+        # partagee du comptoir (sans table, avec une part payee) reste aussi ouverte.
+        # Sans choix du caissier, on montre l'alerte (hx_cloture_tables_ouvertes.html)
+        # et rien n'est cloture. Avec « garder », tout reste ouvert et passe au service
+        # suivant. Avec « abandonner » (ou l'ancienne valeur « 1 »), les additions sans
+        # part payee sont abandonnees et les pauses supprimees a l'etape 5.
+        # / 3b. Open bills or pauses. No choice: show the alert, close nothing.
+        #   "garder": everything stays open. "abandonner" (or legacy "1"): give up
+        #   unpaid bills and delete pauses at step 5.
+        choix_du_caissier = serializer.validated_data.get("forcer")
+        veut_abandonner = choix_du_caissier in ("abandonner", "1")
         additions_non_encaissees = additions_de_tables_non_encaissees()
+        additions_partagees_du_comptoir = additions_partagees_en_cours()
         ventes_en_pause_a_la_cloture = ventes_en_pause()
-        reste_quelque_chose = additions_non_encaissees or ventes_en_pause_a_la_cloture
-        if reste_quelque_chose and not cloture_forcee:
+        reste_quelque_chose = (
+            additions_non_encaissees
+            or additions_partagees_du_comptoir
+            or ventes_en_pause_a_la_cloture
+        )
+        if reste_quelque_chose and choix_du_caissier is None:
             reponse = render(
                 request,
                 "laboutik/partial/hx_cloture_tables_ouvertes.html",
                 {
                     "additions": additions_non_encaissees,
+                    "additions_du_comptoir": additions_partagees_du_comptoir,
                     "ventes_en_pause": ventes_en_pause_a_la_cloture,
                     "uuid_pv": str(uuid_pv),
                 },
@@ -4905,11 +4911,12 @@ class CaisseViewSet(viewsets.ViewSet):
             point_de_vente=point_de_vente,
         )
 
-        # Rien a cloturer : aucune vente reglee depuis la derniere J (ou aucune
-        # vente). Aucune cloture vide. Sans « forcer », aucun autre effet.
-        # / Nothing to close: no settled sale since the last J. No empty closure.
-        #   Without "force", no other effect.
-        if cloture is None and not cloture_forcee:
+        # Rien a cloturer : aucune vente reglee ni part recue depuis la derniere J.
+        # Aucune cloture vide. Sans « abandonner », aucun autre effet : « garder » ne
+        # change rien, et un 2e appui (double clic) tombe ici.
+        # / Nothing to close. No empty closure. Without "abandonner", no other effect:
+        #   "garder" changes nothing, and a double tap lands here.
+        if cloture is None and not veut_abandonner:
             context_erreur = {
                 "msg_type": "warning",
                 "msg_content": _("Aucune vente à clôturer"),
@@ -4920,11 +4927,13 @@ class CaisseViewSet(viewsets.ViewSet):
             )
 
         # --- 5. Fin de service : additions, ventes en pause, tables, commandes ---
-        # Avec « forcer », ces effets ont lieu MEME sans J : une soiree ou aucune table
-        # n'a ete encaissee doit quand meme pouvoir liberer ses tables.
-        # / 5. End of service. With "force", these effects run EVEN without a J.
+        # Avec « abandonner », ces effets ont lieu MEME sans J : une soiree ou aucune
+        # table n'a ete encaissee doit quand meme pouvoir liberer ses tables.
+        # / 5. End of service. With "abandonner", these effects run EVEN without a J.
         self._terminer_le_service(
-            additions_non_encaissees, ventes_en_pause_a_la_cloture
+            additions_non_encaissees,
+            ventes_en_pause_a_la_cloture,
+            abandonner=veut_abandonner,
         )
 
         if cloture is None:
@@ -5165,7 +5174,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # la derniere J jusqu'a maintenant, jamais stocke.
         # / The current service X report: the single sales report, never stored.
         rapport_du_service = RapportDesVentes(
-            datetime_ouverture, dj_timezone.now()
+            datetime_ouverture, dj_timezone.now(), mode=MODE_SERVICE
         ).rapport_x()
         ticket_data = formatter_ticket_x(rapport_du_service, datetime_ouverture)
 
@@ -5800,9 +5809,9 @@ class CaisseViewSet(viewsets.ViewSet):
         1. Debut du service : `_calculer_datetime_ouverture_service` (fin de la
            derniere J). None : « aucune vente depuis la derniere cloture ».
         2. Chaque chiffre est lu dans le rapport des ventes unique
-           (`RapportDesVentes(debut, maintenant)`), comme le rapport temps reel de
-           l'admin : meme periode, meme perimetre (toutes origines). Seules les
-           sections dont l'ecran a besoin sont calculees.
+           (`RapportDesVentes(debut, maintenant, mode=MODE_SERVICE)`), comme le
+           rapport temps reel de l'admin : meme periode, meme perimetre (toutes
+           origines). Seules les sections dont l'ecran a besoin sont calculees.
         3. Un historique ouvert en bas de l'ecran (cible HTMX « detail-contenu ») :
            seul son tableau est rendu (`_ventes_historique_recap.html`).
            ?vue=detail_articles : historique de vente par article ;
@@ -5832,7 +5841,9 @@ class CaisseViewSet(viewsets.ViewSet):
             )
 
         datetime_fin = dj_timezone.now()
-        rapport_du_service = RapportDesVentes(datetime_ouverture, datetime_fin)
+        rapport_du_service = RapportDesVentes(
+            datetime_ouverture, datetime_fin, mode=MODE_SERVICE
+        )
         section_chiffre_affaires = rapport_du_service.section_chiffre_affaires()
 
         context = {
@@ -6267,23 +6278,27 @@ def _calculer_datetime_ouverture_service():
     Le service couvre TOUTES les origines (caisse, en ligne, tireuse...), comme la J
     qui le cloturera.
     - Le lieu a une cloture journaliere unique (J) : le service commence a la fin
-      de la derniere J (la J suivante commencera la aussi). Sans vente reglee depuis
-      cette fin, il n'y a pas de service en cours : None.
-    - Le lieu n'a aucune J : l'heure de la premiere LIGNE D'ARTICLE des ventes
-      reglees du lieu, toutes origines ; None s'il n'y en a pas. Une ligne est
-      ecrite quelques millisecondes AVANT l'encaissement de sa vente : partir de la
-      ligne (et non de `datetime_encaissement`) garde la premiere vente visible pour
-      les ecrans qui lisent encore les lignes par leur heure (`liste_ventes`, rapport
-      temps reel).
+      de la derniere J (la J suivante commencera la aussi). Le service est en cours
+      s'il y a une vente reglee depuis cette fin, OU une part recue sur une addition
+      encore ouverte qu'aucune J n'a comptee (CHANTIER 10 §5.2). Sinon : None.
+    - Le lieu n'a aucune J : le plus ancien entre l'heure de la premiere LIGNE
+      D'ARTICLE des ventes reglees du lieu (toutes origines) et la premiere part
+      recue sur une addition encore ouverte ; None s'il n'y a ni l'une ni l'autre.
+      Une ligne est ecrite quelques millisecondes AVANT l'encaissement de sa vente :
+      partir de la ligne (et non de `datetime_encaissement`) garde la premiere vente
+      visible pour les ecrans qui lisent encore les lignes par leur heure
+      (`liste_ventes`, rapport temps reel).
     Les appelants (ticket X, recapitulatif, sortie de caisse, rapport temps reel,
     liste des ventes) lisent None comme « aucune vente en cours ».
     / Every origin. With a J: the end of the last J, or None without a settled sale
-      since. Without any J: the first item line of the settled sales (written just
-      before settlement), or None.
+      nor a part waiting for a J since. Without any J: the oldest of the first item
+      line of the settled sales and the first waiting part, or None.
     """
     # La cloture est globale au lieu (pas par point de vente).
     # / The closure is global to the venue (not per point of sale).
     derniere_cloture_journaliere = ClotureCaisseUnique.derniere_journaliere()
+
+    maintenant = dj_timezone.now()
 
     if derniere_cloture_journaliere is not None:
         fin_de_la_derniere_j = derniere_cloture_journaliere.datetime_fin
@@ -6291,14 +6306,26 @@ def _calculer_datetime_ouverture_service():
             statut=Vente.Statut.REGLEE,
             datetime_encaissement__gte=fin_de_la_derniere_j,
         ).exists()
-        if not une_vente_reglee_depuis_la_j:
-            return None
-        return fin_de_la_derniere_j
+        if une_vente_reglee_depuis_la_j:
+            return fin_de_la_derniere_j
+        if existe_une_avance_non_cloturee(maintenant):
+            return fin_de_la_derniere_j
+        return None
 
     heure_de_la_premiere_ligne_reglee = LigneArticle.objects.filter(
         vente__statut=Vente.Statut.REGLEE,
     ).aggregate(premiere_heure=Min("datetime"))["premiere_heure"]
-    return heure_de_la_premiere_ligne_reglee
+    heure_de_la_premiere_avance = heure_de_la_premiere_avance_non_cloturee(maintenant)
+
+    heures_connues = []
+    if heure_de_la_premiere_ligne_reglee is not None:
+        heures_connues.append(heure_de_la_premiere_ligne_reglee)
+    if heure_de_la_premiere_avance is not None:
+        heures_connues.append(heure_de_la_premiere_avance)
+    aucune_vente_ni_avance = len(heures_connues) == 0
+    if aucune_vente_ni_avance:
+        return None
+    return min(heures_connues)
 
 
 # --------------------------------------------------------------------------- #
@@ -7020,8 +7047,9 @@ def _section_du_tiroir_du_service_en_cours():
     - le lieu a une J : la fin de la derniere J, MEME SANS VENTE depuis. Une sortie
       de caisse faite apres la J et avant la premiere vente compte donc tout de
       suite dans le solde (la J suivante la comptera aussi) ;
-    - le lieu n'a aucune J : le debut du service (`_calculer_datetime_ouverture_service`) ;
-      sans vente reglee non plus, maintenant : le tiroir ne contient que le fond.
+    - le lieu n'a aucune J : le debut du service (`_calculer_datetime_ouverture_service` :
+      premiere vente reglee ou premiere part recue sur une addition ouverte) ; sans
+      l'une ni l'autre, maintenant : le tiroir ne contient que le fond.
     / With a J: the end of the last J, even without a sale since (a withdrawal made
       before the first sale counts at once). Without a J: the service start, or now.
 
@@ -7035,7 +7063,9 @@ def _section_du_tiroir_du_service_en_cours():
         debut_du_tiroir = _calculer_datetime_ouverture_service()
         if debut_du_tiroir is None:
             debut_du_tiroir = maintenant
-    return RapportDesVentes(debut_du_tiroir, maintenant).section_caisse_especes()
+    return RapportDesVentes(
+        debut_du_tiroir, maintenant, mode=MODE_SERVICE
+    ).section_caisse_especes()
 
 
 def _lignes_du_tiroir_pour_l_ecran(section_du_tiroir):
@@ -7402,7 +7432,8 @@ def _executer_avec_cle_idempotence(request, fonction_de_paiement):
 
     LOCALISATION : laboutik/views.py
 
-    Appelee par payer(), payer_complementaire() et PartageViewSet.payer_une_part().
+    Appelee par payer(), payer_complementaire(), PartageViewSet.payer_une_part() et
+    PartageViewSet.offrir_le_reste().
 
     LE PROBLEME : un double appui sur « Valider » (ou un renvoi apres une
     coupure reseau) envoie deux fois le meme paiement. Sans protection,
@@ -17938,6 +17969,19 @@ class PartageViewSet(viewsets.ViewSet):
         #   Sales screen's waiting box for a counter bill).
         partage_commence = montants["deja_paye_centimes"] != 0
 
+        # « Offrir le reste » : seulement en mode gerant (meme regle que la tuile
+        # OFFRIR), et seulement quand une part est deja payee. Sans part, OFFRIR
+        # offre deja toute l'addition.
+        # / "Offer the rest": manager mode only, and only once a part is paid.
+        peut_offrir_le_reste = (
+            vente is not None
+            and partage_commence
+            and montants["reste_centimes"] > 0
+            and _panier_peut_etre_offert(
+                self._articles_de_l_addition_au_format_panier(addition), request
+            )
+        )
+
         context = {
             "titre": titre,
             "uuid_pv": str(point_de_vente.uuid),
@@ -17951,6 +17995,7 @@ class PartageViewSet(viewsets.ViewSet):
             "parts": self._parts_deja_payees(vente),
             "moyens": self._moyens_de_la_part(point_de_vente, addition),
             "partage_commence": partage_commence,
+            "peut_offrir_le_reste": peut_offrir_le_reste,
             "avec_table": addition["table"] is not None,
             "currency_data": CURRENCY_DATA,
             "message": message,
@@ -18280,6 +18325,196 @@ class PartageViewSet(viewsets.ViewSet):
             "vider_le_panier": addition["table"] is None,
         }
         return self._rendre_la_page(request, point_de_vente, addition, message=message)
+
+    # ----------------------------------------------------------------------- #
+    #  3. Offrir le reste / Offer the rest                                     #
+    # ----------------------------------------------------------------------- #
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="offrir_le_reste",
+        url_name="offrir_le_reste",
+    )
+    def offrir_le_reste(self, request):
+        """
+        POST /laboutik/partage/offrir_le_reste/
+        Mode gerant : solde l'addition en offrant ce qui reste du.
+        / Manager mode: settles the bill by offering what remains due.
+
+        LOCALISATION : laboutik/views.py
+        SPEC : TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-10-clotures-et-additions-ouvertes.md
+        (§5.10, D8, D10)
+
+        Envoye par #partage-offrir-le-reste-form (partial/hx_partage_addition.html),
+        bouton visible en mode gerant quand une part est deja payee.
+        Une seule fois par cle d'idempotence (_executer_avec_cle_idempotence) : la cle
+        devient l'uuid du reglement FREE.
+        """
+        return _executer_avec_cle_idempotence(request, self._offrir_le_reste)
+
+    def _offrir_le_reste(self, request, uuid_transaction_impose=None):
+        """
+        Offre le reste de l'addition, dans une seule transaction.
+        / Offers the bill's remainder, in a single transaction.
+
+        FLUX :
+        1. Point de vente, addition, refus du partage. L'addition doit exister (une
+           part est deja payee).
+        2. Mode gerant, lu en base via la session (meme regle que la tuile OFFRIR) :
+           sinon refus 403.
+        3. Serializer : reste annonce, cle d'idempotence.
+        4. Transaction :
+           a. verrous de la table puis de la vente (meme ordre que les parts), vente
+              toujours EN_ATTENTE ;
+           b. reste relu : il doit valoir le reste annonce, et ne pas etre nul (un
+              reglement FREE a 0 est interdit par la base) ;
+           c. le reste est reparti en part offerte sur les articles, dans l'ordre
+              d'ecriture (repartir_le_reste_offert) ; chaque article touche est
+              recalcule : offert en entier -> TVA 0, comme OFFRIR ; offert en partie
+              -> il garde son taux, sinon la TVA de ce qui est paye serait effacee ;
+           d. UN reglement FREE du reste (uuid = cle) ;
+           e. la vente est encaissee, la table liberee.
+        5. Reponse : l'ecran de succes habituel.
+        """
+        point_de_vente = self._point_de_vente_du_post(request)
+        if point_de_vente is None:
+            return self._rendre_un_message(request, _("Point de vente introuvable"), 404)
+
+        addition = self._lire_l_addition(request, point_de_vente)
+        raison_du_refus = self._raison_du_refus(request, point_de_vente, addition)
+        if raison_du_refus is not None:
+            return self._rendre_un_message(request, raison_du_refus)
+        if addition["vente"] is None:
+            return self._rendre_un_message(
+                request, _("Aucune part n'est payée : utilisez « Offrir ».")
+            )
+
+        # Refus en 400 : la caisse ne remplace la page que sur 400 et 422
+        # (laboutik/templates/laboutik/base.html, htmx:beforeSwap).
+        # / Refusals in 400: the register only swaps on 400 and 422.
+        def _refus_sur_la_page(texte):
+            message = {"type": "erreur", "texte": texte}
+            return self._rendre_la_page(
+                request, point_de_vente, addition, message=message, statut_http=400
+            )
+
+        # Meme garde que le paiement OFFRIR : le mode gerant du responsable, lu en
+        # base. Le bouton est deja cache sans lui, mais un POST force doit etre refuse.
+        # / Same guard as the GIFT payment; a forged POST must be refused.
+        articles_au_format_panier = self._articles_de_l_addition_au_format_panier(
+            addition
+        )
+        if not _panier_peut_etre_offert(articles_au_format_panier, request):
+            return _refus_sur_la_page(_("Seul le mode gérant peut offrir le reste."))
+
+        serializer_de_l_offre = OffrirLeResteSerializer(data=request.POST)
+        if not serializer_de_l_offre.is_valid():
+            premiere_erreur = list(serializer_de_l_offre.errors.values())[0][0]
+            return _refus_sur_la_page(str(premiere_erreur))
+        donnees_de_l_offre = serializer_de_l_offre.validated_data
+
+        cle_de_l_offre = (
+            uuid_transaction_impose or donnees_de_l_offre["cle_idempotence_paiement"]
+        )
+        produits_stock_negatif = []
+        reste_offert_en_centimes = 0
+
+        try:
+            with db_transaction.atomic():
+                # a. Verrous : la table, puis la vente. Meme ordre que les parts.
+                # / Locks: table then sale, same order as the parts.
+                if addition["table"] is not None:
+                    Table.objects.select_for_update().get(pk=addition["table"].pk)
+                vente = Vente.objects.select_for_update().get(pk=addition["vente"].pk)
+                if vente.statut != Vente.Statut.EN_ATTENTE:
+                    raise PartRefusee(
+                        _("Cette addition vient d'être encaissée sur un autre terminal.")
+                    )
+
+                # b. Le reste relu doit etre celui que le caissier voit, et non nul.
+                # / The re-read remainder must be the one on screen, and not zero.
+                reste_en_centimes = montants_du_partage_de_la_vente(vente)[
+                    "reste_centimes"
+                ]
+                if reste_en_centimes != donnees_de_l_offre["reste_annonce_centimes"]:
+                    raise PartRefusee(
+                        _(
+                            "L'addition a changé : le reste est maintenant de "
+                            "%(reste)s €. Vérifiez la part."
+                        )
+                        % {"reste": f"{reste_en_centimes / 100:.2f}"}
+                    )
+                if reste_en_centimes <= 0:
+                    raise PartRefusee(_("Il ne reste rien à offrir sur cette addition."))
+
+                # c. Le reste, reparti en part offerte sur les articles.
+                # / c. The remainder, spread as offered parts over the items.
+                parts_offertes = repartir_le_reste_offert(vente, reste_en_centimes)
+                for ligne, part_offerte_de_la_ligne in parts_offertes:
+                    ligne_offerte_en_entier = (
+                        part_offerte_de_la_ligne == ligne.total_catalogue
+                    )
+                    if ligne_offerte_en_entier:
+                        taux_tva_de_la_ligne = _taux_tva_de_la_ligne_de_caisse(
+                            ligne.pricesold.productsold.product, PaymentMethod.FREE
+                        )
+                    else:
+                        taux_tva_de_la_ligne = ligne.vat
+                    appliquer_le_paiement_a_un_article(
+                        ligne,
+                        taux_tva=taux_tva_de_la_ligne,
+                        part_offerte=part_offerte_de_la_ligne,
+                    )
+
+                # d. Un seul reglement FREE couvre tout le reste offert.
+                # / d. One FREE payment covers the whole offered remainder.
+                ajouter_reglement(
+                    vente,
+                    moyen=PaymentMethod.FREE,
+                    montant=reste_en_centimes,
+                    uuid=cle_de_l_offre,
+                )
+                reste_offert_en_centimes = reste_en_centimes
+
+                # e. La vente est encaissee (lignes en V, stock sorti), la table
+                # liberee.
+                # / e. The sale is settled, the table freed.
+                vente, produits_stock_negatif = encaisser_et_valider(vente)
+                if addition["table"] is not None:
+                    cloturer_l_addition(addition["table"])
+
+                addition["vente"] = vente
+        except PartRefusee as refus:
+            # Rien n'a ete ecrit. La page relue montre l'addition telle qu'elle est.
+            # / Nothing was written. The page is re-read from the database.
+            addition["vente"].refresh_from_db()
+            return _refus_sur_la_page(str(refus))
+        except EgaliteDeVenteRompue as erreur_d_egalite:
+            # `encaisser_vente` refuse une vente dont les reglements ne couvrent pas
+            # les lignes. Le bloc atomic a tout annule, le reglement FREE compris.
+            # / The sale's payments do not cover its lines. All rolled back.
+            logger.error(
+                f"Offre du reste refusée (égalité de vente rompue) — "
+                f"cle={cle_de_l_offre} : {erreur_d_egalite}"
+            )
+            addition["vente"].refresh_from_db()
+            return _refus_sur_la_page(
+                _(
+                    "Le paiement n'a pas été enregistré : la vente est incohérente. "
+                    "Prévenez un responsable du lieu."
+                )
+            )
+
+        return self._rendre_le_succes(
+            request,
+            point_de_vente,
+            addition,
+            "gift",
+            reste_offert_en_centimes,
+            cle_de_l_offre,
+            produits_stock_negatif,
+        )
 
     def _rendre_le_succes(
         self,

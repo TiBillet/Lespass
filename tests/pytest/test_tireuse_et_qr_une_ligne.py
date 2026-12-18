@@ -1496,7 +1496,7 @@ def test_reconciliation_ecart_cashless_hors_argent(lieu):
 
     from BaseBillet.models import PaymentMethod, SaleOrigin
     from BaseBillet.models_vente import Vente
-    from comptabilite.rapport import RapportDesVentes
+    from comptabilite.rapport import MODE_CALENDAIRE, RapportDesVentes
     from fabriques_vente import creer_tarif_vendu, fabriquer_vente_encaissee
 
     tarif_du_jus = creer_tarif_vendu(nom="Jus reconciliation", prix_en_euros="10.00")
@@ -1514,15 +1514,19 @@ def test_reconciliation_ecart_cashless_hors_argent(lieu):
     )
     vente_du_tirage, _tireuse = servir_un_tirage_avec_un_ecart(lieu)
 
-    # La période couvre exactement les deux encaissements.
-    # / The period covers exactly the two settlements.
-    debut_de_la_periode = Vente.objects.get(
-        pk=vente_en_especes.pk
-    ).datetime_encaissement
+    # La période va de la création de la vente en espèces à l'encaissement du tirage :
+    # elle contient les deux ventes ET leurs règlements. Mode calendaire : le lieu
+    # `lespass` est la base de dev, où une addition ouverte peut avoir une part payée ;
+    # le mode service la compterait (R2 n'a pas de borne basse en mode service).
+    # / From the cash sale's creation to the pour's settlement: both sales and their
+    # payments. Calendar mode: the dev venue may hold an open bill with a paid part.
+    debut_de_la_periode = Vente.objects.get(pk=vente_en_especes.pk).datetime_creation
     fin_de_la_periode = Vente.objects.get(
         pk=vente_du_tirage.pk
     ).datetime_encaissement + timedelta(microseconds=1)
-    rapport = RapportDesVentes(debut=debut_de_la_periode, fin=fin_de_la_periode)
+    rapport = RapportDesVentes(
+        debut=debut_de_la_periode, fin=fin_de_la_periode, mode=MODE_CALENDAIRE
+    )
 
     reconciliation = rapport.section_reconciliation()
     assert reconciliation["argent_recu_en_centimes"] == 1000

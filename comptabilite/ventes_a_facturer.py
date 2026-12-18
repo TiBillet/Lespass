@@ -29,8 +29,25 @@ LA RÈGLE DE DÉCOUPE (FALC)
 Compte par compte, le résultat est celui du FEC de la même J : seuls les règlements
 et les articles sont lus, et toute somme est gardée (test :
 tests/pytest/test_fec_equilibre.py, `test_ventes_a_facturer_egales_au_fec_compte_par_compte`).
+
+UNE EXCEPTION : LES AVANCES SUR ADDITIONS (CHANTIER 10, §5.6).
+Une part payée sur une addition encore ouverte n'est pas une vente à facturer. La
+facture part au jour du solde, avec tous ses règlements.
+- J de la part : `sales` ne rend rien pour cette addition. Le FEC, lui, écrit la part :
+  débit du compte du moyen (530000 pour des espèces), crédit du 419800.
+- J du solde : `sales` met TOUT l'argent de l'addition sur le compte du moyen de chaque
+  règlement (`compte_pour_reglement`), part comprise. Le FEC met la part au débit du
+  419800 et seulement le reste sur le compte du moyen.
+Exemple : addition de 38 €, part de 20 € en espèces le 1er jour, 18 € en espèces au
+solde. `sales` du jour du solde : 38 € sur 530000. FEC du jour du solde : 20 € au 419800,
+18 € sur 530000. Sur les deux jours, les soldes cumulés de chaque compte sont égaux.
+Envoyer un paiement de facture vers un compte d'avance est un choix du mainteneur : ce
+comportement est figé par un test (`tests/pytest/test_fec_avances.py`,
+`test_sales_d_une_addition_avec_une_avance`), il ne change pas par accident.
 / The split rule: invoice lines, treasury balances, top-ups, other off-revenue items,
-allocation, then transfers. Per account, the result equals the FEC.
+allocation, then transfers. Per account, the result equals the FEC, except for bill
+advances: the part's J has no sale; the settlement J puts the whole bill on the payment
+method accounts, where the FEC debits 419800 for the part. Cumulative balances agree.
 
 LU PAR : api_v2/views.py (`ClosureViewSet.sales`).
 """
@@ -433,13 +450,22 @@ def ventes_a_facturer_de_la_cloture(
     données sont lues en un nombre fixe de requêtes (préchargement).
     / Settled euro sales of the J's range, except CORRECTION ones; fixed query count.
 
-    :param cloture_j: une `ClotureCaisse` J avec une plage de ventes
+    :param cloture_j: une `ClotureCaisse` J. Une J sans plage de ventes (elle n'a que
+        des avances sur additions) rend une liste vide : une avance n'est pas une
+        vente à facturer, la facture part au solde.
     :param apres_le_numero: ne garder que les ventes de numéro plus grand, ou None
     :param nombre_au_plus: au plus ce nombre de ventes LUES, ou None
     :return: (liste des dict de `vente_a_facturer`, sans les None ; numéro de la
         dernière vente LUE, ou None si aucune). Le numéro sert de curseur : une vente
         sans montant est lue mais pas rendue.
     """
+    la_j_a_une_plage_de_ventes = (
+        cloture_j.numero_premiere_vente is not None
+        and cloture_j.numero_derniere_vente is not None
+    )
+    if not la_j_a_une_plage_de_ventes:
+        return [], None
+
     articles_avec_leur_produit = LigneArticle.objects.select_related(
         "pricesold__price__product",
         "pricesold__productsold__product__categorie_pos__compte_comptable",

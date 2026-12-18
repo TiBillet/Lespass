@@ -5,8 +5,8 @@ PARTAGER L'ADDITION — page pleine
 
 LOCALISATION : laboutik/templates/laboutik/partial/hx_partage_addition.html
 STYLE : laboutik/static/css/partage_addition.css
-RENDU PAR : PartageViewSet.ouvrir() et payer_une_part() (laboutik/views.py),
-dans #messages (hx-swap outerHTML). Pas de .card-modal : la page couvre l'ecran.
+RENDU PAR : PartageViewSet.ouvrir(), payer_une_part() et offrir_le_reste() (sur
+un refus) (laboutik/views.py), dans #messages (hx-swap outerHTML). Pas de .card-modal : la page couvre l'ecran.
 REGLES : laboutik/services_addition_partagee.py
 
 A GAUCHE : les articles de l'addition. Pour chaque groupe (un tarif a un prix),
@@ -20,9 +20,13 @@ Le serveur fait tous les calculs. Le script ne fait que : remplir les champs cac
 (facon, quantites, montant), afficher la somme de la selection et
 activer les boutons. Apres chaque part, le serveur renvoie la page entiere.
 
+EN BAS : « Reprendre plus tard », et « Offrir le reste » (mode gerant, quand une
+part est deja payee) : il solde l'addition en offrant ce qui reste du
+(PartageViewSet.offrir_le_reste).
+
 CONTEXTE : titre, uuid_pv, type_app, id_table, uuid_addition,
 articles_du_partage, montants (total, deja paye, reste, en centimes), parts, moyens,
-partage_commence, avec_table, currency_data, message,
+partage_commence, peut_offrir_le_reste, avec_table, currency_data, message,
 cle_idempotence_paiement.
 
 Les data-testid sont lus par les tests : ne pas les renommer.
@@ -182,6 +186,29 @@ Les data-testid sont lus par les tests : ne pas les renommer.
     {# table, ou dans l'encadre « ventes en attente » de l'ecran Ventes.          #}
     {# / The page can always be left: a started sharing waits.                   #}
     <footer class="partage-pied">
+      {% if peut_offrir_le_reste %}
+        {# Meme cle d'idempotence que #partage-form : un appui sur « Payer » puis sur  #}
+        {# « Offrir le reste » avant le nouveau rendu n'ecrit qu'une seule fois.       #}
+        {# / Same idempotency key as #partage-form: only one of the two is written.   #}
+        <form id="partage-offrir-le-reste-form"
+              hx-post="{% url 'laboutik-partage-offrir_le_reste' %}"
+              hx-target="#messages"
+              hx-swap="outerHTML">
+          <input type="hidden" name="uuid_pv" value="{{ uuid_pv }}">
+          <input type="hidden" name="type_app" value="{{ type_app }}">
+          <input type="hidden" name="id_table" value="{{ id_table }}">
+          <input type="hidden" name="uuid_addition" value="{{ uuid_addition }}">
+          <input type="hidden" name="reste_annonce_centimes" value="{{ montants.reste_centimes|unlocalize }}">
+          <input type="hidden" name="cle_idempotence_paiement" value="{{ cle_idempotence_paiement }}">
+          <button type="submit"
+                  class="bt-partage-second"
+                  data-loading-disable
+                  aria-label="{% blocktrans with reste=montants.reste_centimes|euros %}Offrir le reste de l’addition : {{ reste }}{% endblocktrans %}"
+                  data-testid="partage-offrir-le-reste">
+            {% blocktrans with reste=montants.reste_centimes|euros %}Offrir le reste ({{ reste }}){% endblocktrans %}
+          </button>
+        </form>
+      {% endif %}
       <button type="button"
               class="bt-partage-second"
               onclick="hideAndEmptyElement('#messages')"

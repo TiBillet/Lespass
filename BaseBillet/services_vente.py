@@ -620,6 +620,7 @@ def appliquer_le_paiement_a_un_article(
     taux_tva,
     part_en_jetons=0,
     offert_en_totalite=False,
+    part_offerte=None,
 ):
     """
     Recalcule les montants d'un article DEJA ECRIT, selon la facon dont il est paye.
@@ -628,10 +629,13 @@ def appliquer_le_paiement_a_un_article(
     LOCALISATION : BaseBillet/services_vente.py
 
     POURQUOI : une addition de table ou une vente en pause ecrit ses articles a la
-    commande, au prix catalogue, sans savoir comment ils seront payes. Deux moyens
-    changent les montants de l'article lui-meme, et pas seulement les reglements :
+    commande, au prix catalogue, sans savoir comment ils seront payes. Trois facons
+    de payer changent les montants de l'article lui-meme, pas seulement les reglements :
     - les jetons cadeau (D8 bis) : leur part est vendue hors TVA (`part_en_jetons`) ;
-    - OFFRIR : l'article est entierement offert (`part_offerte`, TVA 0, reglement FREE).
+    - OFFRIR : l'article est entierement offert (`part_offerte`, TVA 0, reglement FREE) ;
+    - « Offrir le reste » d'une addition partagee : une partie de l'article (ou tout
+      l'article) est offerte (`part_offerte`), et le reglement FREE est ecrit par
+      l'appelant, une seule fois pour tout le reste.
     Ces montants sont donc poses au paiement, sur l'article deja ecrit.
 
     POURQUOI C'EST PERMIS : une vente en attente n'a ni numero ni empreinte. Son
@@ -648,6 +652,8 @@ def appliquer_le_paiement_a_un_article(
        commande. Le cout d'achat ne change pas non plus.
     4. Article offert a montant non nul : part offerte = total catalogue, source
        OFFRIR, et un reglement FREE du meme montant (meme regle que `ajouter_article`).
+       Part offerte donnee par l'appelant (`part_offerte`, non nulle) : source OFFRIR,
+       et AUCUN reglement FREE ici : l'appelant l'ecrit lui-meme.
     5. Ecriture par `.update()`, jamais par `save()` : la machine a statuts des lignes
        ne doit pas tourner (voir `ajouter_article`).
 
@@ -658,9 +664,22 @@ def appliquer_le_paiement_a_un_article(
     :param ligne: la `LigneArticle` de la vente
     :param taux_tva: le taux de TVA en pour cent (Decimal), ecrit dans `vat`
     :param part_en_jetons: les centimes payes en jetons cadeau (int)
-    :param offert_en_totalite: True pour un article entierement offert
+    :param offert_en_totalite: True pour un article entierement offert (avec son
+        reglement FREE)
+    :param part_offerte: les centimes offerts sur l'article (int, entre 0 et son total
+        catalogue), sans reglement FREE ; None = rien d'offert. Exclusif avec
+        `offert_en_totalite` (ValueError si les deux)
     :return: la `LigneArticle` relue en base
     """
+    # Deux facons d'offrir qui ne se cumulent pas : l'une ecrit son reglement FREE,
+    # l'autre le laisse a l'appelant.
+    # / Two ways of offering that cannot be combined.
+    if part_offerte is not None and offert_en_totalite:
+        raise ValueError(
+            "« part_offerte » et « offert_en_totalite » sont exclusifs : "
+            "choisir l'un ou l'autre."
+        )
+
     with transaction.atomic():
         # 1. La vente verrouillee : un paiement concurrent attend son tour.
         # / 1. The locked sale: a concurrent payment waits.
@@ -692,20 +711,27 @@ def appliquer_le_paiement_a_un_article(
 
         # 3. et 4. Les montants, par la seule formule, prix fige.
         # / 3. and 4. The amounts, by the only formula, price frozen.
-        part_offerte = 0
+        part_offerte_de_l_article = 0
         source_offert = ""
         reglement_offert_a_ajouter = (
             offert_en_totalite and ligne.total_catalogue != 0
         )
         if reglement_offert_a_ajouter:
-            part_offerte = ligne.total_catalogue
+            part_offerte_de_l_article = ligne.total_catalogue
             source_offert = LigneArticle.SourceOffert.OFFRIR
+        elif part_offerte is not None:
+            # Les bornes (entre 0 et le total catalogue) et le type (int) sont
+            # verifies par `calculer_montants_article`.
+            # / Bounds and type are checked by calculer_montants_article.
+            part_offerte_de_l_article = part_offerte
+            if part_offerte != 0:
+                source_offert = LigneArticle.SourceOffert.OFFRIR
 
         montants = calculer_montants_article(
             prix_unitaire=ligne.amount,
             quantite=ligne.qty,
             taux_tva=taux_tva,
-            part_offerte=part_offerte,
+            part_offerte=part_offerte_de_l_article,
             total_catalogue_impose=ligne.total_catalogue,
             part_en_jetons=part_en_jetons,
         )
@@ -2125,6 +2151,7 @@ def annuler_vente(vente):
     - Vente déjà ANNULEE → rendue telle quelle (même message Stripe reçu deux fois).
     - Vente REGLEE → refus (ValueError) : une vente encaissée ne s'annule pas, on fait
       un avoir.
+    - Vente qui a un règlement → refus (ValueError) : une part payée ne s'annule pas.
     / Already cancelled: returned as is. Settled: refused (make a credit note).
 
     :param vente: la `Vente` à annuler
@@ -2142,6 +2169,17 @@ def annuler_vente(vente):
             raise ValueError(
                 f"La vente {vente_verrouillee.uuid} est réglée : elle ne s'annule "
                 f"pas, il faut faire un avoir."
+            )
+
+        # Une vente qui a un règlement ne s'annule pas : sa part est comptée comme
+        # argent reçu dans les rapports, elle n'en ressortirait jamais. Une part payée
+        # sur une addition ouverte se solde, ou s'offre (« Offrir le reste »).
+        # / A sale with a payment is not cancelled: its part is counted as money received.
+        vente_a_un_reglement = vente_verrouillee.reglements.exists()
+        if vente_a_un_reglement:
+            raise ValueError(
+                f"La vente {vente_verrouillee.uuid} a un règlement : elle ne "
+                f"s'annule pas, il faut la solder ou offrir le reste."
             )
 
         vente_verrouillee.statut = Vente.Statut.ANNULEE

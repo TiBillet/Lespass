@@ -18,16 +18,20 @@ leurs règles. Le FEC est le seul export comptable du lieu : tout logiciel compt
   est la suite des écritures des J DATÉES dans la période, dans l'ordre des numéros.
   Le FEC fait foi par J.
 - La date d'une écriture (`EcritureDate`, `PieceDate`, `ValidDate`) est la date de
-  début de service de sa J : la date locale de la première vente de la J, dans le
+  début de service de sa J : la date locale de la première vente de la J (pour une J
+  qui n'a que des avances sur additions : la date locale de son début), dans le
   fuseau figé dans l'en-tête de son rapport. Une J du 31 à 22 h au 1ᵉʳ à 2 h est
   datée du 31, et va dans le FEC du mois du 31.
+- Une part payée sur une addition encore ouverte est une avance (compte 419800) :
+  créditée dans la J de la part, débitée dans la J du solde (CHANTIER 10, §5.6).
 - `EcritureNum` : « numéro de la J-code journal », un par journal et par J. Ce fichier
   est un fichier d'import pour le comptable du lieu. Le numéro est stable entre le
   FEC d'une J et celui de sa période, mais il n'est pas continu : le logiciel
   comptable renumérote les écritures à l'import.
 - `PieceRef` : le numéro de la clôture J.
-- Le nom du fichier porte une date locale : pour une J, sa date de début de service ;
-  pour une H / M / A, son dernier jour, dans son fuseau.
+- Le nom du fichier porte une date locale : pour une J qui a des ventes, sa date de
+  début de service ; pour une J sans vente, sa date de fin ; pour une H / M / A, son
+  dernier jour, dans son fuseau.
 - Le FEC est recalculé à chaque export, avec le plan comptable du moment : rien n'est
   figé dans la clôture. C'est le logiciel comptable du lieu qui fige les écritures
   qu'il importe.

@@ -569,7 +569,8 @@ def formatter_ticket_x(rapport_du_service, datetime_ouverture):
 
     APPELE PAR : laboutik/views.py, `CaisseViewSet.imprimer_ticket_x`.
 
-    :param rapport_du_service: dict de `RapportDesVentes(debut, maintenant).rapport_x()`
+    :param rapport_du_service: dict de
+        `RapportDesVentes(debut, maintenant, mode=MODE_SERVICE).rapport_x()`
     :param datetime_ouverture: debut du service (fin de la derniere J)
     :return: dict ticket_data
     """
@@ -610,6 +611,11 @@ def formatter_ticket_x(rapport_du_service, datetime_ouverture):
     )
     footer.extend(_lignes_des_offerts_du_rapport(rapport_du_service.get("offerts")))
     footer.extend(_lignes_des_points_du_rapport(rapport_du_service.get("points")))
+    footer.extend(
+        _lignes_des_additions_ouvertes_du_rapport(
+            rapport_du_service.get("additions_ouvertes")
+        )
+    )
 
     return {
         "header": {
@@ -660,11 +666,22 @@ def _lignes_des_offerts_du_rapport(section_offerts):
     ligne_des_articles = f"{_('Offerts')}: {quantite_affichee} {_('art.')}"
     ligne_entiere = f"{ligne_des_articles}, {valeur_en_euros} EUR"
     if len(ligne_entiere) <= LARGEUR_D_UNE_LIGNE_DE_TICKET:
-        return [ligne_entiere]
-    return [
-        ligne_des_articles,
-        _ligne_de_montant_du_pied(_("Valeur offerte"), valeur_en_centimes),
-    ]
+        lignes = [ligne_entiere]
+    else:
+        lignes = [
+            ligne_des_articles,
+            _ligne_de_montant_du_pied(_("Valeur offerte"), valeur_en_centimes),
+        ]
+    # « Dont offert en partie » (D10) : absent d'un Z ancien.
+    # / "Of which partly offered": absent from an old Z.
+    offert_en_partie = section_offerts.get("dont_offert_en_partie", {})
+    quantite_en_partie = Decimal(offert_en_partie.get("quantite") or "0")
+    if quantite_en_partie != 0:
+        lignes.append(
+            f"{_('dont offert en partie')}: "
+            f"{_quantite_lisible_sur_un_ticket(offert_en_partie['quantite'])} {_('art.')}"
+        )
+    return lignes
 
 
 def _lignes_des_points_du_rapport(section_points):
@@ -774,6 +791,16 @@ def _lignes_a_part_sous_le_total(section_reconciliation):
     )
     cartes_videes = section_reconciliation.get("cartes_videes_en_centimes", 0)
     ecarts = section_reconciliation.get("ecarts_d_encaissement_en_centimes", 0)
+    # Les deux termes des additions ouvertes (CHANTIER 10). « Reçu les jours précédents »
+    # est stocké négatif : il s'imprime tel quel, signé, comme les cartes vidées. Un Z
+    # ancien n'a pas ces clés.
+    # / Open-bill terms; the previous-days amount is negative and printed signed.
+    recu_sur_additions_ouvertes = section_reconciliation.get(
+        "recu_sur_additions_ouvertes_en_centimes", 0
+    )
+    recu_les_jours_precedents = section_reconciliation.get(
+        "recu_les_jours_precedents_en_centimes", 0
+    )
     if recharges:
         lignes.append(_ligne_de_montant_du_pied(_("Recharges"), recharges))
     if recharges_remboursees:
@@ -784,7 +811,48 @@ def _lignes_a_part_sous_le_total(section_reconciliation):
         lignes.append(_ligne_de_montant_du_pied(_("Cartes vidées"), cartes_videes))
     if ecarts:
         lignes.append(_ligne_de_montant_du_pied(_("Écarts d'encaissement"), ecarts))
+    if recu_sur_additions_ouvertes:
+        lignes.append(
+            _ligne_de_montant_du_pied(
+                _("Reçu sur additions"), recu_sur_additions_ouvertes
+            )
+        )
+    if recu_les_jours_precedents:
+        lignes.append(
+            _ligne_de_montant_du_pied(
+                _("Reçu jours précédents"), recu_les_jours_precedents
+            )
+        )
     return lignes
+
+
+def _lignes_des_additions_ouvertes_du_rapport(section_additions_ouvertes):
+    """
+    Lignes de pied des additions encore ouvertes : leur nombre, le reste à encaisser et
+    ce qui est déjà reçu. Aucune ligne sans addition ouverte, ni pour un Z enregistré
+    ancien. Hors argent du jour : jamais dans le TOTAL du ticket.
+    / Footer lines of still-open bills; empty without open bills or on an old Z.
+
+    :param section_additions_ouvertes: `rapport["additions_ouvertes"]` (ou None)
+    :return: liste de lignes (vide sans addition ouverte)
+    """
+    if not section_additions_ouvertes:
+        return []
+    nombre_d_additions = section_additions_ouvertes.get("nombre", 0)
+    if nombre_d_additions == 0:
+        return []
+    return [
+        f"{_('Additions ouvertes')}: {nombre_d_additions}",
+        _ligne_de_montant_du_pied(
+            _("Total additions"), section_additions_ouvertes.get("total_en_centimes", 0)
+        ),
+        _ligne_de_montant_du_pied(
+            _("Déjà reçu"), section_additions_ouvertes.get("deja_recu_en_centimes", 0)
+        ),
+        _ligne_de_montant_du_pied(
+            _("Reste dû"), section_additions_ouvertes.get("reste_en_centimes", 0)
+        ),
+    ]
 
 
 def formatter_ticket_cloture(cloture):
@@ -848,6 +916,9 @@ def formatter_ticket_cloture(cloture):
     ]
     footer.extend(_lignes_des_offerts_du_rapport(rapport.get("offerts")))
     footer.extend(_lignes_des_points_du_rapport(rapport.get("points")))
+    footer.extend(
+        _lignes_des_additions_ouvertes_du_rapport(rapport.get("additions_ouvertes"))
+    )
 
     return {
         "header": {

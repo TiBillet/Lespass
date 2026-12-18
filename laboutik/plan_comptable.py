@@ -120,7 +120,9 @@ def charger_le_plan_comptable_par_defaut():
     FLUX :
     1. Les comptes. Un compte ordinaire est retrouvé par son numéro et créé s'il
        manque. Un compte de TVA est retrouvé par son TAUX : si le lieu a déjà un
-       compte de TVA à ce taux, quel que soit son numéro, rien n'est créé.
+       compte de TVA à ce taux, quel que soit son numéro, rien n'est créé. Si le
+       numéro du compte des avances sur additions (419800) est déjà pris par un
+       compte d'un autre libellé : un avertissement, rien n'est écrasé.
     2. Les correspondances des moyens de paiement, créées seulement si le moyen n'en
        a aucune (une correspondance existante, même vide, n'est pas touchée).
     3. Les catégories connues (financement participatif, écarts), reliées à leur
@@ -143,14 +145,39 @@ def charger_le_plan_comptable_par_defaut():
             est_un_compte_de_tva = entree["nature"] == CompteComptable.TVA
 
             if not est_un_compte_de_tva:
-                CompteComptable.objects.get_or_create(
-                    numero_de_compte=entree["numero"],
-                    defaults={
-                        "libelle_du_compte": entree["libelle"],
-                        "nature_du_compte": entree["nature"],
-                        "taux_de_tva": entree["taux_de_tva"],
-                    },
+                compte_au_numero, compte_cree_maintenant = (
+                    CompteComptable.objects.get_or_create(
+                        numero_de_compte=entree["numero"],
+                        defaults={
+                            "libelle_du_compte": entree["libelle"],
+                            "nature_du_compte": entree["nature"],
+                            "taux_de_tva": entree["taux_de_tva"],
+                        },
+                    )
                 )
+
+                # Le compte des avances sur additions (419800) est un numéro récent :
+                # un lieu a pu le prendre avant pour autre chose. `get_or_create` par
+                # numéro ne le voit pas : on compare le libellé. Un autre libellé : on
+                # prévient, on n'écrase rien.
+                # / 419800 is a recent number: a venue may already use it for
+                # something else. A different label: warn, overwrite nothing.
+                est_le_compte_des_avances_sur_additions = (
+                    entree["numero"] == COMPTE_PAR_DEFAUT["avances_sur_additions"]
+                )
+                numero_deja_pris_par_un_autre_compte = (
+                    est_le_compte_des_avances_sur_additions
+                    and not compte_cree_maintenant
+                    and compte_au_numero.libelle_du_compte != entree["libelle"]
+                )
+                if numero_deja_pris_par_un_autre_compte:
+                    avertissement = (
+                        f"Compte « {entree['libelle']} » non créé : le numéro "
+                        f"{entree['numero']} est déjà pris par « {compte_au_numero} ». "
+                        f"Les parts payées sur des additions ouvertes y seront écrites."
+                    )
+                    logger.warning(avertissement)
+                    avertissements.append(avertissement)
                 continue
 
             # La TVA est cherchée par son taux, jamais par son numéro.
@@ -361,6 +388,27 @@ def compte_des_cadeaux_a_la_clientele(comptes_du_plan_par_defaut=None):
     """
     return _compte_du_plan_par_defaut(
         "cadeaux_a_la_clientele", comptes_du_plan_par_defaut
+    )
+
+
+def compte_des_avances_sur_additions(comptes_du_plan_par_defaut=None):
+    """
+    Le compte des avances reçues sur additions (419800) : l'argent d'une part payée sur
+    une addition encore ouverte. Crédité dans la J de la part, débité dans la J du
+    solde (CHANTIER 10, §5.6). C'est un compte du plan par défaut, cherché par son
+    numéro.
+    / The "advances received on bills" account (419800): credited in the part's J,
+    debited in the settlement J.
+
+    APPELÉE PAR : `comptabilite/ventilation.py` (`ventiler_cloture`).
+
+    :param comptes_du_plan_par_defaut: dict de `comptes_du_plan_par_defaut_du_lieu()`,
+        déjà lu par l'appelant, ou None pour lire le compte en base
+    :return: le `CompteComptable`
+    :raises CompteDuPlanParDefautManquant: si le lieu n'a pas ce compte
+    """
+    return _compte_du_plan_par_defaut(
+        "avances_sur_additions", comptes_du_plan_par_defaut
     )
 
 
@@ -1318,6 +1366,8 @@ def ce_qui_manque_pour_exporter():
        payée en jetons n'exige pas de compte de produit ;
     1 bis. le compte des ventes réglées en jetons (707900) absent, alors qu'un article
        a une part payée en jetons (même phrase que ci-dessus) ;
+    1 ter. le compte des avances sur additions (419800) absent, alors qu'un règlement
+       a été compté comme avance par une J (même phrase que ci-dessus) ;
     2. un moyen de paiement utilisé sans compte ;
     3. une monnaie utilisée sans compte (monnaie d'un autre lieu, ou FED) ;
     4. un taux de TVA utilisé sans compte de TVA à ce taux (0 %, ou des lignes sans
@@ -1447,6 +1497,31 @@ def ce_qui_manque_pour_exporter():
     if des_articles_ont_une_part_en_jetons:
         try:
             compte_des_ventes_reglees_en_jetons(comptes_du_plan_par_defaut)
+        except CompteDuPlanParDefautManquant as erreur:
+            numero_manquant = erreur.numero_de_compte
+            if numero_manquant not in numeros_du_plan_par_defaut_deja_signales:
+                numeros_du_plan_par_defaut_deja_signales.add(numero_manquant)
+                manques.append(
+                    {
+                        "phrase": gettext(
+                            "Le compte %(numero)s du plan par défaut manque. Le "
+                            "bouton « Charger le plan par défaut » le remet."
+                        )
+                        % {"numero": numero_manquant},
+                        "lien": lien_du_plan,
+                    }
+                )
+
+    # --- 1 ter. Le compte des avances sur additions / The bill advances account ---
+    # Dès qu'une J a compté un règlement comme avance (il porte son marqueur), le FEC
+    # écrit cette avance au compte des avances sur additions (419800) : il doit exister.
+    # / As soon as a J counted a payment as an advance, the FEC writes it to 419800.
+    des_reglements_sont_comptes_comme_avances = Reglement.objects.filter(
+        cloture_de_l_avance__isnull=False
+    ).exists()
+    if des_reglements_sont_comptes_comme_avances:
+        try:
+            compte_des_avances_sur_additions(comptes_du_plan_par_defaut)
         except CompteDuPlanParDefautManquant as erreur:
             numero_manquant = erreur.numero_de_compte
             if numero_manquant not in numeros_du_plan_par_defaut_deja_signales:

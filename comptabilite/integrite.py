@@ -118,10 +118,12 @@ def verifier_continuite_des_journees():
     Les J sont parcourues par numéro croissant. Pour chaque J après la première :
     1. elle commence exactement où la J d'avant finit (`datetime_debut` = `datetime_fin`
        de la J d'avant) ;
-    2. sa première vente suit la dernière vente de la J d'avant (numéro + 1) : aucune
-       vente n'est oubliée ni comptée deux fois.
-    / Each J starts where the previous one ends, and its first sale follows the previous
-    one's last sale.
+    2. sa première vente suit la dernière vente de la dernière J QUI A DES VENTES
+       (numéro + 1) : aucune vente n'est oubliée ni comptée deux fois. Une J sans vente
+       (une J qui ne compte que des parts reçues sur des additions ouvertes) n'a pas de
+       plage : elle est sautée pour ce contrôle, sans le couper.
+    / Each J starts where the previous one ends, and its first sale follows the last
+    sale of the last J that has sales (a J without sales is skipped for this check).
 
     FLUX : appelée par `verify_clotures`.
 
@@ -129,6 +131,7 @@ def verifier_continuite_des_journees():
     """
     anomalies = []
     journee_precedente = None
+    derniere_journee_avec_des_ventes = None
 
     journees_par_numero = ClotureCaisse.objects.filter(
         niveau=ClotureCaisse.NIVEAU_JOURNALIER
@@ -137,6 +140,8 @@ def verifier_continuite_des_journees():
         premiere_journee = journee_precedente is None
         if premiere_journee:
             journee_precedente = journee
+            if journee.numero_derniere_vente is not None:
+                derniere_journee_avec_des_ventes = journee
             continue
 
         # 1. Elle commence où la J d'avant finit.
@@ -154,14 +159,14 @@ def verifier_continuite_des_journees():
                 }
             )
 
-        # 2. Sa première vente suit la dernière de la J d'avant.
-        # / 2. Its first sale follows the previous J's last sale.
-        les_deux_ont_des_ventes = (
-            journee.numero_premiere_vente is not None
-            and journee_precedente.numero_derniere_vente is not None
-        )
-        if les_deux_ont_des_ventes:
-            premiere_vente_attendue = journee_precedente.numero_derniere_vente + 1
+        # 2. Sa première vente suit la dernière de la dernière J qui a des ventes.
+        # / 2. Its first sale follows the last sale of the last J with sales.
+        la_journee_a_des_ventes = journee.numero_premiere_vente is not None
+        une_journee_d_avant_a_des_ventes = derniere_journee_avec_des_ventes is not None
+        if la_journee_a_des_ventes and une_journee_d_avant_a_des_ventes:
+            premiere_vente_attendue = (
+                derniere_journee_avec_des_ventes.numero_derniere_vente + 1
+            )
             if journee.numero_premiere_vente != premiere_vente_attendue:
                 anomalies.append(
                     {
@@ -171,12 +176,14 @@ def verifier_continuite_des_journees():
                             f"Journée discontinue : la première vente de la clôture "
                             f"n° {journee.numero_sequentiel} ne suit pas la dernière "
                             f"vente de la clôture n° "
-                            f"{journee_precedente.numero_sequentiel}."
+                            f"{derniere_journee_avec_des_ventes.numero_sequentiel}."
                         ),
                     }
                 )
 
         journee_precedente = journee
+        if journee.numero_derniere_vente is not None:
+            derniere_journee_avec_des_ventes = journee
 
     return anomalies
 

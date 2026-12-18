@@ -937,9 +937,9 @@ class TestServiceDeVente(FastTenantTestCase):
         """
         vente = self.ouvrir_une_vente_en_caisse()
         self.ajouter_des_jus(vente, quantite="1")
-        ajouter_reglement(
-            vente, moyen=PaymentMethod.CASH, montant=PRIX_DU_JUS_EN_CENTIMES
-        )
+        # Aucun règlement : une vente qui a un règlement ne s'annule pas, et une vente
+        # annulée n'en reçoit plus.
+        # / No payment: a sale with a payment is not cancelled, and a cancelled one gets none.
         annuler_vente(vente)
 
         with pytest.raises(ValueError):

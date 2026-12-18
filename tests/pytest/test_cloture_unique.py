@@ -165,14 +165,17 @@ SECTIONS_DU_RAPPORT_D_UNE_J = {
     "marge_brute",
     "detail",
     "integrite",
+    "additions_ouvertes",
 }
 
 # Une semaine, un mois, une année : les mêmes, sans la caisse espèces (un fond de
-# caisse n'a de sens que pour une journée) ni l'intégrité (vérifiée par chaque J).
-# / A week, month, year: the same without the cash drawer nor integrity.
+# caisse n'a de sens que pour une journée), ni l'intégrité (vérifiée par chaque J), ni
+# les additions ouvertes (elles n'existent que dans une J).
+# / A week, month, year: the same without the cash drawer, integrity nor open bills.
 SECTIONS_DU_RAPPORT_D_UNE_PERIODE = SECTIONS_DU_RAPPORT_D_UNE_J - {
     "caisse_especes",
     "integrite",
+    "additions_ouvertes",
 }
 
 
@@ -455,9 +458,9 @@ class TestClotureUnique(FastTenantTestCase):
 
         rapport_des_ventes_reel = comptabilite.tasks.RapportDesVentes
 
-        def rapport_avec_une_vente_pendant_le_calcul(debut, fin):
+        def rapport_avec_une_vente_pendant_le_calcul(debut, fin, *, mode):
             self._vendre_des_jus_a(heure_de_paris(2026, 3, 10, 12, 1))
-            return rapport_des_ventes_reel(debut, fin)
+            return rapport_des_ventes_reel(debut, fin, mode=mode)
 
         with patch(
             "comptabilite.tasks.RapportDesVentes",
@@ -489,11 +492,11 @@ class TestClotureUnique(FastTenantTestCase):
         rapport_des_ventes_reel = comptabilite.tasks.RapportDesVentes
         premier_calcul_deja_passe = []
 
-        def rapport_avec_une_autre_j_pendant_le_calcul(debut, fin):
+        def rapport_avec_une_autre_j_pendant_le_calcul(debut, fin, *, mode):
             if not premier_calcul_deja_passe:
                 premier_calcul_deja_passe.append(True)
                 comptabilite.tasks._creer_la_cloture_journaliere()
-            return rapport_des_ventes_reel(debut, fin)
+            return rapport_des_ventes_reel(debut, fin, mode=mode)
 
         with patch(
             "comptabilite.tasks.RapportDesVentes",

@@ -1295,6 +1295,40 @@ def phrase_de_reconciliation(reconciliation):
         "signe_ecarts": signe_des_ecarts,
         "ecarts": euros_a_la_francaise(ecarts),
     }
+
+    # Les deux termes des additions ouvertes (CHANTIER 10, D4), écrits seulement s'ils
+    # ne sont pas nuls. Un Z ancien ne les a pas : 0 par défaut.
+    # Le montant « reçu les jours précédents » est stocké NÉGATIF : la phrase écrit son
+    # opposé après « − », elle ne le retranche pas une seconde fois.
+    # / The two open-bill terms, written only when non-zero; old Z have none. The stored
+    # "received on previous days" amount is negative: the sentence writes its absolute
+    # value after "−".
+    recu_sur_additions_ouvertes = reconciliation.get(
+        "recu_sur_additions_ouvertes_en_centimes", 0
+    )
+    recu_les_jours_precedents = reconciliation.get(
+        "recu_les_jours_precedents_en_centimes", 0
+    )
+    if recu_sur_additions_ouvertes:
+        signe_des_additions_ouvertes, montant_des_additions_ouvertes = (
+            _terme_de_la_phrase("+", recu_sur_additions_ouvertes)
+        )
+        phrase += " " + gettext(
+            "%(signe)s reçu sur des additions ouvertes %(montant)s"
+        ) % {
+            "signe": signe_des_additions_ouvertes,
+            "montant": euros_a_la_francaise(montant_des_additions_ouvertes),
+        }
+    if recu_les_jours_precedents:
+        signe_des_jours_precedents, montant_des_jours_precedents = _terme_de_la_phrase(
+            "+", recu_les_jours_precedents
+        )
+        phrase += " " + gettext(
+            "%(signe)s reçu les jours précédents %(montant)s"
+        ) % {
+            "signe": signe_des_jours_precedents,
+            "montant": euros_a_la_francaise(montant_des_jours_precedents),
+        }
     return phrase
 
 
@@ -1331,6 +1365,31 @@ def _section_reconciliation(rapport):
             _cellule_montant(reconciliation["ecarts_d_encaissement_en_centimes"]),
         ],
     ]
+    # Les deux lignes des additions ouvertes (D4), seulement si non nulles. « Reçu les
+    # jours précédents » est stocké négatif : il s'écrit en positif, comme les autres
+    # termes retranchés.
+    # / The two open-bill rows, only when non-zero; the negative stored amount is written
+    # positive, like the other subtracted terms.
+    recu_sur_additions_ouvertes = reconciliation.get(
+        "recu_sur_additions_ouvertes_en_centimes", 0
+    )
+    recu_les_jours_precedents = reconciliation.get(
+        "recu_les_jours_precedents_en_centimes", 0
+    )
+    if recu_sur_additions_ouvertes:
+        lignes.append(
+            [
+                _cellule_texte(gettext("Reçu sur des additions ouvertes")),
+                _cellule_montant(recu_sur_additions_ouvertes),
+            ]
+        )
+    if recu_les_jours_precedents:
+        lignes.append(
+            [
+                _cellule_texte(gettext("Reçu les jours précédents")),
+                _cellule_montant(-recu_les_jours_precedents),
+            ]
+        )
     tableau_des_termes = _tableau(
         "", "reconciliation-termes", [gettext("Libellé"), gettext("Montant")], lignes
     )
@@ -1368,6 +1427,19 @@ def _section_offerts(rapport):
             _cellule_montant(offerts["cout_achat_en_centimes"]),
         ],
     ]
+    # « Dont offert en partie » (D10) : un Z ancien n'a pas la clé.
+    # La valeur est celle réellement offerte ; la quantité de ces articles est celle de
+    # l'article entier.
+    # / "Of which partly offered": old Z have no key. Value = really offered.
+    offert_en_partie = offerts.get("dont_offert_en_partie", {})
+    valeur_offerte_en_partie = offert_en_partie.get("valeur_catalogue_en_centimes", 0)
+    if valeur_offerte_en_partie:
+        lignes_des_totaux.append(
+            [
+                _cellule_texte(gettext("Dont offert en partie")),
+                _cellule_montant(valeur_offerte_en_partie),
+            ]
+        )
     tableaux = [
         _tableau(
             "",
@@ -1417,7 +1489,100 @@ def _section_offerts(rapport):
             "valeur catalogue et 12 € de coût d'achat."
         ),
     ]
+    if valeur_offerte_en_partie:
+        aide.append(
+            gettext(
+                "Un article offert en partie compte pour un article entier dans la "
+                "quantité. Sa valeur offerte est la part réellement offerte."
+            )
+        )
     return _section("offerts", gettext("Offerts"), False, tableaux, aide=aide)
+
+
+def _section_additions_ouvertes(rapport):
+    """
+    Les additions encore ouvertes à la fin de la période (CHANTIER 10, D5) : leur
+    nombre, ce qui reste à encaisser, ce qui est déjà reçu, et une ligne par addition.
+    Rien à afficher (None) quand il n'y a ni addition ouverte ni vente en pause. Un Z
+    ancien n'a pas cette section : elle n'est pas appelée.
+    / Bills still open at the end of the period; None when nothing to show.
+    """
+    additions_ouvertes = rapport["additions_ouvertes"]
+    nombre_d_additions = additions_ouvertes.get("nombre", 0)
+    nombre_de_ventes_en_pause = additions_ouvertes.get("ventes_en_pause", 0)
+    if nombre_d_additions == 0 and nombre_de_ventes_en_pause == 0:
+        return None
+
+    lignes_des_totaux = [
+        [
+            _cellule_texte(gettext("Additions ouvertes")),
+            _cellule_nombre(nombre_d_additions),
+        ],
+        [
+            _cellule_texte(gettext("Total des additions")),
+            _cellule_montant(additions_ouvertes.get("total_en_centimes", 0)),
+        ],
+        [
+            _cellule_texte(gettext("Déjà reçu")),
+            _cellule_montant(additions_ouvertes.get("deja_recu_en_centimes", 0)),
+        ],
+        [
+            _cellule_texte(gettext("Reste à encaisser")),
+            _cellule_montant(additions_ouvertes.get("reste_en_centimes", 0)),
+        ],
+        [
+            _cellule_texte(gettext("Ventes en pause")),
+            _cellule_nombre(nombre_de_ventes_en_pause),
+        ],
+    ]
+    tableaux = [
+        _tableau(
+            "",
+            "additions-ouvertes-totaux",
+            [gettext("Libellé"), gettext("Valeur")],
+            lignes_des_totaux,
+        )
+    ]
+
+    lignes_par_addition = []
+    for addition in additions_ouvertes.get("additions", []):
+        nom_de_la_table = addition.get("table") or gettext("Comptoir")
+        lignes_par_addition.append(
+            [
+                _cellule_texte(nom_de_la_table),
+                _cellule_montant(addition.get("total_en_centimes", 0)),
+                _cellule_montant(addition.get("deja_recu_en_centimes", 0)),
+                _cellule_montant(addition.get("reste_en_centimes", 0)),
+            ]
+        )
+    if lignes_par_addition:
+        tableaux.append(
+            _tableau(
+                gettext("Par addition"),
+                "additions-ouvertes-par-addition",
+                [
+                    gettext("Addition"),
+                    gettext("Total"),
+                    gettext("Déjà reçu"),
+                    gettext("Reste dû"),
+                ],
+                lignes_par_addition,
+            )
+        )
+    aide = [
+        gettext(
+            "Une addition ouverte n'est pas encore soldée : son chiffre d'affaires "
+            "est compté le jour où elle est soldée. L'argent déjà reçu sur ses "
+            "parts est compté dans l'argent reçu du jour où il est reçu."
+        ),
+    ]
+    return _section(
+        "additions_ouvertes",
+        gettext("Additions ouvertes"),
+        False,
+        tableaux,
+        aide=aide,
+    )
 
 
 def _section_annexe(rapport):
@@ -2421,6 +2586,10 @@ def sections_pour_affichage(rapport):
         sections.append(_section_detail(rapport, fuseau_du_lieu))
     if "marge_brute" in rapport:
         sections.append(_section_marge_brute(rapport))
+    if "additions_ouvertes" in rapport:
+        section_des_additions_ouvertes = _section_additions_ouvertes(rapport)
+        if section_des_additions_ouvertes is not None:
+            sections.append(section_des_additions_ouvertes)
 
     # Les annexes, ouvertes.
     # / The appendices, open.

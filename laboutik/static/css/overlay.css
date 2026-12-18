@@ -1895,6 +1895,9 @@ body:has(#confirm:not(.hide) .card-modal) #messages .card-modal {
 	color: var(--text-dim);
 }
 .alerte-box .card-confirm-acts { justify-self: stretch; }
+/* Trois choix aux libelles longs : empiles, le principal en haut
+   / Three long-label choices: stacked, the main one on top */
+.alerte-box .cloture-tables-actions { flex-direction: column; }
 
 /* Un seul geste : Retour, pleine largeur, neutre (vert seulement pour une reussite)
    / One gesture: Back, full width, neutral (green only for success) */
