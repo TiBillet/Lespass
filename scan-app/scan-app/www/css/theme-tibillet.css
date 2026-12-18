@@ -753,6 +753,15 @@ ol {
   background: var(--couleur-sur-aplat-survol);
 }
 
+/* Bouton secondaire sur un aplat de couleur (« Non » d'une confirmation) :
+   contour de la couleur du texte, fond transparent.
+   / Secondary button on a coloured background: outline only. */
+.bouton--contour-sur-aplat {
+  background: transparent;
+  border: 2px solid currentColor;
+  color: inherit;
+}
+
 /* Bouton discret : texte souligne, pour une action rare.
    / Quiet button: underlined text, for a rare action. */
 .bouton--discret {
@@ -1658,6 +1667,20 @@ ol {
   gap: var(--espace-3);
 }
 
+/* Confirmation de la réservation : question + « Oui, valider » / « Non ».
+   / Reservation confirmation: question + two buttons. */
+.retour-scan__confirmation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--espace-3);
+}
+
+.retour-scan__question {
+  font-size: var(--taille-fort);
+  font-weight: 700;
+  text-align: center;
+}
+
 /* « Touchez pour continuer » est un vrai bouton : le lecteur d'ecran
    et le clavier peuvent fermer l'ecran, pas seulement le doigt.
    / "Tap to continue" is a real button. */
@@ -1734,6 +1757,7 @@ ol {
    / Columns: top margin on each following element. */
 .sans-gap-flex .ecran__pied > * + *,
 .sans-gap-flex .billet__confirmation > * + *,
+.sans-gap-flex .retour-scan__confirmation > * + *,
 .sans-gap-flex .liste-evenements > * + *,
 .sans-gap-flex .retour-scan__tete > * + *,
 .sans-gap-flex .retour-scan__details > * + *,
