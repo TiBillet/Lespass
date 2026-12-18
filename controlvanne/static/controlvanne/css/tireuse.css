@@ -48,7 +48,7 @@
 @font-face { font-family: 'Luciole'; src: url('../fonts/Luciole-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: 'Luciole'; src: url('../fonts/Luciole-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
 @font-face { font-family: 'Unbounded'; src: url('../fonts/Unbounded-Variable-latin.woff2') format('woff2'); font-weight: 200 900; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Sonder Sans'; src: url('../fonts/SonderSans-BlackRough.otf') format('opentype'); font-weight: 900; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Rubik'; src: url('../fonts/Rubik-VariableFont_wght.ttf') format('opentype'); font-weight: 800; font-style: normal; font-display: swap; }
 
 :root {
   /* --- Couleurs de marque utiles à cet écran / Brand colors used here --- */
@@ -64,7 +64,8 @@
      (classe .titre-sonder) pour que la lettre de secours reste une capitale.
      / Sonder Sans has no accented glyph: titles are uppercased so the
      fallback letter stays a capital. */
-  --tireuse-font-title: 'Sonder Sans', var(--font-display);
+  /*--tireuse-font-title: 'Sonder Sans', var(--font-display);*/
+  --tireuse-font-title: 'Rubik', var(--font-display);
 
   /* --- Espacements fixes (échelle 4 pt) : page liste et simulateur ---
      / Fixed spacing scale: list page and simulator */
