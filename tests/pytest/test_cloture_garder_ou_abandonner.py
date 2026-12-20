@@ -15,6 +15,8 @@ CE QUI EST COUVERT / WHAT IS COVERED :
 - L'alerte liste les additions partagees du comptoir (sans table, avec une part payee).
 - « garder » sans rien a cloturer : « Aucune vente a cloturer », aucun effet.
 - « garder » deux fois (double appui) : une seule J.
+- Sans aucune vente reglee : l'ecran Ventes propose la cloture tant qu'une addition
+  ou une vente en pause reste ouverte ; « abandonner » libere la table sans J.
 
 Lancement / Run:
     poetry run pytest tests/pytest/test_cloture_garder_ou_abandonner.py -v
@@ -297,6 +299,7 @@ class TestClotureGarderOuAbandonner(FastTenantTestCase):
 
         self.assertEqual(reponse.status_code, 400)
         self.assertIn("Aucune vente à clôturer", reponse.content.decode())
+        self.assertEqual(reponse["HX-Retarget"], "#messages")
         vente.refresh_from_db()
         self.assertEqual(vente.statut, Vente.Statut.EN_ATTENTE)
         self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant)
@@ -347,6 +350,43 @@ class TestClotureGarderOuAbandonner(FastTenantTestCase):
         self.stock_du_burger.refresh_from_db()
         self.assertEqual(self.stock_du_burger.quantite, 8)
 
+    def test_abandonner_la_j_ne_liste_pas_les_additions_qu_elle_abandonne(self):
+        """« abandonner » : l'abandon a lieu AVANT la J. Le bloc « Additions ouvertes »
+        de la J ne liste donc pas la Table 9 (sa vente est annulee), et la table est libre.
+        Avec « garder », la meme addition est listee.
+        / "abandonner" runs BEFORE the J: its open-bills block does not list Table 9.
+        With "garder", the same bill is listed."""
+        self._vendre_au_comptoir()
+        vente = self._ajouter_une_addition_a_la_table()
+        nombre_de_clotures_avant = ClotureCaisse.objects.count()
+
+        reponse = self._cloturer(forcer="abandonner")
+
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant + 1)
+        la_j = ClotureCaisse.objects.order_by("-numero_sequentiel").first()
+        additions_listees = la_j.rapport_json["additions_ouvertes"]
+        self.assertEqual(additions_listees["nombre"], 0, additions_listees)
+        tables_listees = [ligne["table"] for ligne in additions_listees["additions"]]
+        self.assertNotIn(self.table.name, tables_listees)
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.ANNULEE)
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.LIBRE)
+
+    def test_garder_la_j_liste_l_addition_gardee(self):
+        """« garder » : l'addition reste ouverte, la J la liste. Temoin du test
+        precedent. / "garder": the bill stays open, the J lists it."""
+        self._vendre_au_comptoir()
+        self._ajouter_une_addition_a_la_table()
+
+        self._cloturer(forcer="garder")
+
+        la_j = ClotureCaisse.objects.order_by("-numero_sequentiel").first()
+        additions_listees = la_j.rapport_json["additions_ouvertes"]
+        tables_listees = [ligne["table"] for ligne in additions_listees["additions"]]
+        self.assertEqual(tables_listees, [self.table.name])
+
     def test_forcer_1_vaut_abandonner(self):
         """L'ancienne valeur « 1 » abandonne comme « abandonner ».
         / The legacy "1" value gives up like "abandonner"."""
@@ -389,3 +429,103 @@ class TestClotureGarderOuAbandonner(FastTenantTestCase):
         self.assertIn('data-testid="cloture-additions-du-comptoir"', html)
         self.assertIn("déjà reçu", html)
         self.assertIn('data-testid="cloture-garder"', html)
+
+    # ------------------------------------------------------------------ #
+    #  Sans aucune vente reglee / With no settled sale
+    # ------------------------------------------------------------------ #
+
+    def _ecran_ventes(self):
+        """L'ecran Ventes de la salle, tel que la caisse le demande.
+        / The room's Sales screen, as the register asks for it."""
+        reponse = self.client_http.get(
+            f"/laboutik/caisse/recap-en-cours/?uuid_pv={self.salle.uuid}"
+        )
+        self.assertEqual(reponse.status_code, 200, reponse.content.decode()[:500])
+        return reponse.content.decode()
+
+    def test_ecran_ventes_sans_vente_propose_la_cloture_si_une_table_est_ouverte(self):
+        """Aucune vente reglee, mais une addition de table sans part : l'ecran dit
+        « Aucune vente depuis la dernière clôture » ET propose « Clôturer toutes les
+        caisses », avec sa confirmation. Sinon la table ne pourrait jamais etre
+        abandonnee.
+        / No settled sale but an open table bill: the closure button and its
+        confirmation are offered, so the table can be given up."""
+        self._ajouter_une_addition_a_la_table()
+
+        html = self._ecran_ventes()
+
+        self.assertIn('data-testid="recap-aucune-vente"', html)
+        self.assertIn('data-testid="recap-ventes-ouvertes-sans-vente"', html)
+        self.assertIn('data-testid="btn-cloture-caisse"', html)
+        self.assertIn('data-testid="cloture-confirmation"', html)
+
+    def test_ecran_ventes_sans_vente_propose_la_cloture_si_une_vente_est_en_pause(self):
+        """Aucune vente reglee, une vente en pause : la cloture est proposee (elle
+        permet de supprimer la pause). / A paused sale: the closure is offered."""
+        self._mettre_une_vente_en_pause()
+
+        html = self._ecran_ventes()
+
+        self.assertIn('data-testid="recap-aucune-vente"', html)
+        self.assertIn('data-testid="btn-cloture-caisse"', html)
+
+    def test_ecran_ventes_sans_vente_ne_propose_pas_la_cloture_pour_une_table_deja_payee_en_partie(
+        self,
+    ):
+        """Une table gardee hier avec une part payee (marquee par la J), aucune vente
+        depuis : rien ne peut etre abandonne (une addition avec une part ne l'est
+        jamais). L'ecran Ventes ne propose donc pas la cloture.
+        / A table kept with a paid part (flagged by the J), no sale since: nothing can
+        be given up, so the closure is not offered."""
+        self._vendre_au_comptoir()
+        vente = self._ajouter_une_addition_a_la_table()
+        self._payer_une_part_de_la_table()
+        reponse_de_la_j = self._cloturer(forcer="garder")
+        self.assertEqual(reponse_de_la_j.status_code, 200)
+        self.assertTrue(
+            Reglement.objects.filter(
+                vente=vente, cloture_de_l_avance__isnull=False
+            ).exists()
+        )
+
+        html = self._ecran_ventes()
+
+        self.assertIn('data-testid="recap-aucune-vente"', html)
+        self.assertNotIn('data-testid="btn-cloture-caisse"', html)
+        self.assertNotIn('data-testid="cloture-confirmation"', html)
+
+    def test_ecran_ventes_sans_vente_ni_addition_ne_propose_pas_la_cloture(self):
+        """Rien d'ouvert et aucune vente : pas de bouton de cloture, rien a clore.
+        / Nothing open and no sale: no closure button."""
+        html = self._ecran_ventes()
+
+        self.assertIn('data-testid="recap-aucune-vente"', html)
+        self.assertNotIn('data-testid="recap-ventes-ouvertes-sans-vente"', html)
+        self.assertNotIn('data-testid="btn-cloture-caisse"', html)
+        self.assertNotIn('data-testid="cloture-confirmation"', html)
+
+    def test_abandonner_sans_aucune_vente_libere_la_table_sans_creer_de_j(self):
+        """Aucune vente reglee, une addition de table sans part : « abandonner »
+        annule la vente, libere la table, sort le stock en perte, et ne cree aucune
+        J (il n'y a rien a clore). Le message le dit.
+        / No settled sale: "abandonner" cancels the bill, frees the table, books the
+        stock loss and creates no J."""
+        vente = self._ajouter_une_addition_a_la_table()
+        nombre_de_clotures_avant = ClotureCaisse.objects.count()
+
+        reponse = self._cloturer(forcer="abandonner")
+
+        html = reponse.content.decode()
+        self.assertEqual(reponse.status_code, 200, html[:500])
+        self.assertIn("ont été abandonnées", html)
+        # Le message remplace l'alerte dans #messages : l'ecran Ventes reste dessous.
+        # / The message replaces the alert in #messages; the Sales screen stays.
+        self.assertEqual(reponse["HX-Retarget"], "#messages")
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.ANNULEE)
+        self.table.refresh_from_db()
+        self.assertEqual(self.table.statut, Table.LIBRE)
+        self.assertEqual(ClotureCaisse.objects.count(), nombre_de_clotures_avant)
+        mouvement = MouvementStock.objects.get(stock=self.stock_du_burger)
+        self.assertEqual(mouvement.type_mouvement, TypeMouvement.PE)
+        self.assertEqual(mouvement.quantite, -2)

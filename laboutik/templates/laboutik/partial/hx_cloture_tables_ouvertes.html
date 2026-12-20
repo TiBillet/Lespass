@@ -18,6 +18,12 @@ choisit :
   payee est abandonnee (vente annulee, table libre, stock en perte), chaque vente en
   pause est supprimee (rien n'avait ete vendu), puis le Z est fait.
 
+Reponse des deux boutons de cloture : l'ecran du Z (dans #ventes-zone, l'alerte est
+alors cachee apres la requete), ou un message sans J qui remplace l'alerte dans
+#messages (HX-Retarget, CaisseViewSet.cloturer).
+/ Closure buttons answer: the Z screen in #ventes-zone (alert hidden after the
+request), or a message without J replacing the alert in #messages.
+
 CONTEXTE : additions (liste de {table, vente, reste_centimes, deja_paye_centimes}),
 additions_du_comptoir (services_addition_partagee.additions_partagees_en_cours),
 ventes_en_pause (services_ventes_en_pause.ventes_en_pause), uuid_pv.
@@ -27,6 +33,7 @@ ventes_en_pause (services_ventes_en_pause.ventes_en_pause), uuid_pv.
        role="alertdialog"
        aria-modal="true"
        aria-labelledby="cloture-tables-titre"
+       aria-describedby="cloture-aide-garder cloture-aide-abandonner"
        data-testid="cloture-tables-ouvertes">
     <div class="card-modal-backdrop" onclick="hideAndEmptyElement('#messages')"></div>
 
@@ -50,7 +57,7 @@ ventes_en_pause (services_ventes_en_pause.ventes_en_pause), uuid_pv.
             <b>
               {% blocktranslate with reste=addition.reste_centimes|euros %}reste {{ reste }}{% endblocktranslate %}
               {% if addition.deja_paye_centimes %}
-                · {% blocktranslate with recu=addition.deja_paye_centimes|euros %}déjà reçu {{ recu }}{% endblocktranslate %}
+                <span aria-hidden="true">·</span> {% blocktranslate with recu=addition.deja_paye_centimes|euros %}déjà reçu {{ recu }}{% endblocktranslate %}
               {% endif %}
             </b>
           </div>
@@ -68,7 +75,7 @@ ventes_en_pause (services_ventes_en_pause.ventes_en_pause), uuid_pv.
             <span>{{ addition.heure|time:"H:i" }}, {{ addition.point_de_vente.name|default:"" }}</span>
             <b>
               {% blocktranslate with reste=addition.reste_centimes|euros %}reste {{ reste }}{% endblocktranslate %}
-              · {% blocktranslate with recu=addition.deja_paye_centimes|euros %}déjà reçu {{ recu }}{% endblocktranslate %}
+              <span aria-hidden="true">·</span> {% blocktranslate with recu=addition.deja_paye_centimes|euros %}déjà reçu {{ recu }}{% endblocktranslate %}
             </b>
           </div>
         {% endfor %}
@@ -89,10 +96,10 @@ ventes_en_pause (services_ventes_en_pause.ventes_en_pause), uuid_pv.
       </div>
       {% endif %}
 
-      <p class="cloture-tables-aide" data-testid="cloture-aide-garder">
+      <p class="cloture-tables-aide" id="cloture-aide-garder" data-testid="cloture-aide-garder">
         {% translate "Garder : les additions restent ouvertes et passent à demain." %}
       </p>
-      <p class="cloture-tables-aide" data-testid="cloture-aide-abandonner">
+      <p class="cloture-tables-aide" id="cloture-aide-abandonner" data-testid="cloture-aide-abandonner">
         {% translate "Abandonner : les additions sans part payée sont annulées (stock en perte), les ventes en pause supprimées." %}
       </p>
 

@@ -4712,40 +4712,35 @@ class CaisseViewSet(viewsets.ViewSet):
     #  Cash register closure (Phase 5)                                         #
     # ----------------------------------------------------------------------- #
 
-    def _terminer_le_service(
+    def _abandonner_les_additions_et_les_pauses(
         self,
         additions_non_encaissees,
         ventes_en_pause_a_la_cloture,
-        abandonner,
     ):
         """
-        Les effets de fin de service du bouton de cloture.
-        / The end-of-service effects of the closure button.
+        Le choix « abandonner » du bouton de cloture : additions et pauses abandonnees.
+        / The "abandonner" choice of the closure button.
 
         LOCALISATION : laboutik/views.py
 
-        1. Seulement si `abandonner` : additions non encaissees abandonnees, ventes
-           annulees, tables LIBRES.
+        1. Les additions non encaissees sont abandonnees : ventes annulees, tables LIBRES.
            Leurs articles ont ete servis sans etre payes : leur stock sort en perte
            (services_table._sortir_le_stock_de_l_addition_en_perte).
            Une addition reglee ou partiellement payee entre-temps sur un autre
            terminal est epargnee (services_table.abandonner_les_additions_ouvertes).
-        2. Seulement si `abandonner` : ventes en pause effacees, leurs lignes O et leur
-           vente (rien n'avait ete encaisse, leur stock reserve redevient disponible).
-           Avec « garder », les points 1 et 2 sont sautes : additions et pauses restent.
-        3. Tables OCCUPEE/SERVIE → LIBRE, sauf celles qui ont une vente EN_ATTENTE
-           (`Vente.table`) : une table a pu commander apres les controles de la
-           cloture, son addition reste a encaisser.
-        / 3. Tables → FREE, except those with a pending sale (it may have arrived after
-        the closure's checks).
+        2. Les ventes en pause sont effacees, avec leurs lignes O et leur vente (rien
+           n'avait ete encaisse, leur stock reserve redevient disponible).
 
-        Appelee par / Called by : cloturer()
+        Appelee par cloturer(), AVANT la creation de la J : la J voit alors l'etat
+        d'apres l'abandon. Son bloc « Additions ouvertes » ne liste pas les additions
+        abandonnees, et les mouvements de perte sont deja ecrits.
+        / Called by cloturer() BEFORE the J is created: the J sees the state after the
+        abandonment (no abandoned bill listed, loss movements already written).
 
-        :param additions_non_encaissees: liste lue avant la J (additions_de_tables_non_encaissees)
-        :param ventes_en_pause_a_la_cloture: ventes en pause lues avant la J
-        :param abandonner: True = abandonner additions et pauses, False = les garder
+        :param additions_non_encaissees: liste lue par additions_de_tables_non_encaissees
+        :param ventes_en_pause_a_la_cloture: ventes en pause lues par ventes_en_pause
         """
-        if abandonner and additions_non_encaissees:
+        if additions_non_encaissees:
             resultat_de_l_abandon = abandonner_les_additions_ouvertes()
             for vente_epargnee in resultat_de_l_abandon["epargnees"]:
                 logger.warning(
@@ -4753,9 +4748,20 @@ class CaisseViewSet(viewsets.ViewSet):
                     f"{vente_epargnee.uuid} est épargnée (statut {vente_epargnee.statut}"
                     f" ou part déjà payée)."
                 )
-        if abandonner and ventes_en_pause_a_la_cloture:
+        if ventes_en_pause_a_la_cloture:
             supprimer_toutes_les_ventes_en_pause()
 
+    def _terminer_le_service(self):
+        """
+        Les tables occupees redeviennent libres, sauf celles qui ont une vente EN_ATTENTE
+        (`Vente.table`) : une table a pu commander apres les controles de la cloture, ou
+        « garder » les a laissees ouvertes. Son addition reste a encaisser.
+        / Occupied tables become FREE, except those with a pending sale.
+
+        LOCALISATION : laboutik/views.py
+
+        Appelee par / Called by : cloturer(), apres la J.
+        """
         tables_qui_ont_une_addition_en_attente = Vente.objects.filter(
             table__isnull=False,
             statut=Vente.Statut.EN_ATTENTE,
@@ -4791,9 +4797,11 @@ class CaisseViewSet(viewsets.ViewSet):
            (hx_cloture_tables_ouvertes.html) et rien n'est cloture, sauf avec
            `forcer` : « garder » (tout reste ouvert, les tables sans addition se
            liberent) ou « abandonner » / « 1 » (additions sans part payee abandonnees,
-           ventes en pause supprimees). Les effets de fin de service sont dans
-           `_terminer_le_service`. Avec « abandonner » et sans J : ces effets ont lieu,
-           puis un message (pas de Z).
+           ventes en pause supprimees). Avec « abandonner », l'abandon
+           (`_abandonner_les_additions_et_les_pauses`) a lieu AVANT la J : le Z ne liste
+           pas les additions abandonnees. La liberation des tables
+           (`_terminer_le_service`) a lieu apres la J. Avec « abandonner » et sans J :
+           ces effets ont lieu, puis un message (pas de Z).
         4. Les demandes au broker, chacune protegee (un echec est journalise) : le
            ticket Z, sur l'imprimante du terminal, trace (type CLOT, lien vers la J) ;
            la demande d'e-mail automatique (aucun pour une J : son Z part dans le
@@ -4868,7 +4876,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # Sans choix du caissier, on montre l'alerte (hx_cloture_tables_ouvertes.html)
         # et rien n'est cloture. Avec « garder », tout reste ouvert et passe au service
         # suivant. Avec « abandonner » (ou l'ancienne valeur « 1 »), les additions sans
-        # part payee sont abandonnees et les pauses supprimees a l'etape 5.
+        # part payee sont abandonnees et les pauses supprimees a l'etape 4, avant la J.
         # / 3b. Open bills or pauses. No choice: show the alert, close nothing.
         #   "garder": everything stays open. "abandonner" (or legacy "1"): give up
         #   unpaid bills and delete pauses at step 5.
@@ -4899,8 +4907,20 @@ class CaisseViewSet(viewsets.ViewSet):
             reponse["HX-Reswap"] = "outerHTML"
             return reponse
 
-        # --- 4. La J unique du lieu ---
-        # HORS de toute transaction : la creation de la J prend le verrou des ventes
+        # --- 4. Abandon (seulement avec « abandonner »), puis la J unique du lieu ---
+        # L'abandon passe AVANT la J : les additions abandonnees sont annulees quand la J
+        # calcule son bloc « Additions ouvertes » (elles n'y figurent pas), et les
+        # mouvements de stock en perte sont deja ecrits. Avec « garder », rien n'est
+        # abandonne : les additions restent ouvertes et la J les liste.
+        # / Abandonment runs BEFORE the J: abandoned bills are already cancelled when
+        #   the J builds its "open bills" block; "garder" abandons nothing.
+        if veut_abandonner:
+            self._abandonner_les_additions_et_les_pauses(
+                additions_non_encaissees,
+                ventes_en_pause_a_la_cloture,
+            )
+
+        # La J : HORS de toute transaction : la creation de la J prend le verrou des ventes
         # dans une transaction courte et DURABLE (`atomic(durable=True)`). Ne jamais
         # entourer cet appel d'un `atomic()` : il leverait RuntimeError.
         # / 4. The venue's single J. OUTSIDE any transaction: never wrap this call in
@@ -4916,25 +4936,29 @@ class CaisseViewSet(viewsets.ViewSet):
         # change rien, et un 2e appui (double clic) tombe ici.
         # / Nothing to close. No empty closure. Without "abandonner", no other effect:
         #   "garder" changes nothing, and a double tap lands here.
+        # Le message va dans #messages (HX-Retarget), comme l'alerte : l'ecran Ventes
+        # reste en place dessous. Rendu dans #ventes-zone, il remplacerait l'ecran,
+        # et le bouton de l'alerte le cacherait aussitot.
+        # / The message goes to #messages, like the alert: the Sales screen stays.
         if cloture is None and not veut_abandonner:
             context_erreur = {
                 "msg_type": "warning",
                 "msg_content": _("Aucune vente à clôturer"),
                 "selector_bt_retour": "#messages",
             }
-            return render(
+            reponse_rien_a_cloturer = render(
                 request, "laboutik/partial/hx_messages.html", context_erreur, status=400
             )
+            reponse_rien_a_cloturer["HX-Retarget"] = "#messages"
+            reponse_rien_a_cloturer["HX-Reswap"] = "outerHTML"
+            return reponse_rien_a_cloturer
 
-        # --- 5. Fin de service : additions, ventes en pause, tables, commandes ---
-        # Avec « abandonner », ces effets ont lieu MEME sans J : une soiree ou aucune
-        # table n'a ete encaissee doit quand meme pouvoir liberer ses tables.
-        # / 5. End of service. With "abandonner", these effects run EVEN without a J.
-        self._terminer_le_service(
-            additions_non_encaissees,
-            ventes_en_pause_a_la_cloture,
-            abandonner=veut_abandonner,
-        )
+        # --- 5. Fin de service : les tables se liberent ---
+        # Ces effets ont lieu MEME sans J avec « abandonner » : une soiree ou aucune
+        # table n'a ete encaissee doit quand meme pouvoir liberer ses tables. Les tables
+        # qui gardent une addition en attente (« garder ») restent occupees.
+        # / 5. End of service: tables are freed, even without a J with "abandonner".
+        self._terminer_le_service()
 
         if cloture is None:
             context_fin_de_service = {
@@ -4946,9 +4970,12 @@ class CaisseViewSet(viewsets.ViewSet):
                 ),
                 "selector_bt_retour": "#messages",
             }
-            return render(
+            reponse_fin_de_service = render(
                 request, "laboutik/partial/hx_messages.html", context_fin_de_service
             )
+            reponse_fin_de_service["HX-Retarget"] = "#messages"
+            reponse_fin_de_service["HX-Reswap"] = "outerHTML"
+            return reponse_fin_de_service
 
         # --- 6. Imprimer le Ticket Z sur l'imprimante du terminal qui cloture ---
         #
@@ -5576,8 +5603,6 @@ class CaisseViewSet(viewsets.ViewSet):
 
         # GET ou POST reussi : afficher le formulaire avec le montant actuel
         # / GET or successful POST: show the form with current amount
-        montant_actuel_euros = config.fond_de_caisse / 100
-
         # Propager les params ventes pour le bouton retour
         # / Propagate sales params for the back button
         uuid_pv = request.GET.get("uuid_pv", request.POST.get("uuid_pv", ""))
@@ -5585,7 +5610,7 @@ class CaisseViewSet(viewsets.ViewSet):
         params_ventes = _construire_params_ventes(uuid_pv, type_app)
 
         context = {
-            "montant_actuel_euros": f"{montant_actuel_euros:.2f}",
+            "montant_actuel_a_la_francaise": euros_a_la_francaise(config.fond_de_caisse),
             "montant_actuel_centimes": config.fond_de_caisse,
             "message_succes": request.method == "POST",
             "params_ventes": params_ventes,
@@ -5775,12 +5800,12 @@ class CaisseViewSet(viewsets.ViewSet):
         # on le reutilise tel quel pour le bouton retour de l'ecran de succes.
         # / params_ventes is already computed at the top of the view for error renders;
         # we reuse it as-is for the success screen back button.
-        montant_euros = f"{montant_total_centimes / 100:.2f}"
+        montant_a_la_francaise = euros_a_la_francaise(montant_total_centimes)
         return render(
             request,
             "laboutik/partial/hx_sortie_succes.html",
             {
-                "montant_euros": montant_euros,
+                "montant_a_la_francaise": montant_a_la_francaise,
                 "params_ventes": params_ventes,
             },
         )
@@ -5807,7 +5832,9 @@ class CaisseViewSet(viewsets.ViewSet):
 
         FLUX :
         1. Debut du service : `_calculer_datetime_ouverture_service` (fin de la
-           derniere J). None : « aucune vente depuis la derniere cloture ».
+           derniere J). None : « aucune vente depuis la derniere cloture » ; le
+           bouton de cloture reste propose s'il reste une addition ouverte ou une
+           vente en pause (pour pouvoir les abandonner).
         2. Chaque chiffre est lu dans le rapport des ventes unique
            (`RapportDesVentes(debut, maintenant, mode=MODE_SERVICE)`), comme le
            rapport temps reel de l'admin : meme periode, meme perimetre (toutes
@@ -5830,10 +5857,26 @@ class CaisseViewSet(viewsets.ViewSet):
         # Les ventes en pause s'affichent meme sans vente depuis la derniere cloture
         # (partial/_ventes_en_pause.html). / Paused sales show even with no sale yet.
         if datetime_ouverture is None:
+            ventes_en_pause_du_lieu = ventes_en_pause()
+            # Sans vente reglee, le bouton de cloture reste utile seulement s'il y a
+            # quelque chose a ABANDONNER : une addition de table sans part payee, ou
+            # une vente en pause. « Clôturer et abandonner » les annule alors sans
+            # creer de J. Une addition avec une part payee (table ou comptoir) n'est
+            # jamais abandonnee : elle ne fait pas apparaitre le bouton.
+            # / With no settled sale, the closure button only shows when something can
+            #   be given up: a table bill without a paid part, or a paused sale.
+            une_table_sans_part_payee = False
+            for addition_de_table in additions_de_tables_non_encaissees():
+                if addition_de_table["deja_paye_centimes"] == 0:
+                    une_table_sans_part_payee = True
+            il_reste_des_ventes_ouvertes = bool(
+                une_table_sans_part_payee or ventes_en_pause_du_lieu
+            )
             context = {
                 "aucune_vente": True,
+                "il_reste_des_ventes_ouvertes": il_reste_des_ventes_ouvertes,
                 "vue": vue,
-                "ventes_en_pause": ventes_en_pause(),
+                "ventes_en_pause": ventes_en_pause_du_lieu,
                 "additions_partagees": _additions_partagees_pour_l_ecran_ventes(request),
             }
             return _rendre_vue_ventes(
@@ -6378,7 +6421,7 @@ LIBELLES_DES_REGLEMENTS_POUR_LE_SUCCES = {
 def _libelle_du_paiement_par_carte_et_complement(uuid_de_la_vente):
     """
     Le libelle d'un paiement carte TiBillet complete par un autre moyen, comme celui
-    du paiement mixte : « paiement mixte (carte TiBillet 10.00 € · espèce 2.00 €) ».
+    du paiement mixte : « paiement mixte (carte TiBillet 10,00 € · espèce 2,00 €) ».
     / Label of a card payment completed with another method, like the split payment.
 
     LOCALISATION : laboutik/views.py
@@ -6407,8 +6450,7 @@ def _libelle_du_paiement_par_carte_et_complement(uuid_de_la_vente):
     parts_du_paiement = []
     for libelle_du_reglement, montant_en_centimes in montants_par_libelle.items():
         parts_du_paiement.append(
-            f"{libelle_du_reglement} {montant_en_centimes / 100:.2f} "
-            f"{CURRENCY_DATA['symbol']}"
+            f"{libelle_du_reglement} {euros_a_la_francaise(montant_en_centimes)}"
         )
     if not parts_du_paiement:
         return ""
@@ -6650,8 +6692,9 @@ def _contexte_de_l_ecran_du_z(cloture):
 
     L'ecran montre le chiffre d'affaires, les encaissements par moyen (argent et
     cashless : le total « Carte bancaire » se compare au ticket du terminal de
-    paiement), le tiroir (caisse especes) et la phrase de reconciliation. Aucun lien
-    vers l'admin ni aucun telechargement : ils sont reserves a l'admin. Aucune regle
+    paiement), le tiroir (caisse especes), les additions restees ouvertes et la
+    phrase de reconciliation. Aucun lien vers l'admin ni aucun telechargement : ils
+    sont reserves a l'admin. Aucune regle
     d'affichage n'est recopiee ici : les sections viennent telles quelles de
     `sections_pour_affichage`.
     / Revenue, collections by method, cash drawer, reconciliation sentence. No admin
@@ -6678,6 +6721,10 @@ def _contexte_de_l_ecran_du_z(cloture):
         "section_chiffre_affaires": sections_par_cle.get("chiffre_affaires"),
         "section_encaissements": sections_par_cle.get("encaissements"),
         "section_caisse_especes": sections_par_cle.get("caisse_especes"),
+        # Absente (None) quand il ne reste ni addition ouverte ni vente en pause, ou
+        # pour un Z ancien : la presentation ne la construit pas.
+        # / Absent (None) when no open bill nor paused sale, or for an old Z.
+        "section_additions_ouvertes": sections_par_cle.get("additions_ouvertes"),
         "phrase_de_reconciliation": phrase_de_reconciliation,
     }
 
@@ -6744,7 +6791,8 @@ def _contexte_des_chiffres_du_recap(
       unique des moyens (`codes_des_moyens_dans_l_ordre`) ; ses lignes
       recomposent le Total ;
     - par point de vente : `chiffre_affaires_par_point_de_vente()` ;
-    - offerts : `section_offerts` (bouton OFFRIR, valeur catalogue) ;
+    - offerts : `section_offerts` (bouton OFFRIR, valeur catalogue), avec
+      « dont offert en partie » (`dont_offert_en_partie`) ;
     - non monetaire : `section_points` (en points ou en temps, jamais en euros).
 
     :return: dict de contexte
@@ -6850,6 +6898,19 @@ def _contexte_des_chiffres_du_recap(
             }
         )
 
+    # « Dont offert en partie » (« Offrir le reste ») : meme mention que le Z de
+    # l'admin et les tickets. La quantite est celle des articles entiers, la valeur
+    # celle reellement offerte. None quand aucun article n'est offert en partie.
+    # / "Of which partly offered": same mention as the admin Z and tickets.
+    offert_en_partie = None
+    totaux_offerts_en_partie = section_offerts["dont_offert_en_partie"]
+    valeur_offerte_en_partie = totaux_offerts_en_partie["valeur_catalogue_en_centimes"]
+    if valeur_offerte_en_partie:
+        offert_en_partie = {
+            "quantite": _quantite_a_afficher(totaux_offerts_en_partie["quantite"], ""),
+            "valeur": euros_a_la_francaise(valeur_offerte_en_partie),
+        }
+
     # Non monetaire : les ventes en points ou en temps, par monnaie, dans leur unite.
     # / Points or time sales by currency, in their unit.
     lignes_non_monetaires = []
@@ -6879,6 +6940,7 @@ def _contexte_des_chiffres_du_recap(
         "lignes_par_moyen": lignes_par_moyen,
         "lignes_par_point_de_vente": lignes_par_point_de_vente,
         "lignes_des_offerts": lignes_des_offerts,
+        "offert_en_partie": offert_en_partie,
         "lignes_non_monetaires": lignes_non_monetaires,
     }
 
@@ -8069,11 +8131,11 @@ def _extraire_articles_du_panier(donnees_post, point_de_vente, recharge_permise=
                 if custom_amount_centimes < prix_minimum_centimes:
                     raise ValueError(
                         _(
-                            "Montant libre (%(montant)s€) inférieur au minimum (%(minimum)s€)"
+                            "Montant libre (%(montant)s) inférieur au minimum (%(minimum)s)"
                         )
                         % {
-                            "montant": f"{custom_amount_centimes / 100:.2f}",
-                            "minimum": f"{prix_minimum_centimes / 100:.2f}",
+                            "montant": euros_a_la_francaise(custom_amount_centimes),
+                            "minimum": euros_a_la_francaise(prix_minimum_centimes),
                         }
                     )
             else:
@@ -8235,8 +8297,8 @@ def _construire_recapitulatif_articles(articles_panier, prenom_client, nom_clien
             hasattr(produit, "methode_caisse")
             and produit.methode_caisse in METHODES_RECHARGE
         ):
-            description = _("Recharge %(montant)s€ → carte de %(prenom)s") % {
-                "montant": f"{prix_unitaire_euros:.2f}",
+            description = _("Recharge %(montant)s → carte de %(prenom)s") % {
+                "montant": euros_a_la_francaise(article["prix_centimes"]),
                 "prenom": prenom_client,
             }
         elif produit.categorie_article == Product.ADHESION:
@@ -10014,11 +10076,11 @@ def _declarer_l_adherent_du_complement(
             )
             contexte_du_refus["msg_type"] = "error"
             contexte_du_refus["msg_content"] = _(
-                "ATTENTION : le réseau a débité %(montant)s €, mais l'adhésion "
+                "ATTENTION : le réseau a débité %(montant)s, mais l'adhésion "
                 "n'a pas été enregistrée. Ne relancez pas le paiement : le client "
                 "paierait ce montant une seconde fois. Prévenez un responsable du "
                 "lieu pour régulariser."
-            ) % {"montant": f"{montant_debite_sur_le_reseau / 100:.2f}"}
+            ) % {"montant": euros_a_la_francaise(montant_debite_sur_le_reseau)}
         reponse_de_refus = render(
             request,
             "laboutik/partial/hx_messages.html",
@@ -10936,10 +10998,10 @@ def _refus_si_l_addition_a_change(request, articles_panier):
     message_du_refus = _("L'addition a changé : encaissez le nouveau total.")
     if total_annonce_brut.isdigit():
         message_du_refus = _(
-            "L'addition a changé : %(ancien)s € → %(nouveau)s €. Encaissez le nouveau total."
+            "L'addition a changé : %(ancien)s → %(nouveau)s. Encaissez le nouveau total."
         ) % {
-            "ancien": f"{int(total_annonce_brut) / 100:.2f}",
-            "nouveau": f"{total_actuel / 100:.2f}",
+            "ancien": euros_a_la_francaise(int(total_annonce_brut)),
+            "nouveau": euros_a_la_francaise(total_actuel),
         }
 
     context_erreur = {
@@ -13583,11 +13645,11 @@ class PaiementViewSet(viewsets.ViewSet):
                         f"Déclaration de l'adhérent au réseau refusée : {erreur_adherent}"
                     )
                     message_pour_le_caissier = _(
-                        "ATTENTION : la carte a été débitée de %(montant)s € sur le "
+                        "ATTENTION : la carte a été débitée de %(montant)s sur le "
                         "réseau, mais l'adhésion n'a pas été enregistrée. Ne relancez "
                         "pas le paiement : la carte serait débitée une deuxième fois. "
                         "Prévenez un responsable du lieu pour régulariser."
-                    ) % {"montant": f"{montant_legacy / 100:.2f}"}
+                    ) % {"montant": euros_a_la_francaise(montant_legacy)}
                 context_erreur = {
                     "action": "initUrlAddition();",
                     "msg_type": "warning",
@@ -15487,7 +15549,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 ) / 100
 
             # Libelle comme le paiement mixte : « paiement mixte (carte TiBillet
-            # 10.00 € · espèce 2.00 €) », lu dans les reglements de la vente.
+            # 10,00 € · espèce 2,00 €) », lu dans les reglements de la vente.
             # / Label like the split payment, read from the sale's payments.
             libelle_du_paiement = _libelle_du_paiement_par_carte_et_complement(
                 _uuid_de_la_vente_du_paiement(uuid_transaction)
@@ -16402,7 +16464,7 @@ class PaiementViewSet(viewsets.ViewSet):
             # Moyen affiche : « NFC » si les cartes ont tout paye.
             # / Shown method: "NFC" when the cards paid everything.
             # Reste paye en especes ou CB : libelle comme le paiement mixte,
-            # « paiement mixte (carte TiBillet 10.00 € · espèce 2.00 €) ».
+            # « paiement mixte (carte TiBillet 10,00 € · espèce 2,00 €) ».
             # / Rest paid in cash or card: label like the split payment.
             if lignes_reste_apres_carte2:
                 moyen_paiement_affiche = (
@@ -18221,9 +18283,9 @@ class PartageViewSet(viewsets.ViewSet):
                     raise PartRefusee(
                         _(
                             "L'addition a changé : le reste est maintenant de "
-                            "%(reste)s €. Vérifiez la part."
+                            "%(reste)s. Vérifiez la part."
                         )
-                        % {"reste": f"{reste_en_centimes / 100:.2f}"}
+                        % {"reste": euros_a_la_francaise(reste_en_centimes)}
                     )
 
                 # d. Le montant de la part / The part's amount
@@ -18241,12 +18303,12 @@ class PartageViewSet(viewsets.ViewSet):
                 if montant_de_la_part > reste_en_centimes:
                     raise PartRefusee(
                         _(
-                            "La part (%(part)s €) dépasse le reste à payer "
-                            "(%(reste)s €)."
+                            "La part (%(part)s) dépasse le reste à payer "
+                            "(%(reste)s)."
                         )
                         % {
-                            "part": f"{montant_de_la_part / 100:.2f}",
-                            "reste": f"{reste_en_centimes / 100:.2f}",
+                            "part": euros_a_la_francaise(montant_de_la_part),
+                            "reste": euros_a_la_francaise(reste_en_centimes),
                         }
                     )
 
@@ -18314,9 +18376,9 @@ class PartageViewSet(viewsets.ViewSet):
 
         message = {
             "type": "succes",
-            "texte": _("Part payée : %(montant)s € en %(moyen)s.")
+            "texte": _("Part payée : %(montant)s en %(moyen)s.")
             % {
-                "montant": f"{montant_de_la_part / 100:.2f}",
+                "montant": euros_a_la_francaise(montant_de_la_part),
                 "moyen": PAYMENT_METHOD_TRANSLATIONS[code_du_moyen],
             },
             "ouvrir_le_tiroir": code_du_moyen == "espece",
@@ -18441,9 +18503,9 @@ class PartageViewSet(viewsets.ViewSet):
                     raise PartRefusee(
                         _(
                             "L'addition a changé : le reste est maintenant de "
-                            "%(reste)s €. Vérifiez la part."
+                            "%(reste)s. Vérifiez la part."
                         )
-                        % {"reste": f"{reste_en_centimes / 100:.2f}"}
+                        % {"reste": euros_a_la_francaise(reste_en_centimes)}
                     )
                 if reste_en_centimes <= 0:
                     raise PartRefusee(_("Il ne reste rien à offrir sur cette addition."))

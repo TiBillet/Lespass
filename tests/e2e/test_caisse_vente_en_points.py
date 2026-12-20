@@ -12,8 +12,8 @@ NFC, et un panier qui melange points et euros est refuse des « VALIDER ».
 Le JavaScript (tarif.js, addition.js) ne se teste que dans un vrai navigateur.
 
 DONNEES :
-Le test cree ses propres objets (idempotent) : le point de vente « Comptoir points
-E2E », un article « Pins E2E » a 300 points, une « Biere E2E » a deux tarifs (5 € et
+Le test cree ses propres objets (idempotent) et les range sur le point de vente demo
+« Bar » le temps du module (retires au teardown) : un article « Pins E2E » a 300 points, une « Biere E2E » a deux tarifs (5 € et
 1 heure), et une carte client credite de points. Il s'appuie sur les monnaies FID et
 TIM du lieu et sur la carte primaire seedees par `create_test_pos_data`.
 / The test creates its own objects; it relies on the seeded FID/TIM currencies and
@@ -34,7 +34,7 @@ from playwright.sync_api import expect
 # / Test families: `make e2e-visible <family>` (list: make help, or pytest.ini).
 pytestmark = [pytest.mark.caisse]
 
-NOM_DU_POINT_DE_VENTE = "Comptoir points E2E"
+NOM_DU_POINT_DE_VENTE = "Bar"
 
 # `CarteCashless.tag_id` est limite a 8 caracteres (PIEGES 9.31).
 # / CarteCashless.tag_id is limited to 8 characters.
@@ -77,9 +77,7 @@ def comptoir_en_points(django_shell, ensure_pos_data):
         " active=True, archive=False).first()\n"
         "temps = Asset.objects.filter(tenant_origin=lieu, category=Asset.TIM,"
         " active=True, archive=False).first()\n"
-        f"pv, _c = PointDeVente.objects.get_or_create(name='{NOM_DU_POINT_DE_VENTE}',"
-        " defaults={'comportement': PointDeVente.DIRECT, 'service_direct': True,"
-        " 'accepte_especes': True, 'accepte_carte_bancaire': True})\n"
+        f"pv = PointDeVente.objects.get(name='{NOM_DU_POINT_DE_VENTE}')\n"
         "pins, _c = Product.objects.get_or_create(name='Pins E2E',"
         " defaults={'methode_caisse': Product.VENTE})\n"
         "tarif_pins, _c = Price.objects.get_or_create(product=pins, name='Points',"
@@ -134,7 +132,16 @@ def comptoir_en_points(django_shell, ensure_pos_data):
         )
     if not donnees["primaire"]:
         pytest.fail(f"Carte primaire {TAG_DE_LA_CARTE_PRIMAIRE} introuvable (seed).")
-    return donnees
+    yield donnees
+
+    # Teardown : les articles du test quittent le Bar (le menu reste propre).
+    # / Teardown: the test items leave the Bar.
+    django_shell(
+        "from BaseBillet.models import Product\n"
+        "from laboutik.models import PointDeVente\n"
+        f"pv = PointDeVente.objects.get(name='{NOM_DU_POINT_DE_VENTE}')\n"
+        f"pv.products.remove(*Product.objects.filter(uuid__in=['{donnees['pins']}', '{donnees['biere']}']))\n"
+    )
 
 
 def _toucher_la_tuile(page, uuid_du_produit):

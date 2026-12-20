@@ -47,16 +47,21 @@
 | `Administration/admin/tableau_de_bord.py` | Chiffres du tableau de bord lisent les avances |
 | `Administration/management/commands/_demo_data_v2_ventes.py` | Données de démo : détache les avances |
 | `api_v2/views.py`, `api_v2/serializers.py`, `api_v2/openapi-schema.yaml` | API comptable : J avec avances, message mis à jour |
+| `laboutik/templates/laboutik/partial/hx_recap_en_cours.html` | Écran Ventes : bouton de clôture proposé sans vente réglée tant qu'une addition ou une vente en pause reste ouverte ; `scope="col"` sur les tableaux |
+| `laboutik/static/css/partage_addition.css` | Façon de payer choisie : `aria-pressed` |
+| `laboutik/templates/laboutik/partial/hx_fond_de_caisse.html`, `hx_sortie_succes.html` | Montants écrits à la française (`12,00 €`) |
+| `laboutik/management/commands/create_test_pos_data.py` | Démo : mode tables sur « Restaurant » (tables 1 à 3, catégorie « Salle ») ; « Terrasse » et « Mix » retirés (cachés dans une base existante) |
+| `Administration/management/commands/preparer_banc_de_charge.py` | Terminaux du banc répartis sur les quatre points de vente restants |
 
 ### Captures / Screenshots
 
-À faire : l'alerte de clôture avec les boutons **Clôturer en gardant les additions ouvertes** et **Clôturer et abandonner** (additions de table et additions partagées du comptoir listées avec « reste X · déjà reçu Y »).
+![L'alerte de clôture : une table et une addition partagée du comptoir avec « reste · déjà reçu », puis Clôturer en gardant les additions ouvertes / Clôturer et abandonner / Retour](images/2026-12-17-clotures-additions-ouvertes/01-alerte-garder-ou-abandonner.jpg)
 / To do: the closure alert with the keep / abandon buttons.
 
-À faire : un ticket Z (écran « Rapport des ventes ») avec les lignes **reçu sur des additions ouvertes**, **reçu les jours précédents** et le bloc **Additions ouvertes**.
+![L'écran de clôture de la caisse : tiroir espèces, bloc Additions ouvertes (Table 1 : total 23 €, déjà reçu 12 €, reste 11 €) et phrase de rapprochement avec « + reçu sur des additions ouvertes » et « − reçu les jours précédents »](images/2026-12-17-clotures-additions-ouvertes/02-z-additions-ouvertes.jpg)
 / To do: a Z report with the "received on open tabs" / "received on previous days" lines and the "Open tabs" block.
 
-À faire : l'écran de partage d'addition avec le bouton **Offrir le reste**.
+![L'écran de partage après une part payée (Pizza, 12 € en espèces) : bouton Offrir le reste (11,00 €) en mode gérant](images/2026-12-17-clotures-additions-ouvertes/03-offrir-le-reste.jpg)
 / To do: the split-bill screen with the "Offer the rest" button.
 
 ### Documentation
@@ -98,6 +103,13 @@ Texte prêt à ajouter : `TECH_DOC/SESSIONS/COMPTABILITE/CHANTIER-10-DOC-BROUILL
 1. Exporter le FEC du mois d'une addition avec avance : une écriture au compte **419800** pour la part reçue le soir, soldée au jour du solde.
 2. Exporter l'archive LNE de la période : `avances.csv` présent, listé dans `hash.json`, compteur `avances` dans `meta.json`.
 
+### Test 6 — abandonner une table sans aucune vente
+1. Après une clôture, sans aucune vente réglée : ouvrir **Restaurant**, une table, un Burger, **Ajouter et envoyer**.
+2. Ventes : « Aucune vente depuis la dernière clôture », et le bouton **Clôturer toutes les caisses** est là.
+3. **Clôturer en gardant les additions ouvertes** : « Aucune vente à clôturer », la table reste occupée.
+4. **Clôturer et abandonner** : la table est libre, sa vente annulée (stock en perte), aucun Z n'est créé.
+5. Les messages de montant de la caisse (part payée, addition changée, fond de caisse, sortie de caisse) s'écrivent « 12,00 € ».
+
 ### Verifs DB / Playwright
 - `Reglement.objects.filter(cloture_de_l_avance__isnull=False).count()` : parts marquées par une J.
-- Pas de scénario Playwright écrit pour ce chantier (non fait).
+- Playwright : `tests/e2e/test_caisse_clotures_additions_ouvertes.py` (scénarios a à h, famille `caisse`).

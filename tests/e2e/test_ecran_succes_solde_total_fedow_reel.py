@@ -279,7 +279,7 @@ def test_local_insuffisant_sans_fed_le_reste_en_especes_contre_le_fed_reel(
 
     assert _solde_total_a_l_ecran(page) == "0,00 €"
     # On lit le cadre de la carte seulement : le libelle du paiement mixte
-    # (« carte TiBillet 1.00 € · espèce 0.50 € ») est au-dessus, hors du cadre.
+    # (« carte TiBillet 1,00 € · espèce 0,50 € ») est au-dessus, hors du cadre.
     # / Only the card frame: the mixed-payment label sits above, outside the frame.
     cadre_de_la_carte = page.locator('[data-testid="succes-carte-1"]')
     assert "TiBillet" not in cadre_de_la_carte.inner_text()

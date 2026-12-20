@@ -483,13 +483,13 @@ class TestPaiementComplementaire(FastTenantTestCase):
 
     def test_nfc1_puis_espece_affiche_la_repartition_comme_le_mixte(self):
         """L'ecran de succes detaille la repartition, comme le paiement mixte :
-        « paiement mixte (carte TiBillet 6.00 € · espèce 9.00 €) ».
+        « paiement mixte (carte TiBillet 6,00 € · espèce 9,00 €) ».
         / The success screen shows the split, like the split payment."""
         reponse = self._payer_carte1_puis_especes(given_sum='')
         contenu = reponse.content.decode()
 
         assert reponse.status_code == 200
-        assert "carte TiBillet 6.00 € · espèce 9.00 €" in contenu
+        assert "carte TiBillet 6,00\u00a0€ · espèce 9,00\u00a0€" in contenu
 
     # ------------------------------------------------------------------ #
     #  Test : NFC1 + CB → succès
@@ -863,7 +863,7 @@ class TestPaiementComplementaire(FastTenantTestCase):
         assert 'data-testid="succes-carte-2"' in contenu3
         # Les deux cartes sont additionnees, le reste suit : comme le mixte.
         # / Both cards are summed, then the rest: like the split payment.
-        assert "carte TiBillet 14.00 € · espèce 1.00 €" in contenu3
+        assert "carte TiBillet 14,00\u00a0€ · espèce 1,00\u00a0€" in contenu3
 
     def test_deux_cartes_insuffisantes_puis_cb_debite_les_deux_cartes(self):
         """Reste 1 € en CB : succes, les DEUX cartes debitees, 1 € en CB (pas 9 €).

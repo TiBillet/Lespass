@@ -606,7 +606,7 @@ class TestOffrirLeReste(FastTenantTestCase):
         )
 
         assert reponse.status_code == 400
-        assert "le reste est maintenant de 18.00 €" in reponse.content.decode()
+        assert "le reste est maintenant de 18,00\u00a0€" in reponse.content.decode()
         self._verifier_que_rien_n_est_ecrit(vente)
 
     def test_offrir_le_reste_a_zero_est_refuse(self):

@@ -11,7 +11,8 @@ Affiche l'essentiel du rapport stocke dans la J (`comptabilite.ClotureCaisse`) :
 - un bloc total a gauche (chiffre d'affaires TTC), le bouton « Imprimer un
   duplicata » a droite (CaisseViewSet.imprimer_duplicata_z) ;
 - le chiffre d'affaires, les encaissements par moyen (argent, cashless), le tiroir
-  (caisse especes), chacun dans un mini-tableau ;
+  (caisse especes), les additions restees ouvertes (s'il en reste), chacun dans un
+  mini-tableau ;
 - la phrase de reconciliation ;
 - un seul geste de sortie en bas : « Fermer la caisse ».
 Aucun retour en arriere (le header arrive en hx-swap-oob, sans bouton retour), aucun
@@ -78,6 +79,12 @@ ecrits a la francaise, aucune regle d'affichage n'est recopiee ici.
       {% endif %}
       {% if section_caisse_especes %}
         {% include "laboutik/partial/_section_du_rapport_caisse.html" with section=section_caisse_especes testid="cloture-caisse-especes" %}
+      {% endif %}
+      {# Les additions gardees ouvertes a la cloture (« Clôturer en gardant ») : #}
+      {# absente quand il n'en reste aucune. #}
+      {# / Bills kept open at closure; absent when none remain. #}
+      {% if section_additions_ouvertes %}
+        {% include "laboutik/partial/_section_du_rapport_caisse.html" with section=section_additions_ouvertes testid="cloture-additions-ouvertes" %}
       {% endif %}
     </div>
 

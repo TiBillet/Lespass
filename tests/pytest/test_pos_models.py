@@ -451,6 +451,15 @@ def test_create_test_pos_data_command(tenant):
     # / Mock FedowAPI: since card wallet resolution now goes through Fedow (source of
     # truth), any command path resolving a card wallet would hit the real Fedow. We
     # return a fake ephemeral wallet so the command runs without network access.
+    #
+    # « Table 2 » est d'abord rendue ephemere et archivee : la commande doit la
+    # remettre definitive et visible (une table du meme nom a pu etre creee ainsi).
+    # / "Table 2" is made temporary and archived first: the command must restore it.
+    with schema_context(TENANT_SCHEMA):
+        from laboutik.models import Table as TableAvantLaCommande
+        TableAvantLaCommande.objects.filter(name='Table 2').update(
+            ephemere=True, archive=True
+        )
     with mock.patch('laboutik.views.FedowAPI') as MockAPI:
         MockAPI.return_value.NFCcard.card_tag_id_retrieve.return_value = {
             'wallet_uuid': str(uuid_module_top.uuid4()),
@@ -488,6 +497,32 @@ def test_create_test_pos_data_command(tenant):
         assert pdv_bar.products.count() > 0, "PdV 'Bar' doit avoir des produits"
         assert pdv_bar.products.filter(categorie_pos=cat_softs).exists(), "PdV 'Bar' doit vendre un article de la categorie Softs"
         assert pdv_resto.products.count() > 0, "PdV 'Restaurant' doit avoir des produits"
+
+        # --- Le Restaurant porte le mode tables ---
+        # Il s'ouvre sur la grille des tables et prend des commandes. Les trois tables
+        # de la demo sont dans la categorie « Salle ».
+        # / The Restaurant POS carries the table mode; demo tables are in "Salle".
+        from laboutik.models import Table
+        assert pdv_resto.service_direct is False, "PdV 'Restaurant' : mode tables"
+        assert pdv_resto.accepte_commandes is True, "PdV 'Restaurant' prend des commandes"
+        for nom_de_la_table in ['Table 1', 'Table 2', 'Table 3']:
+            table_de_demo = Table.objects.get(name=nom_de_la_table)
+            assert table_de_demo.categorie.name == 'Salle', (
+                f"'{nom_de_la_table}' doit etre dans la categorie 'Salle'"
+            )
+            assert table_de_demo.ephemere is False, f"'{nom_de_la_table}' : definitive"
+            assert table_de_demo.archive is False, f"'{nom_de_la_table}' : visible"
+
+        # --- Plus de « Terrasse » ni de « Mix » visibles ---
+        # La demo garde Bar, Restaurant, Accueil Festival et Adhesions. Une base plus
+        # ancienne garde les deux autres (des ventes y pointent), mais caches.
+        # / No visible "Terrasse" or "Mix": older databases keep them, hidden.
+        points_de_vente_retires_visibles = PointDeVente.objects.filter(
+            name__in=['Terrasse', 'Mix'], hidden=False
+        )
+        assert not points_de_vente_retires_visibles.exists(), (
+            "Les PdV 'Terrasse' et 'Mix' ne doivent plus etre visibles"
+        )
 
         # --- PV Adhesion (type ADHESION, charge auto les produits adhesion) ---
         # / Membership POS (ADHESION type, auto-loads membership products)

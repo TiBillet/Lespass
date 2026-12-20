@@ -7,14 +7,14 @@ LOCALISATION : laboutik/templates/laboutik/partial/hx_sortie_succes.html
 Style : static/css/sortie_de_caisse.css (.sortie-succes*)
 
 Vue : CaisseViewSet.creer_sortie_de_caisse (POST reussi) → #ventes-zone.
-Contexte : montant_euros, params_ventes.
+Contexte : montant_a_la_francaise, params_ventes.
 Le header garde « Sortie de caisse » et son retour vers Ventes (swap OOB precedent).
 {% endcomment %}
 <div class="ventes-body" data-testid="sortie-succes">
   <div class="ventes-view">
     <div class="sortie-succes" role="status">
       <span class="sortie-succes-lbl">{% translate "Sortie de caisse enregistrée" %}</span>
-      <b class="sortie-succes-val">{{ montant_euros }} €</b>
+      <b class="sortie-succes-val">{{ montant_a_la_francaise }}</b>
     </div>
     <button type="button" class="sortie-succes-retour"
             hx-get="{% url 'laboutik-caisse-recap_en_cours' %}?{{ params_ventes }}"

@@ -1240,7 +1240,7 @@ def ouvrir_la_caisse_comme_caissier_de_demo(page):
     """
     Ouvre la caisse par la vraie interface, en badgeant la carte du « Caissier Démo »
     (responsable de démo créé par create_test_pos_data : mode gérant, mode recharge,
-    7 points de vente, carte primaire DEMO_TAGID_CM). En mode recharge, il n'est pas
+    tous les points de vente de la démo, carte primaire DEMO_TAGID_CM). En mode recharge, il n'est pas
     dans la liste : il ouvre seulement par sa carte. Le badge passe par le lecteur
     simulé du mode démo (saisie du tag, validée par Entrée).
     Le responsable est rangé dans la session du navigateur : les requêtes suivantes

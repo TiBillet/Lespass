@@ -1,8 +1,10 @@
 """
 Cree des donnees de test POS pour un lieu (par defaut : lespass).
-Categories, produits avec tarifs, points de vente, et cartes primaires (si TEST=1).
+Categories, produits avec tarifs, points de vente, tables de restaurant, et cartes
+primaires (si TEST=1).
 / Creates test POS data for a venue (default: lespass).
-Categories, products with prices, points of sale, and primary cards (if TEST=1).
+Categories, products with prices, points of sale, restaurant tables, and primary cards
+(if TEST=1).
 
 LOCALISATION : laboutik/management/commands/create_test_pos_data.py
 
@@ -37,6 +39,8 @@ from fedow_connect.fedow_api import CarteInconnueDeFedow
 from laboutik.carte_primaire_ancien_fedow import declarer_la_carte_primaire_a_l_ancien_fedow
 from laboutik.models import (
     CartePrimaire,
+    CategorieTable,
+    Table,
     ResponsableCaisse,
     CompteComptable,
     PointDeVente,
@@ -1063,12 +1067,16 @@ class Command(BaseCommand):
                     "poid_liste": 0,
                 },
             )
+            # Restaurant : le point de vente du mode tables. Il n'est pas en service
+            # direct : la caisse s'ouvre sur la grille des tables, et il prend des
+            # commandes (additions de table).
+            # / Restaurant: the table-mode POS. Opens on the table grid, takes orders.
             pdv_restaurant, _ = PointDeVente.objects.update_or_create(
                 name="Restaurant",
                 defaults={
                     "icon": "restaurant",
                     "comportement": PointDeVente.DIRECT,
-                    "service_direct": True,
+                    "service_direct": False,
                     "afficher_les_prix": True,
                     "accepte_especes": True,
                     "accepte_carte_bancaire": True,
@@ -1077,19 +1085,50 @@ class Command(BaseCommand):
                     "poid_liste": 1,
                 },
             )
-            pdv_terrasse, _ = PointDeVente.objects.update_or_create(
-                name="Terrasse",
-                defaults={
-                    "icon": "beach_access",
-                    "comportement": PointDeVente.DIRECT,
-                    "service_direct": False,
-                    "afficher_les_prix": True,
-                    "accepte_especes": True,
-                    "accepte_carte_bancaire": True,
-                    "accepte_cheque": False,
-                    "accepte_commandes": True,
-                    "poid_liste": 2,
-                },
+
+            # --- Points de vente retires de la demo ---
+            # La demo garde quatre points de vente : Bar, Restaurant, Accueil
+            # Festival (billetterie) et Adhesions. « Terrasse » et « Mix » ne sont plus
+            # crees. Dans une base qui les a deja, des ventes peuvent pointer vers eux :
+            # on ne les supprime pas, on les cache de l'ecran de choix de la caisse.
+            # / The demo keeps four POS. "Terrasse" and "Mix" are no longer created.
+            #   An existing database may have sales on them: hide them, never delete.
+            PointDeVente.objects.filter(name__in=["Terrasse", "Mix"]).update(
+                hidden=True
+            )
+
+            # --- Tables definitives de la demo (mode restaurant) ---
+            # Le point de vente « Restaurant » prend des commandes : il affiche toutes
+            # les tables non archivees du lieu. Trois tables definitives, dans une
+            # categorie « Salle », pour tester a la main les additions de table, le
+            # partage et la cloture. get_or_create par nom : relancer la commande ne
+            # cree pas de doublon et ne touche pas au statut d'une table deja occupee.
+            # Le update() range dans « Salle » les tables d'une base plus ancienne, et
+            # les rend definitives et visibles (une table du meme nom a pu etre creee
+            # ephemere ou archivee), sans toucher a leur statut.
+            # / Definitive demo tables (restaurant mode), idempotent by name.
+            categorie_des_tables_de_la_salle, _ = CategorieTable.objects.get_or_create(
+                name="Salle",
+                defaults={"icon": "restaurant"},
+            )
+            noms_des_tables_de_demo = ["Table 1", "Table 2", "Table 3"]
+            for poids_de_la_table, nom_de_la_table in enumerate(noms_des_tables_de_demo):
+                Table.objects.get_or_create(
+                    name=nom_de_la_table,
+                    defaults={
+                        "categorie": categorie_des_tables_de_la_salle,
+                        "poids": poids_de_la_table,
+                        "statut": Table.LIBRE,
+                        "ephemere": False,
+                    },
+                )
+            Table.objects.filter(name__in=noms_des_tables_de_demo).update(
+                categorie=categorie_des_tables_de_la_salle,
+                ephemere=False,
+                archive=False,
+            )
+            self.stdout.write(
+                f"  Tables de demo : {', '.join(noms_des_tables_de_demo)}"
             )
 
             # EN SOMMEIL : le point de vente Cashless n'est plus cree. Les recharges
@@ -1149,14 +1188,10 @@ class Command(BaseCommand):
             )
             pdv_adhesion.products.add(*produits_adhesion)
 
-            # PV Mix : article classique (Biere) + recharge (Recharge 10€) + 1 adhesion dediee.
-            # Sert a tester les paniers mixtes (VT + RE + AD dans le meme panier).
-            # On cree UN produit adhesion dedie "Adhesion Test Mix" pour ne pas
-            # ratisser les centaines d'adhesions du tenant.
-            # / Mix POS: classic article (Beer) + top-up (Recharge 10€) + 1 dedicated membership.
-            # Used to test mixed carts (VT + RE + AD in the same cart).
-            # We create ONE dedicated membership product "Adhesion Test Mix" to avoid
-            # pulling in hundreds of tenant memberships.
+            # Produit adhesion de demo « Adhesion Test Mix » : les ventes de demo (plus
+            # bas, mode TEST) en vendent deux. Le PV Adhesions le charge avec les
+            # autres produits adhesion publies.
+            # / Demo membership product, sold by the demo sales below (TEST mode).
             produit_adhesion_mix, created_adh_mix = Product.objects.get_or_create(
                 name="Adhesion Test Mix",
                 defaults={
@@ -1175,49 +1210,6 @@ class Command(BaseCommand):
                 self.stdout.write(
                     f"  Produit adhesion Mix cree : {produit_adhesion_mix.name}"
                 )
-
-            pdv_mix, _ = PointDeVente.objects.update_or_create(
-                name="Mix",
-                defaults={
-                    "icon": "blender",
-                    "comportement": PointDeVente.DIRECT,
-                    "service_direct": True,
-                    "afficher_les_prix": True,
-                    "accepte_especes": True,
-                    "accepte_carte_bancaire": True,
-                    "accepte_cheque": False,
-                    "accepte_commandes": False,
-                    "poid_liste": 5,
-                },
-            )
-            # Produits du PV Mix : Biere (VT) + Recharge 10€ (RE) + Adhesion Test Mix (AD)
-            # .set() remplace tout le M2M — pas d'accumulation entre les runs.
-            # / Mix POS products: Beer (VT) + Recharge 10€ (RE) + Adhesion Test Mix (AD)
-            # .set() replaces the whole M2M — no accumulation between runs.
-            produit_biere = Product.objects.filter(
-                name="Biere", methode_caisse=Product.VENTE
-            ).first()
-            # Le produit recharge EUR est cree par le signal Asset (ex: "Recharge Monnaie locale")
-            # / The EUR top-up product is created by the Asset signal (e.g. "Recharge Monnaie locale")
-            produit_recharge_eur_mix = Product.objects.filter(
-                methode_caisse=Product.RECHARGE_EUROS,
-            ).first()
-            produits_mix = [
-                p
-                for p in [produit_biere, produit_recharge_eur_mix, produit_adhesion_mix]
-                if p
-            ]
-            pdv_mix.products.set(produits_mix)
-
-            # Attacher Machine 3D et Pin's au PV Mix (produits non-fiduciaires)
-            # Utilise add() plutot que set() pour ne pas ecraser les produits deja definis.
-            # / Attach Machine 3D and Pin's to Mix POS (non-fiduciary products)
-            # Uses add() rather than set() to avoid overwriting already-defined products.
-            if produit_machine_3d:
-                pdv_mix.products.add(produit_machine_3d)
-            if produit_pins:
-                pdv_mix.products.add(produit_pins)
-            self.stdout.write("  Produits TIM/FID attachés au PV Mix")
 
             # --- Couleur des articles : celle de leur categorie ---
             # Un article sans couleur propre prend la couleur de sa categorie
@@ -1253,6 +1245,9 @@ class Command(BaseCommand):
             # No need to create ticket Products here — demo_data_v2 events
             # provide articles automatically.
             # M2M articles (Beer, Water) are loaded in addition.
+            produit_biere = Product.objects.filter(
+                name="Biere", methode_caisse=Product.VENTE
+            ).first()
             produit_eau = Product.objects.filter(
                 name="Eau", methode_caisse=Product.VENTE
             ).first()
@@ -1291,7 +1286,14 @@ class Command(BaseCommand):
                 ]
             )
             restaurant_products = all_pos_products.filter(
-                categorie_pos__in=[categorie_restauration, categorie_boissons_chaudes]
+                categorie_pos__in=[
+                    categorie_softs,
+                    categorie_restauration,
+                    categorie_boissons_chaudes,
+                    categorie_alcools,
+                    categorie_snacks,
+                    categorie_consigne,
+                ]
             )
             # Les produits cashless sont geres par le signal Asset, pas par .set()
             # / Cashless products are managed by the Asset signal, not by .set()
@@ -1299,23 +1301,19 @@ class Command(BaseCommand):
             # Bar : softs, alcools, snacks, consigne
             # / Bar: softs, alcohols, snacks, deposit
             pdv_bar.products.set(bar_products)
+            # Bar : aussi les ventes hors argent de la demo, « Machine 3D » (vendue en
+            # temps) et « Pin's TiBillet » (vendu en points). Ajoutes APRES le .set()
+            # ci-dessus, qui remplace tout le M2M a chaque lancement.
+            # / Bar: also the demo non-money sales (time, points), added after .set().
+            if produit_machine_3d:
+                pdv_bar.products.add(produit_machine_3d)
+            if produit_pins:
+                pdv_bar.products.add(produit_pins)
 
-            # Restaurant : plats et boissons chaudes
-            # / Restaurant: dishes and hot drinks
+            # Restaurant : les plats, les boissons chaudes et tout ce que vend le bar.
+            # Une table commande a manger et a boire.
+            # / Restaurant: dishes, hot drinks and everything the bar sells.
             pdv_restaurant.products.set(restaurant_products)
-
-            # Terrasse : tout sauf les boissons chaudes et cashless
-            # / Terrasse: everything except hot drinks and cashless
-            terrasse_products = all_pos_products.filter(
-                categorie_pos__in=[
-                    categorie_softs,
-                    categorie_restauration,
-                    categorie_alcools,
-                    categorie_snacks,
-                    categorie_consigne,
-                ]
-            )
-            pdv_terrasse.products.set(terrasse_products)
 
             # EN SOMMEIL : les recharges ne sont plus rattachees au point de vente Cashless. Les recharges
             # et le vidage de carte se font depuis le bouton « check carte », sur
@@ -1348,9 +1346,7 @@ class Command(BaseCommand):
                 f"  Points de vente : "
                 f"{pdv_bar} ({bar_products.count()} produits), "
                 f"{pdv_restaurant} ({restaurant_products.count()} produits), "
-                f"{pdv_terrasse} ({terrasse_products.count()} produits), "
                 f"{pdv_adhesion} ({pdv_adhesion.products.count()} produits), "
-                f"{pdv_mix} ({pdv_mix.products.count()} produits), "
                 f"{pdv_festival} ({pdv_festival.products.count()} produits)"
             )
 
@@ -1429,9 +1425,7 @@ class Command(BaseCommand):
                 [
                     pdv_bar,
                     pdv_restaurant,
-                    pdv_terrasse,
                     pdv_adhesion,
-                    pdv_mix,
                     pdv_festival,
                 ]
             )
@@ -1471,9 +1465,7 @@ class Command(BaseCommand):
                     "points_de_vente": [
                         pdv_bar,
                         pdv_restaurant,
-                        pdv_terrasse,
                         pdv_adhesion,
-                        pdv_mix,
                         pdv_festival,
                     ],
                 },
@@ -1485,7 +1477,7 @@ class Command(BaseCommand):
                     "edit_mode": True,
                     "mode_recharge": True,
                     "carte_nfc_obligatoire": True,
-                    "points_de_vente": [pdv_bar, pdv_restaurant, pdv_terrasse],
+                    "points_de_vente": [pdv_bar, pdv_restaurant],
                 },
                 {
                     "tag_id": settings.DEMO_TAGID_CM_BENEVOLE,

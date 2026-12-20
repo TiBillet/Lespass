@@ -272,7 +272,7 @@
   cursor: pointer;
 }
 
-.partage-facon[aria-selected="true"] {
+.partage-facon[aria-pressed="true"] {
   background-color: var(--surface-3);
   color: var(--text);
 }

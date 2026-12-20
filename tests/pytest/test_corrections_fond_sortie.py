@@ -473,9 +473,10 @@ class TestCorrectionsFondSortie(FastTenantTestCase):
 
         response = self.c.get('/laboutik/caisse/fond-de-caisse/')
         assert response.status_code == 200
-        # Le template contient le montant en euros
-        # / The template contains the amount in euros
-        assert '150.00' in response.content.decode()
+        # Le template contient le montant en euros, ecrit a la francaise
+        # (virgule, espace insecable avant le symbole).
+        # / The template contains the amount in euros, French style.
+        assert '150,00\u00a0€' in response.content.decode()
 
     def test_fond_de_caisse_post(self):
         """POST fond de caisse : montant mis a jour en base.

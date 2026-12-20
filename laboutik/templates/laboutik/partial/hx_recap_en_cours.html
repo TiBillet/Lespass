@@ -60,6 +60,30 @@ COMMUNICATION :
         <p class="ventes-vide" data-testid="recap-aucune-vente">
           {% translate "Aucune vente depuis la dernière clôture" %}
         </p>
+        {# Une addition ou une vente en pause reste ouverte, sans vente reglee : #}
+        {# la cloture permet de l'abandonner (aucune J n'est creee). #}
+        {# / An open bill or paused sale remains with no settled sale: closing #}
+        {# lets the manager give it up (no J is created). #}
+        {% if il_reste_des_ventes_ouvertes %}
+          <p class="ventes-vide" data-testid="recap-ventes-ouvertes-sans-vente">
+            {% translate "Des additions ou des ventes en pause restent ouvertes. La clôture permet de les garder ou de les abandonner." %}
+          </p>
+          <div class="kpi-actions-stack" data-testid="actions-caisse">
+            {% if card.mode_gerant %}
+              <button type="button" class="kpi-block kpi-action kpi-action-danger"
+                      onclick="document.getElementById('cloture-modal').hidden = false"
+                      data-testid="btn-cloture-caisse">
+                <span class="kpi-lbl">{% translate "Clôturer toutes les caisses" %}</span>
+              </button>
+            {% else %}
+              <button type="button" class="kpi-block kpi-action kpi-action-neutre"
+                      disabled
+                      data-testid="btn-cloture-caisse-reservee-au-gerant">
+                <span class="kpi-lbl">{% translate "Clôture réservée au mode gérant" %}</span>
+              </button>
+            {% endif %}
+          </div>
+        {% endif %}
       {% else %}
 
         {# ============ CHIFFRES DU HAUT / TOP FIGURES ============ #}
@@ -152,7 +176,7 @@ COMMUNICATION :
             <h3 class="mini-table-title">{% translate "Par moyen de paiement" %}</h3>
             <table data-testid="recap-totaux-moyen">
               <thead>
-                <tr><th>{% translate "Moyen" %}</th><th class="num">{% translate "Montant" %}</th></tr>
+                <tr><th scope="col">{% translate "Moyen" %}</th><th scope="col" class="num">{% translate "Montant" %}</th></tr>
               </thead>
               <tbody>
                 {% for ligne_du_moyen in lignes_par_moyen %}
@@ -172,7 +196,7 @@ COMMUNICATION :
             <h3 class="mini-table-title">{% translate "Par point de vente" %}</h3>
             <table data-testid="recap-par-pv">
               <thead>
-                <tr><th>{% translate "Point de vente" %}</th><th class="num">{% translate "Montant" %}</th></tr>
+                <tr><th scope="col">{% translate "Point de vente" %}</th><th scope="col" class="num">{% translate "Montant" %}</th></tr>
               </thead>
               <tbody>
                 {% for ligne_pv in lignes_par_point_de_vente %}
@@ -194,10 +218,10 @@ COMMUNICATION :
               <table data-testid="recap-tva">
                 <thead>
                   <tr>
-                    <th>{% translate "Taux" %}</th>
-                    <th class="num">{% translate "HT" %}</th>
-                    <th class="num">{% translate "TVA" %}</th>
-                    <th class="num">{% translate "TTC" %}</th>
+                    <th scope="col">{% translate "Taux" %}</th>
+                    <th scope="col" class="num">{% translate "HT" %}</th>
+                    <th scope="col" class="num">{% translate "TVA" %}</th>
+                    <th scope="col" class="num">{% translate "TTC" %}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -222,9 +246,9 @@ COMMUNICATION :
               <table data-testid="recap-offerts">
                 <thead>
                   <tr>
-                    <th>{% translate "Article" %}</th>
-                    <th class="num">{% translate "Quantité" %}</th>
-                    <th class="num">{% translate "Valeur offerte" %}</th>
+                    <th scope="col">{% translate "Article" %}</th>
+                    <th scope="col" class="num">{% translate "Quantité" %}</th>
+                    <th scope="col" class="num">{% translate "Valeur offerte" %}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -235,6 +259,16 @@ COMMUNICATION :
                       <td class="num">{{ offert.valeur }}</td>
                     </tr>
                   {% endfor %}
+                  {# Articles offerts en partie (« Offrir le reste ») : deja comptes #}
+                  {# dans les lignes au-dessus, comme dans le Z et les tickets. #}
+                  {# / Partly offered items: already counted in the rows above. #}
+                  {% if offert_en_partie %}
+                    <tr data-testid="recap-offerts-en-partie">
+                      <td>{% translate "dont offert en partie" %}</td>
+                      <td class="num">{{ offert_en_partie.quantite }}</td>
+                      <td class="num">{{ offert_en_partie.valeur }}</td>
+                    </tr>
+                  {% endif %}
                 </tbody>
               </table>
             </div>
@@ -248,8 +282,8 @@ COMMUNICATION :
               <table data-testid="recap-non-monetaire">
                 <thead>
                   <tr>
-                    <th>{% translate "Monnaie" %}</th>
-                    <th class="num">{% translate "Total" %}</th>
+                    <th scope="col">{% translate "Monnaie" %}</th>
+                    <th scope="col" class="num">{% translate "Total" %}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -316,37 +350,6 @@ COMMUNICATION :
           </div>
         </section>
 
-        {# ============ POPUP CLOTURE / CLOSURE POPUP ============ #}
-        {# Meme condition que le bouton « Clôturer toutes les caisses » #}
-        {# / Same condition as the "Close all registers" button #}
-        {% if card.mode_gerant %}
-        <div class="card-modal" id="cloture-modal" hidden data-testid="cloture-confirmation"
-             role="alertdialog" aria-modal="true" aria-labelledby="cloture-modal-texte">
-          <div class="card-modal-backdrop" onclick="document.getElementById('cloture-modal').hidden = true"></div>
-          <div class="card-modal-box cloture-box">
-            <p class="cloture-text" id="cloture-modal-texte">
-              {% translate "Cette action va clôturer toutes les caisses. Les tables ouvertes seront fermées et les commandes en cours annulées. La clôture est définitive et ne peut pas être annulée." %}
-            </p>
-            <div class="cloture-acts">
-              <button type="button" class="cloture-annuler"
-                      onclick="document.getElementById('cloture-modal').hidden = true"
-                      data-testid="btn-annuler-cloture">
-                {% translate "Annuler" %}
-              </button>
-              <button type="button" class="cloture-confirmer"
-                      hx-post="{% url 'laboutik-caisse-cloturer' %}"
-                      hx-vals='{"uuid_pv": "{{ pv.id }}"}'
-                      hx-target="#ventes-zone"
-                      hx-swap="innerHTML"
-                      data-loading-disable
-                      data-testid="btn-confirmer-cloture">
-                {% translate "Confirmer la clôture" %}
-              </button>
-            </div>
-          </div>
-        </div>
-        {% endif %}
-
         {# Recoit la popup fond de caisse (hx_fond_de_caisse.html) #}
         {# / Receives the cash float popup #}
         <div id="ventes-modal"></div>
@@ -391,6 +394,39 @@ COMMUNICATION :
           }
         </script>
       {% endif %}
+
+        {# ============ POPUP CLOTURE / CLOSURE POPUP ============ #}
+        {# Meme condition que le bouton « Clôturer toutes les caisses » : mode gerant, #}
+        {# et une vente a cloturer ou une addition / vente en pause encore ouverte. #}
+        {# / Same condition as the "Close all registers" button. #}
+        {% if card.mode_gerant %}{% if not aucune_vente or il_reste_des_ventes_ouvertes %}
+        <div class="card-modal" id="cloture-modal" hidden data-testid="cloture-confirmation"
+             role="alertdialog" aria-modal="true" aria-labelledby="cloture-modal-texte">
+          <div class="card-modal-backdrop" onclick="document.getElementById('cloture-modal').hidden = true"></div>
+          <div class="card-modal-box cloture-box">
+            <p class="cloture-text" id="cloture-modal-texte">
+              {% translate "Cette action va clôturer toutes les caisses. S'il reste des additions ouvertes, vous choisirez ensuite de les garder ou de les abandonner. La clôture est définitive et ne peut pas être annulée." %}
+            </p>
+            <div class="cloture-acts">
+              <button type="button" class="cloture-annuler"
+                      onclick="document.getElementById('cloture-modal').hidden = true"
+                      data-testid="btn-annuler-cloture">
+                {% translate "Annuler" %}
+              </button>
+              <button type="button" class="cloture-confirmer"
+                      hx-post="{% url 'laboutik-caisse-cloturer' %}"
+                      hx-vals='{"uuid_pv": "{{ pv.id }}"}'
+                      hx-target="#ventes-zone"
+                      hx-swap="innerHTML"
+                      hx-on::before-request="document.getElementById('cloture-modal').hidden = true"
+                      data-loading-disable
+                      data-testid="btn-confirmer-cloture">
+                {% translate "Confirmer la clôture" %}
+              </button>
+            </div>
+          </div>
+        </div>
+        {% endif %}{% endif %}
     </div>
   </div>
 {% endif %}

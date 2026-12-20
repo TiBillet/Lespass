@@ -99,7 +99,7 @@ Les data-testid sont lus par les tests : ne pas les renommer.
                   </span>
                 </div>
                 {% if article.quantite_restante %}
-                  <div class="partage-stepper" role="group" aria-label="{% blocktrans with article=article.nom %}Quantité de {{ article.nom }} dans cette part{% endblocktrans %}">
+                  <div class="partage-stepper" role="group" aria-label="{% blocktrans with nom=article.nom %}Quantité de {{ nom }} dans cette part{% endblocktrans %}">
                     <button type="button" class="partage-stepper-bt" data-pas="-1"
                             aria-label="{% translate 'Une de moins' %}"
                             data-testid="partage-article-{{ forloop.counter }}-moins">
@@ -132,12 +132,15 @@ Les data-testid sont lus par les tests : ne pas les renommer.
       <div class="partage-part" data-testid="partage-part">
         <h2 class="partage-sous-titre">{% translate "Cette part" %}</h2>
 
-        <div class="partage-facons" role="tablist" aria-label="{% translate 'Comment payer cette part' %}">
+        {# Trois boutons a choix unique : un groupe, et aria-pressed sur le bouton   #}
+        {# choisi. Le script met aria-pressed a jour quand la facon change.           #}
+        {# / Three single-choice buttons: a group, aria-pressed on the chosen one.   #}
+        <div class="partage-facons" role="group" aria-label="{% translate 'Comment payer cette part' %}" data-testid="partage-facons">
           {% if articles_du_partage %}
-            <button type="button" class="partage-facon" role="tab" data-facon="articles" data-testid="partage-facon-articles">{% translate "Articles" %}</button>
+            <button type="button" class="partage-facon" data-facon="articles" aria-pressed="true" data-testid="partage-facon-articles">{% translate "Articles" %}</button>
           {% endif %}
-          <button type="button" class="partage-facon" role="tab" data-facon="montant" data-testid="partage-facon-montant">{% translate "Montant" %}</button>
-          <button type="button" class="partage-facon" role="tab" data-facon="reste" data-testid="partage-facon-reste">{% translate "Le reste" %}</button>
+          <button type="button" class="partage-facon" data-facon="montant" aria-pressed="{% if articles_du_partage %}false{% else %}true{% endif %}" data-testid="partage-facon-montant">{% translate "Montant" %}</button>
+          <button type="button" class="partage-facon" data-facon="reste" aria-pressed="false" data-testid="partage-facon-reste">{% translate "Le reste" %}</button>
         </div>
 
         <p class="partage-aide" data-aide="articles">{% translate "Choisissez les articles à gauche." %}</p>
@@ -278,8 +281,8 @@ Les data-testid sont lus par les tests : ne pas les renommer.
       function mettreAJour() {
         const facon = champFacon.value
         page.dataset.facon = facon
-        page.querySelectorAll('.partage-facon').forEach(function (onglet) {
-          onglet.setAttribute('aria-selected', onglet.dataset.facon === facon ? 'true' : 'false')
+        page.querySelectorAll('.partage-facon').forEach(function (boutonDeFacon) {
+          boutonDeFacon.setAttribute('aria-pressed', boutonDeFacon.dataset.facon === facon ? 'true' : 'false')
         })
         const montant = montantDeLaPart()
         champMontant.value = String(montant)
@@ -291,10 +294,11 @@ Les data-testid sont lus par les tests : ne pas les renommer.
         })
       }
 
-      // Onglets / Tabs
-      page.querySelectorAll('.partage-facon').forEach(function (onglet) {
-        onglet.addEventListener('click', function () {
-          champFacon.value = onglet.dataset.facon
+      // Boutons de facon : « Articles », « Montant », « Le reste »
+      // / Mode buttons: "Articles", "Amount", "The rest"
+      page.querySelectorAll('.partage-facon').forEach(function (boutonDeFacon) {
+        boutonDeFacon.addEventListener('click', function () {
+          champFacon.value = boutonDeFacon.dataset.facon
           mettreAJour()
         })
       })

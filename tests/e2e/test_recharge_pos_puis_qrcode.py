@@ -80,11 +80,12 @@ MONTANT_DE_LA_RECHARGE_CENTIMES = 500
 TAG_DE_LA_CARTE_CLIENT = "E2ERECH1"
 
 # Le point de vente ou la recharge est encaissee. La recharge passe par le bouton
-# « check carte », qui la propose sur tous les points de vente. « Mix » n'est
-# utilise par aucun autre test E2E : le ticket Z de la mesure reste propre.
+# « check carte », qui la propose sur tous les points de vente. Le rapport ne lit
+# que les ventes faites depuis le debut de la mesure : les ventes plus anciennes du
+# « Bar » ne le faussent pas.
 # / The POS where the top-up is cashed. "Check card" offers top-ups on every POS.
-#   No other E2E test uses "Mix": the measured Z ticket stays clean.
-NOM_DU_POINT_DE_VENTE = "Mix"
+#   The report only reads sales since the start of the measure.
+NOM_DU_POINT_DE_VENTE = "Bar"
 
 # La monnaie du comptoir, nommee explicitement. Plusieurs produits de recharge
 # euros coexistent dans le lieu — les tests controlvanne y laissent un asset

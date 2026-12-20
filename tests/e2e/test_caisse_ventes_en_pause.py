@@ -18,8 +18,8 @@ tourner. Ici, de bout en bout :
 / The resume fills the cart with JavaScript that pytest cannot run: tested end to end.
 
 DONNEES :
-Le test cree ses propres objets (idempotent) : le point de vente « Caisse pause E2E »
-(service direct), une « Limonade pause E2E » a un tarif et une « Planche pause E2E » a
+Le test cree ses propres objets (idempotent) et les range sur le point de vente demo
+« Bar » le temps du module (retires au teardown) : une « Limonade pause E2E » a un tarif et une « Planche pause E2E » a
 deux tarifs (Petite, Grande). Il s'appuie sur la carte primaire seedee par
 `create_test_pos_data`, et efface les ventes en pause de ce point de vente avant chaque test.
 
@@ -37,7 +37,7 @@ from playwright.sync_api import expect
 # / Test families: `make e2e-visible <family>` (list: make help, or pytest.ini).
 pytestmark = [pytest.mark.caisse]
 
-NOM_DU_POINT_DE_VENTE = "Caisse pause E2E"
+NOM_DU_POINT_DE_VENTE = "Bar"
 
 # La carte primaire du caissier, seedee par `create_test_pos_data`.
 # / The cashier's primary card, seeded by create_test_pos_data.
@@ -65,10 +65,7 @@ def caisse_pause(django_shell, ensure_pos_data):
         "from decimal import Decimal\n"
         "from BaseBillet.models import Price, Product\n"
         "from laboutik.models import ResponsableCaisse, PointDeVente\n"
-        f"pv, _c = PointDeVente.objects.get_or_create(name='{NOM_DU_POINT_DE_VENTE}',"
-        " defaults={'comportement': PointDeVente.DIRECT, 'service_direct': True,"
-        " 'afficher_les_prix': True, 'accepte_especes': True,"
-        " 'accepte_carte_bancaire': True})\n"
+        f"pv = PointDeVente.objects.get(name='{NOM_DU_POINT_DE_VENTE}')\n"
         # Limonade : un seul tarif -> tuile simple, ligne « produit »
         # / Lemonade: a single rate -> simple tile, "product" line
         "limonade, _c = Product.objects.get_or_create(name='Limonade pause E2E',"
@@ -103,7 +100,16 @@ def caisse_pause(django_shell, ensure_pos_data):
         pytest.fail(
             f"Responsable de la carte {TAG_DE_LA_CARTE_PRIMAIRE} introuvable (seed)."
         )
-    return donnees
+    yield donnees
+
+    # Teardown : les articles du test quittent le Bar (le menu reste propre).
+    # / Teardown: the test items leave the Bar.
+    django_shell(
+        "from BaseBillet.models import Product\n"
+        "from laboutik.models import PointDeVente\n"
+        f"pv = PointDeVente.objects.get(name='{NOM_DU_POINT_DE_VENTE}')\n"
+        f"pv.products.remove(*Product.objects.filter(uuid__in=['{donnees['limonade']}', '{donnees['planche']}']))\n"
+    )
 
 
 @pytest.fixture

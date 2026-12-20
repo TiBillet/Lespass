@@ -240,6 +240,61 @@ class TestAdditionPartagee(FastTenantTestCase):
         self.assertIn("Burger test partage", html)
         self.assertNotIn("card-modal", html)
 
+    def test_ouvrir_nomme_chaque_stepper_par_son_article(self):
+        """Le lecteur d'ecran entend le nom de l'article sur chaque stepper : le
+        groupe porte « Quantité de Burger test partage dans cette part ».
+        / Each stepper group is named after its article for screen readers."""
+        self._table_a_34_euros()
+
+        reponse = self.client_http.post(
+            "/laboutik/partage/ouvrir/",
+            data={"uuid_pv": str(self.salle.uuid), "id_table": str(self.table.uuid)},
+        )
+
+        html = reponse.content.decode()
+        self.assertEqual(reponse.status_code, 200, html[:500])
+        self.assertIn(
+            'aria-label="Quantité de Burger test partage dans cette part"', html
+        )
+        self.assertNotIn('aria-label="Quantité de  dans cette part"', html)
+
+    def test_ouvrir_les_trois_facons_sont_un_groupe_de_boutons_presses(self):
+        """« Articles », « Montant », « Le reste » : un groupe de boutons a choix
+        unique (role="group", aria-pressed), pas des onglets sans panneau. A
+        l'ouverture d'une table, « Articles » est choisi.
+        / The three modes are a group of pressed buttons; "Articles" is chosen."""
+        self._table_a_34_euros()
+
+        reponse = self.client_http.post(
+            "/laboutik/partage/ouvrir/",
+            data={"uuid_pv": str(self.salle.uuid), "id_table": str(self.table.uuid)},
+        )
+
+        html = reponse.content.decode()
+        self.assertEqual(reponse.status_code, 200, html[:500])
+        self.assertIn(
+            'role="group" aria-label="Comment payer cette part" '
+            'data-testid="partage-facons"',
+            html,
+        )
+        self.assertNotIn('role="tablist"', html)
+        self.assertNotIn('role="tab"', html)
+        self.assertIn(
+            'data-facon="articles" aria-pressed="true" '
+            'data-testid="partage-facon-articles"',
+            html,
+        )
+        self.assertIn(
+            'data-facon="montant" aria-pressed="false" '
+            'data-testid="partage-facon-montant"',
+            html,
+        )
+        self.assertIn(
+            'data-facon="reste" aria-pressed="false" '
+            'data-testid="partage-facon-reste"',
+            html,
+        )
+
     def test_ouvrir_refuse_une_table_avec_un_panier_en_cours(self):
         """On partage l'addition, pas un panier a moitie commande.
         / The bill is shared, not a half-ordered cart."""
@@ -350,6 +405,21 @@ class TestAdditionPartagee(FastTenantTestCase):
             LigneArticle.objects.filter(uuid_transaction=cle_de_la_part).exists()
         )
         self.assertEqual(resume_de_l_addition(self.table)["reste_centimes"], 2400)
+
+    def test_part_payee_annonce_son_montant_a_la_francaise(self):
+        """Le bandeau de la part payee ecrit le montant comme le reste de la caisse :
+        « Part payée : 10,00 € en espèce. » (virgule, espace insecable), jamais
+        « 10.00 € ».
+        / The paid-part banner writes the amount French style, like the rest of the UI."""
+        self._table_a_34_euros()
+
+        reponse = self._payer_une_part("montant", "espece", 3400, montant=1000)
+
+        html = reponse.content.decode()
+        self.assertEqual(reponse.status_code, 200, html[:500])
+        self.assertIn('data-testid="partage-message-succes"', html)
+        self.assertIn("Part payée : 10,00\u00a0€ en", html)
+        self.assertNotIn("10.00", html)
 
     def test_part_plus_grande_que_le_reste_est_refusee(self):
         """50 € sur une addition de 34 € : refus, rien n'est ecrit.

@@ -960,8 +960,9 @@ class TestRestoAdditionTable(FastTenantTestCase):
         reponse = self.client_http.post("/laboutik/paiement/payer/", data=donnees)
 
         self.assertEqual(reponse.status_code, 400)
-        self.assertIn("14.00", reponse.content.decode())
-        self.assertIn("28.00", reponse.content.decode())
+        # Les montants sont ecrits a la francaise, comme le reste de la caisse.
+        # / Amounts are written French style, like the rest of the register.
+        self.assertIn("14,00\u00a0€ → 28,00\u00a0€", reponse.content.decode())
         self.assertEqual(Vente.objects.get().statut, Vente.Statut.EN_ATTENTE)
 
     def test_un_paiement_sans_total_annonce_est_refuse(self):

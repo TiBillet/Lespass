@@ -673,19 +673,19 @@ def test_une_autre_caisse_en_mode_edition_attend_terminer(
 # Écran restaurant : le même mode édition que le service direct
 # Restaurant screen: the same edit mode as direct service
 # --------------------------------------------------------------------------
-# « Terrasse » (seed create_test_pos_data) n'est pas en service direct : la caisse
+# « Restaurant » (seed create_test_pos_data) n'est pas en service direct : la caisse
 # s'ouvre sous la grille des tables. Le gabarit est le même que celui du service
 # direct (views/common_user_interface.html) : il charge mode_edition.js.
-# / "Terrasse" has no direct service: the POS opens under the table grid.
+# / "Restaurant" has no direct service: the POS opens under the table grid.
 
-NOM_DU_POINT_DE_VENTE_RESTAURANT = "Terrasse"
+NOM_DU_POINT_DE_VENTE_RESTAURANT = "Restaurant"
 
 
 def ouvrir_l_ecran_restaurant_sans_table(page, pos_page):
     """
-    Ouvre la caisse « Terrasse », puis « Continuer sans table » : la grille des
+    Ouvre la caisse « Restaurant », puis « Continuer sans table » : la grille des
     tables disparaît, l'écran de vente reste.
-    / Opens the "Terrasse" POS, then "Continue without table".
+    / Opens the "Restaurant" POS, then "Continue without table".
     """
     pos_page(page, NOM_DU_POINT_DE_VENTE_RESTAURANT)
     grille_des_tables = page.locator('[data-testid="resto-tables-screen"]')

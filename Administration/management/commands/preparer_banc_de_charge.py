@@ -66,15 +66,13 @@ DOMAINE_DU_BANC = os.environ.get("DOMAIN", "tibillet.banc")
 REPARTITION_DES_TERMINAUX = [
     # (nom du point de vente cree par create_test_pos_data, part du total, role)
     ("Bar", 0.50, "vente"),
-    ("Restaurant", 0.15, "vente"),
-    ("Terrasse", 0.10, "vente"),
+    ("Restaurant", 0.25, "vente"),
     # Les recharges se font par le bouton « check carte », sur n'importe quel point
     # de vente : le point de vente Cashless n'existe plus. L'accueil recharge.
     # / Top-ups go through "check card" on any POS: the welcome desk tops up.
     # ("Cashless", 0.10, "recharge"),
     ("Accueil Festival", 0.10, "recharge"),
     ("Accueil Festival", 0.10, "vente"),
-    ("Mix", 0.05, "vente"),
 ]
 
 

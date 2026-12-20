@@ -72,7 +72,7 @@ from datetime import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from django.utils.translation import gettext, ngettext
+from django.utils.translation import gettext, ngettext, pgettext
 
 from AuthBillet.models import TibilletUser
 from BaseBillet.models import Configuration, PaymentMethod
@@ -1561,7 +1561,12 @@ def _section_additions_ouvertes(rapport):
                 gettext("Par addition"),
                 "additions-ouvertes-par-addition",
                 [
-                    gettext("Addition"),
+                    # Contexte « additions ouvertes » obligatoire : le mot seul
+                    # « Addition » est déjà traduit « Ajout » par l'admin de Django
+                    # (journal des actions), et cette traduction s'afficherait ici.
+                    # / Context required: Django admin translates bare "Addition"
+                    #   as "Ajout" (action log).
+                    pgettext("additions ouvertes", "Addition"),
                     gettext("Total"),
                     gettext("Déjà reçu"),
                     gettext("Reste dû"),
