@@ -2575,7 +2575,7 @@ def test_declaration_adherent_refusee_apres_debit_legacy_journalisee(lieu, caplo
     contenu_de_la_reponse = html.unescape(reponse.content.decode())
     assert 'data-testid="alerte-messages"' in contenu_de_la_reponse
     assert "alerte-box--error" in contenu_de_la_reponse
-    assert "5.00 €" in contenu_de_la_reponse
+    assert "5,00\xa0€" in contenu_de_la_reponse
 
     # L'incident est journalisé, avec le montant, la carte et l'uuid distant.
     # / The incident is logged with the amount, the card and the remote uuid.

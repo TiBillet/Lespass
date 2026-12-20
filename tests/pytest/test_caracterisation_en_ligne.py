@@ -541,11 +541,12 @@ def test_panier_mixte_paye_une_seule_fois(lieu, django_capture_on_commit_callbac
     # Adhésion : facture, récompense, webhook d'adhésion, envoi à LaBoutik.
     # Billets : un envoi à LaBoutik par ligne (concert, spectacle) ; un webhook et un
     # envoi de billets par réservation (concert, spectacle, atelier).
-    # Ressource : rien.
+    # Ressource : le mail « réservation confirmée » (booking/tasks.py).
     # / Membership: 4 tasks. Tickets: one LaBoutik sale per line, one webhook and one
-    # ticket mail per reservation. Resource: nothing.
+    # ticket mail per reservation. Resource: the "booking confirmed" mail.
     assert sorted(noms_des_taches(taches_du_retour)) == [
         "refill_from_lespass_to_user_wallet_from_price_solded",
+        "send_booking_confirmed_user",
         "send_membership_invoice_to_email",
         "send_sale_to_laboutik",
         "send_sale_to_laboutik",

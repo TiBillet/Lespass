@@ -665,7 +665,7 @@ def test_reseau_qui_refuse_apres_le_debit_fed_le_caissier_est_prevenu(vente):
 
     contenu = reponse.content.decode()
     assert reponse.status_code == 400, contenu[:500]
-    assert "4.00 €" in contenu
+    assert "4,00\xa0€" in contenu
     assert "Ne relancez pas" in contenu or "Do not retry" in contenu
     assert faux_fedow.transaction.to_place.call_count == 1
     assert not Membership.objects.filter(price=vente.adhesion.tarif).exists()

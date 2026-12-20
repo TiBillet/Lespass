@@ -647,16 +647,20 @@ def test_une_vente_corrigee_compte_dans_son_nouveau_moyen(tenant):
     nets_apres = None
     montant_de_la_vente = None
     with tenant_context(tenant):
+        # Le compte des règlements se pose AVANT le filtre sur le moyen : posé après,
+        # il ne compterait que les règlements en espèces, et une vente espèces + CB
+        # passerait pour une vente en espèces seulement.
+        # / Count settlements BEFORE filtering on the method, else only cash ones count.
         vente_en_especes = (
-            Vente.objects.filter(
+            Vente.objects.annotate(nombre_de_reglements=Count("reglements"))
+            .filter(
                 statut=Vente.Statut.REGLEE,
                 nature=Vente.Nature.VENTE,
                 unite="EUR",
                 reglements__moyen=PaymentMethod.CASH,
+                nombre_de_reglements=1,
             )
             .exclude(ventes_derivees__nature=Vente.Nature.CORRECTION)
-            .annotate(nombre_de_reglements=Count("reglements"))
-            .filter(nombre_de_reglements=1)
             .first()
         )
         if vente_en_especes is None:

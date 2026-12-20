@@ -212,7 +212,6 @@ REGLES_POSTGRES = {
         "mollie_api_key": "vide",
     },
     "BaseBillet_ghostconfig": {"ghost_key": "vide"},
-    "BaseBillet_formbricksconfig": {"api_key": "vide"},
     "BaseBillet_brevoconfig": {"api_key": "vide"},
     "BaseBillet_webhook": {
         # Une URL de webhook porte souvent un jeton secret.
@@ -385,9 +384,6 @@ COLONNES_VUES_ET_LAISSEES = {
     # / Foreign keys to an RSA key row (the key itself is emptied).
     ("AuthBillet_tibilletuser", "rsa_key_id"),
     ("BaseBillet_event", "rsa_key_id"),
-    # Adresse du serveur Formbricks, pas un secret.
-    # / Formbricks server address, not a secret.
-    ("BaseBillet_formbricksconfig", "api_host"),
     # Cle d'idempotence d'une vente : un identifiant, pas un secret.
     # / Sale idempotency key: an identifier, not a secret.
     ("BaseBillet_lignearticle", "idempotency_key"),

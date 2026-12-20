@@ -287,20 +287,34 @@ def test_la_page_tireuses_tient_sur_une_page_avec_le_bouton_gerer(
     / The Taps module page: one page without tabs, and a "Manage the taps" button
     opening in a new tab.
 
-    Le module tireuse doit être actif sur le lieu : le test le lit sans le modifier.
-    / The taps module must be on; read, never changed.
+    Le test allume le module tireuse du lieu, puis remet la valeur d'avant.
+    / The test turns the taps module on, then restores the previous value.
     """
     tenant, _domaine, _utilisateur = lieu_et_superadmin
+
+    # On écrit avec update() et pas save() : save() de Configuration peut appeler
+    # Stripe (vérification du SEPA). clear_cache() est obligatoire : get_solo() lit
+    # le cache, qui garderait l'ancienne valeur.
+    # / update() avoids save() (it may call Stripe); clear_cache() so get_solo() sees it.
     with tenant_context(tenant):
-        tireuses_actives = Configuration.get_solo().module_tireuse
-    if not tireuses_actives:
-        pytest.fail("Le lieu 'lespass' doit avoir le module tireuse actif.")
+        module_tireuse_avant_le_test = Configuration.get_solo().module_tireuse
+        Configuration.objects.update(module_tireuse=True)
+        Configuration.clear_cache()
 
-    reponse = navigateur.get(reverse("staff_admin:page_de_module", args=["tireuses"]))
-    contenu = reponse.content.decode()
+    try:
+        reponse = navigateur.get(
+            reverse("staff_admin:page_de_module", args=["tireuses"])
+        )
+        contenu = reponse.content.decode()
 
-    assert reponse.status_code == 200
-    assert 'data-testid="module-tab-categories"' not in contenu
-    assert 'data-testid="module-page-gerer-tireuses"' in contenu
-    assert 'href="/controlvanne/kiosk/"' in contenu
-    assert 'target="_blank"' in contenu
+        assert reponse.status_code == 200
+        assert 'data-testid="module-tab-categories"' not in contenu
+        assert 'data-testid="module-page-gerer-tireuses"' in contenu
+        assert 'href="/controlvanne/kiosk/"' in contenu
+        assert 'target="_blank"' in contenu
+    finally:
+        # Le lieu retrouve son réglage, même si une assertion a échoué.
+        # / The venue gets its setting back, even if an assertion failed.
+        with tenant_context(tenant):
+            Configuration.objects.update(module_tireuse=module_tireuse_avant_le_test)
+            Configuration.clear_cache()
