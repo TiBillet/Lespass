@@ -42,6 +42,9 @@
 # la branche ; MIGRER=1 force la migration, MIGRER=0 la saute (deja faite a la main) ;
 # EXECUTEUR=standard migre un lieu apres l'autre ; COMPLET=1 force la voie avec image
 # meme sans migration.
+# SANS_GROSSE_MAJ=1 : deploie meme si un fichier a geste manuel a change (etape 3), sans
+# recreer le conteneur. Le venv et les confs de prod restent les anciens : le controle du
+# code tourne alors AUSSI dans lespass_django (etape 6), avec retour arriere s'il echoue.
 # PREVENIR_PAR_MAIL=1 (pose par make update_nuit) : a la fin, un mail a ADMIN_EMAIL dit si
 # la mise a jour a reussi, echoue ou n'avait rien a faire (gestionnaire de sortie
 # a_la_sortie, commande manage.py mail_mise_a_jour).
@@ -334,8 +337,37 @@ if ! git merge-base --is-ancestor "$commit_actuel" "$commit_cible"; then
 fi
 
 fichiers_a_gerer_qui_changent=$(git diff --name-only "$commit_actuel" "$commit_cible" -- "${FICHIERS_A_GERER_A_LA_MAIN[@]}")
-if [ -n "$fichiers_a_gerer_qui_changent" ]; then
+if [ -n "$fichiers_a_gerer_qui_changent" ] && [ "${SANS_GROSSE_MAJ:-0}" = "1" ]; then
     echo "$fichiers_a_gerer_qui_changent"
+    echo "SANS_GROSSE_MAJ=1 : ces fichiers changent, mais le conteneur n'est pas recree. Le venv"
+    echo "et les confs de prod restent les anciens. Le code sera controle dans $CONTENEUR."
+elif [ -n "$fichiers_a_gerer_qui_changent" ]; then
+    echo "$fichiers_a_gerer_qui_changent"
+    # make update ne sait pas faire ce cas. On affiche la procedure a la main (grosse mise
+    # a jour, spec section 3), avec le commit cible deja rempli. Coupure d'environ 1 min.
+    # / make update cannot handle this case: print the manual procedure, target filled in.
+    migrations_de_la_cible=$(git diff --name-only "$commit_actuel" "$commit_cible" -- '*/migrations/*.py')
+    echo "" >&2
+    echo "POUR PASSER OUTRE : grosse mise a jour a la main (coupure d'environ 1 min)." >&2
+    echo "  0. Sur la machine du mainteneur, la release de ${commit_cible:0:12} doit etre poussee (make release)." >&2
+    echo "  1. git merge --ff-only $commit_cible" >&2
+    echo "  2. docker pull $IMAGE && bash scripts/verifier_image_de_release.sh $commit_cible" >&2
+    if [ -n "$migrations_de_la_cible" ]; then
+        echo "  3. Migrations a passer AVANT de recreer le conteneur (dans byobu) :" >&2
+        echo "     ${COMPOSE[*]} run --rm --no-deps --name $CONTENEUR_DE_MAJ $CONTENEUR_DE_MAJ bash -c 'cd /DjangoFiles && poetry run python manage.py migrate_schemas --executor=multiprocessing'" >&2
+    else
+        echo "  3. Aucune migration a passer." >&2
+    fi
+    echo "  4. ${COMPOSE[*]} up -d --no-deps $CONTENEUR   (et lespass_nginx si nginx_prod/ a change)" >&2
+    echo "  5. docker exec lespass_nginx nginx -s reload" >&2
+    echo "  6. MIGRER=0 make update   (remplace les workers et pose les deux marqueurs)" >&2
+    echo "" >&2
+    echo "OU, SANS pull/down/up : SANS_GROSSE_MAJ=1 make update" >&2
+    echo "  Mise a jour normale (avec migration si besoin), sans coupure. Le conteneur n'est pas" >&2
+    echo "  recree : le venv, supervisor, nginx et gunicorn_conf.py restent les anciens. Le code est" >&2
+    echo "  controle avec le venv de prod ; s'il lui manque un paquet, retour a l'ancien commit." >&2
+    echo "  Si poetry.lock a change, le prochain make update s'arretera (venv non conforme) :" >&2
+    echo "  la grosse mise a jour reste a faire." >&2
     arreter "ces fichiers demandent une grosse mise a jour (TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md). Rien n'a ete modifie."
 fi
 
@@ -541,7 +573,11 @@ fi
 echo "== git merge --ff-only"
 git merge --ff-only "$commit_cible"
 
-if [ "$voie" = "courte" ]; then
+# SANS_GROSSE_MAJ=1 : dans la voie avec image, lespass_maj a controle le code avec le venv
+# de l'IMAGE. Les workers, eux, gardent le venv de prod. Le controle tourne donc aussi ici,
+# sinon un paquet absent du venv de prod ferait tomber tout gunicorn a l'etape 7.
+# / SANS_GROSSE_MAJ=1: also check with the prod venv, the one the workers will use.
+if [ "$voie" = "courte" ] || [ "${SANS_GROSSE_MAJ:-0}" = "1" ]; then
     echo "== Controle dans $CONTENEUR (processus neuf)"
     if ! docker exec "${option_terminal[@]}" -w /DjangoFiles -e FAUT_IL_MIGRER=non "$CONTENEUR" \
         bash -c "$COMMANDES_DU_CONTENEUR_DE_MAJ"; then

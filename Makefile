@@ -39,7 +39,7 @@ help:
 	@echo "  make release       MAINTENEUR : construit l'image d'origin/main et la pousse + release GitHub + annonce Discord (REFAIRE_LA_BASE=1 : tout reconstruire ; DEPUIS=<sha> : la 1re fois)"
 	@echo "  make check-release MAINTENEUR : affiche les notes GitHub et le message Discord de la prochaine release, sans rien publier"
 	@echo "  make env           PROD : cree le .env (secrets generes, A_REMPLIR), les dossiers, et controle le serveur"
-	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image)"
+	@echo "  make update        PROD : mise a jour sans coupure, a toute heure (release poussee avant s'il y a une migration ; COMPLET=1 : voie avec image ; SANS_GROSSE_MAJ=1 : sans recreer le conteneur)"
 	@echo "  make update_nuit   PROD : programme make update a 02:05 avec at, cible figee maintenant, image verifiee, mail de fin (MIGRER, EXECUTEUR, COMPLET transmis)"
 	@echo "  make check         PROD : la derniere sauvegarde borg est-elle restaurable ? (fraicheur, contenu, dump lu en entier)"
 	@echo "  make secours       AUTRE SERVEUR : remonte une sauvegarde dans une copie jetable sans Internet et prouve qu'elle repond (ARCHIVE=<nom>)"

@@ -182,6 +182,13 @@ Release faite avant (avec `REFAIRE_LA_BASE=1` pour mettre aussi le système de l
 6. `MIGRER=0 make update` : remplace les workers (inutile mais sans effet) et pose les deux marqueurs.
 7. Reboot si le noyau a changé.
 
+**Sans pull/down/up : `SANS_GROSSE_MAJ=1 make update`.** Le script ne s'arrête plus sur les
+fichiers à geste manuel et fait une mise à jour normale, sans coupure (avec migration si besoin).
+Le conteneur n'est pas recréé : le venv, supervisor, nginx et `gunicorn_conf.py` restent les
+anciens. Le code est aussi contrôlé dans `lespass_django`, avec le venv de prod (étape 6) :
+s'il lui manque un paquet, retour à l'ancien commit, aucun worker remplacé. Si `poetry.lock` a
+changé, le `make update` suivant s'arrête (venv non conforme) : la grosse mise à jour reste due.
+
 Au premier passage : supprimer l'ancienne image construite sur place (`docker image ls`, image
 `lespass-lespass_django`, `docker rmi`).
 
