@@ -43,8 +43,8 @@
 # EXECUTEUR=standard migre un lieu apres l'autre ; COMPLET=1 force la voie avec image
 # meme sans migration.
 # SANS_GROSSE_MAJ=1 : deploie meme si un fichier a geste manuel a change (etape 3), sans
-# recreer le conteneur. Le venv et les confs de prod restent les anciens : le controle du
-# code tourne alors AUSSI dans lespass_django (etape 6), avec retour arriere s'il echoue.
+# recreer le conteneur, sans release ni docker pull : toujours la voie courte. Le controle
+# du code ET la migration tournent dans lespass_django (etape 6), avec le venv de prod.
 # PREVENIR_PAR_MAIL=1 (pose par make update_nuit) : a la fin, un mail a ADMIN_EMAIL dit si
 # la mise a jour a reussi, echoue ou n'avait rien a faire (gestionnaire de sortie
 # a_la_sortie, commande manage.py mail_mise_a_jour).
@@ -371,9 +371,9 @@ elif [ -n "$fichiers_a_gerer_qui_changent" ]; then
     echo "  6. MIGRER=0 make update   (remplace les workers et pose les deux marqueurs)" >&2
     echo "" >&2
     echo "OU, SANS pull/down/up : SANS_GROSSE_MAJ=1 make update" >&2
-    echo "  Mise a jour normale (avec migration si besoin), sans coupure. Le conteneur n'est pas" >&2
-    echo "  recree : le venv, supervisor, nginx et gunicorn_conf.py restent les anciens. Le code est" >&2
-    echo "  controle avec le venv de prod ; s'il lui manque un paquet, retour a l'ancien commit." >&2
+    echo "  Sans release, sans docker pull, sans coupure. Controle du code et migration dans" >&2
+    echo "  $CONTENEUR, avec le venv de prod ; si l'un echoue, retour a l'ancien commit. Le conteneur" >&2
+    echo "  n'est pas recree : le venv, supervisor, nginx et gunicorn_conf.py restent les anciens." >&2
     echo "  Si poetry.lock a change, le prochain make update s'arretera (venv non conforme) :" >&2
     echo "  la grosse mise a jour reste a faire." >&2
     arreter "ces fichiers demandent une grosse mise a jour (TECH_DOC/SESSIONS/DEPLOIEMENT/SPEC.md). Rien n'a ete modifie."
@@ -431,6 +431,13 @@ echo "Migration : $faut_il_migrer"
 
 voie="image"
 if [ "$faut_il_migrer" = "non" ] && [ "${COMPLET:-0}" != "1" ]; then
+    voie="courte"
+fi
+# SANS_GROSSE_MAJ=1 : ni release ni docker pull, meme avec une migration. Elle tourne
+# alors a l'etape 6, dans lespass_django, APRES le merge : pendant la migration, les
+# anciens workers servent l'ancien code avec les nouveaux gabarits.
+# / SANS_GROSSE_MAJ=1: no release, no pull; the migration runs in lespass_django (step 6).
+if [ "${SANS_GROSSE_MAJ:-0}" = "1" ]; then
     voie="courte"
 fi
 echo "Voie : $voie"
@@ -530,6 +537,9 @@ if [ "$voie" = "image" ]; then
     echo "== docker pull $IMAGE"
     docker pull "$IMAGE"
     if ! controle_de_l_image=$(bash scripts/verifier_image_de_release.sh "$commit_cible" 2>&1); then
+        echo "" >&2
+        echo "POUR PASSER OUTRE, sans release ni docker pull (migration dans $CONTENEUR) :" >&2
+        echo "  SANS_GROSSE_MAJ=1 make update" >&2
         arreter "$controle_de_l_image Lancer make release sur la machine du mainteneur."
     fi
     echo "$controle_de_l_image"
@@ -581,22 +591,25 @@ fi
 echo "== git merge --ff-only"
 git merge --ff-only "$commit_cible"
 
-# SANS_GROSSE_MAJ=1 : dans la voie avec image, lespass_maj a controle le code avec le venv
-# de l'IMAGE. Les workers, eux, gardent le venv de prod. Le controle tourne donc aussi ici,
-# sinon un paquet absent du venv de prod ferait tomber tout gunicorn a l'etape 7.
-# / SANS_GROSSE_MAJ=1: also check with the prod venv, the one the workers will use.
-if [ "$voie" = "courte" ] || [ "${SANS_GROSSE_MAJ:-0}" = "1" ]; then
-    echo "== Controle dans $CONTENEUR (processus neuf)"
-    if ! docker exec "${option_terminal[@]}" -w /DjangoFiles -e FAUT_IL_MIGRER=non "$CONTENEUR" \
-        bash -c "$COMMANDES_DU_CONTENEUR_DE_MAJ"; then
+# Migration dans lespass_django : seulement avec SANS_GROSSE_MAJ=1 (sinon une migration
+# prend toujours la voie avec image). Memes protections que dans lespass_maj (nice,
+# lock_timeout, executeur). Un Ctrl-C interrompt la migration : lancer dans byobu.
+# / Migration inside lespass_django: only with SANS_GROSSE_MAJ=1.
+if [ "$voie" = "courte" ]; then
+    echo "== Controle dans $CONTENEUR (processus neuf), migration : $faut_il_migrer"
+    if ! docker exec "${option_terminal[@]}" -w /DjangoFiles \
+        -e FAUT_IL_MIGRER="$faut_il_migrer" \
+        -e EXECUTEUR="${EXECUTEUR:-multiprocessing}" \
+        -e PGOPTIONS="-c lock_timeout=5s" \
+        "$CONTENEUR" bash -c "$COMMANDES_DU_CONTENEUR_DE_MAJ"; then
         if ! git reset --keep "$commit_actuel"; then
-            arreter "le controle du code cible a echoue, ET le retour a ${commit_actuel:0:12} aussi : git reset --keep $commit_actuel a la main. Aucun worker n'a ete remplace."
+            arreter "le controle ou la migration a echoue, ET le retour a ${commit_actuel:0:12} aussi : git reset --keep $commit_actuel a la main. Aucun worker n'a ete remplace."
         fi
-        arreter "le controle du code cible a echoue. Le dossier servi est revenu a ${commit_actuel:0:12}, aucun worker n'a ete remplace. Corriger, puis relancer make update."
+        arreter "le controle ou la migration a echoue. Le dossier servi est revenu a ${commit_actuel:0:12}, aucun worker n'a ete remplace (une migration deja passee reste passee). Corriger, puis relancer make update."
     fi
-    # Meme regle que dans la voie avec image : MIGRER=0 pose le marqueur.
-    # / Same rule as the image path: MIGRER=0 sets the marker.
-    if [ "${MIGRER:-}" = "0" ]; then
+    # Meme regle que dans la voie avec image : migration faite, ou MIGRER=0, pose le marqueur.
+    # / Same rule as the image path: a done migration, or MIGRER=0, sets the marker.
+    if [ "$faut_il_migrer" = "oui" ] || [ "${MIGRER:-}" = "0" ]; then
         echo "$commit_cible" > "$MARQUEUR_MIGRE"
     fi
 fi
