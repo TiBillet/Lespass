@@ -55,14 +55,31 @@ DELAI_POUR_POSER_LA_CARTE_TIBILLET_EN_SECONDES = 30
 DUREE_D_AFFICHAGE_D_UN_RESULTAT_EN_SECONDES = 5
 SILENCE_QUI_VEUT_DIRE_CARTE_RETIREE_EN_SECONDES = 3
 
-# Les couleurs de l'écran : fond sombre, texte clair, vert (succès), rouge (refus),
-# jaune (attente d'une carte).
-# / Screen colours: dark background, light text, green, red, yellow.
-COULEUR_DU_FOND = "#111827"
-COULEUR_DU_TEXTE = "#F9FAFB"
-COULEUR_DU_SUCCES = "#10B981"
-COULEUR_DE_L_ERREUR = "#F87171"
-COULEUR_DE_L_ATTENTE = "#FBBF24"
+# L'habillage de l'écran, d'après la DA V2 (TECH_DOC/DESIGN/design-V2/) : fond Sable
+# avec les volutes brun-sable, et une carte centrée dont la couleur de marque dit
+# l'étape (Loséyan attente, Violet en cours, Zanana « posez la carte TiBillet »,
+# Chouchou succès, Letchi refus). Les images sont fabriquées une fois pour un écran
+# 1920 × 1080 (images/) ; les polices Unbounded et Luciole sont dans polices/.
+# / Screen styling from the V2 brand guide: Sable background with volutes, and a
+# centred card whose brand colour tells the step.
+DOSSIER_DES_IMAGES = Path(__file__).resolve().parent / "images"
+COULEUR_DU_FOND = "#f4ede0"
+CARTE_ATTENTE = "attente"
+CARTE_EN_COURS = "en_cours"
+CARTE_A_POSER = "a_poser"
+CARTE_SUCCES = "succes"
+CARTE_ERREUR = "erreur"
+
+# La couleur du texte sur chaque carte : blanc, sauf sur Zanana (jaune), où l'encre
+# reste lisible.
+# / Text colour per card: white, except ink on the yellow card.
+COULEUR_DU_TEXTE_PAR_CARTE = {
+    CARTE_ATTENTE: "#ffffff",
+    CARTE_EN_COURS: "#ffffff",
+    CARTE_A_POSER: "#17141a",
+    CARTE_SUCCES: "#ffffff",
+    CARTE_ERREUR: "#ffffff",
+}
 
 # Les phrases affichées pour chaque refus ou erreur (clé = "statut" du serveur ou
 # du client HTTP).
@@ -133,8 +150,14 @@ def lire_la_configuration():
 
 class Ecran:
     """
-    La fenêtre plein écran : un titre et un message, en gros caractères.
-    / The full-screen window: a title and a message, in large type.
+    La fenêtre plein écran : le fond Sable, une carte de couleur centrée, et sur la
+    carte un titre (Unbounded) et un message (Luciole), centrés.
+    / Full-screen window: Sable background, a centred colour card, centred title and
+    message on it.
+
+    Tout est posé sur un Canvas, au centre de l'écran : la mise en page reste centrée
+    quelle que soit la taille de l'écran (les images sont centrées, pas étirées).
+    / Everything sits on a Canvas, at the screen centre.
     """
 
     def __init__(self, racine):
@@ -146,33 +169,66 @@ class Ecran:
         # Échap quitte (maintenance au clavier). / Escape quits.
         racine.bind("<Escape>", lambda _evenement: racine.destroy())
 
-        self.titre = tkinter.Label(
-            racine,
-            font=("DejaVu Sans", 44, "bold"),
-            background=COULEUR_DU_FOND,
-            foreground=COULEUR_DU_TEXTE,
-            wraplength=1100,
-            justify="center",
-        )
-        self.titre.pack(expand=True, fill="both", pady=(60, 10))
-        self.message = tkinter.Label(
-            racine,
-            font=("DejaVu Sans", 30),
-            background=COULEUR_DU_FOND,
-            foreground=COULEUR_DU_TEXTE,
-            wraplength=1100,
-            justify="center",
-        )
-        self.message.pack(expand=True, fill="both", pady=(10, 60))
+        largeur_de_l_ecran = racine.winfo_screenwidth()
+        hauteur_de_l_ecran = racine.winfo_screenheight()
+        centre_x = largeur_de_l_ecran // 2
+        centre_y = hauteur_de_l_ecran // 2
 
-    def afficher(self, titre, message, couleur_du_titre):
+        self.canvas = tkinter.Canvas(
+            racine,
+            width=largeur_de_l_ecran,
+            height=hauteur_de_l_ecran,
+            background=COULEUR_DU_FOND,
+            highlightthickness=0,
+        )
+        self.canvas.pack(fill="both", expand=True)
+
+        # Les images restent en mémoire sur l'objet : sans référence Python, tkinter
+        # les efface de l'écran.
+        # / Images are kept on the object: without a Python reference, tkinter drops them.
+        self.image_du_fond = tkinter.PhotoImage(
+            file=str(DOSSIER_DES_IMAGES / "fond.png")
+        )
+        self.images_des_cartes = {}
+        for nom_de_la_carte in COULEUR_DU_TEXTE_PAR_CARTE:
+            self.images_des_cartes[nom_de_la_carte] = tkinter.PhotoImage(
+                file=str(DOSSIER_DES_IMAGES / f"carte_{nom_de_la_carte}.png")
+            )
+
+        self.canvas.create_image(centre_x, centre_y, image=self.image_du_fond)
+        self.carte = self.canvas.create_image(
+            centre_x, centre_y, image=self.images_des_cartes[CARTE_ATTENTE]
+        )
+        largeur_du_texte = self.images_des_cartes[CARTE_ATTENTE].width() - 160
+        self.titre = self.canvas.create_text(
+            centre_x,
+            centre_y - 120,
+            font=("Unbounded", 52, "bold"),
+            width=largeur_du_texte,
+            justify="center",
+            anchor="center",
+        )
+        self.message = self.canvas.create_text(
+            centre_x,
+            centre_y + 110,
+            font=("Luciole", 34),
+            width=largeur_du_texte,
+            justify="center",
+            anchor="center",
+        )
+
+    def afficher(self, titre, message, nom_de_la_carte):
         """
-        Change le titre, le message et la couleur du titre. Appelée SEULEMENT depuis
-        le fil de tkinter (voir `main`).
-        / Updates the screen; only from the tkinter thread.
+        Change la carte (sa couleur dit l'étape), le titre et le message. Appelée
+        SEULEMENT depuis le fil de tkinter (voir `main`).
+        / Updates card, title and message; only from the tkinter thread.
         """
-        self.titre.config(text=titre, foreground=couleur_du_titre)
-        self.message.config(text=message)
+        couleur_du_texte = COULEUR_DU_TEXTE_PAR_CARTE[nom_de_la_carte]
+        self.canvas.itemconfigure(
+            self.carte, image=self.images_des_cartes[nom_de_la_carte]
+        )
+        self.canvas.itemconfigure(self.titre, text=titre, fill=couleur_du_texte)
+        self.canvas.itemconfigure(self.message, text=message, fill=couleur_du_texte)
 
 
 class Parcours:
@@ -197,7 +253,7 @@ class Parcours:
         self.afficher(
             "Posez l'ANCIENNE carte",
             "sur le lecteur des anciennes cartes",
-            COULEUR_DE_L_ATTENTE,
+            CARTE_ATTENTE,
         )
 
     def attendre_la_carte_tibillet(self):
@@ -237,7 +293,7 @@ class Parcours:
                 self.afficher(
                     "Retirez la carte TiBillet",
                     "Une carte TiBillet est déjà posée sur le lecteur.",
-                    COULEUR_DE_L_ERREUR,
+                    CARTE_ERREUR,
                 )
             else:
                 lectures_vides_de_suite += 1
@@ -274,20 +330,20 @@ class Parcours:
         logger.info(f"Ancienne carte lue : {ancien_uid}")
 
         self.afficher(
-            "Recherche du solde…", f"Ancienne carte {ancien_uid}", COULEUR_DU_TEXTE
+            "Recherche du solde…", f"Ancienne carte {ancien_uid}", CARTE_EN_COURS
         )
         etat = self.client.consulter(ancien_uid)
         statut = etat["statut"]
 
         if statut == "deja_reprise":
             self.montrer_un_resultat(
-                "Déjà reprise", phrase_de_deja_reprise(etat), COULEUR_DE_L_ERREUR
+                "Déjà reprise", phrase_de_deja_reprise(etat), CARTE_ERREUR
             )
         elif statut != "a_reprendre":
             self.montrer_un_resultat(
                 "Reprise impossible",
                 PHRASES_DES_REFUS.get(statut, f"Erreur : {statut}"),
-                COULEUR_DE_L_ERREUR,
+                CARTE_ERREUR,
             )
         else:
             self.reprendre_vers_une_carte_tibillet(
@@ -306,21 +362,21 @@ class Parcours:
         self.afficher(
             f"Solde : {euros(montant_en_centimes)}",
             f"Ancienne carte {ancien_uid}\n\nPosez maintenant la carte TiBillet\nsur le lecteur TiBillet",
-            COULEUR_DU_SUCCES,
+            CARTE_A_POSER,
         )
         uid_de_la_carte_tibillet = self.attendre_la_carte_tibillet()
         if uid_de_la_carte_tibillet is None:
             self.montrer_un_resultat(
                 "Temps écoulé",
                 "Aucune carte TiBillet posée.\nRecommencez avec l'ancienne carte.",
-                COULEUR_DE_L_ERREUR,
+                CARTE_ERREUR,
             )
             return
 
         self.afficher(
             "Reprise en cours…",
             f"Carte TiBillet {uid_de_la_carte_tibillet}",
-            COULEUR_DU_TEXTE,
+            CARTE_EN_COURS,
         )
         resultat = self.client.reprendre(ancien_uid, uid_de_la_carte_tibillet)
         statut = resultat["statut"]
@@ -331,17 +387,17 @@ class Parcours:
                 f"✔ {euros(resultat['montant_en_centimes'])} crédités",
                 f"sur la carte TiBillet {resultat['numero_de_la_carte']}\n"
                 f"Nouveau solde : {euros(resultat['nouveau_solde_tlf_en_centimes'])}",
-                COULEUR_DU_SUCCES,
+                CARTE_SUCCES,
             )
         elif statut == "deja_reprise":
             self.montrer_un_resultat(
-                "Déjà reprise", phrase_de_deja_reprise(resultat), COULEUR_DE_L_ERREUR
+                "Déjà reprise", phrase_de_deja_reprise(resultat), CARTE_ERREUR
             )
         else:
             self.montrer_un_resultat(
                 "Reprise impossible",
                 PHRASES_DES_REFUS.get(statut, f"Erreur : {statut}"),
-                COULEUR_DE_L_ERREUR,
+                CARTE_ERREUR,
             )
 
     def tourner(self):
@@ -358,7 +414,7 @@ class Parcours:
                 self.montrer_un_resultat(
                     "Erreur de la borne",
                     "Recommencez avec l'ancienne carte.",
-                    COULEUR_DE_L_ERREUR,
+                    CARTE_ERREUR,
                 )
 
 

@@ -22,7 +22,17 @@ Le code s'utilise depuis `controlvanne/Pi/`, avec l'environnement Python de la t
 ```bash
 sudo apt install python3-tk           # l'écran (tkinter)
 sudo usermod -aG dialout,spi $USER    # lecteur USB et RC522 (se reconnecter ensuite)
+
+# Les polices de la DA (Unbounded, Luciole), converties en TTF dans polices/ :
+# tkinter ne lit que les polices installées.
+mkdir -p ~/.local/share/fonts
+cp controlvanne/Pi/reprise_solde/polices/*.ttf ~/.local/share/fonts/
+fc-cache -f
 ```
+
+L'habillage suit la DA V2 (`TECH_DOC/DESIGN/design-V2/`) : fond Sable avec les
+volutes, carte centrée dont la couleur dit l'étape. Les images de `images/` sont faites
+pour un écran 1920 × 1080 et restent centrées sur un autre écran.
 
 Si le Pi servait de tireuse, arrêter ses services : ils utilisent le RC522 et l'écran.
 
@@ -37,20 +47,41 @@ PIN (valable une heure). Puis, sur le Pi :
 
 ```bash
 cd controlvanne/Pi
-.venv/bin/python -m reprise_solde.appairage <PIN> https://<domaine-du-lieu>
+.venv/bin/python -m reprise_solde.appairage <PIN> https://tibillet.coop
 ```
+
+L'appairage se fait sur le **domaine public** (`https://tibillet.coop`, comme
+`CLAIM_SERVER_URL` de la tireuse), pas sur celui du lieu (404) : le serveur répond
+avec l'adresse du lieu.
 
 La clé est écrite dans `reprise_solde/.env` (droits 600). `make claim` ne convient pas :
 il attend une tireuse et consommerait le PIN pour rien.
 
 ## Lancement
 
+Depuis SSH, Xorg n'a pas le droit d'ouvrir l'écran (`vt1`). On lance donc la borne
+dans une unité systemd **temporaire**, avec les réglages de `kiosk.service`. Elle
+n'est pas activée au démarrage : un redémarrage remet le Pi en tireuse.
+
 ```bash
-cd controlvanne/Pi
-DISPLAY=:0 .venv/bin/python -m reprise_solde.borne
+sudo systemctl stop tibeer.service kiosk.service
+sudo chvt 1
+sudo systemd-run --unit=borne-reprise -p User=sysop \
+  -p WorkingDirectory=/home/sysop/tibeer/controlvanne/Pi \
+  -p StandardInput=tty -p TTYPath=/dev/tty1 -p TTYReset=yes -p TTYVHangup=yes \
+  -p PAMName=login -p Environment=DISPLAY=:0 \
+  -p Environment=XAUTHORITY=/home/sysop/.Xauthority \
+  -p Environment=XDG_RUNTIME_DIR=/run/user/1000 \
+  /usr/bin/xinit /home/sysop/tibeer/controlvanne/Pi/.venv/bin/python -m reprise_solde.borne \
+  -- /usr/lib/xorg/Xorg :0 -nolisten tcp vt1 -keeptty
 ```
 
-Échap quitte. Les journaux s'affichent dans le terminal.
+Revenir en tireuse :
+
+```bash
+sudo systemctl stop borne-reprise
+sudo systemctl start tibeer.service kiosk.service
+```
 
 ## Côté serveur (avant la mise en service)
 
