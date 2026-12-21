@@ -247,6 +247,14 @@ echo "== Venv de prod"
 sortie_du_dry_run=$(docker exec -w /DjangoFiles "$CONTENEUR" poetry install --without dev --dry-run 2>&1) || true
 if ! echo "$sortie_du_dry_run" | grep -qE "Package operations: 0 installs, 0 updates, 0 removals|No dependencies to install or update"; then
     echo "$sortie_du_dry_run" | grep -v "Skipped for the following reason" | head -20
+    # Sans recreer le conteneur : installer dans le venv de prod, comme le fait start.sh au
+    # demarrage. Les workers en place gardent les modules deja charges.
+    # / Without recreating the container: install into the prod venv, like start.sh does.
+    echo "" >&2
+    echo "POUR PASSER OUTRE, sans coupure : aligner le venv de prod sur poetry.lock, puis relancer." >&2
+    echo "  docker exec -w /DjangoFiles $CONTENEUR poetry install --without dev" >&2
+    echo "  SANS_GROSSE_MAJ=1 make update" >&2
+    echo "  (Si des paquets sont retires ou changent de version majeure : grosse mise a jour.)" >&2
     arreter "le venv du conteneur de prod ne correspond pas a poetry.lock : grosse mise a jour."
 fi
 
