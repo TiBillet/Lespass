@@ -203,6 +203,12 @@ balayer 100 000 UID voisins d'une carte connue, ~3,5 jours à 20/min, chaque ess
 Risque jugé acceptable. Chaque appel à `consulter` sur une carte inconnue est aussi
 journalisé (`logger.warning`), pour repérer un balayage.
 
+**Ajout (relecture du code, décision du mainteneur 2026-12-21) :** les identifiants
+réels sont groupés par lots (7 préfixes de 4 caractères couvrent tout le fichier) :
+à 20/min, le fichier se balaierait en ~18 jours. Une clé qui voit plus de **30 cartes
+inconnues en une heure** est bloquée (429 `trop_de_cartes_inconnues`) sur les deux
+routes, compteur en cache par lieu et par clé.
+
 ### 5.6 Les deux endpoints
 
 Placés dans l'app `laboutik` (même clé, même permission), `viewsets.ViewSet` explicite,

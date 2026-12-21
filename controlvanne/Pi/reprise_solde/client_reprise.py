@@ -43,7 +43,14 @@ class ClientReprise:
             return {"statut": "serveur_injoignable"}
 
         if reponse.status_code == 429:
-            return {"statut": "trop_d_essais"}
+            # Deux freins possibles : la limite de 20 appels par minute (réponse
+            # DRF, sans "statut"), ou le blocage après trop de cartes inconnues.
+            # / Two brakes: the 20/min throttle, or the unknown-cards block.
+            try:
+                statut_du_frein = reponse.json().get("statut", "trop_d_essais")
+            except ValueError:
+                statut_du_frein = "trop_d_essais"
+            return {"statut": statut_du_frein}
         if reponse.status_code in (401, 403):
             return {"statut": "borne_non_autorisee"}
         if reponse.status_code == 404:

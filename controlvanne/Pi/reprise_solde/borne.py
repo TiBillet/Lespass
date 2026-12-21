@@ -65,6 +65,7 @@ PHRASES_DES_REFUS = {
     "configuration_incomplete": "La reprise n'est pas configurée sur le serveur.\nPrévenez un responsable.",
     "serveur_injoignable": "Serveur injoignable.\nVérifiez le réseau et réessayez.",
     "trop_d_essais": "Trop d'essais.\nAttendez une minute.",
+    "trop_de_cartes_inconnues": "Trop de cartes inconnues en une heure.\nLa borne est bloquée. Prévenez un responsable.",
     "borne_non_autorisee": "Borne non autorisée.\nElle doit être appairée à nouveau.",
     "pas_de_reprise": "Aucune reprise de solde n'est prévue pour ce lieu.",
     "erreur_serveur": "Erreur du serveur.\nPrévenez un responsable.",

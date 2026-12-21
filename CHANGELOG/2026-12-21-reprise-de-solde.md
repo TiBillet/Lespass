@@ -19,7 +19,7 @@
 | `BaseBillet/models.py` | `PaymentMethod.REPRISE_SOLDE = "RS"` (« Reprise de solde ») |
 | `BaseBillet/migrations/0264_moyen_reprise_de_solde.py` | Nouveau : AlterField de choix |
 | `laboutik/reprise_de_solde.py` | Nouveau : lecture du CSV, état d'une ancienne carte, écriture de la reprise (crédit TLF + vente) |
-| `laboutik/views_reprise_de_solde.py` | Nouveau : API de la borne (`consulter`, `reprendre`), limite 20 appels/min par clé |
+| `laboutik/views_reprise_de_solde.py` | Nouveau : API de la borne (`consulter`, `reprendre`), limite 20 appels/min par clé, blocage au-delà de 30 cartes inconnues par heure |
 | `laboutik/serializers.py` | `AncienneCarteSerializer`, `RepriseDeSoldeSerializer` |
 | `laboutik/urls.py` | Route `reprise-solde` |
 | `laboutik/plan_comptable_par_defaut.py` | Correspondance par défaut `RS` → 471000 |
@@ -28,7 +28,7 @@
 | `comptabilite/services.py` | `RS` rangé dans « Autres » |
 | `controlvanne/Pi/reprise_solde/` | Nouveau : programme de la borne (trames, lecteur 125 kHz, client, appairage, écran tkinter, README) |
 | `.gitignore` | `/reprise_solde/` (CSV des anciens soldes, données personnelles) |
-| `tests/pytest/test_reprise_de_solde_*.py` | Nouveaux : moyen, CSV, écriture, rapport, API, trames (57 tests) |
+| `tests/pytest/test_reprise_de_solde_*.py` | Nouveaux : moyen, CSV, écriture, rapport, API, trames (59 tests) |
 | `TECH_DOC/SESSIONS/REPRISE_SOLDE/` | Spec et plan |
 
 ---

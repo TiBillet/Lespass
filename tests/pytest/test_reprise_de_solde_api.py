@@ -299,7 +299,9 @@ def test_au_dela_de_30_cartes_inconnues_par_heure_la_borne_est_bloquee(
     """
     # La limite de 20 appels par minute est levée : on teste l'autre garde.
     # / The 20/min throttle is lifted: we test the other guard.
-    monkeypatch.setattr(views_reprise_de_solde.RepriseDeSoldeThrottle, "rate", "1000/min")
+    monkeypatch.setattr(
+        views_reprise_de_solde.RepriseDeSoldeThrottle, "rate", "1000/min"
+    )
     monkeypatch.setattr(
         views_reprise_de_solde,
         "etat_de_l_ancienne_carte",
@@ -343,7 +345,9 @@ def test_au_dela_de_30_cartes_inconnues_par_heure_la_borne_est_bloquee(
 def test_une_carte_connue_ne_compte_pas_comme_inconnue(
     client_http, en_tete_de_la_borne, csv_present, monkeypatch
 ):
-    monkeypatch.setattr(views_reprise_de_solde.RepriseDeSoldeThrottle, "rate", "1000/min")
+    monkeypatch.setattr(
+        views_reprise_de_solde.RepriseDeSoldeThrottle, "rate", "1000/min"
+    )
     monkeypatch.setattr(
         views_reprise_de_solde,
         "etat_de_l_ancienne_carte",
