@@ -290,3 +290,7 @@ benchmark/distant/
 profilage/
 /benchmark/comptes-rendus/
 /benchmark/resultats/
+
+# CSV des anciens soldes (reprise de solde, un fichier par lieu) : données privées.
+# / Old balances CSV (one file per venue): private data.
+/reprise_solde/

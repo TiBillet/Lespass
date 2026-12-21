@@ -60,6 +60,7 @@ django-cotton = "^2.7.2"
 # doivent pouvoir tourner en production : dependance PRINCIPALE.
 # / faker is used by the demo-data commands, which must run in production too.
 faker = "^23.2.1"
+babel = "^2.19.0"
 
 [tool.poetry.group.dev.dependencies]
 # Le groupe dev n'est PAS installe en production : `poetry install --without dev`

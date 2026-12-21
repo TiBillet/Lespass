@@ -107,6 +107,12 @@ class PaymentMethod(models.TextChoices):
     # La ligne garde le prix en unites de la monnaie, avec une TVA a 0.
     # / Loyalty points or time: not money. The line keeps the price in units.
     NON_MONETAIRE = "NM", _("Points ou temps (non monétaire)")
+    # Reprise du solde d'une ancienne carte (autre système cashless) : le lieu a déjà
+    # encaissé cet argent autrefois. Ce n'est PAS un encaissement : hors argent dans
+    # le rapport, contrepartie 471000 par défaut (laboutik/plan_comptable_par_defaut.py).
+    # Voir laboutik/reprise_de_solde.py et TECH_DOC/SESSIONS/REPRISE_SOLDE/SPEC.md.
+    # / Takeover of an old card's balance: already collected, NOT a cash-in.
+    REPRISE_SOLDE = "RS", _("Reprise de solde")
 
 
     @classmethod

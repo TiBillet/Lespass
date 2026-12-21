@@ -462,7 +462,7 @@ CATEGORIES_PAIEMENT_AFFICHAGE = [
     ("cb", _("Carte bancaire (terminal POS)"), ["CC"]),
     ("en_ligne", _("Paiements en ligne"), ["SF", "SN", "SP", "SR", "TR"]),
     ("cashless", _("Cashless (NFC / monnaie locale)"), ["LE", "LG", "QR"]),
-    ("autres", _("Autres"), ["CH", "NA", "UK"]),
+    ("autres", _("Autres"), ["CH", "NA", "UK", "RS"]),
 ]
 
 

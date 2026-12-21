@@ -229,6 +229,11 @@ CORRESPONDANCES_DES_MOYENS_PAR_DEFAUT = [
     {"moyen": "LE", "libelle": "Monnaie locale du lieu", "numero": "419100"},
     {"moyen": "LG", "libelle": "Jetons offerts", "numero": "419100"},
     {"moyen": "UK", "libelle": "Moyen inconnu (à reclasser)", "numero": "471000"},
+    # Reprise du solde d'une ancienne carte : l'argent a été encaissé autrefois par
+    # l'ancien système. Le compte d'attente porte la contrepartie de la recharge
+    # (419100) ; le comptable le solde contre la dette de l'ancien système.
+    # / Old card balance takeover: counter-entry of the top-up, in the suspense account.
+    {"moyen": "RS", "libelle": "Reprise de solde", "numero": "471000"},
 ]
 
 

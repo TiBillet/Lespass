@@ -1663,6 +1663,19 @@ def _section_annexe(rapport):
                 _cellule_montant(ligne_du_moyen["total_en_centimes"]),
             ]
         )
+    # Les reprises de solde (soldes d'anciennes cartes crédités en monnaie locale,
+    # sans argent reçu) : une ligne à part, seulement s'il y en a. Une clôture ancienne
+    # n'a pas cette clé : lue avec .get().
+    # / Balance takeovers: own line, only when any; old closures lack the key.
+    reprises_de_solde = recharges_et_cartes.get("reprises_de_solde")
+    if reprises_de_solde and reprises_de_solde.get("nombre"):
+        lignes_des_recharges.append(
+            [
+                _cellule_texte(gettext("Reprises de solde")),
+                _cellule_nombre(reprises_de_solde["nombre"]),
+                _cellule_montant(reprises_de_solde["total_en_centimes"]),
+            ]
+        )
     lignes_des_recharges.append(
         [
             _cellule_texte(gettext("Cadeau émis")),

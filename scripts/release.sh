@@ -187,6 +187,22 @@ test -f Makefile || { echo "Pas de Makefile dans $1." >&2; exit 1; }
 grep -q '^update_nuit:' Makefile || { echo "Le Makefile de $1 n'a pas de cible update_nuit." >&2; exit 1; }
 command -v at >/dev/null || { echo "at n'est pas installe sur le serveur (apt install at)." >&2; exit 1; }
 echo "Serveur $(hostname) : $1, branche $(git rev-parse --abbrev-ref HEAD) a $(git rev-parse --short HEAD)."
+# Le .env du serveur est lu par docker compose avec SON lecteur, qui refuse une apostrophe
+# en trop ou un nom de variable invalide. « config --quiet » le lit pareil, sans rien
+# demarrer : un .env casse arrete ici, et pas a 02:05 au milieu de make update.
+# Controle fait AVANT d'annuler une tache : un .env casse ne supprime rien.
+# / Parse the server .env with docker compose's own reader, before cancelling any task.
+env_illisible=0
+if docker compose -f docker-compose.prod.yml config --quiet; then
+  echo "Le .env du serveur se lit sans erreur."
+else
+  env_illisible=1
+  echo "Le .env du serveur est ILLISIBLE (erreur ci-dessus) : la mise a jour de 02:05 echouerait." >&2
+  if [ "$2" = "programmer" ]; then
+    echo "Rien n'est programme ni annule. Corriger le .env, puis : make update_nuit" >&2
+    exit 1
+  fi
+fi
 aucune_tache=1
 for numero_de_tache in $(atq | awk '{print $1}'); do
   if at -c "$numero_de_tache" | grep -q 'COMPLET=.* make update$'; then
@@ -205,6 +221,11 @@ if [ "$aucune_tache" = 1 ]; then
 fi
 if [ "$2" = "programmer" ]; then
   make update_nuit
+fi
+# En controle, un .env illisible fait echouer le controle : check-release l'affiche.
+# / In check mode, an unreadable .env fails the check: check-release reports it.
+if [ "$env_illisible" = 1 ]; then
+  exit 1
 fi
 FIN_DU_SCRIPT
 

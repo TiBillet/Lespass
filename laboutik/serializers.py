@@ -1416,3 +1416,69 @@ class OffrirLeResteSerializer(serializers.Serializer):
             "invalid": _("Rechargez l'écran de partage."),
         },
     )
+
+
+# --------------------------------------------------------------------------- #
+#  Reprise de solde des anciennes cartes (borne Pi)                            #
+#  Old cards balance takeover (Pi kiosk)                                       #
+# --------------------------------------------------------------------------- #
+
+
+class AncienneCarteSerializer(serializers.Serializer):
+    """
+    L'identifiant d'une ancienne carte, lu par le lecteur 125 kHz de la borne.
+    / An old card's id, read by the kiosk's 125 kHz reader.
+
+    LOCALISATION : laboutik/serializers.py
+    UTILISÉ PAR : laboutik/views_reprise_de_solde.py
+
+    Le lecteur envoie 10 caractères hexadécimaux (puce EM4100, 40 bits), ex.
+    « 0119107C37 ». La valeur est rendue normalisée : majuscules, sans espaces.
+    / The reader sends 10 hex characters; returned uppercase without spaces.
+    """
+
+    ancien_uid = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        error_messages={
+            "required": _("L'identifiant de l'ancienne carte manque."),
+            "blank": _("L'identifiant de l'ancienne carte manque."),
+        },
+    )
+
+    def validate_ancien_uid(self, value):
+        from laboutik.reprise_de_solde import normaliser_l_ancien_uid
+
+        ancien_uid_normalise = normaliser_l_ancien_uid(value)
+        caracteres_hexadecimaux = "0123456789ABCDEF"
+        est_de_la_bonne_longueur = len(ancien_uid_normalise) == 10
+        n_a_que_de_l_hexadecimal = True
+        for caractere in ancien_uid_normalise:
+            if caractere not in caracteres_hexadecimaux:
+                n_a_que_de_l_hexadecimal = False
+        if not est_de_la_bonne_longueur or not n_a_que_de_l_hexadecimal:
+            raise serializers.ValidationError(
+                _("Identifiant d'ancienne carte invalide : 10 caractères hexadécimaux attendus.")
+            )
+        return ancien_uid_normalise
+
+
+class RepriseDeSoldeSerializer(AncienneCarteSerializer):
+    """
+    Une demande de reprise : l'ancienne carte et la carte TiBillet (UID lu par le
+    RC522, ex. « 4B14E7EA »).
+    / A takeover request: the old card and the TiBillet card UID.
+    """
+
+    tag_id = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        max_length=8,
+        error_messages={
+            "required": _("L'identifiant de la carte TiBillet manque."),
+            "blank": _("L'identifiant de la carte TiBillet manque."),
+        },
+    )
+
+    def validate_tag_id(self, value):
+        return value.strip().upper()

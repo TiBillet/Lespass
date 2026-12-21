@@ -986,12 +986,12 @@ def lieu_avec_admin(db):
         domaine = tenant.domains.first()
         if not domaine:
             continue
-        with tenant_context(tenant):
-            admins = [
-                utilisateur
-                for utilisateur in TibilletUser.objects.all()[:200]
-                if utilisateur.is_tenant_admin(tenant)
-            ]
+        # On demande a la base les admins DE CE LIEU, sans parcourir les comptes.
+        # La base de dev grossit a chaque passage de la suite : une liste tronquee
+        # de comptes, sans ordre, peut ne contenir aucun admin du lieu.
+        # / Ask the database for this venue's admins directly: a truncated,
+        #   unordered list of accounts may hold none of them.
+        admins = list(TibilletUser.objects.filter(client_admin=tenant)[:1])
         if admins:
             client = HttpClient(HTTP_HOST=domaine.domain)
             client.force_login(admins[0])

@@ -176,7 +176,10 @@ restore:
 # On lit le contenu de chaque tache (at -c) et on cherche la ligne ecrite plus bas
 # (« ... COMPLET=... make update »). atq ne montre que l'heure, pas la commande.
 # / Schedules `make update` at 02:05 with at; pins the target commit and pre-pulls the image now.
+# Refus si le .env est illisible : docker compose config le lit avec le meme lecteur que
+# make update a 02:05 (une apostrophe en trop l'arrete), sans rien demarrer.
 # / Refuses if an update is already scheduled (reads each job with at -c).
+# / Refuses if docker compose cannot read the .env.
 update_nuit:
 	@command -v at >/dev/null || { echo "at n'est pas installe : apt install at" >&2; exit 1; }
 	@for numero_de_tache in $$(atq | awk '{print $$1}'); do \
@@ -187,6 +190,10 @@ update_nuit:
 			exit 1; \
 		fi; \
 	done
+	@docker compose -f docker-compose.prod.yml config --quiet || { \
+		echo "Le .env est illisible (erreur ci-dessus) : rien n'est programme." >&2; \
+		exit 1; \
+	}
 	@git fetch --quiet
 	@docker pull tibillet/lespass:latest
 	@cible=$$(git rev-parse '@{u}') && \

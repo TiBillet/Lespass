@@ -7,11 +7,11 @@
 (`Configuration.currency_code`), au lieu du `€` écrit en dur.
 
 **Architecture :** un petit module `BaseBillet/devise.py` donne le symbole à partir du code
-(table courte, sinon le code lui-même). Les filtres de montant existants et une balise
+(avec Babel, selon la langue active). Les filtres de montant existants et une balise
 `{% symbole_devise %}` l'utilisent. Ensuite, on remplace le `€` en dur, zone par zone.
 Un test « garde-fou » empêche le retour d'un `€` en dur dans les gabarits et le JS.
 
-**Stack :** Django 4 + django-tenants + django-solo (cache `default`, clés par tenant),
+**Stack :** Django 4 + Babel 2.19 + django-tenants + django-solo (cache `default`, clés par tenant),
 gabarits Django, HTMX, JS vanilla, pytest.
 
 **Spec :** ce fichier (sections « Constat » et « Décisions »).
@@ -41,11 +41,39 @@ gabarits Django, HTMX, JS vanilla, pytest.
 1. **Seul le symbole change.** Format des nombres inchangé : virgule décimale, espace insécable
    pour les milliers, symbole APRÈS le nombre (`12,50 $`, `1 200,00 UM`). Les calculs ne
    changent pas : toujours en centimes, toujours divisés par 100.
-2. **Table de symboles courte** dans `BaseBillet/devise.py` :
-   `EUR → €`, `USD → $`, `GBP → £`, `MRU → UM`, `XOF → FCFA`, `XAF → FCFA`, `XPF → F CFP`.
-   Code absent de la table → on affiche le code lui-même (`CHF`, `CAD`…). Pas de Babel : il
-   n'est pas installé, et la table suffit.
-3. Le code saisi est **normalisé à la lecture** (`strip().upper()`) : `" usd"` affiche `$`.
+2. **Le symbole vient de Babel** (`babel = "^2.19.0"`, déjà dans `pyproject.toml`), sans
+   table maison : `babel.numbers.get_currency_symbol(code, locale=...)`. Babel s'appuie sur
+   les données CLDR, qui connaissent toutes les devises.
+   - **La locale combine la langue active et le pays de la devise.** Le pays, ce sont les
+     2 premières lettres du code ISO 4217 (`MRU` → `MR`, `USD` → `US`). Babel ne donne le
+     symbole local que si la locale porte le pays : `fr` → `MRU`, mais `fr_MR` → `UM`.
+   - **Si la locale `langue_pays` n'existe pas** (`fr_US`, `fr_EU`, `fr_XO`), on prend la
+     langue seule (`fr`).
+   - On n'utilise PAS `address_country` du lieu. C'est un texte libre (« nom complet ou code
+     ISO »), et en dev 110 lieux sur 115 n'ont pas d'adresse.
+   - Langue : `get_language()` de Django, sinon `settings.LANGUAGE_CODE`. On ne garde que la
+     partie langue (`fr`, `en`).
+   - Code inconnu de CLDR (`ZZZ`) → Babel renvoie le code lui-même. Pas de plantage.
+
+   **Résultats vérifiés le 2026-12-20** (Babel 2.19.0, dans le conteneur) :
+
+   | Code | `fr` | `en` |
+   |---|---|---|
+   | EUR | `€` | `€` |
+   | USD | `$US` | `$` |
+   | GBP | `£GB` | `£` |
+   | CAD | `$` | `$` |
+   | CHF | `CHF` | `CHF` |
+   | MRU | `UM` | `MRU` |
+   | XOF | `F CFA` (espace fine insécable U+202F) | `F CFA` |
+   | XAF | `FCFA` | `FCFA` |
+   | XPF | `FCFP` | `CFPF` |
+   | TND / DZD / MGA | `DT` / `DA` / `Ar` | `TND` / `DZD` / `Ar` |
+
+   Le symbole dépend donc de la langue du visiteur. Un lieu en dollars US affiche `$US` en
+   français et `$` en anglais. C'est voulu : en français, `$US` lève l'ambiguïté avec les
+   autres dollars.
+3. Le code saisi est **normalisé à la lecture** (`strip().upper()`) : `" usd"` affiche `$US`.
    L'admin n'est pas modifié dans ce chantier (voir « Questions ouvertes »).
 4. **Schéma `public`** (pas de lieu, pas de `Configuration`) → `EUR`. C'est la devise du réseau.
    Ce n'est pas un garde-fou : la règle s'applique au schéma public.
@@ -82,7 +110,7 @@ gabarits Django, HTMX, JS vanilla, pytest.
 - **Q1.** Faut-il transformer `currency_code` en liste de choix (EUR, USD, MRU…) dans l'admin ?
   Aujourd'hui, une faute de frappe (`EUO`) s'affiche telle quelle et casse Stripe. C'est un
   petit ajout, mais il sort de « l'affichage seul ».
-- **Q2.** Les symboles de la table conviennent-ils (`UM` pour l'ouguiya, `FCFA`, `F CFP`) ?
+- **Q2.** Le symbole qui change avec la langue (`$US` en français, `$` en anglais) convient-il ?
 
 ## Global Constraints
 
@@ -95,9 +123,9 @@ gabarits Django, HTMX, JS vanilla, pytest.
 
 ## Review Focus
 
-1. **Mail envoyé par Celery** (pas de `request`) dans un lieu en `USD` → le mail montre `$`.
+1. **Mail envoyé par Celery** (pas de `request`) dans un lieu en `USD` → le mail montre `$US` (langue `fr`).
    Test en tâche 2 (rendu de `emails/buy_confirmation.html` par `render_to_string` sans request).
-2. **Code saisi en minuscules avec des espaces** (`" usd "`) → `$`. Test en tâche 1.
+2. **Code saisi en minuscules avec des espaces** (`" usd "`) → `$US` en `fr`. Test en tâche 1.
 3. **Rendu dans le schéma `public`** → `€`, sans `ProgrammingError`. Test en tâche 1.
 4. **Lieu en `MRU`, carte avec de la monnaie fédérée `FED`** → le solde FED reste en `€`,
    un prix d'article s'affiche en `UM`. Test en tâche 2 (`cents_to_asset`).
@@ -113,29 +141,36 @@ gabarits Django, HTMX, JS vanilla, pytest.
 - Test : `tests/pytest/test_devise_affichage.py`
 
 **Interfaces — produit :**
-- `symbole_de_la_devise(code_devise: str) -> str` — table de la décision 2, normalisation
-  `strip().upper()`, code inconnu → code normalisé, chaîne vide ou `None` → `"€"`.
+- `symbole_de_la_devise(code_devise: str) -> str` — Babel, avec la locale de la décision 2
+  (langue active + 2 premières lettres du code ; repli sur la langue seule si
+  `babel.core.UnknownLocaleError` ou `ValueError`). Normalisation `strip().upper()`.
+  Chaîne vide ou `None` → `"€"`.
 - `code_devise_du_lieu() -> str` — `"EUR"` si `connection.schema_name == "public"`, sinon
   `Configuration.get_solo().currency_code.strip().upper()`.
 - `symbole_devise_du_lieu() -> str` — `symbole_de_la_devise(code_devise_du_lieu())`.
 
 - [ ] **Étape 1 : écrire les tests qui échouent**
-  - `test_symbole_euro` : `symbole_de_la_devise("EUR") == "€"`
-  - `test_symbole_dollar_et_ouguiya` : `"USD" → "$"`, `"MRU" → "UM"`, `"XOF" → "FCFA"`
-  - `test_code_inconnu_affiche_le_code` : `"CHF" → "CHF"`
-  - `test_code_normalise` : `" usd " → "$"`
+  Chaque test fixe la langue avec `translation.override("fr")` ou `("en")`.
+  - `test_symbole_euro` : `symbole_de_la_devise("EUR") == "€"` en `fr` et en `en`
+  - `test_symbole_selon_la_langue` : `"USD"` → `"$US"` en `fr`, `"$"` en `en`
+  - `test_symbole_local_par_le_pays_de_la_devise` : `"MRU"` → `"UM"` en `fr` (locale `fr_MR`)
+  - `test_locale_inexistante_repli_sur_la_langue` : `"USD"` en `fr` (pas de `fr_US`) → `"$US"`, sans exception
+  - `test_code_inconnu_affiche_le_code` : `"ZZZ" → "ZZZ"`
+  - `test_code_normalise` : `" usd "` → `"$US"` en `fr`
   - `test_symbole_du_lieu_suit_la_configuration` : dans `tenant_context` (pas
     `schema_context`, cf. `tests/PIEGES.md`), `currency_code = "USD"` puis `save()` →
-    `symbole_devise_du_lieu() == "$"`. Remettre `"EUR"` en fin de test (`try/finally`).
+    `symbole_devise_du_lieu() == "$US"` en `fr`. Remettre `"EUR"` en fin de test (`try/finally`).
   - `test_schema_public_donne_euro` : dans `schema_context("public")` →
     `code_devise_du_lieu() == "EUR"`.
 - [ ] **Étape 2 : lancer les tests, constater l'échec** (`ModuleNotFoundError: BaseBillet.devise`).
-- [ ] **Étape 3 : écrire `BaseBillet/devise.py`** avec les trois fonctions. La table est un
-  dict de module `SYMBOLES_DES_DEVISES`.
+- [ ] **Étape 3 : écrire `BaseBillet/devise.py`** avec les trois fonctions. Commentaire FALC
+  obligatoire sur la règle « 2 premières lettres = pays » : sans lui, quelqu'un
+  « simplifiera » en `locale=langue` et perdra `UM`.
 - [ ] **Étape 4 : relancer, tout passe.** Puis `ruff check --fix` et `ruff format` sur
   `BaseBillet/devise.py` uniquement (c'est un fichier neuf).
-- [ ] **Étape 5 : vérifier par mutation.** Changer `"UM"` en `"XX"` → le test échoue ;
-  remettre `"UM"`.
+- [ ] **Étape 5 : vérifier par mutation.** Remplacer la locale `langue_pays` par la langue
+  seule → `test_symbole_local_par_le_pays_de_la_devise` échoue (`MRU` au lieu de `UM`) ;
+  remettre la règle.
 - [ ] **Étape 6 : proposer le message de commit** `feat(devise): symbole de la devise du lieu`.
 
 ## Tâche 2 : filtres de montant et balise `{% symbole_devise %}`
@@ -155,12 +190,12 @@ gabarits Django, HTMX, JS vanilla, pytest.
 - `montant_dans_la_monnaie(centimes, "")` → symbole du lieu ; avec un nom de monnaie → ce nom.
 
 - [ ] **Étape 1 : tests qui échouent** (lieu réglé en `USD` dans chaque test, remis à `EUR` à la fin)
-  - `test_filtre_cents_to_euros_en_dollars` : `cents_to_euros(12750) == "127,50 $"`
+  - `test_filtre_cents_to_euros_en_dollars` : en `fr`, `cents_to_euros(12750) == "127,50 $US"`
   - `test_filtre_euros_caisse_en_dollars` : même attente avec le filtre `euros` de laboutik
   - `test_cents_to_asset_garde_la_monnaie_de_l_asset` : lieu en `MRU`, asset `currency_code="EUR"`
     → `"…€"` ; `asset=None` → `"…UM"`
   - `test_balise_symbole_devise` : `Template("{% load billet_filters %}{% symbole_devise %}")`
-    rendu sans request → `"$"`
+    rendu sans request, en `fr` → `"$US"`
   - `test_mail_sans_request_en_dollars` : `render_to_string("emails/buy_confirmation.html", contexte_minimal)`
     contient `$` et pas `€`. Ce test passe au rouge tant que la tâche 4 n'a pas traité ce
     gabarit : le marquer `xfail(strict=True)` ici, et retirer le `xfail` en tâche 4.

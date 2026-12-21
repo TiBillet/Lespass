@@ -133,9 +133,16 @@ MOYENS_CASHLESS = [
     PaymentMethod.LOCAL_GIFT,
 ]
 
-# Les moyens qui ne sont pas de l'argent : l'offert et les points (ou le temps).
-# / Methods that are not money: offered and points (or time).
-MOYENS_HORS_ARGENT = [PaymentMethod.FREE, PaymentMethod.NON_MONETAIRE]
+# Les moyens qui ne sont pas de l'argent : l'offert, les points (ou le temps), et la
+# reprise du solde d'une ancienne carte (argent encaissé autrefois, par l'ancien
+# système : il n'entre pas dans la caisse aujourd'hui).
+# / Methods that are not money: offered, points (or time), and an old card's balance
+# takeover (collected long ago by the old system).
+MOYENS_HORS_ARGENT = [
+    PaymentMethod.FREE,
+    PaymentMethod.NON_MONETAIRE,
+    PaymentMethod.REPRISE_SOLDE,
+]
 
 # Tout ce qui n'est pas de l'argent au sens strict.
 # / Everything that is not money in the strict sense.
@@ -314,6 +321,21 @@ def _filtre_des_articles_de_recharge():
     ) | Q(
         pricesold__productsold__product__categorie_article__in=TYPES_DE_PRODUIT_DES_RECHARGES
     )
+
+
+def _ventes_reglees_en_reprise_de_solde():
+    """
+    Les ventes qui ont un règlement « Reprise de solde » (laboutik/reprise_de_solde.py).
+    Une reprise crédite des jetons de monnaie locale sans argent en face : le lieu a
+    encaissé cet argent autrefois, avec l'ancien système. Ses articles de recharge sont
+    donc sortis des « recharges encaissées » (qui supposent de l'argent reçu) et comptés
+    sur leur propre ligne de l'annexe, « Reprises de solde ».
+    / Sales with a balance-takeover payment: their top-up items are not collected
+    top-ups (no money received now); they get their own appendix line.
+
+    :return: un queryset des identifiants de ces ventes (sous-requête)
+    """
+    return Reglement.objects.filter(moyen=PaymentMethod.REPRISE_SOLDE).values("vente")
 
 
 def unite_d_une_vente_au_poids(unite_du_stock, categorie_du_produit=None):
@@ -549,12 +571,33 @@ class RapportDesVentes:
         `R`, `E` en ligne), dans les ventes en euros de nature VENTE. C'est un montant
         brut : une recharge remboursée reste comptée ici, et son remboursement apparaît
         dans les avoirs (`_articles_de_recharge_remboursees`).
-        / Collected top-ups (gross): off-revenue top-up items of VENTE euro sales.
+        Les reprises de solde n'y sont PAS : aucun argent n'est reçu
+        (`_articles_de_reprise_de_solde`). Les y laisser fausserait la réconciliation,
+        les périmètres et la répartition par moyen.
+        / Collected top-ups (gross): off-revenue top-up items of VENTE euro sales,
+        without balance takeovers (no money received).
+        """
+        return (
+            self._articles_des_ventes_en_euros()
+            .filter(
+                _filtre_des_articles_de_recharge(),
+                hors_chiffre_affaires=True,
+                vente__nature=Vente.Nature.VENTE,
+            )
+            .exclude(vente__in=_ventes_reglees_en_reprise_de_solde())
+        )
+
+    def _articles_de_reprise_de_solde(self):
+        """
+        Les articles de recharge des reprises de solde : la monnaie locale créditée à
+        partir du solde d'une ancienne carte, sans argent reçu aujourd'hui.
+        / Top-up items of balance takeovers: credited without money received today.
         """
         return self._articles_des_ventes_en_euros().filter(
             _filtre_des_articles_de_recharge(),
             hors_chiffre_affaires=True,
             vente__nature=Vente.Nature.VENTE,
+            vente__in=_ventes_reglees_en_reprise_de_solde(),
         )
 
     def _articles_de_recharge_remboursees(self):
@@ -1088,11 +1131,16 @@ class RapportDesVentes:
             .annotate(total_en_centimes=Sum("montant"))
             .order_by("vente", "moyen")
         )
+        # Une reprise de solde n'a aucun règlement d'argent (« Reprise de solde » est
+        # hors argent) : sa part hors chiffre d'affaires, retirée plus bas, partirait en
+        # négatif sous « Plusieurs moyens ». Elle n'a rien à retirer : on l'écarte.
+        # / A takeover has no money payment: its off-revenue part is skipped here.
         hors_chiffre_affaires_par_vente = (
             LigneArticle.objects.filter(
                 vente__in=ventes_de_la_section,
                 hors_chiffre_affaires=True,
             )
+            .exclude(vente__in=_ventes_reglees_en_reprise_de_solde())
             .values("vente")
             .annotate(total_en_centimes=Sum("total_ttc"))
             .order_by("vente")
@@ -2238,10 +2286,23 @@ class RapportDesVentes:
             .aggregate(total=Coalesce(Sum("total_ttc"), 0))["total"]
         )
 
+        articles_de_reprise = self._articles_de_reprise_de_solde()
+        total_des_reprises = articles_de_reprise.aggregate(
+            total=Coalesce(Sum("total_ttc"), 0)
+        )["total"]
+        nombre_de_reprises = articles_de_reprise.values("vente").distinct().count()
+
         return {
             "recharges_encaissees": {
                 "total_en_centimes": totaux_des_recharges["total_en_centimes"],
                 "par_moyen": self._recharges_par_moyen(articles_de_recharge),
+            },
+            # Les reprises de solde : à part, sans argent en face (voir
+            # `_articles_de_reprise_de_solde`). Une clôture ancienne n'a pas cette clé.
+            # / Balance takeovers: apart, no money. Old closures lack this key.
+            "reprises_de_solde": {
+                "nombre": nombre_de_reprises,
+                "total_en_centimes": total_des_reprises,
             },
             "cadeau_emis_en_centimes": totaux_des_recharges["cadeau_emis_en_centimes"],
             "cartes_videes": {
@@ -2897,6 +2958,9 @@ class RapportDesVentes:
             depenses_des_cartes.append(depense_de_la_carte["total"])
             total_des_depenses += depense_de_la_carte["total"]
 
+        # Les reprises de solde n'entrent pas dans les recharges par carte : ce sont des
+        # soldes repris d'un ancien système, pas des recharges du jour.
+        # / Balance takeovers are not counted as per-card top-ups.
         recharges_par_carte = (
             self._articles_de_recharge_encaissees()
             .filter(vente__in=ventes_avec_une_carte)

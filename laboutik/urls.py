@@ -52,6 +52,7 @@ from laboutik.views import (
     PartageViewSet,
     VentesEnPauseViewSet,
 )
+from laboutik.views_reprise_de_solde import RepriseDeSoldeViewSet
 
 router = routers.DefaultRouter()
 router.register(r"caisse", CaisseViewSet, basename="laboutik-caisse")
@@ -59,6 +60,11 @@ router.register(r"paiement", PaiementViewSet, basename="laboutik-paiement")
 router.register(r"commande", CommandeViewSet, basename="laboutik-commande")
 router.register(r"partage", PartageViewSet, basename="laboutik-partage")
 router.register(r"pause", VentesEnPauseViewSet, basename="laboutik-pause")
+# Borne de reprise de solde des anciennes cartes (Pi) : JSON, clé d'API LaBoutik.
+# / Old cards balance takeover kiosk (Pi): JSON, LaBoutik API key.
+router.register(
+    r"reprise-solde", RepriseDeSoldeViewSet, basename="laboutik-reprise-solde"
+)
 
 # Panel contextuel article — hors router DRF (URLs manuelles)
 # / Article context panel — outside DRF router (manual URLs)
