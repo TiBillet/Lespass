@@ -56,7 +56,9 @@ un autre écran.
 ## Exploitation
 
 ```bash
-make logs-borne                         # journaux en direct
+make logs-borne                         # journaux en direct (cartes lues, réponses)
+# = journalctl -f -o cat SYSLOG_IDENTIFIER=xinit : PAMName=login place le programme
+#   dans la session de sysop, `journalctl -u borne-reprise` ne montre que le service
 sudo systemctl restart borne-reprise    # relancer la borne
 ```
 

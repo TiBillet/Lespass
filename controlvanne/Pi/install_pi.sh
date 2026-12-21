@@ -145,7 +145,7 @@ echo ""
 echo "=== INSTALLATION TERMINÉE ==="
 if [ "$ROLE_DU_PI" = "borne" ]; then
     echo "Borne de reprise de solde : $(grep SERVER_URL $TARGET_DIR/reprise_solde/.env | cut -d= -f2)"
-    echo "Journaux : journalctl -u borne-reprise -f"
+    echo "Journaux : journalctl -f -o cat SYSLOG_IDENTIFIER=xinit  (ou make logs-borne)"
 else
     echo "Kiosk URL : $(grep SERVER_URL $TARGET_DIR/.env | cut -d= -f2)/controlvanne/kiosk/$(grep TIREUSE_UUID $TARGET_DIR/.env | cut -d= -f2)/"
 fi

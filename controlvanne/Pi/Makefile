@@ -143,8 +143,11 @@ start-borne:
 	sudo systemctl enable borne-reprise
 	sudo systemctl disable --now getty@tty1.service || true
 
+# Les lignes de la borne sont dans la session de sysop (PAMName=login), sous
+# l'etiquette xinit : journalctl -u borne-reprise ne les montre PAS.
+# / Kiosk lines live in sysop's session, tagged xinit (not under -u borne-reprise).
 logs-borne:
-	journalctl -u borne-reprise -f -o cat
+	journalctl -f -o cat SYSLOG_IDENTIFIER=xinit
 
 # Mise a jour depuis git + redemarrage
 update:
