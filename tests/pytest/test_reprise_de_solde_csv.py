@@ -66,7 +66,9 @@ def test_pas_de_fichier_leve_fichier_de_reprise_absent(dossier_des_csv):
 def test_un_solde_illisible_rend_none_et_journalise(
     dossier_des_csv, caplog, solde_illisible
 ):
-    ecrire_le_csv(dossier_des_csv, f"N° Carte;Solde actuel\n0119107C37;{solde_illisible}\n")
+    ecrire_le_csv(
+        dossier_des_csv, f"N° Carte;Solde actuel\n0119107C37;{solde_illisible}\n"
+    )
     with caplog.at_level(logging.ERROR):
         solde = reprise_de_solde.lire_le_solde_d_une_ancienne_carte("0119107C37")
     assert solde is None

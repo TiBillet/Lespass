@@ -41,13 +41,23 @@ from reprise_solde.lecteur_ancienne_carte import LecteurAncienneCarte
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("reprise_solde")
 
+# Le fichier écrit par l'appairage, et le port du lecteur 125 kHz (adaptateur FTDI).
+# / The file written by pairing, and the 125 kHz reader port.
 FICHIER_DE_CONFIGURATION = Path(__file__).resolve().parent / ".env"
 PORT_DU_LECTEUR_125_KHZ = "/dev/ttyUSB0"
 
+# Les délais du parcours : temps pour poser la carte TiBillet, durée d'affichage d'un
+# résultat, et silence du lecteur 125 kHz qui veut dire « ancienne carte retirée »
+# (une carte posée renvoie sa trame toutes les ~1,4 s).
+# / Flow delays: time to put the TiBillet card, result display time, and reader
+# silence meaning "old card removed".
 DELAI_POUR_POSER_LA_CARTE_TIBILLET_EN_SECONDES = 30
 DUREE_D_AFFICHAGE_D_UN_RESULTAT_EN_SECONDES = 5
 SILENCE_QUI_VEUT_DIRE_CARTE_RETIREE_EN_SECONDES = 3
 
+# Les couleurs de l'écran : fond sombre, texte clair, vert (succès), rouge (refus),
+# jaune (attente d'une carte).
+# / Screen colours: dark background, light text, green, red, yellow.
 COULEUR_DU_FOND = "#111827"
 COULEUR_DU_TEXTE = "#F9FAFB"
 COULEUR_DU_SUCCES = "#10B981"
@@ -73,7 +83,10 @@ PHRASES_DES_REFUS = {
 
 
 def euros(montant_en_centimes):
-    """2350 → « 23,50 € »."""
+    """
+    Écrit un montant en euros, à la française : 2350 → « 23,50 € ».
+    / Formats cents as French euros.
+    """
     if montant_en_centimes is None:
         return "?"
     euros_entiers, centimes = divmod(int(montant_en_centimes), 100)
@@ -81,7 +94,10 @@ def euros(montant_en_centimes):
 
 
 def phrase_de_deja_reprise(reponse):
-    """Phrase d'une carte déjà reprise, avec la date et la carte créditée."""
+    """
+    La phrase d'une ancienne carte déjà reprise, avec la date et la carte créditée.
+    / The sentence for an already taken over card, with date and credited card.
+    """
     phrase = "Cette ancienne carte a DÉJÀ été reprise"
     date_de_reprise = reponse.get("date_de_reprise")
     if date_de_reprise:
@@ -150,6 +166,11 @@ class Ecran:
         self.message.pack(expand=True, fill="both", pady=(10, 60))
 
     def afficher(self, titre, message, couleur_du_titre):
+        """
+        Change le titre, le message et la couleur du titre. Appelée SEULEMENT depuis
+        le fil de tkinter (voir `main`).
+        / Updates the screen; only from the tkinter thread.
+        """
         self.titre.config(text=titre, foreground=couleur_du_titre)
         self.message.config(text=message)
 
@@ -276,6 +297,11 @@ class Parcours:
         self.attendre_le_retrait(ancien_uid)
 
     def reprendre_vers_une_carte_tibillet(self, ancien_uid, montant_en_centimes):
+        """
+        Affiche le solde, attend une carte TiBillet (lecteur vide d'abord), demande
+        la reprise au serveur et affiche le résultat.
+        / Shows the balance, waits for a TiBillet card, asks the server, shows result.
+        """
         self.attendre_un_lecteur_tibillet_vide()
         self.afficher(
             f"Solde : {euros(montant_en_centimes)}",
@@ -319,7 +345,11 @@ class Parcours:
             )
 
     def tourner(self):
-        """Boucle sans fin des passages ; une erreur imprévue est journalisée."""
+        """
+        Enchaîne les passages sans fin. Une erreur imprévue est journalisée et
+        affichée, puis la borne repart à l'attente.
+        / Endless loop of passes; an unexpected error is logged and shown.
+        """
         while True:
             try:
                 self.une_reprise()
@@ -333,6 +363,11 @@ class Parcours:
 
 
 def main():
+    """
+    Lance la borne : lit la configuration, ouvre les deux lecteurs, démarre le fil
+    du parcours et la boucle de l'écran tkinter.
+    / Starts the kiosk: config, both readers, flow thread, tkinter loop.
+    """
     configuration = lire_la_configuration()
     client = ClientReprise(
         configuration["SERVER_URL"],

@@ -21,7 +21,7 @@ Schéma dédié, annulé après chaque test.
 
 import sys
 
-# Le code Django vit dans /DjangoFiles a l'interieur du conteneur.
+# Le code Django vit dans /DjangoFiles à l'intérieur du conteneur.
 # / Django code lives in /DjangoFiles inside the container.
 sys.path.insert(0, "/DjangoFiles")
 

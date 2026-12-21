@@ -64,6 +64,10 @@ class RepriseDeSoldeThrottle(SimpleRateThrottle):
     rate = "20/min"
 
     def get_cache_key(self, request, view):
+        """
+        La clé du compteur : la clé d'API (ou le compte, ou l'IP) et le lieu.
+        / The counter key: API key (or account, or IP) and venue.
+        """
         cle_de_la_requete = getattr(request, "laboutik_api_key", None)
         if cle_de_la_requete is not None:
             identifiant = f"cle-{cle_de_la_requete.prefix}"
@@ -102,6 +106,10 @@ def _cle_du_compteur_des_cartes_inconnues(request):
 
 
 def _la_borne_a_vu_trop_de_cartes_inconnues(request):
+    """
+    Vrai si cette clé a vu 30 cartes inconnues ou plus dans l'heure.
+    / True if this key saw 30 or more unknown cards within the hour.
+    """
     nombre_de_cartes_inconnues = cache.get(
         _cle_du_compteur_des_cartes_inconnues(request), 0
     )
@@ -120,6 +128,10 @@ def _compter_une_carte_inconnue(request):
 
 
 def _reponse_trop_de_cartes_inconnues():
+    """
+    Réponse 429 d'une clé bloquée, journalisée pour qu'un responsable la voie.
+    / 429 answer of a blocked key, logged.
+    """
     logger.warning(
         f"Reprise de solde : clé bloquée, plus de "
         f"{NOMBRE_MAX_DE_CARTES_INCONNUES_PAR_HEURE} cartes inconnues en une heure "
@@ -177,9 +189,9 @@ class RepriseDeSoldeViewSet(viewsets.ViewSet):
         except FichierDeRepriseAbsent:
             return _reponse_sans_fichier_de_reprise()
 
-        # Une carte inconnue est journalisée : une série d'inconnues révèle un
-        # balayage d'identifiants.
-        # / An unknown card is logged: a series reveals an id scan.
+        # Une carte inconnue est comptée et journalisée : une série d'inconnues
+        # révèle un balayage d'identifiants, et bloque la clé au-delà de 30 par heure.
+        # / An unknown card is counted and logged; beyond 30 per hour the key is blocked.
         if etat.statut == "inconnue":
             _compter_une_carte_inconnue(request)
             logger.warning(

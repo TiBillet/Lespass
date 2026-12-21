@@ -10,6 +10,7 @@ from rest_framework import serializers
 
 from BaseBillet.models import PaymentMethod
 from laboutik.models import PointDeVente
+from laboutik.reprise_de_solde import normaliser_l_ancien_uid
 
 
 class CartePrimaireSerializer(serializers.Serializer):
@@ -1447,8 +1448,6 @@ class AncienneCarteSerializer(serializers.Serializer):
     )
 
     def validate_ancien_uid(self, value):
-        from laboutik.reprise_de_solde import normaliser_l_ancien_uid
-
         ancien_uid_normalise = normaliser_l_ancien_uid(value)
         caracteres_hexadecimaux = "0123456789ABCDEF"
         est_de_la_bonne_longueur = len(ancien_uid_normalise) == 10
@@ -1466,7 +1465,9 @@ class AncienneCarteSerializer(serializers.Serializer):
 class RepriseDeSoldeSerializer(AncienneCarteSerializer):
     """
     Une demande de reprise : l'ancienne carte et la carte TiBillet (UID lu par le
-    RC522, ex. « 4B14E7EA »).
+    RC522, ex. « 4B14E7EA »). Hérite du champ `ancien_uid` et de sa validation
+    (`AncienneCarteSerializer`).
+    / Inherits the `ancien_uid` field and its validation.
     / A takeover request: the old card and the TiBillet card UID.
     """
 
@@ -1481,4 +1482,9 @@ class RepriseDeSoldeSerializer(AncienneCarteSerializer):
     )
 
     def validate_tag_id(self, value):
+        """
+        L'UID de la carte TiBillet, sans espaces et en majuscules (forme de
+        `CarteCashless.tag_id`).
+        / The TiBillet card UID, stripped and uppercase.
+        """
         return value.strip().upper()

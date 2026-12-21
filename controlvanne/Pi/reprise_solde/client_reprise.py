@@ -20,6 +20,11 @@ DELAI_D_ATTENTE_DU_SERVEUR_EN_SECONDES = 15
 
 
 class ClientReprise:
+    """
+    Appelle les deux routes de la borne avec la clé d'API de l'appairage.
+    / Calls the two kiosk routes with the pairing API key.
+    """
+
     def __init__(self, url_du_serveur, cle_api, verifier_le_certificat=True):
         self.url_du_serveur = url_du_serveur.rstrip("/")
         self.en_tetes = {"Authorization": f"Api-Key {cle_api}"}

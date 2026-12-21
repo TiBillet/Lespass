@@ -204,24 +204,25 @@ def test_reprendre_une_carte_deja_reprise_rend_409_deja_reprise(
 
 
 @pytest.mark.django_db
-def test_sans_csv_les_deux_routes_rendent_404(
-    client_http, en_tete_de_la_borne, csv_absent
-):
-    reponse_de_consulter = client_http.post(
+def test_sans_csv_consulter_rend_404(client_http, en_tete_de_la_borne, csv_absent):
+    reponse = client_http.post(
         URL_CONSULTER,
         {"ancien_uid": ANCIEN_UID},
         content_type="application/json",
         **en_tete_de_la_borne,
     )
-    reponse_de_reprendre = client_http.post(
+    assert reponse.status_code == 404
+
+
+@pytest.mark.django_db
+def test_sans_csv_reprendre_rend_404(client_http, en_tete_de_la_borne, csv_absent):
+    reponse = client_http.post(
         URL_REPRENDRE,
         {"ancien_uid": ANCIEN_UID, "tag_id": TAG_CARTE_TIBILLET},
         content_type="application/json",
         **en_tete_de_la_borne,
     )
-
-    assert reponse_de_consulter.status_code == 404
-    assert reponse_de_reprendre.status_code == 404
+    assert reponse.status_code == 404
 
 
 @pytest.mark.django_db
@@ -366,3 +367,34 @@ def test_une_carte_connue_ne_compte_pas_comme_inconnue(
         codes_des_reponses.append(reponse.status_code)
 
     assert codes_des_reponses == [200] * 35
+
+
+@pytest.mark.django_db
+def test_une_carte_au_solde_nul_ne_compte_pas_comme_inconnue(
+    client_http, en_tete_de_la_borne, csv_present, monkeypatch
+):
+    # Une ancienne carte présente dans l'export avec 0,00 € est CONNUE : elle répond
+    # « solde_nul » et ne rapproche pas la borne du blocage. L'export compte beaucoup
+    # de cartes à zéro.
+    # / A known card with a zero balance answers "solde_nul" and is not counted.
+    monkeypatch.setattr(
+        views_reprise_de_solde.RepriseDeSoldeThrottle, "rate", "1000/min"
+    )
+    monkeypatch.setattr(
+        views_reprise_de_solde,
+        "etat_de_l_ancienne_carte",
+        lambda ancien_uid: EtatDeLAncienneCarte(
+            statut="solde_nul", montant_en_centimes=0
+        ),
+    )
+    statuts_des_reponses = []
+    for _numero_de_l_essai in range(35):
+        reponse = client_http.post(
+            URL_CONSULTER,
+            {"ancien_uid": ANCIEN_UID},
+            content_type="application/json",
+            **en_tete_de_la_borne,
+        )
+        statuts_des_reponses.append((reponse.status_code, reponse.json()["statut"]))
+
+    assert statuts_des_reponses == [(200, "solde_nul")] * 35

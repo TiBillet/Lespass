@@ -28,7 +28,7 @@
 | `comptabilite/services.py` | `RS` rangé dans « Autres » |
 | `controlvanne/Pi/reprise_solde/` | Nouveau : programme de la borne (trames, lecteur 125 kHz, client, appairage, écran tkinter, README) |
 | `.gitignore` | `/reprise_solde/` (CSV des anciens soldes, données personnelles) |
-| `tests/pytest/test_reprise_de_solde_*.py` | Nouveaux : moyen, CSV, écriture, rapport, API, trames (59 tests) |
+| `tests/pytest/test_reprise_de_solde_*.py` | Nouveaux : moyen, CSV, écriture, rapport, API, trames (61 tests) |
 | `TECH_DOC/SESSIONS/REPRISE_SOLDE/` | Spec et plan |
 
 ---

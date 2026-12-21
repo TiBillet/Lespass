@@ -21,15 +21,23 @@ from pathlib import Path
 
 import requests
 
+from reprise_solde.client_reprise import DELAI_D_ATTENTE_DU_SERVEUR_EN_SECONDES
+
 FICHIER_DE_CONFIGURATION = Path(__file__).resolve().parent / ".env"
 
 
 def appairer(code_pin, url_du_serveur, verifier_le_certificat=True):
+    """
+    Envoie le PIN à /api/discovery/claim/ et écrit l'adresse et la clé reçues dans
+    reprise_solde/.env. Arrête le programme si le serveur refuse (PIN expiré : une
+    heure de validité).
+    / Sends the PIN, writes the received URL and key; exits if refused.
+    """
     url_du_serveur = url_du_serveur.rstrip("/")
     reponse = requests.post(
         f"{url_du_serveur}/api/discovery/claim/",
         json={"pin_code": code_pin},
-        timeout=15,
+        timeout=DELAI_D_ATTENTE_DU_SERVEUR_EN_SECONDES,
         verify=verifier_le_certificat,
     )
     if reponse.status_code != 200:

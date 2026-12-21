@@ -6,8 +6,8 @@ L'assemblage des trames du lecteur 125 kHz de la borne de reprise (code du Pi).
 LOCALISATION : tests/pytest/test_reprise_de_solde_trame.py
 
 Le module testé (controlvanne/Pi/reprise_solde/trames.py) n'importe aucune
-bibliothèque matérielle : il se teste dans le conteneur. Les trames viennent du vrai
-lecteur (essais du 2026-12-21) : b"0119107C37\\r", parfois coupée en deux lectures.
+bibliothèque matérielle : il se teste dans le conteneur. Les trames sont celles du
+vrai lecteur : b"0119107C37\\r", parfois coupée en deux lectures.
 / The tested module has no hardware import. Frames come from the real reader.
 """
 
