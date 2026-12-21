@@ -31,6 +31,20 @@ echo ""
 # Stored in .env (CLAIM_SERVER_URL), editable afterwards.
 # Réponse vide : on prend le serveur de la coopérative (DEFAULT_SERVER).
 # / Empty answer: use the cooperative's server (DEFAULT_SERVER).
+# Le rôle du Pi : une tireuse (le cas habituel), ou une borne de reprise de solde
+# des anciennes cartes (voir controlvanne/Pi/reprise_solde/README.md). Une borne
+# lit son RC522 et un lecteur USB 125 kHz : pas de question sur le lecteur.
+# / Pi role: a tap (usual case) or an old cards balance takeover kiosk.
+echo "Ce Pi est :"
+echo "  1) une tireuse (défaut)"
+echo "  2) une borne de reprise de solde des anciennes cartes"
+read -p "Choix [1/2, Défaut: 1] : " ROLE_CHOICE
+case "$ROLE_CHOICE" in
+    2) ROLE_DU_PI="borne"   ;;
+    *) ROLE_DU_PI="tireuse" ;;
+esac
+echo ""
+
 read -p "URL publique TiBillet [Défaut: ${DEFAULT_SERVER}] (ex: https://tibillet.coop/ ou https://tibillet.mondomaine.tld) : " SERVER
 SERVER="${SERVER:-$DEFAULT_SERVER}"
 SERVER="${SERVER%/}"
@@ -41,17 +55,21 @@ while [ -z "$PIN_CODE" ]; do
     read -p "Code PIN : " PIN_CODE
 done
 
-echo ""
-echo "Type de lecteur RFID :"
-echo "  1) RC522   (SPI — défaut)"
-echo "  2) VMA405  (UART/Série USB)"
-echo "  3) ACR122U (USB PC/SC)"
-read -p "Choix [1/2/3, Défaut: 1] : " RFID_CHOICE
-case "$RFID_CHOICE" in
-    2) RFID_TYPE="VMA405"  ;;
-    3) RFID_TYPE="ACR122U" ;;
-    *) RFID_TYPE="RC522"   ;;
-esac
+if [ "$ROLE_DU_PI" = "borne" ]; then
+    RFID_TYPE="RC522"
+else
+    echo ""
+    echo "Type de lecteur RFID :"
+    echo "  1) RC522   (SPI — défaut)"
+    echo "  2) VMA405  (UART/Série USB)"
+    echo "  3) ACR122U (USB PC/SC)"
+    read -p "Choix [1/2/3, Défaut: 1] : " RFID_CHOICE
+    case "$RFID_CHOICE" in
+        2) RFID_TYPE="VMA405"  ;;
+        3) RFID_TYPE="ACR122U" ;;
+        *) RFID_TYPE="RC522"   ;;
+    esac
+fi
 
 read -p "Dépôt Git [Défaut: $DEFAULT_REPO] : " GIT_REPO
 GIT_REPO="${GIT_REPO:-$DEFAULT_REPO}"
@@ -106,15 +124,31 @@ cd "$TARGET_DIR"
 
 # INSECURE=1 bash install_pi.sh : accepte un certificat TLS auto-signe (dev seulement).
 # / INSECURE=1 bash install_pi.sh: accept a self-signed TLS certificate (dev only).
-make claim PIN="$PIN_CODE" SERVER="$SERVER" RFID="$RFID_TYPE" INSECURE="${INSECURE:-}"
-make install RFID="$RFID_TYPE"
-make deploy
-make start
+if [ "$ROLE_DU_PI" = "borne" ]; then
+    # Borne : l'appairage d'abord (le PIN ne vit qu'une heure), avec le python3 du
+    # système ; puis les dépendances, l'écran et le service borne-reprise. Ni
+    # tibeer ni kiosk.
+    # / Kiosk: pairing first (PIN lives one hour), then deps, screen and service.
+    make claim-borne PIN="$PIN_CODE" SERVER="$SERVER" INSECURE="${INSECURE:-}"
+    make install RFID="$RFID_TYPE"
+    make deploy-borne
+    make start-borne
+else
+    make claim PIN="$PIN_CODE" SERVER="$SERVER" RFID="$RFID_TYPE" INSECURE="${INSECURE:-}"
+    make install RFID="$RFID_TYPE"
+    make deploy
+    make start
+fi
 
 # ── Fin ────────────────────────────────────────────────────
 echo ""
 echo "=== INSTALLATION TERMINÉE ==="
-echo "Kiosk URL : $(grep SERVER_URL $TARGET_DIR/.env | cut -d= -f2)/controlvanne/kiosk/$(grep TIREUSE_UUID $TARGET_DIR/.env | cut -d= -f2)/"
+if [ "$ROLE_DU_PI" = "borne" ]; then
+    echo "Borne de reprise de solde : $(grep SERVER_URL $TARGET_DIR/reprise_solde/.env | cut -d= -f2)"
+    echo "Journaux : journalctl -u borne-reprise -f"
+else
+    echo "Kiosk URL : $(grep SERVER_URL $TARGET_DIR/.env | cut -d= -f2)/controlvanne/kiosk/$(grep TIREUSE_UUID $TARGET_DIR/.env | cut -d= -f2)/"
+fi
 echo ""
 read -p "Redémarrer maintenant ? (o/n) : " REBOOT_NOW
 if [[ "$REBOOT_NOW" =~ ^[oO]$ ]]; then

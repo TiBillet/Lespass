@@ -14,61 +14,71 @@ Spec : `TECH_DOC/SESSIONS/REPRISE_SOLDE/SPEC.md`.
   `0119107C37\r` à chaque lecture. Rien n'est jamais écrit sur ce port.
 - Lecteur des cartes TiBillet : RC522 en SPI (le même que la tireuse).
 
-## Installation
+## Installation sur un Pi vierge
 
-Le code s'utilise depuis `controlvanne/Pi/`, avec l'environnement Python de la tireuse
-(`.venv`, qui a déjà `pyserial`, `mfrc522`, `requests`).
+1. Graver **Raspberry Pi OS (Legacy, 32-bit) Lite** avec Raspberry Pi Imager. Dans les
+   options avancées : **SSH** activé, utilisateur **`sysop`**, Wi-Fi, nom de machine.
+2. Brancher l'écran (HDMI), le lecteur USB 125 kHz et le RC522 (SPI, câblé comme sur
+   une tireuse).
+3. Dans l'admin du lieu : créer un **Terminal** de rôle **LaBoutik** et noter son
+   **code PIN**. Il ne vit qu'une heure : le créer au moment de l'installation.
+4. Sur le Pi, en SSH :
 
 ```bash
-sudo apt install python3-tk           # l'écran (tkinter)
-sudo usermod -aG dialout,spi $USER    # lecteur USB et RC522 (se reconnecter ensuite)
-
-# Les polices de la DA (Unbounded, Luciole), converties en TTF dans polices/ :
-# tkinter ne lit que les polices installées.
-mkdir -p ~/.local/share/fonts
-cp controlvanne/Pi/reprise_solde/polices/*.ttf ~/.local/share/fonts/
-fc-cache -f
+wget https://raw.githubusercontent.com/TiBillet/Lespass/main/controlvanne/Pi/install_pi.sh && chmod +x install_pi.sh && ./install_pi.sh
 ```
+
+Répondre **2** à « Ce Pi est : », garder l'URL publique proposée
+(`https://tibillet.coop`), puis donner le PIN. Le script enchaîne :
+
+| Étape | Ce qu'elle fait |
+|---|---|
+| `make claim-borne PIN=…` | Appairage sur le domaine **public** (le domaine du lieu répond 404). Écrit `reprise_solde/.env` (droits 600). En premier, avec le `python3` du système : le PIN ne vit qu'une heure. |
+| `make install` | Paquets système (dont `python3-tk`), SPI, groupes `dialout` et `spi`, virtualenv. Le même que pour une tireuse. |
+| `make deploy-borne` | Service `borne-reprise`, réglages de l'écran (Xorg sans root, pas de veille, HDMI forcé), polices de la DA. |
+| `make start-borne` | Active la borne au démarrage. |
+
+5. Redémarrer : `sudo reboot`. La borne s'affiche au démarrage. Le code est mis à jour
+   par `git-update.sh` avant chaque lancement, comme une tireuse.
+
+Une borne n'a **ni `tibeer` ni `kiosk`** : son seul service est `borne-reprise`
+(`config/borne-reprise.service`).
+
+## Écran
 
 L'habillage suit la DA V2 (`TECH_DOC/DESIGN/design-V2/`) : fond Sable avec les
-volutes, carte centrée dont la couleur dit l'étape. Les images de `images/` sont faites
-pour un écran 1920 × 1080 et restent centrées sur un autre écran.
+volutes, carte centrée dont la couleur dit l'étape (Loséyan attente, Violet en cours,
+Zanana « posez la carte TiBillet », Chouchou succès, Letchi refus). Titres en
+Unbounded, messages en Luciole (`polices/`, installées par `make deploy-borne`).
+Les images de `images/` sont faites pour un écran 1920 × 1080 et restent centrées sur
+un autre écran.
 
-Si le Pi servait de tireuse, arrêter ses services : ils utilisent le RC522 et l'écran.
+## Exploitation
 
 ```bash
-sudo systemctl stop tibeer.service kiosk.service
+make logs-borne                         # journaux en direct
+sudo systemctl restart borne-reprise    # relancer la borne
 ```
 
-## Appairage
+Ré-appairer (nouveau PIN) : `make claim-borne PIN=<PIN>`, puis
+`sudo systemctl restart borne-reprise`.
 
-Dans l'admin du lieu, créer un **Terminal** de rôle **LaBoutik** : l'admin donne un code
-PIN (valable une heure). Puis, sur le Pi :
+## Essayer la borne sur un Pi de tireuse
 
-```bash
-cd controlvanne/Pi
-.venv/bin/python -m reprise_solde.appairage <PIN> https://tibillet.coop
-```
-
-L'appairage se fait sur le **domaine public** (`https://tibillet.coop`, comme
-`CLAIM_SERVER_URL` de la tireuse), pas sur celui du lieu (404) : le serveur répond
-avec l'adresse du lieu.
-
-La clé est écrite dans `reprise_solde/.env` (droits 600). `make claim` ne convient pas :
-il attend une tireuse et consommerait le PIN pour rien.
-
-## Lancement
-
-Depuis SSH, Xorg n'a pas le droit d'ouvrir l'écran (`vt1`). On lance donc la borne
-dans une unité systemd **temporaire**, avec les réglages de `kiosk.service`. Elle
-n'est pas activée au démarrage : un redémarrage remet le Pi en tireuse.
+Pour un essai ponctuel, sans toucher à l'installation de la tireuse : appairer
+(`make claim-borne PIN=…`, écrit seulement `reprise_solde/.env`), installer les
+polices (`make deploy-borne` n'est PAS à lancer : il installe le service de la borne),
+puis lancer une unité **temporaire** avec les réglages de `kiosk.service` (depuis SSH,
+Xorg n'a pas le droit d'ouvrir `vt1` autrement) :
 
 ```bash
+mkdir -p ~/.local/share/fonts && cp reprise_solde/polices/*.ttf ~/.local/share/fonts/ && fc-cache -f
 sudo systemctl stop tibeer.service kiosk.service
 sudo chvt 1
 sudo systemd-run --unit=borne-reprise -p User=sysop \
   -p WorkingDirectory=/home/sysop/tibeer/controlvanne/Pi \
-  -p StandardInput=tty -p TTYPath=/dev/tty1 -p TTYReset=yes -p TTYVHangup=yes \
+  -p StandardInput=tty -p StandardOutput=journal -p StandardError=journal \
+  -p TTYPath=/dev/tty1 -p TTYReset=yes -p TTYVHangup=yes \
   -p PAMName=login -p Environment=DISPLAY=:0 \
   -p Environment=XAUTHORITY=/home/sysop/.Xauthority \
   -p Environment=XDG_RUNTIME_DIR=/run/user/1000 \
@@ -76,10 +86,10 @@ sudo systemd-run --unit=borne-reprise -p User=sysop \
   -- /usr/lib/xorg/Xorg :0 -nolisten tcp vt1 -keeptty
 ```
 
-Revenir en tireuse :
+Revenir en tireuse (un redémarrage suffit aussi) :
 
 ```bash
-sudo systemctl stop borne-reprise
+sudo systemctl stop borne-reprise && sudo systemctl reset-failed borne-reprise
 sudo systemctl start tibeer.service kiosk.service
 ```
 

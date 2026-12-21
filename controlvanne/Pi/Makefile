@@ -16,7 +16,7 @@ FICHIER_ENV    := $(TARGET_DIR)/.env
 DEFAULT_SERVER := $(shell grep -m1 '^CLAIM_SERVER_URL=' $(FICHIER_ENV) 2>/dev/null | cut -d= -f2-)
 DEFAULT_RFID   := $(or $(shell grep -m1 '^RFID_TYPE=' $(FICHIER_ENV) 2>/dev/null | cut -d= -f2-),RC522)
 
-.PHONY: all claim install deploy start update logs status test-rfid test-hardware clean help
+.PHONY: all claim install deploy start claim-borne deploy-borne start-borne logs-borne update logs status test-rfid test-hardware clean help
 
 # Installation complète
 # Usage : make all PIN=123456 SERVER=https://... [RFID=RC522]
@@ -50,7 +50,8 @@ install:
 	    xserver-xorg xinit openbox unclutter x11-apps \
 	    chromium-browser chromium-chromedriver \
 	    fonts-dejavu-core xfonts-base \
-	    upower xserver-xorg-input-libinput
+	    upower xserver-xorg-input-libinput \
+	    python3-tk
 	sudo sed -i 's/^# *fr_FR.UTF-8 UTF-8/fr_FR.UTF-8 UTF-8/' /etc/locale.gen
 	sudo locale-gen || true
 	sudo raspi-config nonint do_spi 0 || true
@@ -100,6 +101,51 @@ start:
 	sudo systemctl enable kiosk tibeer
 	sudo systemctl disable --now getty@tty1.service || true
 
+# ── Borne de reprise de solde (voir reprise_solde/README.md) ──────────────────
+# Une borne n'est PAS une tireuse : ni tibeer ni kiosk, un seul service
+# borne-reprise (config/borne-reprise.service). Ordre : claim-borne d'abord (le
+# PIN ne vit qu'une heure ; l'appairage n'utilise que le python3 du systeme), puis
+# install, deploy-borne, start-borne.
+# / A takeover kiosk is NOT a tap: one borne-reprise service instead of tibeer/kiosk.
+
+# Appairage de la borne : PIN d'un Terminal LaBoutik, sur le domaine PUBLIC.
+# Usage : make claim-borne PIN=123456 [SERVER=https://tibillet.coop] [INSECURE=1]
+# / Kiosk pairing: PIN of a LaBoutik Terminal, on the PUBLIC domain.
+claim-borne:
+	@[ -n "$(PIN)" ] || { echo "Usage: make claim-borne PIN=123456 [SERVER=https://tibillet.coop] [INSECURE=1]"; exit 1; }
+	cd $(TARGET_DIR) && python3 -m reprise_solde.appairage \
+	    "$(PIN)" "$(or $(SERVER),https://tibillet.coop)" $(if $(INSECURE),--insecure,)
+
+# Ecran de la borne : memes reglages X que la tireuse (Xorg sans root, ecran jamais
+# en veille, HDMI force), polices de la DA, et le service de la borne.
+# / Kiosk screen: same X settings as the tap, brand fonts, and the kiosk service.
+deploy-borne:
+	sudo cp $(CONFIG)/borne-reprise.service /etc/systemd/system/borne-reprise.service
+	sudo mkdir -p /etc/X11/xorg.conf.d
+	sudo cp $(CONFIG)/dpms.conf /etc/X11/xorg.conf.d/10-dpms.conf
+	sudo cp $(CONFIG)/xwrapper.conf /etc/X11/Xwrapper.config
+	sudo mkdir -p /etc/NetworkManager/conf.d
+	sudo cp $(CONFIG)/wifi-powersave-off.conf /etc/NetworkManager/conf.d/tibeer-wifi-powersave-off.conf
+	-sudo iw dev wlan0 set power_save off
+	mkdir -p /home/$(SYSUSER)/.local/share/fonts
+	cp $(TARGET_DIR)/reprise_solde/polices/*.ttf /home/$(SYSUSER)/.local/share/fonts/
+	fc-cache -f
+	sudo systemctl daemon-reload
+	$(eval CFG := $(shell [ -d /boot/firmware ] && echo /boot/firmware/config.txt || echo /boot/config.txt))
+	sudo sed -i '/^dtoverlay=vc4/d;/^hdmi_force_hotplug=/d' $(CFG)
+	echo "dtoverlay=vc4-fkms-v3d" | sudo tee -a $(CFG) > /dev/null
+	echo "hdmi_force_hotplug=1"   | sudo tee -a $(CFG) > /dev/null
+
+# Active la borne au demarrage (et coupe la console texte de tty1, prise par l'ecran).
+# / Enables the kiosk at boot (and the tty1 text console, used by the screen).
+start-borne:
+	sudo systemctl daemon-reload
+	sudo systemctl enable borne-reprise
+	sudo systemctl disable --now getty@tty1.service || true
+
+logs-borne:
+	journalctl -u borne-reprise -f -o cat
+
 # Mise a jour depuis git + redemarrage
 update:
 	git -C $(REPO_DIR) pull
@@ -142,6 +188,13 @@ help:
 	@echo "                 Dependances systeme + virtualenv Python"
 	@echo "    make deploy  Deploie les services et fichiers de config systeme"
 	@echo "    make start   Active et demarre tibeer + kiosk"
+	@echo ""
+	@echo "  Borne de reprise de solde (reprise_solde/README.md)"
+	@echo "    make claim-borne PIN=123456 [SERVER=https://tibillet.coop]  (en premier)"
+	@echo "    make install       Dependances systeme + virtualenv (comme la tireuse)"
+	@echo "    make deploy-borne  Service borne-reprise, reglages de l'ecran, polices"
+	@echo "    make start-borne   Active la borne au demarrage"
+	@echo "    make logs-borne    Journaux de la borne en direct"
 	@echo ""
 	@echo "  Maintenance"
 	@echo "    make update  git pull + pip install + redemarrage tibeer"

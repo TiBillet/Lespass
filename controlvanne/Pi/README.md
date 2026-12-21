@@ -37,6 +37,8 @@ wget https://raw.githubusercontent.com/TiBillet/Lespass/main/controlvanne/Pi/ins
 
 Le script pose quelques questions puis délègue à `make`. À la fin, redémarrer le Pi.
 
+La première question demande le rôle du Pi : **tireuse** (défaut) ou **borne de reprise de solde** des anciennes cartes. Pour une borne, voir `reprise_solde/README.md`.
+
 ### Ce que fait `install_pi.sh`
 
 1. Installe les prérequis minimaux (`git`, `make`, `python3`)

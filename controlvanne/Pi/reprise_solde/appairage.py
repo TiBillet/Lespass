@@ -5,25 +5,32 @@ Appairage de la borne : échange un code PIN contre l'adresse du lieu et une cl�
 LOCALISATION : controlvanne/Pi/reprise_solde/appairage.py
 
 Usage (depuis controlvanne/Pi/) :
-    python3 -m reprise_solde.appairage <PIN> <URL_DU_SERVEUR> [--insecure]
+    python3 -m reprise_solde.appairage <PIN> https://tibillet.coop [--insecure]
+ou : make claim-borne PIN=<PIN>
 
-Le PIN vient d'un Terminal de rôle « LaBoutik » créé dans l'admin du lieu. Le
-serveur rend {server_url, api_key, device_name} ; on l'écrit dans
+Le PIN vient d'un Terminal de rôle « LaBoutik » créé dans l'admin du lieu. Il se
+demande au DOMAINE PUBLIC (https://tibillet.coop) : le domaine du lieu répond 404.
+Le serveur rend {server_url, api_key, device_name} ; on l'écrit dans
 reprise_solde/.env (droits 600). On n'utilise PAS `make claim` : il exige une
 tireuse dans la réponse, et le PIN (à usage unique) serait consommé pour rien.
-/ The PIN comes from a LaBoutik-role Terminal. `make claim` is not used: it requires
-a tap in the answer and would burn the single-use PIN.
+
+Bibliothèque standard SEULEMENT (urllib) : l'appairage tourne avec le python3 du
+système, avant l'installation du virtualenv. Le PIN ne vit qu'une heure, et
+l'installation d'un Pi 3 est longue : on appaire donc en premier.
+/ Standard library ONLY: pairing runs with the system python3, before the
+virtualenv is installed (the PIN lives one hour, the install is long).
 """
 
+import json
 import os
+import ssl
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-import requests
-
-from reprise_solde.client_reprise import DELAI_D_ATTENTE_DU_SERVEUR_EN_SECONDES
-
 FICHIER_DE_CONFIGURATION = Path(__file__).resolve().parent / ".env"
+DELAI_D_ATTENTE_DU_SERVEUR_EN_SECONDES = 15
 
 
 def appairer(code_pin, url_du_serveur, verifier_le_certificat=True):
@@ -34,17 +41,31 @@ def appairer(code_pin, url_du_serveur, verifier_le_certificat=True):
     / Sends the PIN, writes the received URL and key; exits if refused.
     """
     url_du_serveur = url_du_serveur.rstrip("/")
-    reponse = requests.post(
+    requete = urllib.request.Request(
         f"{url_du_serveur}/api/discovery/claim/",
-        json={"pin_code": code_pin},
-        timeout=DELAI_D_ATTENTE_DU_SERVEUR_EN_SECONDES,
-        verify=verifier_le_certificat,
+        data=json.dumps({"pin_code": code_pin}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
     )
-    if reponse.status_code != 200:
-        print(f"Appairage refusé ({reponse.status_code}) : {reponse.text[:300]}")
+    contexte_tls = None
+    if not verifier_le_certificat:
+        contexte_tls = ssl._create_unverified_context()
+
+    try:
+        with urllib.request.urlopen(
+            requete,
+            timeout=DELAI_D_ATTENTE_DU_SERVEUR_EN_SECONDES,
+            context=contexte_tls,
+        ) as reponse:
+            donnees = json.loads(reponse.read().decode("utf-8"))
+    except urllib.error.HTTPError as erreur:
+        corps_de_la_reponse = erreur.read().decode("utf-8", errors="replace")
+        print(f"Appairage refusé ({erreur.code}) : {corps_de_la_reponse[:300]}")
+        sys.exit(1)
+    except urllib.error.URLError as erreur:
+        print(f"Serveur injoignable : {erreur.reason}")
         sys.exit(1)
 
-    donnees = reponse.json()
     lignes_du_fichier = [
         f"SERVER_URL={donnees['server_url']}",
         f"API_KEY={donnees['api_key']}",
@@ -60,9 +81,11 @@ def appairer(code_pin, url_du_serveur, verifier_le_certificat=True):
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(
-            "Usage : python3 -m reprise_solde.appairage <PIN> <URL_DU_SERVEUR> [--insecure]"
+            "Usage : python3 -m reprise_solde.appairage <PIN> https://tibillet.coop [--insecure]"
         )
         sys.exit(1)
     appairer(
-        sys.argv[1], sys.argv[2], verifier_le_certificat="--insecure" not in sys.argv
+        sys.argv[1],
+        sys.argv[2],
+        verifier_le_certificat="--insecure" not in sys.argv,
     )
