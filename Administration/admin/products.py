@@ -1389,15 +1389,21 @@ class ProductArchiveFilter(admin.SimpleListFilter):
     title = _("Archivé")
     parameter_name = "archive"
 
+    def choices(self, changelist):
+        choices = list(super().choices(changelist))
+        choices[0]['display'] = _('Non archivés')
+        return choices
+
     def lookups(self, request, model_admin):
         return [
+            # En premier filtre unfold met par défaut "all", il est remplacé par "non archivés" (voir "choices" juste au dessus)
             ("yes", _("Archivés")),
             ("all", _("Tous")),
         ]
 
     def queryset(self, request, queryset):
         value = self.value()
-        if value is None:
+        if value is None: # Le filtre non archivé est par défaut, donc égale à None
             return queryset.exclude(archive=True)
         if value == "yes":
             return queryset.filter(archive=True)
@@ -2734,6 +2740,7 @@ class POSProductAdmin(ProductAdmin):
     # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
     # / Searchable dropdown filter (Unfold), sent by the "Filter" button.
     list_filter = [
+        ProductArchiveFilter,
         "publish",
         ("methode_caisse", ChoicesDropdownFilter),
         ("categorie_pos", RelatedDropdownFilter),
