@@ -39,8 +39,8 @@ Après la création / After the creation :
 
 ### Documentation
 
-Nouvelle sous-section « Créer un nouvel article » : quoi remplir, la TVA reprise de la catégorie, et ce qui se règle ensuite.
-/ New subsection on creating an article from the POS.
+Nouvelle sous-section « Créer un nouvel article » : quoi remplir, la TVA reprise de la catégorie, et ce qui se règle ensuite. La page « Créer des articles » y renvoie.
+/ New subsection on creating an article from the POS, linked from the "Créer des articles" page.
 
 ---
 
@@ -56,6 +56,7 @@ Nouvelle sous-section « Créer un nouvel article » : quoi remplir, la TVA repr
 ### Test 2 — refus
 1. Reprendre le même nom : « Un article porte déjà ce nom. », la saisie est gardée.
 2. Prix d'achat « abc » : « Prix d'achat : Montant invalide », aucun article créé.
+3. Prix « 1e30 » : « Montant trop élevé », aucun article créé. Même refus dans l'écran « Tarifs » d'un article.
 
 ### Test 3 — une autre caisse
 1. Avec une seconde caisse ouverte, panier vide : la nouvelle tuile y apparaît toute seule.
