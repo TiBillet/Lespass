@@ -21,6 +21,11 @@
 
 ![Le formulaire d'ajout d'un responsable de caisse](images/2026-12-22-responsable-caisse-prenom-nom-manquants/01-formulaire-ajout.jpg)
 
+### Documentation
+
+La page « Créer un responsable de caisse » explique que le prénom et le nom saisis sont enregistrés seulement s'ils manquent au compte. La capture du formulaire d'ajout est refaite.
+/ The page now explains that typed names are only saved when missing from the account. The add form screenshot was redone.
+
 ---
 
 ## Comment tester (à la main) / Manual test
