@@ -1,0 +1,121 @@
+{% load i18n %}
+{% comment %}
+MODE ÉDITION — FORMULAIRE « NOUVEL ARTICLE »
+/ Edit mode — "New article" form
+
+LOCALISATION : laboutik/templates/laboutik/partial/nouvel_article.html
+
+Rendu par ModeEditionViewSet.nouvel_article_formulaire() (GET) et nouvel_article()
+(POST, en cas d'erreur) — laboutik/views.py. Affiché dans #article-panel.
+Ouvert par le bouton « Créer un nouvel article » de l'écran « Ajouter à <point de
+vente> » (point_de_vente_ajout_article.html).
+
+FLUX :
+1. Le gérant remplit le nom, le prix de vente et la catégorie. Le prix d'achat, la
+   couleur et l'icône sont facultatifs.
+2. « Créer l'article » envoie hx-post. Le serveur valide (NouvelArticleSerializer),
+   crée l'article et son tarif, l'ajoute au point de vente, puis renvoie l'écran
+   « Ajouter à... » avec un message et l'en-tête HX-Trigger
+   « articleModifieDepuisLePanneau » (articles.js recharge la grille).
+3. Saisie refusée : ce formulaire revient, avec le message d'erreur et les valeurs
+   déjà saisies.
+/ Name, sale price and category are required; the rest is optional.
+
+Variables : point_de_vente, valeurs_saisies (name, prix, prix_achat, categorie_uuid,
+couleur_fond_pos, icon_pos), categories, groupes_de_couleurs, icones, url_retour,
+erreur_feedback
+{% endcomment %}
+{% translate "Nouvel article" as titre %}
+{% include "laboutik/partial/article_panel_entete.html" with titre=titre product=None url_retour=url_retour %}
+
+<div class="panel-body" data-loading-states>
+    <form class="panel-formulaire"
+          hx-post="/laboutik/mode-edition/articles/nouveau/"
+          hx-target="#article-panel"
+          hx-swap="innerHTML"
+          data-testid="nouvel-article-formulaire">
+        <input type="hidden" name="uuid_pv" value="{{ point_de_vente.uuid }}">
+
+        <label class="stock-form-label" for="nouvel-article-nom">{% translate "Nom" %}</label>
+        <input type="text"
+               id="nouvel-article-nom"
+               name="name"
+               class="stock-form-motif"
+               maxlength="200"
+               value="{{ valeurs_saisies.name }}"
+               autocomplete="off"
+               required
+               data-testid="nouvel-article-nom">
+
+        <label class="stock-form-label" for="nouvel-article-prix">{% translate "Prix de vente" %}</label>
+        <div class="stock-form-input-row">
+            <input type="text"
+                   inputmode="decimal"
+                   id="nouvel-article-prix"
+                   name="prix"
+                   class="stock-form-input"
+                   placeholder="0,00"
+                   value="{{ valeurs_saisies.prix }}"
+                   autocomplete="off"
+                   required
+                   data-testid="nouvel-article-prix">
+            <span class="stock-form-unit">€</span>
+        </div>
+
+        <label class="stock-form-label" for="nouvel-article-prix-achat">{% translate "Prix d'achat (facultatif, sert à calculer le bénéfice)" %}</label>
+        <div class="stock-form-input-row">
+            <input type="text"
+                   inputmode="decimal"
+                   id="nouvel-article-prix-achat"
+                   name="prix_achat"
+                   class="stock-form-input"
+                   placeholder="0,00"
+                   value="{{ valeurs_saisies.prix_achat }}"
+                   autocomplete="off"
+                   data-testid="nouvel-article-prix-achat">
+            <span class="stock-form-unit">€</span>
+        </div>
+
+        {# Catégorie obligatoire : elle porte le compte comptable de la vente. #}
+        {# / Required category: it carries the sale's accounting account.      #}
+        <div class="stock-form-label" id="nouvel-article-categorie-titre">{% translate "Catégorie" %}</div>
+        <div class="tva-choix" role="radiogroup" aria-required="true" aria-labelledby="nouvel-article-categorie-titre">
+            {% for categorie in categories %}
+            <input type="radio" class="panel-radio-cache" name="categorie_uuid" value="{{ categorie.uuid }}"
+                   id="nouvel-article-categorie-{{ categorie.uuid }}"
+                   required
+                   {% if valeurs_saisies.categorie_uuid == categorie.uuid|stringformat:"s" %}checked{% endif %}>
+            <label for="nouvel-article-categorie-{{ categorie.uuid }}" class="tva-puce"
+                   data-testid="nouvel-article-categorie-{{ categorie.uuid }}">
+                {{ categorie.name }} ·
+                {% if categorie.tva %}
+                    {% blocktrans with taux=categorie.tva.tva_rate|floatformat:"-2" %}TVA {{ taux }} %{% endblocktrans %}
+                {% else %}
+                    {% translate "TVA du lieu" %}
+                {% endif %}
+            </label>
+            {% empty %}
+            <p class="panel-aide">{% translate "Aucune catégorie : créez-en une dans l'administration." %}</p>
+            {% endfor %}
+        </div>
+
+        <div class="stock-form-label">{% translate "Couleur" %}</div>
+        {% translate "Couleur de la catégorie" as libelle_couleur_aucune %}
+        {% include "laboutik/partial/article_panel_choix_couleur.html" with nom_du_champ="couleur_fond_pos" couleur_actuelle=valeurs_saisies.couleur_fond_pos libelle_aucune=libelle_couleur_aucune %}
+
+        <div class="stock-form-label">{% translate "Icône" %}</div>
+        {% translate "Icône de la catégorie" as libelle_icone_aucune %}
+        {% include "laboutik/partial/article_panel_choix_icone.html" with nom_du_champ="icon_pos" icone_actuelle=valeurs_saisies.icon_pos libelle_aucune=libelle_icone_aucune %}
+
+        <button type="submit"
+                class="stock-action-btn stock-action-btn-reception"
+                data-loading-disable
+                data-testid="nouvel-article-creer">
+            {% translate "Créer l'article" %}
+        </button>
+    </form>
+
+    <p class="panel-aide">
+        {% translate "L'article prend la TVA de sa catégorie. Pour le stock ou d'autres tarifs, touchez ensuite sa tuile. La vente au poids et l'image se règlent dans l'administration." %}
+    </p>
+</div>
