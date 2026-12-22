@@ -11,6 +11,8 @@ Ce qui est vérifié :
   vendable en caisse, la dernière place, et il est dans le point de vente ;
 - prix d'achat : euros saisis, centimes enregistrés ; vide = 0 ;
 - une saisie fausse ne crée rien et garde les valeurs déjà saisies ;
+- tout ou rien : si le tarif ne se crée pas, l'article non plus ;
+- les autres caisses sont prévenues après une création, pas après un refus ;
 - un nom déjà pris est refusé, sauf si l'article qui le porte est archivé.
 
 Lancement / Run:
@@ -23,11 +25,12 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.admin.models import ADDITION, LogEntry
+from django.contrib.contenttypes.models import ContentType
 from django.db.models import Max
 from django_tenants.utils import tenant_context
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import CategorieProduct, Product, Tva
+from BaseBillet.models import CategorieProduct, POSProduct, Price, Product, Tva
 from fabriques_panier import client_connecte, configuration_modifiee
 from fabriques_responsable_caisse import (
     creer_un_responsable_de_caisse,
@@ -147,6 +150,24 @@ def test_un_point_de_vente_interdit_donne_404(lieu):
     assert not Product.objects.filter(name=lieu.nom_libre).exists()
 
 
+def test_un_point_de_vente_billetterie_donne_404(lieu):
+    """Une Billetterie vend les billets des évènements : pas de création d'article.
+    / A ticketing POS sells event tickets: no article creation → 404."""
+    PointDeVente.objects.filter(pk=lieu.point_de_vente.pk).update(
+        comportement=PointDeVente.BILLETTERIE
+    )
+    client = client_de_caisse(lieu)
+
+    reponse_get = client.get(
+        URL_NOUVEL_ARTICLE, {"uuid_pv": str(lieu.point_de_vente.uuid)}
+    )
+    reponse_post = client.post(URL_NOUVEL_ARTICLE, saisie_correcte(lieu))
+
+    assert reponse_get.status_code == 404
+    assert reponse_post.status_code == 404
+    assert not Product.objects.filter(name=lieu.nom_libre).exists()
+
+
 # --------------------------------------------------------------------------
 # Formulaire / Form
 # --------------------------------------------------------------------------
@@ -241,8 +262,16 @@ def test_l_article_cree_est_complet_et_vendable(lieu):
     assert tarifs_vendables[0].prix == Decimal("3.50")
     assert tarifs_vendables[0].name == "3,50 €"
 
+    # L'admin range l'historique par type de fiche : la ligne doit être au nom de
+    # POSProduct (« Articles de caisse »), sinon le bouton « Historique » est vide.
+    # / Admin history is stored per proxy: it must be under POSProduct.
+    type_de_la_fiche = ContentType.objects.get_for_model(
+        POSProduct, for_concrete_model=False
+    )
     assert LogEntry.objects.filter(
-        object_id=str(article.pk), action_flag=ADDITION
+        object_id=str(article.pk),
+        action_flag=ADDITION,
+        content_type=type_de_la_fiche,
     ).exists()
 
 
@@ -271,6 +300,54 @@ def test_une_categorie_sans_tva_donne_un_article_sans_tva(lieu):
     assert Product.objects.get(name=lieu.nom_libre).tva is None
 
 
+@pytest.mark.parametrize(
+    "prix_saisi, prix_attendu",
+    [("0", Decimal("0.00")), ("9999,99", Decimal("9999.99"))],
+)
+def test_les_prix_limites_sont_acceptes(lieu, prix_saisi, prix_attendu):
+    """Le plus petit et le plus grand prix possibles.
+    / The smallest and largest possible prices."""
+    client = client_de_caisse(lieu)
+
+    client.post(URL_NOUVEL_ARTICLE, saisie_correcte(lieu, prix=prix_saisi))
+
+    assert Price.objects.get(product__name=lieu.nom_libre).prix == prix_attendu
+
+
+def test_si_le_tarif_echoue_l_article_n_existe_pas(lieu, monkeypatch):
+    """Tout ou rien : une panne à la création du tarif annule aussi l'article.
+    / All or nothing: a failure on the price also cancels the article."""
+
+    def tarif_en_panne(**champs_du_tarif):
+        raise RuntimeError("panne simulée")
+
+    client = client_de_caisse(lieu)
+    monkeypatch.setattr(Price.objects, "create", tarif_en_panne)
+
+    with pytest.raises(RuntimeError, match="panne simulée"):
+        client.post(URL_NOUVEL_ARTICLE, saisie_correcte(lieu))
+
+    assert not Product.objects.filter(name=lieu.nom_libre).exists()
+
+
+@pytest.mark.parametrize("prix_saisi, nombre_d_appels", [("3,50", 1), ("abc", 0)])
+def test_les_autres_caisses_sont_prevenues_apres_une_creation(
+    lieu, monkeypatch, prix_saisi, nombre_d_appels
+):
+    """Une création prévient les autres caisses ; un refus ne prévient personne.
+    / A creation notifies the other terminals; a refusal does not."""
+    appels = []
+    monkeypatch.setattr(
+        "laboutik.views.prevenir_les_caisses_que_les_articles_ont_change",
+        lambda: appels.append("prévenues"),
+    )
+    client = client_de_caisse(lieu)
+
+    client.post(URL_NOUVEL_ARTICLE, saisie_correcte(lieu, prix=prix_saisi))
+
+    assert len(appels) == nombre_d_appels
+
+
 # --------------------------------------------------------------------------
 # Refuser / Refuse
 # --------------------------------------------------------------------------
@@ -282,6 +359,11 @@ def test_une_categorie_sans_tva_donne_un_article_sans_tva(lieu):
         ("name", "   ", "Donnez un nom"),
         ("prix", "abc", "Montant invalide"),
         ("prix", "", "Saisissez un montant"),
+        ("prix", "-0", "Le montant ne peut pas être négatif"),
+        ("prix", "3,505", "Montant invalide"),
+        ("prix", "10000", "Montant trop élevé"),
+        ("prix", "1e30", "Montant trop élevé"),
+        ("prix_achat", "1e30", "achat : Montant trop élevé"),
         ("prix_achat", "abc", "achat : Montant invalide"),
         ("prix_achat", "-1", "achat : Le montant ne peut pas être négatif"),
         ("categorie_uuid", "", "Choisissez une catégorie."),

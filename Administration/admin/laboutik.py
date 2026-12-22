@@ -1019,8 +1019,8 @@ class ResponsableCaisseAddForm(forms.ModelForm):
        Refus si l'email appartient à un compte non humain (terminal), si l'adresse
        est en erreur, ou si ce compte est déjà responsable dans ce lieu.
     2. clean : la carte du compte, s'il en a une, est déclarée à l'ancien Fedow.
-    3. ResponsableCaisseAdmin.save_model : prénom et nom (seulement pour un compte
-       tout neuf), portefeuille Fedow, puis mail d'invitation après le COMMIT.
+    3. ResponsableCaisseAdmin.save_model : prénom et nom (seulement ceux
+       qui manquent au compte), portefeuille Fedow, puis mail d'invitation après le COMMIT.
     / Account found or created without the code e-mail; card declared; then names,
     wallet and invitation e-mail in save_model.
     """
@@ -1039,12 +1039,12 @@ class ResponsableCaisseAddForm(forms.ModelForm):
     prenom = forms.CharField(
         label=_("Prénom"), max_length=200, required=False,
         widget=UnfoldAdminTextInputWidget(),
-        help_text=_("Seulement pour un nouveau compte."),
+        help_text=_("Enregistré seulement si le compte n'a pas encore de prénom."),
     )
     nom = forms.CharField(
         label=_("Nom"), max_length=200, required=False,
         widget=UnfoldAdminTextInputWidget(),
-        help_text=_("Seulement pour un nouveau compte."),
+        help_text=_("Enregistré seulement si le compte n'a pas encore de nom."),
     )
 
     class Meta:
@@ -1065,7 +1065,6 @@ class ResponsableCaisseAddForm(forms.ModelForm):
         if un_compte_non_humain_a_cet_email:
             raise ValidationError(_("Cet email appartient à un compte qui n'est pas une personne."))
 
-        self.compte_tout_neuf = not TibilletUser.objects.filter(email=email).exists()
         compte = get_or_create_user(email, send_mail=False)
 
         # None : l'adresse est marquée en erreur (mails refusés).
@@ -1261,13 +1260,20 @@ class ResponsableCaisseAdmin(ModelAdmin):
         compte = form.compte_du_responsable
         obj.user = compte
 
-        # Prénom et nom : seulement pour un compte tout neuf. Un compte existant est
+        # Prénom et nom : on remplit seulement ce qui manque au compte. Un compte est
         # partagé entre les lieux : on ne renomme pas la personne partout.
-        # / Names only for a brand-new account: an existing one is shared by venues.
-        if form.compte_tout_neuf:
-            compte.first_name = form.cleaned_data.get('prenom', '')
-            compte.last_name = form.cleaned_data.get('nom', '')
-            compte.save(update_fields=['first_name', 'last_name'])
+        # / Only fill the missing names: an account is shared by venues, never rename it.
+        prenom_saisi = form.cleaned_data.get('prenom', '')
+        nom_saisi = form.cleaned_data.get('nom', '')
+        champs_du_compte_a_enregistrer = []
+        if prenom_saisi and not compte.first_name:
+            compte.first_name = prenom_saisi
+            champs_du_compte_a_enregistrer.append('first_name')
+        if nom_saisi and not compte.last_name:
+            compte.last_name = nom_saisi
+            champs_du_compte_a_enregistrer.append('last_name')
+        if champs_du_compte_a_enregistrer:
+            compte.save(update_fields=champs_du_compte_a_enregistrer)
 
         super().save_model(request, obj, form, change)
 

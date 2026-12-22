@@ -304,7 +304,7 @@ def prevenir_les_caisses_que_les_articles_ont_change():
     Appelée par le mode édition de la caisse (laboutik/views.py), après chaque
     modification réussie : ArticlePanelViewSet._repondre_avec_rechargement_de_la_grille()
     et ModeEditionViewSet (ordre des articles et des catégories, ajout au point
-    de vente, crayon de la catégorie).
+    de vente, création d'un article, crayon de la catégorie).
 
     FLUX :
     1. Le groupe est celui des jauges du lieu (laboutik-jauges-<schéma>), déjà

@@ -867,6 +867,10 @@ class PanneauArticleTarifSerializer(serializers.Serializer):
     LOCALISATION : laboutik/serializers.py
 
     Utilise par ArticlePanelViewSet.tarif_modifier() (POST).
+    Classe mère de PanneauArticleNouveauTarifSerializer et de NouvelArticleSerializer.
+    Ce dernier appelle aussi validate_prix() pour le prix d'achat : changer cette
+    règle change les deux montants.
+    / Parent of two serializers; validate_prix() also checks the purchase price.
     Le gérant tape un montant (ex : "3,50" ou "3.5"). On accepte la virgule.
     On renvoie un Decimal à deux décimales, comme Price.prix.
     Limite : Price.prix est un DecimalField(max_digits=6) → 9999,99 au plus.
@@ -893,17 +897,22 @@ class PanneauArticleTarifSerializer(serializers.Serializer):
         if not prix_saisi.is_finite():
             raise serializers.ValidationError(_("Montant invalide"))
 
+        # is_signed() refuse aussi « -0 », qui n'est pas inférieur à zéro.
+        # / is_signed() also refuses "-0", which is not below zero.
+        if prix_saisi.is_signed():
+            raise serializers.ValidationError(_("Le montant ne peut pas être négatif"))
+
+        # INDISPENSABLE avant quantize() : sur un nombre trop grand (« 1e30 »),
+        # quantize() lève InvalidOperation.
+        # / Must stay before quantize(), which raises on a huge number.
+        prix_maximum = Decimal("9999.99")
+        if prix_saisi > prix_maximum:
+            raise serializers.ValidationError(_("Montant trop élevé"))
+
         # Pas plus de deux chiffres après la virgule
         # / No more than two decimals
         if prix_saisi != prix_saisi.quantize(Decimal("0.01")):
             raise serializers.ValidationError(_("Montant invalide"))
-
-        if prix_saisi < 0:
-            raise serializers.ValidationError(_("Le montant ne peut pas être négatif"))
-
-        prix_maximum = Decimal("9999.99")
-        if prix_saisi > prix_maximum:
-            raise serializers.ValidationError(_("Montant trop élevé"))
 
         return prix_saisi.quantize(Decimal("0.01"))
 
@@ -990,8 +999,9 @@ def _valider_un_nom_d_icone(nom_saisi):
 
     LOCALISATION : laboutik/serializers.py
 
-    Utilise par PanneauArticleIconeSerializer, PanneauArticleNouvelleCategorieSerializer
-    et PanneauArticleNouveauPointDeVenteSerializer.
+    Utilise par PanneauArticleIconeSerializer, PanneauArticleNouvelleCategorieSerializer,
+    PanneauArticleNouveauPointDeVenteSerializer, CategorieModifierSerializer et
+    NouvelArticleSerializer.
     Import local : Administration importe laboutik.views (import circulaire).
 
     :param nom_saisi: texte posté (str)

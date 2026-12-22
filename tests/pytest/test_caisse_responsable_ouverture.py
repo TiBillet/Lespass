@@ -653,6 +653,43 @@ def test_l_admin_cree_le_responsable_et_son_compte_puis_l_invite(
     assert url_de_connexion.endswith("/connexion/")
 
 
+@pytest.mark.parametrize(
+    "prenom_du_compte, nom_du_compte, prenom_attendu, nom_attendu",
+    [
+        (None, None, "Nina", "Caisse"),
+        ("", "", "Nina", "Caisse"),
+        ("Camille", "", "Camille", "Caisse"),
+        ("Camille", "Martin", "Camille", "Martin"),
+    ],
+)
+def test_l_ajout_remplit_seulement_les_noms_qui_manquent_au_compte(
+    lieu, prenom_du_compte, nom_du_compte, prenom_attendu, nom_attendu
+):
+    """Compte existant : le prénom et le nom saisis remplissent les champs vides, et ne
+    remplacent jamais un nom déjà connu.
+    / Existing account: typed names fill the empty fields, never replace a known name."""
+    from django.urls import reverse
+
+    administrateur = creer_utilisateur(prenom="Admin", nom="Lieu")
+    administrateur.client_admin.add(lieu.tenant)
+    compte_existant = creer_utilisateur(prenom="Provisoire", nom="Provisoire")
+    compte_existant.first_name = prenom_du_compte
+    compte_existant.last_name = nom_du_compte
+    compte_existant.save(update_fields=["first_name", "last_name"])
+
+    with mock.patch("Administration.admin.laboutik.FedowAPI"):
+        reponse = client_connecte(administrateur).post(
+            reverse("staff_admin:laboutik_responsablecaisse_add"),
+            {"email": compte_existant.email, "prenom": "Nina", "nom": "Caisse"},
+        )
+
+    assert reponse.status_code == 302, reponse.content.decode()[:2000]
+    assert ResponsableCaisse.objects.filter(user=compte_existant).exists()
+    compte_existant.refresh_from_db()
+    assert compte_existant.first_name == prenom_attendu
+    assert compte_existant.last_name == nom_attendu
+
+
 def test_le_mail_d_invitation_porte_le_lien_de_connexion_du_lieu(lieu):
     """Le gabarit du mail d'invitation se rend, avec le bouton vers la connexion du lieu.
     / The invitation e-mail template renders, with the venue login button."""

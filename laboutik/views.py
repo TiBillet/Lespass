@@ -21026,12 +21026,21 @@ def _ajouter_la_tva_et_le_compte_aux_tuiles(articles):
 
 class ModeEditionViewSet(viewsets.ViewSet):
     """
-    Mode édition de la caisse : enregistre l'ordre des tuiles et des catégories.
-    / POS edit mode: saves the order of tiles and categories.
+    Mode édition de la caisse : tout ce qui ne part pas d'un article précis (sinon,
+    c'est ArticlePanelViewSet).
+    / POS edit mode: everything that does not start from one given article.
 
     LOCALISATION : laboutik/views.py
 
-    FLUX :
+    - ordre_des_articles, ordre_des_categories : le glisser-déposer ;
+    - ajout_article_formulaire, ajout_article : mettre un article du lieu dans le
+      point de vente ;
+    - nouvel_article_formulaire, nouvel_article : créer un article ;
+    - categorie_formulaire, categorie_modifier : le crayon d'une catégorie.
+    Ces trois derniers écrans s'affichent dans #article-panel et répondent en HTML.
+    / Drag and drop, add an article, create an article, category pencil.
+
+    FLUX DU GLISSER-DÉPOSER / DRAG-AND-DROP FLOW :
     1. Le gérant touche « Modifier » (cotton/header.html) : mode_edition.js passe
        la caisse en mode édition et active SortableJS.
     2. Il lâche une tuile ou une catégorie : mode_edition.js envoie la liste des
@@ -21040,7 +21049,7 @@ class ModeEditionViewSet(viewsets.ViewSet):
        (laboutik/ordre_affichage.py). Réponse vide (204).
     4. mode_edition.js recharge la grille et le menu, dans tous les cas.
 
-    Une erreur est rendue en 400 avec laboutik/partial/hx_messages.html : le
+    Une erreur d'ordre est rendue en 400 avec laboutik/partial/hx_messages.html : le
     navigateur la place dans #messages (jamais dans le <body> entier).
     / Validates the uuid list, redistributes places, answers 204.
     / Errors: 400 with the message partial, swapped into #messages.
