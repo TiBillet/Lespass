@@ -154,6 +154,8 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
           /**
            * Remet le cumul a zero (bouton « Effacer »).
            * / Resets the sum ("Clear" button).
+           *
+           * LOCALISATION : laboutik/templates/laboutik/partial/hx_card_recharge.html
            */
           function rechargeEffacerCumul() {
             const formulaire = document.querySelector('#card-recharge-cumul-form')
@@ -163,8 +165,13 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
 
           /**
            * Range le cumul dans le formulaire et met a jour les deux boutons.
-           * Meme ecriture que le serveur : « 15,00 € », ou « 15 » pour une monnaie offerte.
-           * / Stores the sum and updates both buttons. Same format as the server.
+           * Ecrit « 15,00 € », ou « 15 » pour une monnaie offerte. Pas d'espace des
+           * milliers, contrairement au filtre « euros » du serveur (« 1 000,00 € »).
+           * Affichage seulement : le montant a payer est calcule par le serveur.
+           * / Stores the sum and updates both buttons. No thousands separator, unlike
+           * the server "euros" filter. Display only: the server computes the amount.
+           *
+           * LOCALISATION : laboutik/templates/laboutik/partial/hx_card_recharge.html
            *
            * @param {number} cumulCentimes - le nouveau cumul, en centimes
            */

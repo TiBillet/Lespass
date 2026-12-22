@@ -26,6 +26,7 @@ pytestmark = [pytest.mark.caisse, pytest.mark.monnaie]
 
 URL_DE_LA_ZONE_DE_RECHARGE = "/laboutik/paiement/recharge_carte/"
 NOM_DE_LA_MONNAIE_RECHARGEE = "Monnaie locale"
+NOM_DE_LA_MONNAIE_OFFERTE = "Cadeau"
 
 
 @pytest.fixture(scope="module")
@@ -40,6 +41,20 @@ def tag_de_la_carte_client_de_demo(django_shell):
         if ligne.startswith("TAG="):
             return ligne[len("TAG=") :]
     pytest.fail(f"Tag de la carte client de demo introuvable : {sortie}")
+
+
+def _ouvrir_la_zone_de_recharge(page, pos_page, tag_de_la_carte, nom_de_la_monnaie):
+    """Check carte, scan simulé de la carte, puis choix de la monnaie.
+    / Card check, simulated card scan, then currency choice."""
+    pos_page(page, "Bar")
+    page.locator('[data-testid="addition-check-carte"]').click()
+    page.locator(".nfc-toggle-simu .touch").click()
+    saisie_du_tag = page.locator("#nfc-simu-manual-input")
+    saisie_du_tag.fill(tag_de_la_carte)
+    saisie_du_tag.press("Enter")
+    page.locator(
+        '[data-testid^="recharge-produit-"]', has_text=nom_de_la_monnaie
+    ).click()
 
 
 def test_les_appuis_de_recharge_s_additionnent_sans_appel_reseau(
@@ -61,15 +76,9 @@ def test_les_appuis_de_recharge_s_additionnent_sans_appel_reseau(
 
     # 1. Check carte, puis choix de la monnaie
     # / 1. Card check, then currency choice
-    pos_page(page, "Bar")
-    page.locator('[data-testid="addition-check-carte"]').click()
-    page.locator(".nfc-toggle-simu .touch").click()
-    saisie_du_tag = page.locator("#nfc-simu-manual-input")
-    saisie_du_tag.fill(tag_de_la_carte_client_de_demo)
-    saisie_du_tag.press("Enter")
-    page.locator(
-        '[data-testid^="recharge-produit-"]', has_text=NOM_DE_LA_MONNAIE_RECHARGEE
-    ).click()
+    _ouvrir_la_zone_de_recharge(
+        page, pos_page, tag_de_la_carte_client_de_demo, NOM_DE_LA_MONNAIE_RECHARGEE
+    )
 
     bouton_plus_5 = page.locator(
         '[data-testid^="recharge-montant-"]', has_text=re.compile(r"^\s*\+5\s")
@@ -113,3 +122,23 @@ def test_les_appuis_de_recharge_s_additionnent_sans_appel_reseau(
     expect(bouton_effacer).to_be_visible()
     bouton_plus_5.click()
     expect(cumul).to_have_text(re.compile(r"·\s20,00\s€"))
+
+
+def test_le_cumul_d_une_monnaie_offerte_s_affiche_sans_symbole_euro(
+    page, pos_page, tag_de_la_carte_client_de_demo
+):
+    """
+    Monnaie cadeau : deux « +5 » affichent « 10 », sans « ,00 » ni « € ».
+    / Gift currency: two "+5" show "10", without ",00" or "€".
+    """
+    _ouvrir_la_zone_de_recharge(
+        page, pos_page, tag_de_la_carte_client_de_demo, NOM_DE_LA_MONNAIE_OFFERTE
+    )
+    bouton_plus_5 = page.locator(
+        '[data-testid^="recharge-montant-"]', has_text=re.compile(r"^\s*\+5\s*$")
+    )
+    bouton_plus_5.click()
+    bouton_plus_5.click()
+
+    cumul = page.locator('[data-testid="recharge-cumul"]')
+    expect(cumul).to_have_text(re.compile(r"^\s*·\s10\s*$"))
