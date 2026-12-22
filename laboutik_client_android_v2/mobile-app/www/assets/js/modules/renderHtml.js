@@ -1,24 +1,23 @@
-import { putLog } from './utils.js'
-import { goServer, confirmDeleteServer } from "./utils.js"
+import { goServer, confirmDeleteServer, clearFieldMessage, getDevicesStatus } from "./utils.js"
 
+/**
+ * Ouvre l'écran d'appairage, remis à neuf.
+ * / Opens the pairing screen in a clean state.
+ *
+ * LOCALISATION : laboutik_client_android_v2/mobile-app/www/assets/js/modules/renderHtml.js
+ *
+ * Appelée par le bouton « Ajouter un lieu ».
+ * L'adresse du serveur repart de la valeur enregistrée : une saisie abandonnée est oubliée.
+ */
 function showInputPinCode() {
-  // putLog('info', '-> showInputPinCode')
-  // efface un ancien contenu de pin-code
   document.querySelector('#pin-code').value = ''
-  // affiche l'interface "add palce"
-  document.querySelector('.content-input').style.display = 'flex'
-  // actualise le serveur discovery en cours
-  document.querySelector('#label-server-pin-code').innerText = state.server_pin_code
-  // insert dans le input permettant l'édition du serveur discovery le serveur en cours
   document.querySelector('#update-server-pin-code').value = state.server_pin_code
-   // efface les élément permetant l'édition du serveur discovery
-  document.querySelector('.input-server-pin-code').style.display = 'none'
-  // supprime un ancien message de pin-code erroné
-  document.querySelector('#pin-code-message').innerText = ''
-  // supprime un ancien message de serveur discovery erroné
-  document.querySelector('#retour-server-pin-code').innerText = ''
-  // affiche l'ui serveur dicovery
-  document.querySelector('.infos-server-pin-code').style.display = 'flex'
+  clearFieldMessage('#pin-code', '#pin-code-message')
+  clearFieldMessage('#update-server-pin-code', '#retour-server-pin-code')
+  // referme les réglages avancés
+  // / closes the advanced settings
+  document.querySelector('.reglages-avances').open = false
+  document.querySelector('.content-input').style.display = 'flex'
 }
 
 /**
@@ -36,120 +35,197 @@ function launchAnyway() {
   renderHtml(state)
 }
 
+function exitApp() {
+  navigator.app.exitApp()
+}
+
+/**
+ * Ouvre une page des réglages Android. Si Android refuse, un message le dit.
+ * / Opens an Android settings page. Shows a message if Android refuses.
+ * @param {string} pluginMethod - openWifiSettings|openNfcSettings
+ */
+async function openAndroidSettings(pluginMethod) {
+  const message = document.querySelector('#peripheriques-message')
+  message.innerText = ''
+  try {
+    await ConnectivityPlugin[pluginMethod]()
+  } catch (error) {
+    message.innerText = "Les réglages ne s'ouvrent pas. Ouvrez vous-même les réglages Android."
+  }
+}
+
+/**
+ * Bloc « réseau » de l'écran des périphériques.
+ * / Network block of the devices screen.
+ */
+function networkBlock() {
+  return `
+    <section class="bloc" data-testid="peripheriques-reseau">
+      <span class="bloc__icone bloc__icone--reseau" aria-hidden="true"></span>
+      <h2 class="bloc__titre">Pas de connexion internet</h2>
+      <p class="bloc__texte">La caisse a besoin d'internet. Activez le Wi-Fi ou les données mobiles.</p>
+      <button type="button" class="bouton bouton--secondaire bt-settings-network" data-testid="peripheriques-reglages-reseau">Ouvrir les réglages Wi-Fi</button>
+    </section>`
+}
+
+/**
+ * Bloc « NFC » de l'écran des périphériques.
+ * / NFC block of the devices screen.
+ * @param {string} nfcStatus - valeurs du plugin nfc-reader : 'disable', 'no nfc' ;
+ * 'error' quand le plugin ne répond pas (utils.js : getDevicesStatus)
+ */
+function nfcBlock(nfcStatus) {
+  if (nfcStatus === 'disable') {
+    return `
+    <section class="bloc" data-testid="peripheriques-nfc">
+      <span class="bloc__icone bloc__icone--nfc" aria-hidden="true"></span>
+      <h2 class="bloc__titre">Le NFC est éteint</h2>
+      <p class="bloc__texte">Le NFC sert à lire les cartes. Allumez-le dans les réglages.</p>
+      <button type="button" class="bouton bouton--secondaire bt-settings-nfc" data-testid="peripheriques-reglages-nfc">Ouvrir les réglages NFC</button>
+    </section>`
+  }
+  if (nfcStatus === 'no nfc') {
+    return `
+    <section class="bloc" data-testid="peripheriques-nfc">
+      <span class="bloc__icone bloc__icone--nfc" aria-hidden="true"></span>
+      <h2 class="bloc__titre">Pas de lecteur de cartes</h2>
+      <p class="bloc__texte">Cet appareil n'a pas de NFC. Il ne peut pas lire les cartes. Vous pouvez quand même ouvrir la caisse.</p>
+    </section>`
+  }
+  return `
+    <section class="bloc" data-testid="peripheriques-nfc">
+      <span class="bloc__icone bloc__icone--nfc" aria-hidden="true"></span>
+      <h2 class="bloc__titre">Le lecteur de cartes ne répond pas</h2>
+      <p class="bloc__texte">Fermez l'application, puis ouvrez-la à nouveau.</p>
+    </section>`
+}
+
+/**
+ * Écran des périphériques : dit ce qui manque et comment le régler.
+ * / Devices screen: says what is missing and how to fix it.
+ */
+function renderDevicesStatus(state) {
+  let blocks = ''
+  if (state.networkStatus !== 'available') {
+    blocks += networkBlock()
+  }
+  if (state.nfcStatus !== 'available') {
+    blocks += nfcBlock(state.nfcStatus)
+  }
+
+  document.querySelector('main').innerHTML = `
+  <div class="ecran" data-testid="peripheriques-ecran">
+    <h1 class="ecran__titre">L'appareil n'est pas prêt</h1>
+    ${blocks}
+    <p id="peripheriques-message" class="champ__message champ__message--erreur" role="alert"></p>
+    <button type="button" class="bouton bouton--principal bt-check-again" data-testid="peripheriques-verifier">Vérifier à nouveau</button>
+    <button type="button" class="bouton bouton--secondaire bt-launch-anyway" data-testid="bt-launch-anyway">Lancer quand même</button>
+    <button type="button" class="bouton bouton--discret bt-exit-app" data-testid="peripheriques-quitter">Quitter l'application</button>
+  </div>`
+
+  document.querySelector('.bt-check-again').addEventListener('click', getDevicesStatus)
+  document.querySelector('.bt-launch-anyway').addEventListener('click', launchAnyway)
+  document.querySelector('.bt-exit-app').addEventListener('click', exitApp)
+
+  // ces deux boutons n'existent que si le bloc correspondant est affiché
+  // / these two buttons only exist when their block is shown
+  const networkButton = document.querySelector('.bt-settings-network')
+  if (networkButton !== null) {
+    networkButton.addEventListener('click', () => openAndroidSettings('openWifiSettings'))
+  }
+  const nfcButton = document.querySelector('.bt-settings-nfc')
+  if (nfcButton !== null) {
+    nfcButton.addEventListener('click', () => openAndroidSettings('openNfcSettings'))
+  }
+}
+
+/**
+ * Liste des lieux reliés à cet appareil.
+ * / List of the places linked to this device.
+ *
+ * Un lieu est désigné par sa position dans state.servers (data-index), jamais par son nom :
+ * deux lieux peuvent avoir chacun un appareil nommé « Caisse 1 ».
+ * / A place is identified by its position, never by its name: names are not unique.
+ */
+function renderServers(state) {
+  let blocks = ''
+  state.servers.forEach((server, index) => {
+    blocks += `
+    <section class="bloc lieu" data-testid="lieux-lieu">
+      <h2 class="bloc__titre lieu__nom"></h2>
+      <p class="bloc__texte lieu__adresse"></p>
+      <p class="champ__message champ__message--erreur lieu__message" role="alert"></p>
+      <button type="button" class="bouton bouton--principal bt-go-server" data-index="${index}" data-testid="lieux-ouvrir">Ouvrir</button>
+      <button type="button" class="bouton bouton--discret bt-delete-server" data-index="${index}" data-testid="lieux-supprimer">Supprimer</button>
+    </section>`
+  })
+
+  let addButtonStyle = 'bouton--secondaire'
+  if (state.servers.length === 0) {
+    addButtonStyle = 'bouton--principal'
+    blocks = `
+    <section class="bloc" data-testid="lieux-vide">
+      <h2 class="bloc__titre">Aucun lieu pour le moment</h2>
+      <p class="bloc__texte">Pour commencer, ajoutez un lieu. Il vous faut un code PIN à 6 chiffres.</p>
+    </section>`
+  }
+
+  document.querySelector('main').innerHTML = `
+  <div class="ecran" data-testid="lieux-ecran">
+    <h1 class="ecran__titre">Vos lieux</h1>
+    ${blocks}
+    <button type="button" class="bouton ${addButtonStyle} bt-add-server" data-testid="lieux-ajouter">Ajouter un lieu</button>
+  </div>`
+
+  // Le nom et l'adresse viennent du serveur : textContent les écrit comme du texte, jamais
+  // comme du HTML.
+  // / Name and address come from the server: written as text, never as HTML.
+  document.querySelectorAll('.lieu').forEach((element, index) => {
+    const server = state.servers[index]
+    const hostname = new URL(server.server_url).hostname
+    element.querySelector('.lieu__nom').textContent = server.device_name
+    element.querySelector('.lieu__adresse').textContent = hostname
+    element.querySelector('.bt-go-server').setAttribute('aria-label', `Ouvrir ${server.device_name}, ${hostname}`)
+    element.querySelector('.bt-delete-server').setAttribute('aria-label', `Supprimer ${server.device_name}, ${hostname}`)
+    element.querySelector('.bt-go-server').addEventListener('click', goServer)
+    element.querySelector('.bt-delete-server').addEventListener('click', confirmDeleteServer)
+  })
+  document.querySelector('.bt-add-server').addEventListener('click', showInputPinCode)
+}
+
+/**
+ * Écran d'erreur : le fichier de réglages de l'application est illisible.
+ * / Error screen: the app's settings file cannot be read.
+ *
+ * Appelée au démarrage par index.js. On n'affiche surtout pas une liste vide : ajouter un
+ * lieu écraserait le fichier, donc les lieux déjà reliés.
+ * / Never show an empty list here: adding a place would overwrite the file.
+ */
+export function renderConfigError() {
+  document.querySelector('main').innerHTML = `
+  <div class="ecran" data-testid="erreur-reglages">
+    <h1 class="ecran__titre">L'application ne peut pas démarrer</h1>
+    <section class="bloc">
+      <p class="bloc__texte">L'application n'arrive pas à lire ses réglages.</p>
+      <p class="bloc__texte">1. Fermez l'application, puis ouvrez-la à nouveau.</p>
+      <p class="bloc__texte">2. Si le problème continue, désinstallez l'application, puis installez-la à nouveau. Il faudra un nouveau code PIN pour chaque lieu.</p>
+    </section>
+    <button type="button" class="bouton bouton--principal bt-exit-app" data-testid="erreur-quitter">Quitter l'application</button>
+  </div>`
+  document.querySelector('.bt-exit-app').addEventListener('click', exitApp)
+}
+
+/**
+ * Affiche l'écran des périphériques s'il manque quelque chose, sinon la liste des lieux.
+ * / Shows the devices screen if something is missing, otherwise the places list.
+ */
 export function renderHtml(state) {
-  let content = '', manage = ''
   const devicesStatusOk = state.networkStatus === 'available' && state.nfcStatus === 'available'
   // state.launchAnyway est vrai après un clic sur « Lancer quand même »
   // / state.launchAnyway is true after a click on "Lancer quand même"
   if (devicesStatusOk === false && state.launchAnyway !== true) {
-    manage = 'devicesStatus'
-    content += '<div class="status-body">'
-    // network disable
-    if (state.networkStatus !== 'available') {
-      content += `
-    <div class="status-item">
-      <div class="status-messages">
-        <div class="status-messages-icon">
-          <img src="http://localhost/assets/images/no-network.svg" />
-        </div>
-        <div class="status-messages-info">
-          <div class="BF-ligne">- No connection.</div>
-          <div class="BF-ligne">Activate wifi, xG network.</div>
-        </div>
-      </div>
-      <div class="status-action">
-        <div class="bt" onclick="ConnectivityPlugin.openWifiSettings()">Settings network</div>
-      </div>
-    </div>`
-    }
-
-    // no nfc
-    if (state.nfcStatus !== 'available') {
-      content += `
-    <div class="status-item">
-      <div class="status-messages">
-        <div class="status-messages-icon">
-          <img src="http://localhost/assets/images/no-nfc.svg" />
-        </div>`
-      // NFC désactivé : le plugin nfc-reader renvoie 'disable'
-      // / NFC disabled: the nfc-reader plugin returns 'disable'
-      if (state.nfcStatus === 'disable') {
-        content += `
-        <div class="status-messages-info">
-          <div class="BF-ligne">NFC disabled</div>
-          <div class="BF-ligne">Activate NFC</div>
-        </div>
-      </div>
-      <div class="status-action">
-        <div class="bt" onclick="ConnectivityPlugin.openNfcSettings()">Settings NFC</div>
-      </div>
-    </div>`
-      } else {
-        // no nfc on devices
-        content += `
-        <div class="status-messages-info">
-          <div>No NFC on this device</div>
-        </div>
-      </div>
-      <div class="status-action">
-        <div class="bt" onclick="navigator.app.exitApp();">Exit app</div>
-      </div>
-    </div>`
-      }
-    }
-
-    // Bouton pour ignorer les vérifications et ouvrir la liste des lieux
-    // / Button to ignore the checks and open the places list
-    content += `
-    <div class="status-item">
-      <div class="status-action">
-        <div class="bt bt-launch-anyway" data-testid="bt-launch-anyway">Lancer quand même</div>
-      </div>
-    </div>`
-    content += '</div>'
+    renderDevicesStatus(state)
   } else {
-    manage = 'servers'
-    content += `
-    <div class="main-content">
-      <div class="main-content-servers">`
-    if (state.servers) {
-      // show servers list
-      for (const item of state.servers) {
-        const name = item.device_name
-        const hostname = (new URL(item.server_url)).hostname
-        content += `
-        <div class="servers-list-item">
-          <div class="bt bt-go-server" data-name="${name}">${hostname} - ${name}</div>
-          <div class="bt bt-delete-server" data-name="${name}" data-hostname="${hostname}">Delete</div> 
-        </div>`
-      }
-    }
-    content += `
-      </div>
-      <div class="main-content-footer">
-        <div class="bt no-select">Add place</div>
-      </div>
-    </div>`
-  }
-  document.querySelector('main').innerHTML = content
-
-  if (manage === 'devicesStatus') {
-    // listen bt 'Lancer quand même'
-    document.querySelector('.bt-launch-anyway').addEventListener('click', launchAnyway)
-  }
-
-  if (manage === 'servers') {
-    // listen bt 'add place'
-    document.querySelector('.main-content-footer .bt').addEventListener('click', showInputPinCode)
-
-    // listen all .bt-go-server elements
-    document.querySelectorAll('.bt-go-server').forEach((element) => {
-      element.addEventListener('click', goServer)
-    })
-
-    // listen all .bt-delete-server elements
-    document.querySelectorAll('.bt-delete-server').forEach((element) => {
-      element.addEventListener('click', confirmDeleteServer)
-    })
+    renderServers(state)
   }
 }

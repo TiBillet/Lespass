@@ -1,0 +1,366 @@
+/* ==========================================================================
+   ÉCRANS DE L'APPLICATION : périphériques, liste des lieux, appairage, suppression
+   / App screens: devices, places list, pairing, removal
+
+   LOCALISATION : laboutik_client_android_v2/mobile-app/www/assets/css/ecrans.css
+
+   Reprend les couleurs, les boutons et les champs de l'app Scan
+   (scan-app/scan-app/www/css/theme-tibillet.css), elle-même tirée de la direction
+   artistique (TECH_DOC/DESIGN/design-V2/da-tibillet v5.html), en mode sombre.
+   L'en-tête, le menu et les logs restent dans index.css.
+   / Same colours, buttons and fields as the Scan app, in dark mode.
+
+   Les espaces utilisent margin, jamais « gap » : les vieilles WebView Android
+   ignorent « gap » dans un conteneur flex.
+   / Spacing uses margin: old Android WebViews ignore "gap" in flex containers.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Luciole";
+  src: url("fonts/Luciole-Regular.ttf") format("truetype");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "Luciole";
+  src: url("fonts/Luciole-Bold.ttf") format("truetype");
+  font-weight: 700;
+}
+
+@font-face {
+  font-family: "Unbounded";
+  src: url("fonts/Unbounded-Variable-latin.woff2") format("woff2");
+  font-weight: 300 900;
+}
+
+:root {
+  --couleur-fond-page: #141116;
+  --couleur-surface: #1f1a20;
+  --couleur-surface-creuse: #2a242b;
+  --couleur-fond-champ: #17141a;
+  --couleur-texte: #f4ede0;
+  --couleur-texte-secondaire: #b3a2ae;
+  --couleur-bordure-champ: #756371;
+  --couleur-bordure-douce: #3a3138;
+  --couleur-action: #fb4f7c;
+  --couleur-action-actif: #fa3166;
+  --couleur-texte-sur-action: #17141a;
+  --couleur-danger: #922220;
+  --couleur-danger-actif: #7a1b19;
+  --couleur-erreur: #e68f8d;
+  --couleur-succes: #2dbf59;
+  --hauteur-ruban: 4px;
+  --ruban: linear-gradient(90deg, #e93363 0%, #e9b322 25%, #259d49 50%, #4296cc 72%, #8b5fb0 88%, #e93363 100%);
+}
+
+.ruban {
+  height: var(--hauteur-ruban);
+  background: var(--ruban);
+}
+
+/* « main » porte les périphériques ou la liste. « .content-input » (appairage) le recouvre.
+   Les deux défilent : le clavier virtuel et une longue liste dépassent l'écran.
+   / Both areas scroll: the virtual keyboard or a long list can overflow the screen. */
+main,
+.content-input {
+  width: 100%;
+  height: calc(100vh - var(--header-height) - var(--hauteur-ruban));
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--couleur-fond-page) url("../images/tibillet-volutes-fond-nuit.svg") repeat-y center top;
+  background-size: 100% auto;
+}
+
+main,
+.content-input,
+.confirm-container {
+  color: var(--couleur-texte);
+  font-family: "Luciole", system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+.content-input {
+  position: absolute;
+  left: 0;
+  top: calc(var(--header-height) + var(--hauteur-ruban));
+  display: none;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ecran {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 24px 16px 32px;
+}
+
+.ecran__titre {
+  margin: 0 0 16px;
+  font-family: "Unbounded", system-ui, sans-serif;
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.bloc {
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid var(--couleur-bordure-douce);
+  border-radius: 16px;
+  background: var(--couleur-surface);
+}
+
+.bloc__titre {
+  margin: 0 0 4px;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.3;
+  /* un nom très long passe à la ligne / a very long name wraps */
+  overflow-wrap: anywhere;
+}
+
+.bloc__texte {
+  margin: 0 0 12px;
+}
+
+/* Le SVG sert de masque : l'icône prend la couleur du message d'erreur.
+   / The SVG is a mask: the icon takes the error colour. */
+.bloc__icone {
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 8px;
+  background-color: var(--couleur-erreur);
+}
+
+.bloc__icone--reseau {
+  -webkit-mask: url("../images/no-network.svg") center / contain no-repeat;
+  mask: url("../images/no-network.svg") center / contain no-repeat;
+}
+
+.bloc__icone--nfc {
+  -webkit-mask: url("../images/no-nfc.svg") center / contain no-repeat;
+  mask: url("../images/no-nfc.svg") center / contain no-repeat;
+}
+
+.lieu__adresse {
+  color: var(--couleur-texte-secondaire);
+  overflow-wrap: anywhere;
+}
+
+/* --- Confirmation de suppression / Removal confirmation --- */
+.confirm-container {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100vh;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.8);
+}
+
+/* margin auto centre le bloc, et laisse défiler s'il dépasse l'écran
+   / auto margins centre the block and still allow scrolling */
+.confirm-content {
+  width: 100%;
+  max-width: 480px;
+  margin: auto;
+}
+
+.confirm-lieu {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--couleur-fond-champ);
+  overflow-wrap: anywhere;
+}
+
+.confirm-lieu strong,
+.confirm-lieu span {
+  display: block;
+}
+
+.confirm-lieu span {
+  color: var(--couleur-texte-secondaire);
+}
+
+/* --- Champs / Fields --- */
+.champ__libelle {
+  display: block;
+  font-weight: 700;
+}
+
+.champ__aide {
+  margin: 4px 0 0;
+  font-size: 0.9375rem;
+  color: var(--couleur-texte-secondaire);
+}
+
+.champ__saisie {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  margin: 12px 0;
+  padding: 0 16px;
+  border: 1.5px solid var(--couleur-bordure-champ);
+  border-radius: 12px;
+  background: var(--couleur-fond-champ);
+  color: var(--couleur-texte);
+  font-family: inherit;
+  font-size: 1.125rem;
+}
+
+.champ__saisie:focus {
+  outline: none;
+  border-color: var(--couleur-texte);
+  box-shadow: 0 0 0 1px var(--couleur-texte);
+}
+
+.champ__saisie[aria-invalid="true"] {
+  border: 2px solid var(--couleur-erreur);
+}
+
+/* Le code PIN se relit chiffre par chiffre, à bout de bras.
+   / The PIN is checked digit by digit, at arm's length. */
+.champ__saisie--code {
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+
+.champ__message {
+  margin: 0 0 12px;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.champ__message:empty {
+  display: none;
+}
+
+.champ__message--erreur {
+  color: var(--couleur-erreur);
+}
+
+.champ__message--succes {
+  color: var(--couleur-succes);
+}
+
+/* --- Boutons / Buttons --- */
+.bouton {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.bouton--principal {
+  background: var(--couleur-action);
+  color: var(--couleur-texte-sur-action);
+}
+
+.bouton--principal:active {
+  background: var(--couleur-action-actif);
+}
+
+.bouton--secondaire {
+  border-color: var(--couleur-bordure-champ);
+  background: transparent;
+  color: var(--couleur-texte);
+}
+
+.bouton--secondaire:active {
+  background: var(--couleur-surface-creuse);
+}
+
+.bouton--danger {
+  background: var(--couleur-danger);
+  color: #ffffff;
+}
+
+.bouton--danger:active {
+  background: var(--couleur-danger-actif);
+}
+
+/* Discret : texte souligné, pour une action rare.
+   / Quiet: underlined text, for a rare action. */
+.bouton--discret {
+  min-height: 48px;
+  background: transparent;
+  font-size: 1.0625rem;
+  color: var(--couleur-texte);
+  text-decoration: underline;
+}
+
+.bouton + .bouton {
+  margin-top: 12px;
+}
+
+.bouton:focus-visible,
+.reglages-avances__titre:focus-visible {
+  outline: 2px solid var(--couleur-texte);
+  outline-offset: 2px;
+}
+
+.bouton:disabled {
+  border-color: var(--couleur-bordure-douce);
+  background: var(--couleur-surface-creuse);
+  color: var(--couleur-texte-secondaire);
+}
+
+/* --- Réglages avancés, repliés par défaut / Advanced settings, closed by default --- */
+.reglages-avances {
+  margin-top: 24px;
+}
+
+.reglages-avances__titre {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  border-radius: 12px;
+  font-size: 0.9375rem;
+  color: var(--couleur-texte-secondaire);
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Retire le triangle du navigateur : le chevron ci-dessous le remplace.
+   / Removes the browser's triangle, replaced by the chevron below. */
+.reglages-avances__titre::-webkit-details-marker {
+  display: none;
+}
+
+.reglages-avances__titre::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 12px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.reglages-avances[open] > .reglages-avances__titre::after {
+  margin-top: 4px;
+  transform: rotate(-135deg);
+}
+
+.reglages-avances__consigne {
+  margin: 0 0 16px;
+}

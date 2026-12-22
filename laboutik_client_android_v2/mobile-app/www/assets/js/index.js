@@ -1,5 +1,6 @@
 import { addAllMenuItems } from './modules/menuPlugins/addAllMenuPlugins.js'
-import { getDevicesStatus, managedPinCode, readConfFile, setGeneralStatus, deleteServer, managedServerPinCode } from "./modules/utils.js"
+import { renderConfigError } from "./modules/renderHtml.js"
+import { getDevicesStatus, managedPinCode, readConfFile, setGeneralStatus, deleteServer, managedServerPinCode, clearFieldMessage } from "./modules/utils.js"
 
 // Ouvrir/fermer le menu burger / Toggle burger menu
 function toggleClassMenuBurger(event) {
@@ -23,11 +24,6 @@ function hideConfirmDeleteServer() {
   document.querySelector('.confirm-container').style.display = 'none'
 }
 
-function showInputServeurPincode() {
-  document.querySelector('.infos-server-pin-code').style.display = "none"
-  document.querySelector('.input-server-pin-code').style.display = "flex"
-}
-
 document.addEventListener('DOMContentLoaded', () => {
   // add method on icon menu burger
   document.querySelector('.header-menu > svg').addEventListener('click', toggleClassMenuBurger)
@@ -35,8 +31,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // hide menu burger
   document.querySelector('.menu-burger-container').addEventListener('click', hideMenu)
 
-  // validation du pincode
-  document.querySelector('#pin-code').addEventListener('keydown', managedPinCode)
+  // Validation du code PIN et de l'adresse du serveur.
+  // « submit » couvre le bouton et la touche Entrée du clavier virtuel.
+  // / "submit" covers both the button and the virtual keyboard's Enter key.
+  document.querySelector('#form-pin-code').addEventListener('submit', managedPinCode)
+  document.querySelector('#form-server-pin-code').addEventListener('submit', managedServerPinCode)
+
+  // un message disparaît dès que l'on corrige le champ
+  // / a message goes away as soon as the field is edited
+  document.querySelector('#pin-code').addEventListener('input', () => clearFieldMessage('#pin-code', '#pin-code-message'))
+  document.querySelector('#update-server-pin-code').addEventListener('input', () => clearFieldMessage('#update-server-pin-code', '#retour-server-pin-code'))
 
   // gestion bouton return
   document.querySelector('.bt-input-return').addEventListener('click', hideContentInput)
@@ -46,12 +50,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // validate delete server
   document.querySelector('.bt-delete-validate').addEventListener('click', deleteServer)
-
-  // affiche le input d'édition du serveur pin-code
-  document.querySelector('#icon-update-server-pin-code').addEventListener('click', showInputServeurPincode)
-
-  // permet l'édition du serveur pin-code
-  document.querySelector('#update-server-pin-code').addEventListener('keydown', managedServerPinCode)
 })
 
 /**
@@ -65,8 +63,11 @@ document.addEventListener('deviceready', async () => {
   const confFile = await readConfFile()
   // console.log('deviceready - confFile =', confFile);
 
-  if (confFile === null) {
+  // null : fichier impossible à créer. undefined : fichier abîmé (JSON illisible).
+  // / null: file cannot be created. undefined: damaged file (unreadable JSON).
+  if (confFile === null || confFile === undefined) {
     setGeneralStatus('error')
+    renderConfigError()
     return
   }
 

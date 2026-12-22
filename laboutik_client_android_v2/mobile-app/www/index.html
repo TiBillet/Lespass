@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="fr">
   <head>
     <meta charset="utf-8" />
     <meta name="format-detection" content="telephone=no" />
@@ -8,6 +8,7 @@
           content="initial-scale=1, width=device-width, viewport-fit=cover" />
     <link rel="stylesheet" href="assets/css/index.css" />
     <link rel="stylesheet" href="assets/css/palette.css" />
+    <link rel="stylesheet" href="assets/css/ecrans.css" />
     <title>LaBoutik</title>
   </head>
   <body>
@@ -28,55 +29,111 @@
         </svg>
       </div>
     </header>
+    <div class="ruban" aria-hidden="true"></div>
     <main>
     </main>
-    <div class="content-input">
-      <div class="content-server-pincode">
-        <h2>Serveur pin-code</h2>
-        <div class="input-group-row infos-server-pin-code">
-          <label id="label-server-pin-code"></label>
-          <svg id="icon-update-server-pin-code"
-               xmlns="http://www.w3.org/2000/svg"
-               viewBox="0 0 24 24"
-               width="24"
-               height="24"
-               fill="none"
-               stroke="currentColor"
-               stroke-width="2"
-               stroke-linecap="round"
-               stroke-linejoin="round">
-            <path d="M12 20h9" />
-            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
-          </svg>
-        </div>
-        <div class="input-server-pin-code">
-          <label>example server: https://hello.com</label>
-          <input type="text" id="update-server-pin-code" enterkeyhint="done" />
-          <div id="retour-server-pin-code"></div>
-        </div>
+    <!--
+    ÉCRAN D'APPAIRAGE : relier l'appareil à un lieu
+    / Pairing screen: link the device to a place
+
+    Ouvert par « Ajouter un lieu » (renderHtml.js : showInputPinCode).
+    Deux formulaires : le code PIN, et l'adresse du serveur, repliée.
+    Chaque formulaire a un vrai bouton « submit ». Le bouton et la touche Entrée du clavier
+    virtuel déclenchent donc le même événement « submit » (index.js).
+    / Two forms, each with a real submit button: the button and the Enter key of the
+    virtual keyboard fire the same "submit" event.
+    -->
+    <div class="content-input" data-testid="appairage-ecran">
+      <div class="ecran">
+        <h1 class="ecran__titre">Relier cet appareil à un lieu</h1>
+
+        <form id="form-pin-code" class="bloc" novalidate>
+          <label class="champ__libelle" for="pin-code">Code PIN à 6 chiffres</label>
+          <p class="champ__aide" id="pin-code-aide">
+            Il s'affiche dans l'administration du lieu, menu « Terminaux ». Il est valable 1 heure.
+          </p>
+          <!-- type="text" et pas "number" : maxlength ne marche pas sur un champ "number".
+               / type="text", not "number": maxlength is ignored on number inputs. -->
+          <input type="text"
+                 id="pin-code"
+                 class="champ__saisie champ__saisie--code"
+                 inputmode="numeric"
+                 maxlength="6"
+                 autocomplete="off"
+                 enterkeyhint="done"
+                 aria-describedby="pin-code-aide pin-code-message"
+                 data-testid="appairage-pin-code" />
+          <p id="pin-code-message"
+             class="champ__message champ__message--erreur"
+             role="alert"
+             data-testid="appairage-pin-code-message"></p>
+          <button type="submit" class="bouton bouton--principal" data-testid="appairage-valider">Valider</button>
+        </form>
+
+        <button type="button" class="bouton bouton--secondaire bt-input-return" data-testid="appairage-retour">Retour</button>
+
+        <details class="reglages-avances" data-testid="appairage-reglages-avances">
+          <summary class="reglages-avances__titre">Réglages avancés</summary>
+          <form id="form-server-pin-code" class="bloc" novalidate>
+            <p class="reglages-avances__consigne">
+              <strong>Ne changez cette adresse que si vous hébergez TiBillet vous-même.</strong>
+            </p>
+            <label class="champ__libelle" for="update-server-pin-code">Adresse du serveur</label>
+            <p class="champ__aide" id="server-pin-code-aide">Exemple : https://tibillet.coop</p>
+            <input type="text"
+                   id="update-server-pin-code"
+                   class="champ__saisie"
+                   inputmode="url"
+                   autocapitalize="none"
+                   autocomplete="off"
+                   spellcheck="false"
+                   enterkeyhint="done"
+                   aria-describedby="server-pin-code-aide retour-server-pin-code"
+                   data-testid="appairage-serveur" />
+            <p id="retour-server-pin-code"
+               class="champ__message"
+               role="status"
+               data-testid="appairage-serveur-message"></p>
+            <button type="submit" class="bouton bouton--secondaire" data-testid="appairage-serveur-enregistrer">
+              Enregistrer l'adresse
+            </button>
+          </form>
+        </details>
       </div>
-      <!-- important, enterkeyhint="done" permet de gérer la touche entrée plus surement -->
-      <input type="number"
-             id="pin-code"
-             placeholder="pin-code"
-             enterkeyhint="done" />
-      <!-- TODO afficher et gérer le clavier pour un pi -->
-      <label id="pin-code-message" style="color: var(--yellow00);"></label>
-      <div class="bt bt-input-return">Return</div>
     </div>
     <div class="logs-content"></div>
     <div class="menu-burger-container" aria-label="Menu principal">
       <nav class="menu-burger-content">
       </nav>
     </div>
-    <div class="confirm-container">
-      <div class="confirm-content">
-        <div class="confirm-title">Confirmation</div>
-        <div class="confirm-body">delete : <span id="confirm-infos"></span></div>
-        <div class="confirm-select">
-          <div class="bt bt-delete-cancel">Cancel</div>
-          <div data-server="" class="bt bt-delete-validate">validate</div>
+    <!--
+    CONFIRMATION : supprimer un lieu de cet appareil
+    / Confirmation: remove a place from this device
+
+    Ouverte par « Supprimer » (utils.js : confirmDeleteServer), validée par deleteServer.
+    Seule la clé enregistrée sur l'appareil est effacée. Le serveur n'est pas prévenu.
+    / Only the key stored on the device is erased. The server is not told.
+    -->
+    <div class="confirm-container"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="confirm-titre"
+         aria-describedby="confirm-texte"
+         data-testid="suppression-ecran">
+      <div class="bloc confirm-content">
+        <h1 class="ecran__titre" id="confirm-titre">Supprimer ce lieu de cet appareil ?</h1>
+        <p class="confirm-lieu">
+          <strong id="confirm-nom"></strong>
+          <span id="confirm-adresse"></span>
+        </p>
+        <div id="confirm-texte">
+          <p class="bloc__texte"><strong>Cet appareil ne pourra plus ouvrir ce lieu.</strong></p>
+          <p class="bloc__texte">Pour l'ouvrir à nouveau, il faudra un nouveau code PIN. Il se crée dans l'administration du lieu, menu « Terminaux ».</p>
+          <p class="bloc__texte">Les ventes et les réglages du lieu ne sont pas effacés.</p>
         </div>
+        <p id="confirm-message" class="champ__message champ__message--erreur" role="alert"></p>
+        <button type="button" class="bouton bouton--secondaire bt-delete-cancel" data-testid="suppression-annuler">Non, garder ce lieu</button>
+        <button type="button" class="bouton bouton--danger bt-delete-validate" data-testid="suppression-valider">Oui, supprimer de cet appareil</button>
       </div>
     </div>
     <script src="http://localhost/cordova.js"></script>
