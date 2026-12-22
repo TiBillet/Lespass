@@ -55,6 +55,9 @@ SLUGS_RESERVES = frozenset({
     # / Other URL prefixes mounted by TiBillet/urls_tenants.py.
     "rss", "logout", "fwh", "fedow", "crowd", "contrib", "newsletter",
     "stripe", "laboutik", "kiosk", "controlvanne", "i18n", "sitemap.xml",
+    # Anciennes adresses de l'explorer : redirigees vers /federation/.
+    # / Former explorer addresses: redirected to /federation/.
+    "explorer", "recherche",
     # Sondes WordPress coupees par nginx (voir PREFIXES_SLUGS_RESERVES).
     # / WordPress probes cut by nginx (see PREFIXES_SLUGS_RESERVES).
     "xmlrpc.php", "wlwmanifest.xml",
@@ -728,12 +731,21 @@ class Bloc(models.Model):
     # Les plannings de bénévoles qui ont des besoins à venir (app booking).
     # / Volunteer plannings with upcoming needs (booking app).
     COUPS_DE_MAIN = "COUPS_DE_MAIN"
+    # Le lieu et son réseau, lus dans le cache SEO (seo/services.py, lieux_du_reseau et
+    # evenements_du_reseau). Sur la landing : tout TiBillet.
+    # / This venue and its network, read from the SEO cache; the whole of TiBillet on
+    # the landing.
+    LIEUX_DU_RESEAU = "LIEUX_DU_RESEAU"
+    EVENEMENTS_DU_RESEAU = "EVENEMENTS_DU_RESEAU"
 
     SOURCE_CHOICES = [
         (SOUS_PAGES, _("Les sous-pages d'une page")),
         (EVENEMENTS, _("Les prochains évènements de l'agenda")),
         (COUPS_DE_MAIN, _("Les prochains coups de main (bénévolat)")),
+        (LIEUX_DU_RESEAU, _("Les lieux du réseau")),
+        (EVENEMENTS_DU_RESEAU, _("Les prochains évènements du réseau")),
     ]
+    SOURCES_DU_RESEAU = (LIEUX_DU_RESEAU, EVENEMENTS_DU_RESEAU)
 
 
     # Variations d'image generees automatiquement (memes tailles que Event).
@@ -798,7 +810,7 @@ class Bloc(models.Model):
         blank=True,
         choices=SOURCE_CHOICES,
         verbose_name=_("Source de la liste"),
-        help_text=_("Bloc Liste : ce qu'on liste (les sous-pages d'une page, l'agenda, ou les plannings de bénévoles)."),
+        help_text=_("Bloc Liste : ce qu'on liste (les sous-pages d'une page, l'agenda, les plannings de bénévoles ou le réseau)."),
     )
 
     # Bloc LISTE + source SOUS_PAGES : de quelle page on liste les enfants.
@@ -960,7 +972,7 @@ class Bloc(models.Model):
     nombre_max = models.PositiveSmallIntegerField(
         default=6,
         verbose_name=_("Nombre d'éléments"),
-        help_text=_("Nombre maximum d'éléments affichés (bloc Liste : évènements, sous-pages ou plannings de bénévoles)."),
+        help_text=_("Nombre maximum d'éléments affichés (bloc Liste : évènements, sous-pages, plannings de bénévoles ou lieux)."),
     )
 
 

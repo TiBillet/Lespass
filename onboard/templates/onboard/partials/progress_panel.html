@@ -1,15 +1,14 @@
 {% load i18n %}
 {% load onboard_steps %}
 {% comment %}
-  Panneau de progression du wizard onboarding (6 etapes).
-  / Onboarding wizard progress panel (6 steps).
+  Panneau de progression du wizard onboarding (4 etapes).
+  / Onboarding wizard progress panel (4 steps).
 
   LOCALISATION: onboard/templates/onboard/partials/progress_panel.html
 
   Variables de contexte :
     - `step` (string) : valeur de `WaitingConfiguration.STEP_*` indiquant
-      la step courante ("identity", "verify", "place", "descriptions",
-      "events", "launch").
+      la step courante ("identity", "verify", "venue", "launch").
     - `invitation` (OnboardInvitation, optionnel) : si present, affiche le
       badge "Invite·e par <name>".
 
@@ -44,10 +43,6 @@
 {% is_step_done step 'verify' as verify_done %}
 {% is_step_current step 'venue' as venue_current %}
 {% is_step_done step 'venue' as venue_done %}
-{% is_step_current step 'place' as place_current %}
-{% is_step_done step 'place' as place_done %}
-{% is_step_current step 'descriptions' as descriptions_current %}
-{% is_step_done step 'descriptions' as descriptions_done %}
 {% is_step_current step 'launch' as launch_current %}
 
 <div class="onboard-panel" data-testid="onboard-progress-panel">
@@ -68,71 +63,40 @@
         {# Etape 1 : Identite (englobe la verification OTP qui est un       #}
         {# sous-flow technique). L'etape reste "current" tant qu'on est sur #}
         {# identity OU verify. Elle est "done" quand on a depasse verify    #}
-        {# (la vue verify ayant fait `current_step=place` apres OTP OK).    #}
+        {# (la vue verify ayant fait `current_step=venue` apres OTP OK).    #}
         {# / Step 1: Identity (encompasses OTP verification as a technical  #}
         {# sub-flow). It stays "current" while on identity OR verify, and   #}
-        {# becomes "done" once past verify (verify view sets step=place).   #}
+        {# becomes "done" once past verify (verify view sets step=venue).   #}
         <li class="onboard-step {% if identity_current or verify_current %}is-current{% elif verify_done %}is-done{% endif %}"
             {% if identity_current or verify_current %}aria-current="step"{% endif %}>
             {% if verify_done %}
                 <a href="{% url 'onboard-identity' %}" class="onboard-step-link" data-testid="onboard-progress-1">
                     <span class="onboard-step-num">1</span> {% translate "Identité" %}
-                    <small class="onboard-step-hint">{% translate "Qui êtes-vous et comment s'appelle votre lieu ?" %}</small>
+                    <small class="onboard-step-hint">{% translate "Qui êtes-vous ?" %}</small>
                 </a>
             {% else %}
                 <span class="onboard-step-num">1</span> {% translate "Identité" %}
-                <small class="onboard-step-hint">{% translate "Qui êtes-vous et comment s'appelle votre lieu ?" %}</small>
+                <small class="onboard-step-hint">{% translate "Qui êtes-vous ?" %}</small>
             {% endif %}
         </li>
-        {# Etape 2 : Votre lieu (recherche Tiers-Lieux + nom + domaine) #}
-        {# / Step 2: Your venue (Tiers-Lieux search + name + domain) #}
+        {# Etape 2 : Votre lieu (nom, adresse web, adresse) #}
+        {# / Step 2: Your venue (name, web address, address) #}
         <li class="onboard-step {% if venue_current %}is-current{% elif venue_done %}is-done{% endif %}"
             {% if venue_current %}aria-current="step"{% endif %}>
             {% if venue_done %}
                 <a href="{% url 'onboard-venue' %}" class="onboard-step-link" data-testid="onboard-progress-2">
                     <span class="onboard-step-num">2</span> {% translate "Votre lieu" %}
-                    <small class="onboard-step-hint">{% translate "Cherchez votre lieu et choisissez votre adresse web." %}</small>
+                    <small class="onboard-step-hint">{% translate "Son nom, son adresse web et où il se trouve." %}</small>
                 </a>
             {% else %}
                 <span class="onboard-step-num">2</span> {% translate "Votre lieu" %}
-                <small class="onboard-step-hint">{% translate "Cherchez votre lieu et choisissez votre adresse web." %}</small>
+                <small class="onboard-step-hint">{% translate "Son nom, son adresse web et où il se trouve." %}</small>
             {% endif %}
         </li>
-        {# Etape 3 : Adresse (optionnelle) / Step 3: Address (optional) #}
-        <li class="onboard-step {% if place_current %}is-current{% elif place_done %}is-done{% endif %}"
-            {% if place_current %}aria-current="step"{% endif %}>
-            {% if place_done %}
-                <a href="{% url 'onboard-place' %}" class="onboard-step-link" data-testid="onboard-progress-3">
-                    <span class="onboard-step-num">3</span> {% translate "Adresse" %}
-                    <small class="onboard-step-hint">{% translate "Localisez votre lieu sur la carte (optionnel)." %}</small>
-                </a>
-            {% else %}
-                <span class="onboard-step-num">3</span> {% translate "Adresse" %}
-                <small class="onboard-step-hint">{% translate "Localisez votre lieu sur la carte (optionnel)." %}</small>
-            {% endif %}
-        </li>
-        {# Etape 4 : Presentation / Step 4: Presentation #}
-        <li class="onboard-step {% if descriptions_current %}is-current{% elif descriptions_done %}is-done{% endif %}"
-            {% if descriptions_current %}aria-current="step"{% endif %}>
-            {% if descriptions_done %}
-                <a href="{% url 'onboard-descriptions' %}" class="onboard-step-link" data-testid="onboard-progress-4">
-                    <span class="onboard-step-num">4</span> {% translate "Présentation" %}
-                    <small class="onboard-step-hint">{% translate "Accroche, texte long et logo." %}</small>
-                </a>
-            {% else %}
-                <span class="onboard-step-num">4</span> {% translate "Présentation" %}
-                <small class="onboard-step-hint">{% translate "Accroche, texte long et logo." %}</small>
-            {% endif %}
-        </li>
-        {# Etape 4 : Launch (jamais cliquable depuis la sidebar)            #}
-        {# L'etape "Evenements" est volontairement masquee du parcours      #}
-        {# par defaut (decision mainteneur 2026-05-16). Le code et les      #}
-        {# routes `/onboard/events/*` restent en place pour un usage        #}
-        {# futur. / Step 4: Launch. The "Events" step is hidden from the   #}
-        {# default flow (kept in code for future reuse).                    #}
+        {# Etape 3 : creation, jamais cliquable. / Step 3: creation, never clickable. #}
         <li class="onboard-step {% if launch_current %}is-current{% endif %}"
             {% if launch_current %}aria-current="step"{% endif %}>
-            <span class="onboard-step-num">5</span> {% translate "C'est parti !" %}
+            <span class="onboard-step-num">3</span> {% translate "C'est parti !" %}
             <small class="onboard-step-hint">{% translate "Découverte de TiBillet pendant la création." %}</small>
         </li>
     </ol>

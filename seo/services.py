@@ -14,6 +14,7 @@ currencies are deliberately excluded for this migration step.
 
 import logging
 import os
+import random
 
 from django.core.cache import cache
 from django.db import connection
@@ -740,6 +741,263 @@ def build_explorer_data():
         | {l.get("tenant_id") for l in lieux_data.get("lieux", []) if l.get("tenant_id")}
     )
     return build_explorer_data_for_tenants(tenant_uuids)
+
+
+# ---------------------------------------------------------------------------
+# Bandeaux du reseau : landing du schema public et bloc LISTE du CMS
+# / Network marquees: public landing and CMS LISTE block
+# ---------------------------------------------------------------------------
+
+
+def lieux_du_bandeau(nombre_max=100, uuids_des_lieux=None):
+    """
+    Les lieux du bandeau defilant, et la duree du defilement.
+    / The marquee's venues, and the scrolling duration.
+
+    LOCALISATION : seo/services.py
+
+    APPELEE PAR :
+    - seo/views.py, landing() ;
+    - lieux_du_reseau(), plus bas (bloc LISTE du CMS).
+    Rendu : seo/templates/seo/partials/bandeau_lieux.html
+
+    :param nombre_max: nombre de lieux voulu, 100 au plus
+    :param uuids_des_lieux: les lieux a garder (str), ou None pour tout TiBillet
+    :return: dict {"lieux": [...], "duree_en_secondes": int}
+    """
+    from seo.models import SEOCache
+    from seo.views_common import get_seo_cache
+
+    donnees_du_cache = get_seo_cache(SEOCache.AGGREGATE_LIEUX) or {}
+
+    lieux = []
+    for lieu_du_cache in donnees_du_cache.get("lieux", []):
+        if uuids_des_lieux is not None:
+            if lieu_du_cache.get("tenant_id") not in uuids_des_lieux:
+                continue
+        lieu = dict(lieu_du_cache)
+        # L'initiale remplace le logo quand le lieu n'en a pas.
+        # / The initial stands in for a missing logo.
+        nom_du_lieu = lieu.get("name") or "?"
+        lieu["initiale"] = nom_du_lieu[0].upper()
+        lieux.append(lieu)
+
+    # Un ordre au hasard a chaque affichage : tous les lieux ont la meme visibilite.
+    # / Random order on each display: equal exposure for every venue.
+    random.shuffle(lieux)
+
+    # Jamais plus de 100 lieux : le gabarit ecrit la liste deux fois, et le reseau
+    # compte plusieurs centaines de lieux.
+    # / Never more than 100 venues: the template writes the list twice.
+    limite_du_bandeau = 100
+    lieux = lieux[: min(nombre_max, limite_du_bandeau)]
+
+    # La duree suit le nombre de lieux, pour garder la meme vitesse (environ 40 px par
+    # seconde, pour un lieu large d'environ 150 px). Une duree fixe rendrait un long
+    # bandeau illisible. Jamais moins de 30 secondes.
+    # / Duration follows the number of venues for a constant speed. Floor at 30s.
+    largeur_d_un_lieu_en_px = 150
+    vitesse_en_px_par_seconde = 40
+    duree_en_secondes = max(
+        30, int(len(lieux) * largeur_d_un_lieu_en_px / vitesse_en_px_par_seconde)
+    )
+
+    return {"lieux": lieux, "duree_en_secondes": duree_en_secondes}
+
+
+def evenements_du_bandeau(nombre_max=6):
+    """
+    Les prochains evenements du reseau pour le bandeau defilant, du plus proche au plus loin.
+    / The network's next events for the marquee, soonest first.
+
+    LOCALISATION : seo/services.py
+
+    APPELEE PAR :
+    - seo/views.py, landing() ;
+    - evenements_du_reseau(), plus bas (bloc LISTE du CMS), pour la landing.
+    Rendu : seo/templates/seo/partials/bandeau_evenements.html
+
+    :param nombre_max: nombre d'evenements voulu
+    :return: list[dict], deja triee par date dans le cache
+    """
+    from seo.models import SEOCache
+    from seo.views_common import get_seo_cache
+
+    donnees_du_cache = get_seo_cache(SEOCache.AGGREGATE_EVENTS) or {}
+
+    evenements = []
+    for evenement in donnees_du_cache.get("events", []):
+        # Un evenement prive (« ne pas montrer sur les agendas partages ») est dans le
+        # cache, mais il ne sort jamais de l'agenda de son lieu.
+        # / Private events are in the cache but never leave their own venue's agenda.
+        if evenement.get("private"):
+            continue
+        evenements.append(evenement)
+
+    return evenements[:nombre_max]
+
+
+# ---------------------------------------------------------------------------
+# Le reseau du lieu courant / The current venue's network
+# ---------------------------------------------------------------------------
+
+
+def uuids_des_voisins_du_lieu():
+    """
+    Les lieux du reseau du lieu courant, sans lui-meme.
+    / The current venue's network, without itself.
+
+    LOCALISATION : seo/services.py
+
+    APPELEE PAR :
+    - BaseBillet/views.py, FederationViewset.list (page /federation/) ;
+    - lieux_du_reseau(), plus bas (bloc LISTE du CMS).
+    La page et le bloc montrent ainsi les memes lieux.
+    / The page and the block therefore show the same venues.
+
+    A appeler dans le schema d'un lieu : FederatedPlace n'existe pas dans public.
+    / Call from a venue schema: FederatedPlace does not exist in public.
+
+    :return: set[str] de tenant_uuid
+    """
+    from BaseBillet.models import FederatedPlace, FederationConfiguration
+    from seo.models import SEOCache
+    from seo.views_common import get_seo_cache
+
+    uuid_du_lieu = str(connection.tenant.uuid)
+    config_federation = FederationConfiguration.get_solo()
+
+    # 1. Les lieux que ce lieu a ajoutes a son reseau.
+    # / Venues this venue added to its network.
+    uuids_ajoutes = set()
+    for lieu_federe in FederatedPlace.objects.select_related("tenant").all():
+        uuids_ajoutes.add(str(lieu_federe.tenant.uuid))
+
+    # 2. Les lieux qui l'ont ajoute au leur, si l'option est activee. La liste est
+    # calculee par la tache Celery refresh_seo_cache.
+    # / Venues that added this one, if the option is on. Pre-computed by Celery.
+    uuids_entrants = set()
+    if config_federation.afficher_lieux_entrants:
+        donnees_entrantes = get_seo_cache(SEOCache.FEDERATION_INCOMING) or {}
+        uuids_entrants = set(
+            donnees_entrantes.get("by_tenant", {}).get(uuid_du_lieu, [])
+        )
+
+    # 3. Les lieux qui ont un evenement portant un des tags suivis.
+    # / Venues with an event carrying one of the followed tags.
+    slugs_suivis = [tag.slug for tag in config_federation.tags_federation.all()]
+    uuids_par_tag = get_tenant_uuids_with_event_tags(slugs_suivis)
+
+    uuids_des_voisins = uuids_ajoutes | uuids_entrants | uuids_par_tag
+    uuids_des_voisins.discard(uuid_du_lieu)
+    return uuids_des_voisins
+
+
+def _le_tenant_montre_tout_tibillet():
+    """
+    La landing et le schema public representent tout TiBillet, pas un reseau de voisins.
+    / The landing and the public schema stand for the whole of TiBillet.
+    """
+    return connection.tenant.categorie in (Client.LANDING, Client.ROOT)
+
+
+def lieux_du_reseau(nombre_max=6):
+    """
+    Le bandeau des lieux du bloc LISTE : le lieu courant et son reseau, ou tout TiBillet
+    sur la landing.
+    / The LISTE block's venues: this venue and its network, or everything on the landing.
+
+    LOCALISATION : seo/services.py
+    APPELEE PAR : pages/templatetags/pages_tags.py, bandeau_des_lieux_du_reseau()
+
+    :return: dict {"lieux": [...], "duree_en_secondes": int}
+    """
+    if _le_tenant_montre_tout_tibillet():
+        return lieux_du_bandeau(nombre_max=nombre_max)
+
+    from BaseBillet.models import FederationConfiguration
+
+    # Les memes options d'affichage que la page /federation/ : le bandeau montre les
+    # lieux que cette page liste. Elle fait une fiche par point de la carte.
+    # / Same display options as /federation/, which lists one card per point.
+    uuids_du_reseau = uuids_des_voisins_du_lieu() | {str(connection.tenant.uuid)}
+    config_federation = FederationConfiguration.get_solo()
+    donnees_de_la_page = appliquer_options_federation(
+        build_explorer_data_for_tenants(sorted(uuids_du_reseau)),
+        afficher_seulement_avec_event=config_federation.afficher_seulement_lieux_avec_event,
+        tri_des_lieux=config_federation.tri_des_lieux,
+        afficher_lieux_sans_adresse=config_federation.afficher_lieux_sans_adresse,
+    )
+    uuids_affiches = {point["tenant_id"] for point in donnees_de_la_page["points"]}
+
+    return lieux_du_bandeau(nombre_max=nombre_max, uuids_des_lieux=uuids_affiches)
+
+
+def evenements_du_reseau(nombre_max=6):
+    """
+    Le bandeau des evenements du bloc LISTE : ceux du lieu courant et de son reseau, ou de
+    tout TiBillet sur la landing.
+    / The LISTE block's events: this venue's and its network's, or everything on the landing.
+
+    LOCALISATION : seo/services.py
+    APPELEE PAR : pages/templatetags/pages_tags.py, evenements_a_venir_du_reseau()
+
+    MEMES REGLES que l'agenda (BaseBillet/views.py, EventMVT.federated_events_filter) :
+    - tous les evenements du lieu courant ;
+    - ceux des lieux qu'il a ajoutes, avec les tags affiches ou exclus de chacun ;
+    - ailleurs, ceux qui portent un des tags suivis ;
+    - jamais l'evenement prive d'un autre lieu.
+    Un lieu qui a ajoute celui-ci a son reseau n'y impose pas ses evenements.
+    / SAME RULES as the agenda. Incoming venues do not push their events here.
+
+    :return: list[dict], triee par date
+    """
+    if _le_tenant_montre_tout_tibillet():
+        return evenements_du_bandeau(nombre_max=nombre_max)
+
+    from BaseBillet.models import FederatedPlace, FederationConfiguration
+    from seo.models import SEOCache
+    from seo.views_common import get_seo_cache
+
+    uuid_du_lieu = str(connection.tenant.uuid)
+
+    # Les regles de tags de chaque lieu ajoute. / Each added venue's tag rules.
+    regles_par_lieu = {}
+    lieux_federes = FederatedPlace.objects.select_related("tenant").prefetch_related(
+        "tag_filter", "tag_exclude"
+    )
+    for lieu_federe in lieux_federes:
+        regles_par_lieu[str(lieu_federe.tenant.uuid)] = {
+            "affiches": {tag.slug for tag in lieu_federe.tag_filter.all()},
+            "exclus": {tag.slug for tag in lieu_federe.tag_exclude.all()},
+        }
+
+    config_federation = FederationConfiguration.get_solo()
+    slugs_suivis = {tag.slug for tag in config_federation.tags_federation.all()}
+
+    donnees_du_cache = get_seo_cache(SEOCache.AGGREGATE_EVENTS) or {}
+    evenements = []
+    for evenement in donnees_du_cache.get("events", []):
+        uuid_de_l_organisateur = evenement.get("tenant_id")
+        if uuid_de_l_organisateur == uuid_du_lieu:
+            evenements.append(evenement)
+            continue
+
+        if evenement.get("private"):
+            continue
+
+        slugs_de_l_evenement = {tag["slug"] for tag in evenement.get("tags", [])}
+        if uuid_de_l_organisateur in regles_par_lieu:
+            regles = regles_par_lieu[uuid_de_l_organisateur]
+            if regles["affiches"] and not (slugs_de_l_evenement & regles["affiches"]):
+                continue
+            if slugs_de_l_evenement & regles["exclus"]:
+                continue
+            evenements.append(evenement)
+        elif slugs_de_l_evenement & slugs_suivis:
+            evenements.append(evenement)
+
+    return evenements[:nombre_max]
 
 
 # ---------------------------------------------------------------------------

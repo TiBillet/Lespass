@@ -15,28 +15,16 @@ CRUD), it just serves HTMX partials. A DRF router would generate
 confusing URLs like `/onboard/onboard/` for no benefit.
 
 Routes :
-  - `/onboard/`              -> root (redirige vers la step courante)
-  - `/onboard/identity/`     -> step 1 identite
-  - `/onboard/verify/`       -> step 2 verification OTP (Task 11)
-  - `/onboard/resend-otp/`   -> renvoi OTP (Task 11)
-  - `/onboard/place/`        -> step 3 lieu + GPS (Task 12)
-  - `/onboard/descriptions/` -> step 4 descriptions + logo (Task 13)
-  - `/onboard/events/`       -> step 5 brouillons d'events (Task 14, finalize)
-  - `/onboard/events/add/`   -> ajoute un event draft (Task 14, HTMX)
-  - `/onboard/events/<idx>/remove/` -> retire un event draft (Task 14, HTMX)
-  - `/onboard/launch/`       -> step 6 lancement async (placeholder Task 15)
-
-/ Routes:
-  - `/onboard/`              -> root (redirect to current step)
-  - `/onboard/identity/`     -> step 1 identity
-  - `/onboard/verify/`       -> step 2 OTP verify (Task 11)
-  - `/onboard/resend-otp/`   -> OTP resend (Task 11)
-  - `/onboard/place/`        -> step 3 place + GPS (Task 12)
-  - `/onboard/descriptions/` -> step 4 descriptions + logo (Task 13)
-  - `/onboard/events/`       -> step 5 event drafts (Task 14, finalize)
-  - `/onboard/events/add/`   -> add an event draft (Task 14, HTMX)
-  - `/onboard/events/<idx>/remove/` -> remove an event draft (Task 14, HTMX)
-  - `/onboard/launch/`       -> step 6 async launch (placeholder Task 15)
+  - `/onboard/`                 -> redirige vers l'étape courante
+  - `/onboard/identity/`        -> étape 1 : identité
+  - `/onboard/verify/`          -> étape 2 : code reçu par e-mail
+  - `/onboard/resend-otp/`      -> renvoi du code (HTMX)
+  - `/onboard/venue/`           -> étape 3 : nom, adresse web, adresse
+  - `/onboard/launch/`          -> étape 4 : attente de la création
+  - `/onboard/launch/status/`   -> état de la création (HTMX)
+  - `/onboard/launch/retry/`    -> relance après une erreur (HTMX)
+  - `/onboard/resume/<signed>/` -> lien de reprise
+/ Routes: 4 steps (identity, verify, venue, launch) plus HTMX helpers and resume link.
 """
 
 from django.urls import path
@@ -62,40 +50,17 @@ onboard_verify = OnboardViewSet.as_view({
 onboard_resend_otp = OnboardViewSet.as_view({
     "post": "resend_otp",
 })
-# Step « Votre lieu » (recherche Tiers-Lieux + nom + domaine), insérée après
-# la vérification email. / "Your venue" step, after email verification.
+# Étape « Votre lieu » : dernière saisie, lance la création.
+# / "Your venue" step: last input, starts the creation.
 onboard_venue = OnboardViewSet.as_view({
     "get": "venue", "post": "venue",
-})
-# Recherche Tiers-Lieux de la step Venue — GET only (partial HTMX).
-# / Tiers-Lieux search for the Venue step — GET only (HTMX partial).
-onboard_venue_search = OnboardViewSet.as_view({
-    "get": "venue_search",
-})
-onboard_place = OnboardViewSet.as_view({
-    "get": "place", "post": "place",
-})
-onboard_descriptions = OnboardViewSet.as_view({
-    "get": "descriptions", "post": "descriptions",
-})
-onboard_events = OnboardViewSet.as_view({
-    "get": "events", "post": "events",
-})
-# Sous-actions HTMX de la step 5 (Task 14). `events_add` et `events_remove`
-# n'exposent que POST (HTMX partials). / Step 5 HTMX sub-actions (Task 14).
-# `events_add` and `events_remove` expose POST only (HTMX partials).
-onboard_events_add = OnboardViewSet.as_view({
-    "post": "events_add",
-})
-onboard_events_remove = OnboardViewSet.as_view({
-    "post": "events_remove",
 })
 onboard_launch = OnboardViewSet.as_view({
     "get": "launch", "post": "launch",
 })
-# Sous-actions HTMX de la step 6 (Task 15). `launch_status` est GET only
+# Sous-actions HTMX de l'étape 4. `launch_status` est GET only
 # (polled 2s), `launch_retry` est POST only (reset erreur + re-enqueue).
-# / Step 6 HTMX sub-actions (Task 15). `launch_status` is GET only
+# / Step 4 HTMX sub-actions. `launch_status` is GET only
 # (polled 2s), `launch_retry` is POST only (reset error + re-enqueue).
 onboard_launch_status = OnboardViewSet.as_view({
     "get": "launch_status",
@@ -103,9 +68,9 @@ onboard_launch_status = OnboardViewSet.as_view({
 onboard_launch_retry = OnboardViewSet.as_view({
     "post": "launch_retry",
 })
-# Magic link de reprise (Task 15). GET only, prend une signature URL-safe
+# Magic link de reprise. GET only, prend une signature URL-safe
 # en parametre (TimestampSigner).
-# / Resume magic link (Task 15). GET only, takes a URL-safe signature
+# / Resume magic link. GET only, takes a URL-safe signature
 # (TimestampSigner) as parameter.
 onboard_resume = OnboardViewSet.as_view({
     "get": "resume",
@@ -122,27 +87,11 @@ urlpatterns = [
     # (not under /verify/) per plan spec + ViewSet binding.
     path("onboard/resend-otp/", onboard_resend_otp, name="onboard-resend-otp"),
     path("onboard/venue/", onboard_venue, name="onboard-venue"),
-    path("onboard/venue/search/", onboard_venue_search, name="onboard-venue-search"),
-    path("onboard/place/", onboard_place, name="onboard-place"),
-    path("onboard/descriptions/", onboard_descriptions, name="onboard-descriptions"),
-    path("onboard/events/", onboard_events, name="onboard-events"),
-    # Sous-routes HTMX de la step 5 (Task 14). Ajouter + supprimer un
-    # brouillon d'event. `<int:idx>` cote URLconf assure la conversion en
-    # entier ; la regex `(?P<idx>\d+)` cote `url_path` du ViewSet declare
-    # le meme parametre. / HTMX sub-routes for step 5 (Task 14). Add + remove
-    # an event draft. `<int:idx>` casts to int; the ViewSet's `url_path`
-    # regex `(?P<idx>\d+)` declares the same param.
-    path("onboard/events/add/", onboard_events_add, name="onboard-events-add"),
-    path(
-        "onboard/events/<int:idx>/remove/",
-        onboard_events_remove,
-        name="onboard-events-remove",
-    ),
     path("onboard/launch/", onboard_launch, name="onboard-launch"),
-    # Sous-routes HTMX de la step 6 (Task 15). Endpoint polled toutes les
+    # Sous-routes HTMX de l'étape 4. Endpoint polled toutes les
     # 2s par le container `#status`, et endpoint retry pour relancer la
     # task `create_tenant_from_draft` apres une erreur.
-    # / HTMX sub-routes for step 6 (Task 15). Status endpoint polled every
+    # / HTMX sub-routes for step 4. Status endpoint polled every
     # 2s by the `#status` container, and retry endpoint to re-enqueue
     # `create_tenant_from_draft` after an error.
     path(
@@ -155,10 +104,10 @@ urlpatterns = [
         onboard_launch_retry,
         name="onboard-launch-retry",
     ),
-    # Magic link de reprise (Task 15). Le segment `<signed>` capture la
+    # Magic link de reprise. Le segment `<signed>` capture la
     # signature URL-safe — pas de slash dans la signature
     # `TimestampSigner` (caracteres base64 + `:` + timestamp), donc
-    # `<str:signed>` suffit. / Resume magic link (Task 15). The `<signed>`
+    # `<str:signed>` suffit. / Resume magic link. The `<signed>`
     # segment captures the URL-safe signature. `TimestampSigner` produces
     # base64 + `:` + timestamp (no slash), so `<str:signed>` is enough.
     path(

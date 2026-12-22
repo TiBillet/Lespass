@@ -222,13 +222,9 @@
 {# venues + upcoming events) already prove the network is alive.            #}
 
 {# Bandeau deferoulant "Nos lieux vivants" — marquee CSS infini.            #}
-{# La duree d'animation est passee via la CSS variable --marquee-duration   #}
-{# pour garder une vitesse de defilement constante quel que soit le nombre  #}
-{# de lieux (calculee dans seo.views.landing).                              #}
-{# / Scrolling marquee "Nos lieux vivants" — infinite CSS marquee.          #}
-{# Animation duration passed via the --marquee-duration CSS variable to     #}
-{# keep scroll speed constant regardless of how many lieux there are.       #}
-{% if lieux_pour_bandeau %}
+{# Le defilement est dans seo/partials/bandeau_lieux.html, partage avec le CMS. #}
+{# / Scrolling marquee "Nos lieux vivants"; the marquee is shared with the CMS. #}
+{% if bandeau_des_lieux.lieux %}
 <section class="marquee-section mb-5">
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h2>{% translate "Nos lieux vivants" %}</h2>
@@ -239,37 +235,14 @@
         {# (kept indexable for SEO ranking, not great for humans).     #}
         <a href="/explorer/" class="btn btn-outline-primary btn-sm">{% translate "Voir tous" %}</a>
     </div>
-    <div class="marquee-track"
-         style="--marquee-duration: {{ marquee_lieux_duration_sec }}s"
-         aria-label="{% translate 'Lieux du réseau TiBillet' %}">
-        {% for copy in "ab" %}
-        <div class="marquee-content" aria-hidden="{% if copy == 'b' %}true{% else %}false{% endif %}">
-            {% for lieu in lieux_pour_bandeau %}
-            <a href="https://{{ lieu.domain }}/"
-               class="marquee-item"
-               title="{{ lieu.name }}{% if lieu.locality %} — {{ lieu.locality }}{% endif %}">
-                {% if lieu.logo_url %}
-                <img src="{{ lieu.logo_url }}"
-                     alt="{{ lieu.name }}"
-                     class="marquee-logo"
-                     loading="lazy">
-                {% else %}
-                <span class="marquee-initiale" data-index="{{ forloop.counter0 }}">
-                    {{ lieu.initiale }}
-                </span>
-                {% endif %}
-                <span class="marquee-name">{{ lieu.name }}</span>
-            </a>
-            {% endfor %}
-        </div>
-        {% endfor %}
-    </div>
+    {% include "seo/partials/bandeau_lieux.html" with bandeau=bandeau_des_lieux %}
 </section>
 {% endif %}
 
 {# Bandeau deferoulant "Prochains evenements" — marquee avec vignettes #}
-{# / Scrolling marquee "Upcoming events" — marquee with thumbnails #}
-{% if top_events %}
+{# Le defilement est dans seo/partials/bandeau_evenements.html, partage avec le CMS. #}
+{# / Scrolling marquee "Upcoming events"; the marquee is shared with the CMS. #}
+{% if evenements_du_bandeau %}
 <section class="marquee-section mb-5">
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h2>{% translate "Prochains événements" %}</h2>
@@ -279,44 +252,7 @@
         {# /evenements/ stays indexable for SEO ranking.                    #}
         <a href="/explorer/" class="btn btn-outline-primary btn-sm">{% translate "Voir tous" %}</a>
     </div>
-    <div class="marquee-track marquee-track--events" aria-label="{% translate 'Prochains événements du réseau TiBillet' %}">
-        {% for copy in "ab" %}
-        <div class="marquee-content marquee-content--events" aria-hidden="{% if copy == 'b' %}true{% else %}false{% endif %}">
-            {% for event in top_events %}
-            <a href="{{ event.canonical_url|default:'#' }}"
-               class="event-marquee-card"
-               title="{{ event.name }}{% if event.tenant_name %} — {{ event.tenant_name }}{% endif %}"
-               data-testid="event-marquee-card-{{ forloop.counter }}">
-                {% if event.image_url %}
-                <div class="event-marquee-img-wrapper">
-                    <img src="{{ event.image_url }}"
-                         alt="{{ event.name }}"
-                         class="event-marquee-img"
-                         loading="lazy">
-                </div>
-                {% else %}
-                <div class="event-marquee-img-wrapper event-marquee-img-placeholder" data-index="{{ forloop.counter0 }}">
-                    <i class="bi bi-calendar-event" aria-hidden="true"></i>
-                </div>
-                {% endif %}
-                <div class="event-marquee-body">
-                    <span class="event-marquee-name">{{ event.name }}</span>
-                    <span class="event-marquee-date">
-                        <i class="bi bi-calendar3" aria-hidden="true"></i>
-                        {{ event.datetime|format_iso_date }}
-                    </span>
-                    {% if event.tenant_name %}
-                    <span class="event-marquee-lieu">
-                        <i class="bi bi-geo-alt" aria-hidden="true"></i>
-                        {{ event.tenant_name }}
-                    </span>
-                    {% endif %}
-                </div>
-            </a>
-            {% endfor %}
-        </div>
-        {% endfor %}
-    </div>
+    {% include "seo/partials/bandeau_evenements.html" with evenements=evenements_du_bandeau %}
 </section>
 {% endif %}
 

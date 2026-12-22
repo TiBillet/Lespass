@@ -1003,6 +1003,37 @@ def plannings_benevoles_a_venir(nombre_max=6):
 
 
 @register.simple_tag
+def bandeau_des_lieux_du_reseau(nombre_max=6):
+    """
+    Le bandeau du bloc LISTE, source LIEUX_DU_RESEAU : le lieu et son réseau.
+    / LISTE block, LIEUX_DU_RESEAU source: this venue and its network.
+
+    Utilisation : {% bandeau_des_lieux_du_reseau bloc.nombre_max as bandeau %}
+    Rendu : seo/templates/seo/partials/bandeau_lieux.html
+    """
+    # Import dans la fonction, comme evenements_a_venir : pas d'import circulaire.
+    # / Import inside the function: no circular import.
+    from seo.services import lieux_du_reseau
+
+    return lieux_du_reseau(nombre_max=nombre_max or 6)
+
+
+@register.simple_tag
+def evenements_a_venir_du_reseau(nombre_max=6):
+    """
+    Le bandeau du bloc LISTE, source EVENEMENTS_DU_RESEAU : les prochains évènements
+    du lieu et de son réseau.
+    / LISTE block, EVENEMENTS_DU_RESEAU source: this venue's and its network's next events.
+
+    Utilisation : {% evenements_a_venir_du_reseau bloc.nombre_max as evenements_du_reseau %}
+    Rendu : seo/templates/seo/partials/bandeau_evenements.html
+    """
+    from seo.services import evenements_du_reseau
+
+    return evenements_du_reseau(nombre_max=nombre_max or 6)
+
+
+@register.simple_tag
 def forme_des_sous_cartes(contenu):
     """
     Choisit comment afficher les sous-cartes d'un bloc SECTION / MEDIA_ET_CARTES,

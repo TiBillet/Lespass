@@ -48,6 +48,7 @@ CATEGORIES_JAMAIS_SUPPRIMEES = {
     "W": "emplacement du pool",
     "M": "agenda partagé",
     "R": "racine",
+    "L": "landing du réseau",
 }
 
 # --------------------------------------------------------------------------
@@ -497,7 +498,7 @@ def compter_les_lignes(curseur, nom_du_schema, nom_de_la_table, condition=""):
 
 
 def raison_du_critere_1_categorie(lieu):
-    """Critère 1 : pool, agenda partagé ou racine. / Criterion 1: category."""
+    """Critère 1 : pool, agenda partagé, racine ou landing. / Criterion 1: category."""
     if lieu["categorie"] in CATEGORIES_JAMAIS_SUPPRIMEES:
         nom_de_la_categorie = CATEGORIES_JAMAIS_SUPPRIMEES[lieu["categorie"]]
         return [f"catégorie : {nom_de_la_categorie}"]

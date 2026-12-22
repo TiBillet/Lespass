@@ -55,7 +55,6 @@ class OnboardIdentitySerializer(serializers.Serializer):
     """
 
     email = serializers.EmailField(required=True)
-    email_confirm = serializers.EmailField(required=True)
     first_name = serializers.CharField(
         max_length=60, required=True, allow_blank=False,
     )
@@ -102,20 +101,12 @@ class OnboardIdentitySerializer(serializers.Serializer):
 
     def validate(self, attrs):
         """
-        Verifie le captcha anti-spam (x + y == answer) puis que les deux
-        emails saisis correspondent (case-insensitive).
-        / Check the anti-spam captcha (x + y == answer), then verify both
-        emails match (case-insensitive).
+        Verifie le captcha anti-spam (x + y == answer).
+        / Check the anti-spam captcha (x + y == answer).
         """
-        # Captcha d'abord : inutile de valider le reste si c'est un bot.
-        # / Captcha first: no need to validate the rest if it's a bot.
         if attrs["x"] + attrs["y"] != attrs["answer"]:
             raise serializers.ValidationError(
                 {"answer": _("Mauvaise réponse à la question anti-spam.")},
-            )
-        if attrs["email"].lower() != attrs["email_confirm"].lower():
-            raise serializers.ValidationError(
-                {"email_confirm": _("Emails do not match.")},
             )
         return attrs
 
@@ -131,12 +122,14 @@ class OnboardVerifySerializer(serializers.Serializer):
 
 class OnboardVenueSerializer(serializers.Serializer):
     """
-    Step 3 — Votre lieu : nom du lieu + domaine (slug éditable + suffixe
-    .coop/.re). Le nom et le domaine étaient avant sur l'identité ; ils sont
-    déplacés ici pour pouvoir être pré-remplis depuis le recensement Tiers-Lieux.
-    / Step 3 — Your venue: venue name + domain (editable slug + .coop/.re
-    suffix). Moved from identity so they can be pre-filled from the Tiers-Lieux
-    directory.
+    Étape « Votre lieu » : nom, adresse web (slug + suffixe), adresse facultative.
+    / "Your venue" step: name, web address (slug + suffix), optional address.
+
+    LOCALISATION : onboard/serializers.py
+
+    Les champs d'adresse viennent du widget `templates/widgets/widget_carte_adresse.html`
+    (préfixe `identifiant_widget="place"`).
+    / Address fields come from the map widget.
     """
 
     # `max_length=50` aligné sur WaitingConfiguration.organisation (CharField 50).
@@ -147,6 +140,30 @@ class OnboardVenueSerializer(serializers.Serializer):
     # / The sub-domain slug (pre-filled from the name, editable).
     slug = serializers.SlugField(max_length=50, required=True, allow_blank=False)
     dns_choice = serializers.ChoiceField(choices=DNS_CHOICES, default=DNS_DEFAUT)
+
+    # Adresse facultative : la règle « tout ou rien » est dans `validate()`.
+    # / Optional address: the "all or nothing" rule lives in `validate()`.
+    street_address = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default="",
+    )
+    postal_code = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, default="",
+    )
+    address_locality = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default="",
+    )
+    address_country = serializers.CharField(
+        max_length=80, required=False, allow_blank=True, default="",
+    )
+    # `allow_null` : le widget poste une chaîne vide quand aucun point n'est placé,
+    # et DRF la lit alors comme None.
+    # / The widget posts an empty string when there is no marker; DRF reads it as None.
+    place_latitude = serializers.FloatField(
+        min_value=-90, max_value=90, required=False, allow_null=True, default=None,
+    )
+    place_longitude = serializers.FloatField(
+        min_value=-180, max_value=180, required=False, allow_null=True, default=None,
+    )
 
     def validate_name(self, value):
         """
@@ -203,172 +220,27 @@ class OnboardVenueSerializer(serializers.Serializer):
             raise serializers.ValidationError({
                 "slug": _("This web address is already taken. Please choose another."),
             })
+
+        # L'adresse est facultative, mais jamais à moitié remplie. Le pays ne compte pas :
+        # le widget le pré-remplit toujours.
+        # / The address is optional but never half-filled. Country is always pre-filled.
+        parties_de_l_adresse = [
+            attrs["street_address"], attrs["postal_code"], attrs["address_locality"],
+        ]
+        adresse_vide = not any(parties_de_l_adresse)
+        adresse_complete = all(parties_de_l_adresse)
+
+        if adresse_vide:
+            # Vider les trois champs est la façon de retirer un point posé par erreur.
+            # / Emptying the three fields is how to remove a misplaced marker.
+            attrs["address_country"] = ""
+            attrs["place_latitude"] = None
+            attrs["place_longitude"] = None
+        elif not adresse_complete:
+            raise serializers.ValidationError({
+                "adresse": _(
+                    "Adresse incomplète : indiquez la rue, le code postal et la ville, "
+                    "ou videz ces trois champs."
+                ),
+            })
         return attrs
-
-
-class OnboardPlaceSerializer(serializers.Serializer):
-    """
-    Step 3 — Adresse + coordonnées GPS via le widget carte adresse.
-    / Step 3 — Address + GPS coords via the address map widget.
-
-    Les champs `place_*` viennent du widget réutilisable
-    `templates/widgets/widget_carte_adresse.html` (préfixe
-    `identifiant_widget="place"`). Les 4 champs adresse séparés
-    (street_address, postal_code, address_locality, address_country)
-    gardent leurs noms historiques pour rester compatibles avec le
-    modèle `WaitingConfiguration`.
-    """
-
-    # Champs adresse historiques (auto-remplis par le widget).
-    # / Historical address fields (auto-filled by the widget).
-    street_address = serializers.CharField(
-        max_length=255, required=True, allow_blank=False,
-    )
-    postal_code = serializers.CharField(
-        max_length=20, required=True, allow_blank=False,
-    )
-    address_locality = serializers.CharField(
-        max_length=120, required=True, allow_blank=False,
-    )
-    address_country = serializers.CharField(
-        max_length=80, required=True, allow_blank=False,
-    )
-
-    # Coordonnées GPS du widget (préfixe identifiant_widget="place").
-    # / GPS coords from widget (identifiant_widget="place").
-    place_latitude = serializers.FloatField(
-        min_value=-90, max_value=90, required=True,
-    )
-    place_longitude = serializers.FloatField(
-        min_value=-180, max_value=180, required=True,
-    )
-    place_adresse = serializers.CharField(
-        required=False, allow_blank=True, max_length=500,
-    )
-
-
-class OnboardDescriptionsSerializer(serializers.Serializer):
-    """
-    Step "Presentation" — description courte (obligatoire) + description
-    longue (optionnelle) + logo (optionnel).
-
-    `short_description` est l'accroche publique (max 250 chars, requise) :
-    elle apparait en apercu sur le reseau. Elle a ete regroupee ici avec
-    la description longue et le logo (feedback mainteneur 2026-05-14) pour
-    rassembler toutes les info de presentation sur une seule page.
-
-    `long_description` est `required=False` : on accepte qu'un lieu lance
-    son espace sans avoir encore redige sa presentation longue, l'admin
-    pourra la completer plus tard.
-
-    `logo` est valide cote serveur :
-      - taille max 5 Mo (`MAX_LOGO_SIZE_BYTES`) pour eviter les uploads
-        abusifs (Django renvoie sinon une 400 sans message clair).
-      - content_type whitelist (jpeg / png / webp) — les autres formats
-        sont rejetes proprement.
-
-    / Step "Presentation" — short description (required) + long description
-    (optional) + logo (optional).
-    `short_description` is the public pitch (max 250 chars, required).
-    `long_description` is `required=False`: a venue can launch its space
-    without writing the long pitch yet.
-    `logo` is validated server-side (size <=5MB, content_type whitelist).
-    """
-
-    # Taille max et content_types acceptes pour le logo.
-    # / Max size and allowed content_types for the logo.
-    MAX_LOGO_SIZE_BYTES = 5 * 1024 * 1024  # 5 Mo / 5 MB
-    ALLOWED_LOGO_TYPES = ("image/jpeg", "image/png", "image/webp")
-
-    short_description = serializers.CharField(
-        max_length=250, required=True, allow_blank=False,
-    )
-    long_description = serializers.CharField(
-        max_length=5000,
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-    )
-    logo = serializers.ImageField(required=False, allow_null=True)
-
-    def validate_logo(self, value):
-        """
-        Refuse les fichiers trop gros ou format non supporte.
-        / Reject oversized or unsupported file types.
-        """
-        if value is None:
-            return value
-        # Taille / size
-        if hasattr(value, "size") and value.size > self.MAX_LOGO_SIZE_BYTES:
-            raise serializers.ValidationError(
-                _("Logo too large: maximum 5 MB."),
-            )
-        # Content-type (ImageField a deja valide qu'il s'agit d'une image,
-        # mais on restreint en plus aux formats web-friendly).
-        # / ImageField already validated that it's an image, but we further
-        # restrict to web-friendly formats.
-        content_type = getattr(value, "content_type", None)
-        if content_type and content_type not in self.ALLOWED_LOGO_TYPES:
-            raise serializers.ValidationError(
-                _("Logo must be JPEG, PNG or WebP."),
-            )
-        return value
-
-
-class OnboardEventDraftSerializer(serializers.Serializer):
-    """
-    Sous-form de la step 5 : un brouillon d'event.
-    Plusieurs instances seront validees ensemble cote vue (Task 14).
-    / Step 5 sub-form: one event draft. Multiple instances are validated
-    together in the view (Task 14).
-
-    `image` est valide cote serveur (memes regles que le logo de la step 4) :
-      - taille max 5 Mo (`MAX_IMAGE_SIZE_BYTES`) pour eviter les uploads abusifs,
-      - content_type whitelist (jpeg / png / webp) — formats web-friendly.
-
-    Le fichier valide est ensuite persiste sur disque par la vue via
-    `default_storage` (chemin relatif stocke dans le JSONField `events_draft`).
-
-    / `image` is validated server-side (same rules as the step 4 logo):
-      - max size 5 MB (`MAX_IMAGE_SIZE_BYTES`),
-      - content_type whitelist (jpeg / png / webp).
-
-    The valid file is then persisted to disk by the view via
-    `default_storage` (the relative path is stored in the JSONField
-    `events_draft`).
-    """
-
-    # Taille max et content_types acceptes pour l'image d'event.
-    # / Max size and allowed content_types for the event image.
-    MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024  # 5 Mo / 5 MB
-    ALLOWED_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp")
-
-    name = serializers.CharField(max_length=200, required=True)
-    datetime = serializers.DateTimeField(required=True)
-    description = serializers.CharField(
-        max_length=2000, required=False, allow_blank=True,
-    )
-    image = serializers.ImageField(required=False, allow_null=True)
-
-    def validate_image(self, value):
-        """
-        Refuse les fichiers trop gros ou format non supporte.
-        / Reject oversized or unsupported file types.
-        """
-        if value is None:
-            return value
-        # Taille / size
-        if hasattr(value, "size") and value.size > self.MAX_IMAGE_SIZE_BYTES:
-            raise serializers.ValidationError(
-                _("Image too large: maximum 5 MB."),
-            )
-        # Content-type (ImageField a deja valide qu'il s'agit d'une image,
-        # mais on restreint en plus aux formats web-friendly).
-        # / ImageField already validated that it's an image, but we further
-        # restrict to web-friendly formats.
-        content_type = getattr(value, "content_type", None)
-        if content_type and content_type not in self.ALLOWED_IMAGE_TYPES:
-            raise serializers.ValidationError(
-                _("Image must be JPEG, PNG or WebP."),
-            )
-        return value

@@ -1,0 +1,55 @@
+{% load i18n %}
+{% comment %}
+    BANDEAU DEFILANT DES LIEUX DU RESEAU
+    / Scrolling marquee of the network's venues
+
+    LOCALISATION : seo/templates/seo/partials/bandeau_lieux.html
+
+    Contexte : `bandeau`, rendu par seo/services.py, lieux_du_bandeau().
+    `bandeau.duree_en_secondes` donne la meme vitesse quel que soit le nombre de lieux.
+    / Context: `bandeau`, from lieux_du_bandeau(); its duration keeps the speed constant.
+
+    La liste est ecrite DEUX fois (copies « a » et « b ») : quand la premiere sort a gauche,
+    la seconde prend sa place et la boucle ne se voit pas. La copie « b » est cachee aux
+    lecteurs d'ecran et au clavier (aria-hidden + tabindex="-1").
+    / The list is written TWICE for a seamless loop; the copy is hidden from assistive tech.
+
+    Moins de 8 elements : la liste tient dans la largeur d'un ecran d'ordinateur. Elle ne
+    defile pas et n'est ecrite qu'une fois, sinon on verrait les doublons cote a cote.
+    / Fewer than 8 items fit the width: no scrolling and no copy.
+
+    Styles : seo/static/seo/bandeaux_reseau.css (pause au survol et au clavier, arret si
+    la personne a demande de reduire les animations).
+    Inclus par : seo/landing.html et pages/{V2,classic}/partials/bloc_liste.html, qui
+    portent chacun leur titre et leur lien « Voir tous ».
+    / Included by both pages, each with its own title and "see all" link.
+{% endcomment %}
+<div class="marquee-track{% if bandeau.lieux|length < 8 %} marquee-track--fixe{% endif %}"
+     style="--marquee-duration: {{ bandeau.duree_en_secondes }}s"
+     role="group" data-testid="bandeau-lieux"
+     aria-label="{% translate 'Lieux du réseau' %}">
+    {% for copy in "ab" %}
+    {% if copy == "a" or bandeau.lieux|length >= 8 %}
+    <div class="marquee-content"{% if copy == "b" %} aria-hidden="true" data-copie{% endif %}>
+        {% for lieu in bandeau.lieux %}
+        <a href="https://{{ lieu.domain }}/"
+           class="marquee-item"
+           {% if copy == "b" %}tabindex="-1"{% endif %}
+           title="{{ lieu.name }}{% if lieu.locality %} — {{ lieu.locality }}{% endif %}">
+            {% if lieu.logo_url %}
+            <img src="{{ lieu.logo_url }}"
+                 alt="{{ lieu.name }}"
+                 class="marquee-logo"
+                 loading="lazy">
+            {% else %}
+            <span class="marquee-initiale" data-index="{{ forloop.counter0 }}">
+                {{ lieu.initiale }}
+            </span>
+            {% endif %}
+            <span class="marquee-name">{{ lieu.name }}</span>
+        </a>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endfor %}
+</div>

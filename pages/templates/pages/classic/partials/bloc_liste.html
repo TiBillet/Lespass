@@ -5,17 +5,19 @@
 
     LOCALISATION : pages/templates/pages/classic/partials/bloc_liste.html
 
-    Le champ `source` choisit la REQUETE, pas le rendu — les trois sources
-    produisent des cartes :
+    Le champ `source` choisit la REQUETE, pas une mise en page :
       - SOUS_PAGES : les sous-pages publiees d'une page (index de rubrique).
         `page_source` dit de quelle page ; vide = la page qui porte le bloc.
       - EVENEMENTS : les prochains evenements publies de l'agenda.
       - COUPS_DE_MAIN : les plannings de benevoles qui ont des besoins a venir
         (gabarit commun booking/benevolat/partials/cartes_accueil.html).
+      - LIEUX_DU_RESEAU, EVENEMENTS_DU_RESEAU : le lieu et son reseau, en bandeau
+        defilant (gabarits communs seo/partials/bandeau_*.html). Sur la landing : tout
+        TiBillet.
     C'est pour ca que `source` n'est PAS un affichage : un affichage change la
     forme, une source change la donnee.
-    / The `source` field picks the QUERY, not the rendering — all three sources
-    produce the same cards. That is why `source` is not an `affichage`.
+    / The `source` field picks the QUERY, not a layout. That is why `source`
+    is not an `affichage`. The two network sources show a marquee.
 
     Champs : titre (optionnel), source, page_source, nombre_max (defaut 6).
 {% endcomment %}
@@ -94,6 +96,47 @@
     {% endcomment %}
     {% plannings_benevoles_a_venir bloc.nombre_max as plannings %}
     {% include "booking/benevolat/partials/cartes_accueil.html" with plannings=plannings %}
+
+{% elif bloc.source == "LIEUX_DU_RESEAU" %}
+
+    {% comment %}
+        LIEUX_DU_RESEAU et EVENEMENTS_DU_RESEAU : les bandeaux defilants du reseau du lieu, lus
+        dans le cache SEO. Bandeaux et styles communs aux skins et a la landing du schema
+        public. « /federation/ » est la carte de ce meme reseau.
+        / The venue's network marquees, shared with the public landing; /federation/ is
+        the map of that same network.
+    {% endcomment %}
+    {% bandeau_des_lieux_du_reseau bloc.nombre_max as bandeau %}
+    <section class="tb-bloc" data-testid="bloc-liste-lieux-du-reseau{% if not bandeau.lieux %}-vide{% endif %}">
+        <div class="tb-bloc__contenu">
+            {% if bandeau.lieux %}
+                {% include "seo/partials/bandeau_lieux.html" with bandeau=bandeau %}
+                <p class="mt-3 mb-0">
+                    <a class="tb-bloc__bouton tb-bloc__bouton--plein" href="/federation/" data-testid="bandeau-voir-tous-lieux">{% translate "Voir tous les lieux du réseau" %}</a>
+                </p>
+            {% else %}
+                {# Etat vide honnete : rien d'invente. / Honest empty state. #}
+                <p class="tb-bloc__texte">{% translate "Aucun lieu à montrer pour le moment." %}</p>
+            {% endif %}
+        </div>
+    </section>
+
+{% elif bloc.source == "EVENEMENTS_DU_RESEAU" %}
+
+    {% evenements_a_venir_du_reseau bloc.nombre_max as evenements_du_reseau %}
+    <section class="tb-bloc" data-testid="bloc-liste-evenements-du-reseau{% if not evenements_du_reseau %}-vide{% endif %}">
+        <div class="tb-bloc__contenu">
+            {% if evenements_du_reseau %}
+                {% include "seo/partials/bandeau_evenements.html" with evenements=evenements_du_reseau %}
+                <p class="mt-3 mb-0">
+                    <a class="tb-bloc__bouton tb-bloc__bouton--plein" href="/federation/" data-testid="bandeau-voir-tous-evenements">{% translate "Voir tous les évènements du réseau" %}</a>
+                </p>
+            {% else %}
+                {# Etat vide honnete : rien d'invente. / Honest empty state. #}
+                <p class="tb-bloc__texte">{% translate "Aucun évènement à venir pour le moment." %}</p>
+            {% endif %}
+        </div>
+    </section>
 
 {% else %}
 

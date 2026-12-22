@@ -112,7 +112,6 @@ def test_identity_post_creates_wc_and_redirects_to_verify(cleanup_waiting_config
     with patch("onboard.tasks.onboard_otp_mailer.delay") as mock_mailer:
         response = client.post("/onboard/identity/", data={
             "email": unique_email,
-            "email_confirm": unique_email,
             "first_name": "Jonas",
             "last_name": "Test",
             "name": "Mon Lieu Test",
@@ -184,7 +183,6 @@ def test_identity_post_same_email_twice_reuses_draft_and_skips_second_otp(
 
     payload = {
         "email": unique_email,
-        "email_confirm": unique_email,
         "first_name": "Jonas",
         "last_name": "Test",
         "name": "Mon Lieu Test",
@@ -250,7 +248,6 @@ def test_identity_post_wrong_captcha_returns_422(cleanup_waiting_configs):
     with patch("onboard.tasks.onboard_otp_mailer.delay") as mock_mailer:
         response = client.post("/onboard/identity/", data={
             "email": unique_email,
-            "email_confirm": unique_email,
             "first_name": "Bot",
             "last_name": "Spam",
             "cgu": "on",
@@ -321,7 +318,6 @@ def test_identity_post_with_invitation_attaches_it(
             f"/onboard/identity/?invite={inv.code}",
             data={
                 "email": unique_email,
-                "email_confirm": unique_email,
                 "first_name": "I",
                 "last_name": "N",
                 "name": "Lieu invite",
@@ -399,7 +395,6 @@ def test_identity_post_rate_limit_429_over_quota_per_minute(cleanup_waiting_conf
             unique_email = f"{base_email}-{i}@example.com"
             response = client.post("/onboard/identity/", data={
                 "email": unique_email,
-                "email_confirm": unique_email,
                 "first_name": "Bot",
                 "last_name": f"Number{i}",
                 "cgu": "on",
@@ -425,7 +420,6 @@ def test_identity_post_rate_limit_429_over_quota_per_minute(cleanup_waiting_conf
         # / POST over quota: must be 429.
         response_over = client.post("/onboard/identity/", data={
             "email": f"{base_email}-over@example.com",
-            "email_confirm": f"{base_email}-over@example.com",
             "first_name": "Bot",
             "last_name": "Over",
             "cgu": "on",

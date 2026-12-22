@@ -301,7 +301,10 @@ def rebuild_seo_aggregates(force=False):
     # / Alive-venue filter on TENANT_SUMMARY fragments.
     lieux = []
     sitemap_tenants = []
-    for entry in SEOCache.objects.filter(cache_type=SEOCache.TENANT_SUMMARY):
+    resumes_des_lieux = SEOCache.objects.filter(
+        cache_type=SEOCache.TENANT_SUMMARY
+    ).select_related("tenant")
+    for entry in resumes_des_lieux:
         config = entry.data
         domaine_du_tenant = config.get("domain")
         a_des_events = config.get("event_count", 0) > 0
@@ -338,6 +341,13 @@ def rebuild_seo_aggregates(force=False):
         # enough if the home is empty. Missing key: keep the venue.
         accueil_vide = config.get("accueil_sans_contenu", False) and not a_des_events
         if accueil_vide:
+            continue
+        # La landing sert elle-meme cet index sur /sitemap.xml. L'y inscrire ferait
+        # pointer l'index vers lui-meme. Ses pages sont dans /sitemap-root.xml, que
+        # seo/views.py:sitemap_index_view cite toujours.
+        # / The landing serves this index: listing it would point the index to itself.
+        # Its pages are in /sitemap-root.xml, always referenced by the view.
+        if entry.tenant.categorie == Client.LANDING:
             continue
         sitemap_tenants.append({
             "tenant_id": tenant_uuid,

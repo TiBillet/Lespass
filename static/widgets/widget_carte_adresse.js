@@ -541,11 +541,11 @@
         // Si on a des coords initiales, on place le marqueur tout de suite.
         // / If initial coords exist, place the marker immediately.
         if (a_des_coords_initiales) {
-            // Parties d'adresse initiales (ex: depuis le recensement Tiers-Lieux) :
+            // Parties d'adresse initiales (ex: saisie rendue après une erreur 422) :
             // on remplit les champs DIRECTEMENT, sans geocodage Nominatim — qui
             // echoue sur des libelles complexes ("MIETE (Maison...) 150 Rue...").
             // Absentes (autres usages avec coords seules) -> objet vide, comme avant.
-            // / Initial address parts (e.g. from the Tiers-Lieux directory): fill
+            // / Initial address parts (e.g. input echoed after a 422): fill
             // the fields DIRECTLY, no Nominatim geocode (which fails on complex
             // labels). Absent for other uses -> empty object, as before.
             var rue_init = container.dataset.rueInitiale || "";

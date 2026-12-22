@@ -47,6 +47,7 @@ import logging
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.db import connection
 from django.db.models import Count, Max
 from django.http import HttpResponseRedirect
 from django.urls import path, reverse
@@ -70,6 +71,7 @@ from unfold.sections import TableSection
 
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
+from Customers.models import Client
 from pages.models import Bloc, ConfigurationSite, ImageGalerie, Page
 from pages.admin_apercu import (
     CHAMP_CONTENU_CARTES,
@@ -1056,9 +1058,28 @@ class BlocAdminForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         # Import local : BaseBillet.views importe pages (import circulaire).
         # / Local import: BaseBillet.views imports pages (circular import).
+        from BaseBillet.models import Configuration
         from BaseBillet.views import get_skin_courant
 
         self.fields["skin_du_site"].initial = get_skin_courant()
+
+        # Les deux sources du réseau se proposent si le module fédération est actif, et
+        # toujours sur la landing. Un bloc qui en porte déjà une la garde : sans son choix
+        # dans la liste, l'enregistrer viderait sa source.
+        # / Network sources need the federation module (always offered on the landing).
+        # A block already using one keeps it, or saving would empty its source.
+        est_la_landing = connection.tenant.categorie == Client.LANDING
+        module_federation_actif = Configuration.get_solo().module_federation
+        bloc_deja_sur_le_reseau = self.instance.source in Bloc.SOURCES_DU_RESEAU
+        proposer_le_reseau = (
+            est_la_landing or module_federation_actif or bloc_deja_sur_le_reseau
+        )
+        if not proposer_le_reseau and "source" in self.fields:
+            choix_sans_le_reseau = []
+            for valeur, libelle in self.fields["source"].choices:
+                if valeur not in Bloc.SOURCES_DU_RESEAU:
+                    choix_sans_le_reseau.append((valeur, libelle))
+            self.fields["source"].choices = choix_sans_le_reseau
 
         # Aide du champ d'import : l'exemple de fichier, replie dans un
         # accordeon. Si une carte est deja chargee, une ligne de resume passe

@@ -292,7 +292,7 @@ class Command(BaseCommand):
             self._handle_quick(options)
         else:
             # FALC: Mode complet (par défaut).
-            # - On prépare une grande liste d'objets (fixtures) pour 5 tenants.
+            # - On prépare une grande liste d'objets (fixtures) pour 6 tenants.
             # - On crée chaque tenant (Client + Domain) si besoin.
             # - Puis, on ajoute les objets (adresse, adhésions, évènements, tarifs…).
             # - On utilise toujours get_or_create → pas de doublons si on relance.
@@ -1557,7 +1557,7 @@ class Command(BaseCommand):
             self.stderr.write(self.style.ERROR(f"Impossible d'exporter le dump : {e}"))
 
     def _handle_full(self, options):
-        # Gros objet JSON de démonstration pour 4 lieux + 1 réseau régional (adhésions uniquement)
+        # Gros objet JSON de démonstration pour 4 lieux, 1 réseau régional (adhésions uniquement) et la landing
         fake = Faker('fr_FR')
         fixtures = [
             {
@@ -2231,6 +2231,27 @@ class Command(BaseCommand):
                     }
                 ],
             },
+            {
+                # La landing du réseau : un lieu ordinaire, de catégorie LANDING. Son
+                # adresse est landing.<DOMAIN> tant qu'elle ne porte pas la racine.
+                # / The network landing: an ordinary venue, LANDING category.
+                "name": "Landing",
+                "categorie": Client.LANDING,
+                "short_description": "Lieu de démo : la page d'accueil du réseau TiBillet.",
+                "long_description": (
+                    "La landing présente TiBillet, les lieux du réseau et leurs prochains évènements. "
+                    "Elle a les mêmes outils qu'un lieu : pages, adhésions, panier, bénévolat."
+                ),
+                "tva_number": fake.bban()[:20],
+                "siren": fake.siret()[:20],
+                "phone": fake.phone_number()[:20],
+                "email": os.environ['ADMIN_EMAIL'],
+                "stripe_mode_test": True,
+                "stripe_connect_account_test": "",
+                "stripe_payouts_enabled": True,
+                "site_web": "https://tibillet.coop",
+                "legal_documents": "https://tibillet.coop/cgucgv",
+            },
         ]
         # -----------------------------
         # 0) Option --flush: purge sélective des données existantes des tenants ciblés
@@ -2496,6 +2517,9 @@ class Command(BaseCommand):
                 # Le moteur de monnaie suit le drapeau `caisse_v1_legacy` de la fixture.
                 # / The currency engine follows the fixture's `caisse_v1_legacy` flag.
                 moteur_du_lieu = moteur_de_monnaie_du_lieu_de_demo(fx)
+                # Sans clé `categorie`, c'est un lieu ordinaire.
+                # / Without a `categorie` key, it is an ordinary venue.
+                categorie_du_lieu = fx.get('categorie', Client.SALLE_SPECTACLE)
 
                 # Étape 1: création/maj du tenant sans auto_create_schema
                 tenant = Client.objects.filter(schema_name=schema).first()
@@ -2504,7 +2528,7 @@ class Command(BaseCommand):
                         schema_name=schema,
                         name=name,
                         on_trial=False,
-                        categorie=Client.SALLE_SPECTACLE,
+                        categorie=categorie_du_lieu,
                         moteur_monnaie=moteur_du_lieu,
                     )
                     tenant.auto_create_schema = False
@@ -2518,8 +2542,8 @@ class Command(BaseCommand):
                     if tenant.on_trial:
                         tenant.on_trial = False
                         updated = True
-                    if tenant.categorie != Client.SALLE_SPECTACLE:
-                        tenant.categorie = Client.SALLE_SPECTACLE
+                    if tenant.categorie != categorie_du_lieu:
+                        tenant.categorie = categorie_du_lieu
                         updated = True
                     if tenant.moteur_monnaie != moteur_du_lieu:
                         tenant.moteur_monnaie = moteur_du_lieu

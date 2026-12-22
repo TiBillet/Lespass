@@ -1357,7 +1357,8 @@ def construire_le_cache_des_lieux_fedow():
     :return: dict {uuid_fedow (str): {"organisation": str, "logo_url": str|None}}
     """
     infos_des_lieux = {}
-    for tenant in Client.objects.filter(categorie=Client.SALLE_SPECTACLE):
+    categories_reliees_a_fedow = [Client.SALLE_SPECTACLE, Client.LANDING]
+    for tenant in Client.objects.filter(categorie__in=categories_reliees_a_fedow):
         with tenant_context(tenant):
             uuid_fedow_du_lieu = FedowConfig.get_solo().fedow_place_uuid
             # Un lieu pas encore relie a Fedow n'a pas d'identifiant : on le saute.
@@ -3813,11 +3814,18 @@ class FederationViewset(viewsets.ViewSet):
         Reuses the same data source as the public /explorer/
         (SEOCache via build_explorer_data_for_tenants) by filtering
         on FederatedPlace UUIDs + the current tenant.
+
+        EXCEPTION : la landing (`Client.LANDING`) montre TOUT le reseau. Sa page
+        /federation/ est l'explorer de TiBillet.
+        / EXCEPTION: the landing shows the WHOLE network: it is TiBillet's explorer.
         """
-        from seo.services import build_explorer_data_for_tenants, appliquer_options_federation
-        from seo.models import SEOCache
+        from seo.services import (
+            appliquer_options_federation,
+            build_explorer_data,
+            build_explorer_data_for_tenants,
+            uuids_des_voisins_du_lieu,
+        )
         from seo.views_common import (
-            get_seo_cache,
             build_json_ld_federation,
             build_json_ld_breadcrumb,
             json_for_html,
@@ -3831,49 +3839,31 @@ class FederationViewset(viewsets.ViewSet):
         from BaseBillet.models import FederationConfiguration
         config_federation = FederationConfiguration.get_solo()
 
-        # Arretes SORTANTES : les FederatedPlace dans le schema du tenant courant.
-        # = "les lieux avec lesquels JE federe (declaration de mon cote)".
-        # / OUTGOING edges: FederatedPlace in current tenant's schema.
-        # = "places I federate with (my declaration)".
-        outgoing_uuids = {
-            str(fp.tenant.uuid)
-            for fp in FederatedPlace.objects.select_related('tenant').all()
-        }
+        est_la_landing = connection.tenant.categorie == Client.LANDING
 
-        # Arretes ENTRANTES : les FederatedPlace d'AUTRES tenants pointant vers moi.
-        # Pre-calcule par le Celery task refresh_seo_cache (UNION ALL cross-schema).
-        # = "les lieux qui federent AVEC moi (declaration de leur cote)".
-        # / INCOMING edges: FederatedPlace from OTHER tenants pointing to me.
-        # Pre-computed by refresh_seo_cache Celery task (cross-schema UNION ALL).
-        # = "places that federate WITH me (their declaration)".
-        # Seulement si l'option du tenant est activee (afficher_lieux_entrants).
-        # / Only if the tenant option is enabled (afficher_lieux_entrants).
-        incoming_uuids = set()
-        if config_federation.afficher_lieux_entrants:
-            incoming_data = get_seo_cache(SEOCache.FEDERATION_INCOMING) or {}
-            incoming_uuids = set(
-                incoming_data.get("by_tenant", {}).get(current_uuid, [])
+        if est_la_landing:
+            # Tout le reseau, sans lire les voisins ni les tags : la landing n'a pas
+            # a declarer chaque lieu pour qu'il apparaisse.
+            # / The whole network, without reading neighbours or tags.
+            explorer_data = build_explorer_data()
+            has_other_federated_places = any(
+                lieu.get("tenant_id") != current_uuid
+                for lieu in explorer_data["tenants"]
             )
+        else:
+            # Les voisins : lieux ajoutes, lieux entrants, federation par tags.
+            # / Neighbours: added venues, incoming venues, tag-based federation.
+            other_federated_uuids = uuids_des_voisins_du_lieu()
 
-        # Federation automatique par tags : les lieux de TOUT le reseau ayant un
-        # event futur public portant un des tags choisis dans la config. Lecture
-        # 100% cache (AGGREGATE_EVENTS, veto private inclus). S'ajoute aux voisins.
-        # / Tag-based auto federation: venues from the WHOLE network with a public
-        # future event carrying one of the chosen tags. Cache-only read.
-        from seo.services import get_tenant_uuids_with_event_tags
-        tags_federation_slugs = [t.slug for t in config_federation.tags_federation.all()]
-        thematic_uuids = get_tenant_uuids_with_event_tags(tags_federation_slugs)
+            # Ensemble final pour l'explorer : voisins + tenant courant.
+            # / Final set for the explorer: neighbors + current tenant.
+            all_uuids = other_federated_uuids | {current_uuid}
+            sorted_uuids = sorted(all_uuids)
+            explorer_data = build_explorer_data_for_tenants(sorted_uuids)
 
-        # Union : voisins directs (graphe) + abonnements thematiques (cache).
-        # / Union: direct neighbors (graph) + thematic subscriptions (cache).
-        other_federated_uuids = (outgoing_uuids | incoming_uuids | thematic_uuids)
-        other_federated_uuids.discard(current_uuid)
-
-        # Ensemble final pour l'explorer : voisins + tenant courant.
-        # / Final set for the explorer: neighbors + current tenant.
-        all_uuids = other_federated_uuids | {current_uuid}
-        sorted_uuids = sorted(all_uuids)
-        explorer_data = build_explorer_data_for_tenants(sorted_uuids)
+            # Etat vide : a-t-on AUTRE chose que le tenant courant sur la carte ?
+            # / Empty state: do we have something OTHER than the current tenant on the map?
+            has_other_federated_places = bool(other_federated_uuids)
 
         # Filtre "event a venir" + tri des lieux selon la config du tenant.
         # / "Upcoming event" filter + venue sort according to tenant config.
@@ -3892,10 +3882,6 @@ class FederationViewset(viewsets.ViewSet):
         # only. Venue type is no longer enriched. The JS renders it when present:
         # the public /explorer/ page is unaffected.
         explorer_data = _enrichir_explorer_data_avec_distance(explorer_data, config)
-
-        # Etat vide : a-t-on AUTRE chose que le tenant courant sur la carte ?
-        # / Empty state: do we have something OTHER than the current tenant on the map?
-        has_other_federated_places = bool(other_federated_uuids)
 
         # JSON-LD federation : declare la structure du reseau pour les LLMs et
         # les moteurs de recherche. Le tenant courant = racine, les autres lieux
@@ -3942,16 +3928,23 @@ class FederationViewset(viewsets.ViewSet):
             root_description = (config.short_description or "")
             root_address = {}
 
+        # La landing represente deja le reseau : elle n'est pas membre d'elle-meme.
+        # / The landing already stands for the network: not a member of itself.
+        if est_la_landing:
+            reseau_dont_le_lieu_est_membre = None
+        else:
+            reseau_dont_le_lieu_est_membre = {
+                "name": "TiBillet — Réseau coopératif de lieux culturels",
+                "url": "https://tibillet.coop/",
+            }
+
         federation_json_ld_dict = build_json_ld_federation(
             root_name=root_name,
             root_url=root_url,
             federation_members=federation_members,
             root_description=root_description,
             root_address=root_address or None,
-            member_of={
-                "name": "TiBillet — Réseau coopératif de lieux culturels",
-                "url": "https://tibillet.coop/",
-            },
+            member_of=reseau_dont_le_lieu_est_membre,
         )
         federation_json_ld = json_for_html(federation_json_ld_dict)
 
@@ -3979,6 +3972,10 @@ class FederationViewset(viewsets.ViewSet):
             'current_tenant_uuid': current_uuid,
             'maptiler_key': cle_maptiler_a_exposer(),
             'has_other_federated_places': has_other_federated_places,
+            # Le lien « Réseau TiBillet » mene a l'explorer. Sur la landing, il
+            # menerait a la page deja ouverte.
+            # / The network link would point to the current page on the landing.
+            'avec_lien_explorer_global': not est_la_landing,
             'federation_json_ld': federation_json_ld,
             'breadcrumb_json_ld': breadcrumb_json_ld,
             'page_title': nom_de_la_page_reseau,
@@ -7039,19 +7036,6 @@ def _wizard_etape_choix_lieu(request, *, template, contexte_commun,
     if email_proposeur:
         request.session[_wizard_lieu_session_key(session_prefix, "email_proposeur")] = email_proposeur
 
-    # Ce formulaire (adresse existante OU nouveau lieu saisi à la main) ne vient
-    # PAS d'une fiche Tiers-Lieux. On nettoie un éventuel pré-remplissage TL
-    # resté en session — cas : l'utilisateur avait cliqué « Utiliser ce lieu »
-    # puis est revenu en arrière pour saisir le lieu à la main. Sans ce nettoyage,
-    # la page carte poserait le marqueur sur l'ancienne fiche (GPS résiduel) au
-    # lieu de lancer la recherche Nominatim sur le nouveau nom.
-    # / This form (existing address OR hand-typed new place) does NOT come from a
-    # Tiers-Lieux record. Clear any leftover TL pre-fill in session (user clicked
-    # "Use this place" then went back to type manually). Otherwise the map step
-    # would place the marker on the stale record instead of running Nominatim.
-    request.session.pop(_wizard_lieu_session_key(session_prefix, "tierslieux_adresse_recherche"), None)
-    request.session.pop(_wizard_lieu_session_key(session_prefix, "tierslieux_prefill"), None)
-
     if data["_mode"] == "existing":
         # Adresse existante : on garde le pk et on nettoie un eventuel nom.
         # / Existing address: keep the pk, clear any pending new-place name.
@@ -7090,40 +7074,6 @@ def _wizard_etape_carte_lieu(request, *, template, contexte_commun,
     contexte_page = dict(contexte_commun)
     contexte_page.update({"new_address_name": nom_nouveau_lieu})
 
-    # Texte de recherche pré-rempli pour le widget carte : si on vient d'une
-    # fiche Tiers-Lieux (CHANTIER-04), on passe l'adresse complète pour que le
-    # géocodage trouve le bon point ; sinon le nom du lieu suffit.
-    # / Pre-filled search text for the map widget: full address if coming from a
-    # Tiers-Lieux record, otherwise the place name.
-    adresse_recherche = request.session.get(
-        _wizard_lieu_session_key(session_prefix, "tierslieux_adresse_recherche")
-    )
-    contexte_page.update({"adresse_recherche": adresse_recherche or nom_nouveau_lieu})
-
-    # Pré-remplissage GPS + adresse structurée (si on vient d'une fiche
-    # Tiers-Lieux avec coordonnées) : le widget carte pose le marqueur sur la
-    # géoloc de l'API et remplit les champs DIRECTEMENT, sans géocodage.
-    # On garantit TOUTES les clés (même vides) : dans un template Django,
-    # `valeur|default:prefill.latitude` lève VariableDoesNotExist si la clé
-    # `latitude` manque (la résolution d'un ARGUMENT de filtre ne tolère pas une
-    # clé absente, contrairement à l'opérande principal). En saisie manuelle, le
-    # prefill est absent -> dict de clés vides -> le widget bascule sur Nominatim.
-    # / GPS + structured-address pre-fill (from a Tiers-Lieux record with coords):
-    # the widget places the marker and fills fields directly. We ensure ALL keys
-    # (even empty): a missing dict key in a filter argument (`default:prefill.x`)
-    # raises VariableDoesNotExist. Manual entry -> empty keys -> widget uses Nominatim.
-    prefill_session = request.session.get(
-        _wizard_lieu_session_key(session_prefix, "tierslieux_prefill")
-    ) or {}
-    prefill = {
-        "latitude": prefill_session.get("latitude", ""),
-        "longitude": prefill_session.get("longitude", ""),
-        "street_address": prefill_session.get("street_address", ""),
-        "postal_code": prefill_session.get("postal_code", ""),
-        "address_locality": prefill_session.get("address_locality", ""),
-    }
-    contexte_page.update({"prefill": prefill})
-
     if request.method == "GET":
         context = get_context(request)
         context.update(contexte_page)
@@ -7160,8 +7110,6 @@ def _wizard_etape_carte_lieu(request, *, template, contexte_commun,
 
     request.session[_wizard_lieu_session_key(session_prefix, "postal_address_pk")] = str(addr.pk)
     request.session.pop(_wizard_lieu_session_key(session_prefix, "new_address_name"), None)
-    request.session.pop(_wizard_lieu_session_key(session_prefix, "tierslieux_adresse_recherche"), None)
-    request.session.pop(_wizard_lieu_session_key(session_prefix, "tierslieux_prefill"), None)
     return redirect(event_url_name)
 
 
@@ -7825,12 +7773,8 @@ class EventWizard(viewsets.ViewSet):
         )
 
     # -------------------------------------------------------------------------
-    # Intégration recensement Tiers-Lieux (CHANTIER-04). Trois aides HTMX à
-    # l'étape 1 : détecter l'instance du proposeur, chercher son lieu dans le
-    # recensement national, et l'utiliser pour pré-remplir le nouveau lieu.
-    # / Tiers-Lieux directory integration (CHANTIER-04). Three HTMX helpers on
-    # step 1: detect the proposer's instance, search the national directory,
-    # and use a record to pre-fill the new place.
+    # Aide HTMX de l'étape 1 : le proposeur gère-t-il déjà un lieu TiBillet ?
+    # / Step 1 HTMX helper: does the proposer already manage a TiBillet venue?
     # -------------------------------------------------------------------------
 
     @action(detail=False, methods=["POST"], url_path="check-instance", url_name="check-instance")
@@ -7896,127 +7840,6 @@ class EventWizard(viewsets.ViewSet):
             "instances": instances,
             "tags_a_suggerer": tags_a_suggerer,
         })
-
-    @action(detail=False, methods=["GET"], url_path="search-tierslieux", url_name="search-tierslieux")
-    def search_tierslieux(self, request):
-        """
-        Cherche le lieu du proposeur dans le recensement national Tiers-Lieux.
-        Déclenché en HTMX (débounce) quand aucune adresse locale ne correspond.
-        / Search the proposer's place in the national Tiers-Lieux directory.
-
-        LOCALISATION : BaseBillet/views.py
-        """
-        from BaseBillet.services.tiers_lieux import rechercher_tiers_lieux
-
-        terme = (request.GET.get("q") or "").strip()
-        # On évite les recherches trop courtes (bruit + charge API externe).
-        # / Avoid too-short searches (noise + external API load).
-        if len(terme) < 3:
-            return HttpResponse("")
-
-        fiches = rechercher_tiers_lieux(terme)
-        # Le client indique si la liste locale est vide : on n'affiche le message
-        # "aucun lieu trouvé" + création de lieu que dans ce cas (sinon réponse
-        # vide, car l'utilisateur a déjà des adresses locales).
-        # / The client tells whether the local list is empty: we only show the
-        # "nothing found" + create CTA then (otherwise empty response).
-        local_vide = request.GET.get("local_vide") == "1"
-        return render(request, "fonctionnel/event_wizard/_tierslieux_resultats.html", {
-            "fiches": fiches,
-            "terme": terme,
-            "local_vide": local_vide,
-        })
-
-    @action(detail=False, methods=["POST"], url_path="use-tierslieux", url_name="use-tierslieux")
-    def use_tierslieux(self, request):
-        """
-        Mémorise la fiche Tiers-Lieux choisie et redirige vers l'étape carte
-        pré-remplie. Le proposeur valide ensuite comme une création de lieu
-        normale (la carte géocode l'adresse complète et remplit les champs).
-        / Store the chosen Tiers-Lieux record and redirect to the pre-filled map
-        step. The proposer then validates like a normal place creation.
-
-        LOCALISATION : BaseBillet/views.py
-        """
-        garde = self._garde_acces(request)
-        if garde:
-            return garde
-        # Lieu imposé : pas de création de lieu. / Imposed place: no place creation.
-        if self._le_lieu_est_impose():
-            return redirect("event-wizard-place")
-
-        # Email du proposeur (visiteur anonyme) : le bouton « Utiliser ce lieu »
-        # est un formulaire DISTINCT du form principal de l'etape 1, donc l'email
-        # saisi plus haut n'y est pas poste nativement (le JS l'y injecte). On le
-        # memorise en session ICI, exactement comme le fait _wizard_etape_choix_lieu
-        # pour le chemin classique. Sans ca, la finalisation ne retrouve pas
-        # l'email et renvoie l'utilisateur au debut. Obligatoire pour un anonyme.
-        # / Proposer email (anonymous visitor): the "Use this place" button is a
-        # SEPARATE form from step 1's main form, so the email above is not POSTed
-        # natively (the JS injects it). Store it in session HERE, just like
-        # _wizard_etape_choix_lieu does for the classic path. Required for anonymous.
-        if not request.user.is_authenticated:
-            email_proposeur = (request.POST.get("email_proposeur") or "").strip()
-            if not email_proposeur:
-                messages.add_message(request, messages.WARNING,
-                    _("Merci d'indiquer votre adresse e-mail pour proposer un évènement."))
-                return redirect("event-wizard-place")
-            request.session[self._session_key("email_proposeur")] = email_proposeur
-
-        from BaseBillet.services.tiers_lieux import valider_coordonnees
-
-        # Champs reçus du POST (fiche choisie OU POST forgé) : on les borne avant
-        # de les mettre en session. Le nom alimentera `PostalAddress.name`
-        # (max 400) à l'étape carte ; on tronque ici pour ne pas polluer la
-        # session avec un input démesuré. / Fields from POST (chosen record OR a
-        # forged POST): bound before storing in session. The name feeds
-        # `PostalAddress.name` (max 400) at the map step; truncate here.
-        nom = (request.POST.get("name") or "").strip()[:200]
-        if not nom:
-            return redirect("event-wizard-place")
-        rue = (request.POST.get("street_address") or "").strip()[:250]
-        code_postal = (request.POST.get("postal_code") or "").strip()[:20]
-        ville = (request.POST.get("locality") or "").strip()[:120]
-
-        # Adresse complète envoyée au widget carte comme texte de recherche :
-        # le widget géocode (Nominatim) et remplit les champs adresse.
-        # / Full address fed to the map widget as search text: it geocodes and
-        # fills the address fields.
-        morceaux = [nom, rue, code_postal, ville]
-        adresse_recherche = " ".join(morceau for morceau in morceaux if morceau)
-
-        # L'étape carte exige un nom de lieu en session ; on garde aussi
-        # l'adresse de recherche pour pré-remplir le widget.
-        # / The map step requires a place name in session; we also keep the
-        # search address to pre-fill the widget.
-        request.session[self._session_key("new_address_name")] = nom
-        request.session[self._session_key("tierslieux_adresse_recherche")] = adresse_recherche
-
-        # GPS + adresse structurée de la fiche (si dispo) : on les garde pour
-        # poser le marqueur et remplir les champs DIRECTEMENT à l'étape carte,
-        # sans géocodage Nominatim (qui échoue sur les libellés complexes type
-        # « MIETE (Maison...) 150 Rue... »). `adresse_recherche` reste le repli
-        # (recherche Nominatim) quand la fiche n'a pas de GPS. On valide les
-        # coordonnées (un POST forgé pourrait envoyer du texte). Sinon on nettoie.
-        # / GPS + structured address from the record (if any): kept to place the
-        # marker and fill the fields directly on the map step, no Nominatim
-        # geocode. We validate the coords (a forged POST could send text).
-        latitude, longitude = valider_coordonnees(
-            request.POST.get("latitude"), request.POST.get("longitude"))
-        if latitude is not None and longitude is not None:
-            request.session[self._session_key("tierslieux_prefill")] = {
-                "latitude": latitude,
-                "longitude": longitude,
-                "street_address": rue,
-                "postal_code": code_postal,
-                "address_locality": ville,
-            }
-        else:
-            request.session.pop(self._session_key("tierslieux_prefill"), None)
-
-        request.session.pop(self._session_key("postal_address_pk"), None)
-        request.session.modified = True
-        return redirect("event-wizard-map")
 
     @action(detail=False, methods=["GET"], url_path="done", url_name="done")
     def done(self, request):

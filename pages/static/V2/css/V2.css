@@ -3745,6 +3745,21 @@ main.container .container { padding-inline: 0; max-width: none; }
   }
 }
 
+/* --- Bandeaux du réseau (bloc LISTE de la landing) -------------------
+   Le dessin vit dans seo/bandeaux_reseau.css, commun aux skins. Ce fichier lit deux
+   jetons de commun/css/marque.css, que le skin V2 ne charge pas : on les pose ici.
+   Les cartes ne se soulèvent pas au survol (règle du skin).
+   / Network marquees: shared stylesheet; V2 provides the two brand tokens it reads,
+   and its cards do not lift on hover. */
+.marquee-track {
+  --tb-marque: var(--loseyan);
+  --tb-marque-encre: var(--loseyan-text);
+}
+.event-marquee-card:hover {
+  transform: none;
+  box-shadow: none;
+}
+
 /* --- Cibles tactiles : 44px minimum sur écran tactile ---------------
    Même règle que les boutons d'icônes de la barre du haut (WCAG 2.5.5).
    L'audit mesurait 24 à 34px sur le menu du lieu, le pied de page, les

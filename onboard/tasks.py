@@ -513,8 +513,10 @@ def create_tenant_from_draft(self, wc_uuid):
             )
 
     # === 3ter. Transfert long_description + logo du wizard vers Configuration ===
-    # La step "Presentation" du wizard collecte une description longue et un
-    # logo. La chaine BaseBillet `wc.create_tenant()` ne les copie PAS (elle
+    # Le wizard ne demande ni textes, ni logo, ni evenements : seuls des
+    # brouillons plus anciens peuvent les porter.
+    # TODO : retirer ce bloc et le bloc 4 quand ces brouillons auront ete purges.
+    # / Only older drafts carry texts, logo or events. Remove once purged. La chaine BaseBillet `wc.create_tenant()` ne les copie PAS (elle
     # laisse `config.long_description` vide). On les transfere ici pour que
     # le tenant ait bien le contenu saisi par l'utilisateur.
     #
@@ -869,14 +871,14 @@ def purge_stale_onboard_drafts(ttl_days=30):
         qs.delete()
 
     # Nettoyage des fichiers orphelins : pour chaque WC purge, on supprime
-    # toutes les images draft associees (step 5 events). On reste defensif :
+    # toutes les images draft associees (brouillons anciens). On reste defensif :
     # un fichier deja absent ne doit pas faire echouer la task.
     # `default_storage` ne fournit pas de suppression recursive de dossier
     # standard — on liste les fichiers du sous-dossier `events/` et on les
     # supprime un par un (suffisant pour le seul sous-dossier produit par
     # le wizard).
     # / Orphan file cleanup: for each purged WC, delete all associated
-    # draft images (step 5 events). Stay defensive: missing files must not
+    # draft images (older drafts). Stay defensive: missing files must not
     # break the task. `default_storage` lacks standard recursive folder
     # deletion — we list files in the `events/` subfolder and delete them
     # one by one (sufficient for the only subfolder produced by the wizard).

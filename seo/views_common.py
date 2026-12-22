@@ -296,10 +296,15 @@ def robots_txt(request):
     / If the instance is marked noindex (at least one env flag
     DEBUG/TEST/DEMO is 1; STRIPE_TEST is excluded), we serve `Disallow: /`.
     Otherwise: `Allow: /` + sitemap reference.
+
+    Le guichet de connexion (`auth.<DOMAIN>`) est toujours ferme : le schema public y
+    repond avec les memes pages que la racine, qui feraient doublon.
+    / The login desk (`auth.<DOMAIN>`) is always closed: duplicate of the root.
     """
-    if should_noindex():
-        # Instance non indexable : on bloque le crawl entier.
-        # / Non-indexable instance: block all crawling.
+    est_le_guichet_de_connexion = request.get_host().startswith("auth.")
+    if should_noindex() or est_le_guichet_de_connexion:
+        # Instance non indexable, ou guichet : on bloque le crawl entier.
+        # / Non-indexable instance, or login desk: block all crawling.
         return HttpResponse(
             "User-agent: *\nDisallow: /\n",
             content_type="text/plain",
