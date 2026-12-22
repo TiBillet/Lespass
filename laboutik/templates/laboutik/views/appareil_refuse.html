@@ -1,0 +1,98 @@
+{% load static i18n %}<!DOCTYPE html>
+<!--
+PAGE « CET APPAREIL N'A PLUS ACCES A CE LIEU »
+/ "This device no longer has access to this place" page
+
+LOCALISATION : laboutik/templates/laboutik/views/appareil_refuse.html
+
+Rendue par LaBoutikAuthBridgeView (laboutik/views.py), avec un statut 401, quand un
+appareil ouvre le lieu avec une cle absente, inconnue ou revoquee.
+
+Le texte est le meme dans les trois cas : il ne doit pas dire pourquoi la cle est refusee.
+/ Same text in all three cases: it must not reveal why the key was refused.
+
+Page autonome : elle n'herite PAS de laboutik/base.html, qui exige le `state` de la
+caisse et charge tout le JavaScript du POS. Aucun JavaScript ici.
+
+CONTEXTE :
+- url_de_l_application : accueil de l'application Android, ou None hors de l'application
+-->
+<html lang="{{ LANGUAGE_CODE|default:'fr' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% translate "Cet appareil n'a plus accès à ce lieu" %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'commun/img/favicon.svg' %}" />
+  <link rel="icon" href="{% static 'images/favicon.ico' %}" sizes="48x48" />
+  <style>
+    /* Couleurs sombres de l'application Android (www/assets/css/ecrans.css)
+       / Dark colours of the Android app */
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #141116;
+      color: #f4ede0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-size: 1.0625rem;
+      line-height: 1.5;
+    }
+    .carte-refus {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 30rem;
+      margin: 1rem;
+      padding: 1.5rem;
+      background-color: #1f1a20;
+      border: 1px solid #3a3138;
+      border-radius: 16px;
+    }
+    .carte-refus h1 {
+      margin: 0 0 1rem;
+      font-size: 1.4rem;
+      line-height: 1.25;
+    }
+    .carte-refus ol {
+      margin: 0;
+      padding-left: 1.5rem;
+    }
+    .carte-refus li + li {
+      margin-top: 0.75rem;
+    }
+    .bouton-retour {
+      display: block;
+      margin-top: 1.5rem;
+      padding: 1rem;
+      background-color: #fb4f7c;
+      color: #17141a;
+      font-weight: 700;
+      text-align: center;
+      text-decoration: none;
+      border-radius: 999px;
+    }
+    .bouton-retour:focus-visible {
+      outline: 2px solid #f4ede0;
+      outline-offset: 2px;
+    }
+  </style>
+</head>
+<body>
+  <main class="carte-refus" data-testid="laboutik-appareil-refuse">
+    <h1>{% translate "Cet appareil n'a plus accès à ce lieu" %}</h1>
+    <ol>
+      <li>{% translate "Demandez un nouveau code PIN à la personne qui gère le lieu." %}</li>
+      <li>{% translate "Dans l'application, supprimez ce lieu." %}</li>
+      <li>{% translate "Ajoutez le lieu à nouveau, avec le nouveau code PIN." %}</li>
+    </ol>
+    {% if url_de_l_application %}
+    <a class="bouton-retour"
+       href="{{ url_de_l_application }}"
+       data-testid="laboutik-appareil-refuse-retour">
+      {% translate "Retour à l'application" %}
+    </a>
+    {% endif %}
+  </main>
+</body>
+</html>

@@ -20750,11 +20750,11 @@ class LaBoutikAuthBridgeView(APIView):
     - le client Cordova/WebView n'a pas encore de cookie CSRF
     - les requêtes suivantes (avec cookie session) auront la protection CSRF normale
 
-    Les bodies 401 sont intentionnellement vides : aucune info leak pour
-    distinguer missing/invalid/revoked (side-channel évité). Seul le 400
+    Les trois refus 401 affichent la MÊME page (_refuser_l_appareil) : aucune
+    info leak pour distinguer missing/invalid/revoked (side-channel évité). Seul le 400
     (legacy V1) renvoie un message explicite car cet état n'est pas
     sensible pour la sécurité (juste un flag de dette de code).
-    / 401 bodies are intentionally empty: no info leak to distinguish
+    / All 401 refusals show the SAME page: no info leak to distinguish
     missing/invalid/revoked (avoids side-channels). Only 400 (legacy V1)
     returns a descriptive message because that state is not security-
     sensitive (just a code-debt flag).
@@ -20769,6 +20769,37 @@ class LaBoutikAuthBridgeView(APIView):
 
     permission_classes = [AllowAny]
     throttle_classes = [BridgeThrottle]
+
+    def _refuser_l_appareil(self, request, type_app):
+        """
+        Affiche la page « Cet appareil n'a plus accès à ce lieu », en 401.
+        / Shows the "This device no longer has access" page, with a 401.
+
+        LOCALISATION : laboutik/views.py
+
+        Le client envoie un vrai formulaire : la réponse remplace son écran. Une réponse
+        vide laisserait une page blanche sur l'appareil.
+        / The client submits a real form: the response replaces its screen.
+
+        La raison du refus n'est jamais transmise au gabarit : la page doit être identique
+        pour une clé absente, inconnue ou révoquée. La raison est dans les logs.
+        / The reason is never passed to the template: it only goes to the logs.
+
+        :param type_app: 'cordova' pour l'application Android
+        """
+        # L'accueil de l'application Android est servi par la WebView elle-même
+        # (<content src> dans laboutik_client_android_v2/mobile-app/config.xml).
+        # / The Android app's home page is served by the WebView itself.
+        url_de_l_application = None
+        if type_app == "cordova":
+            url_de_l_application = "http://localhost/index.html"
+
+        return render(
+            request,
+            "laboutik/views/appareil_refuse.html",
+            {"url_de_l_application": url_de_l_application},
+            status=401,
+        )
 
     def post(self, request):
         # Extraction de la clé depuis le POST form-data
@@ -20785,7 +20816,7 @@ class LaBoutikAuthBridgeView(APIView):
                 "laboutik bridge: missing api_key in POST body from %s",
                 request.META.get("REMOTE_ADDR"),
             )
-            return HttpResponse(status=401)
+            return self._refuser_l_appareil(request, type_app)
 
         # Validation de la clé
         # / Key validation
@@ -20800,7 +20831,7 @@ class LaBoutikAuthBridgeView(APIView):
                 "laboutik bridge: unknown API key attempt from %s",
                 request.META.get("REMOTE_ADDR"),
             )
-            return HttpResponse(status=401)
+            return self._refuser_l_appareil(request, type_app)
 
         # Clé V1 sans user lié : non bridgeable
         # / V1 key without linked user: cannot be bridged
@@ -20824,7 +20855,7 @@ class LaBoutikAuthBridgeView(APIView):
                 "laboutik bridge: revoked TermUser %s attempted bridge",
                 term_user.email,
             )
-            return HttpResponse(status=401)
+            return self._refuser_l_appareil(request, type_app)
 
         # Login Django natif : pose le cookie sessionid
         # / Native Django login: sets sessionid cookie

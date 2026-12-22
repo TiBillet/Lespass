@@ -68,7 +68,7 @@ def orphan_api_key(tenant_lespass):
         LaBoutikAPIKey.objects.filter(name__startswith='test-v1-legacy-').delete()
 
 
-def _post_bridge(api_key_string=None):
+def _post_bridge(api_key_string=None, type_app=None):
     """POST form-data api_key sur le bridge (contrat courant).
     / POST form-data api_key on the bridge (current contract)."""
     # BridgeThrottle limite les tentatives ; cache.clear() le remet à zéro.
@@ -82,6 +82,8 @@ def _post_bridge(api_key_string=None):
     data = {}
     if api_key_string is not None:
         data['api_key'] = api_key_string
+    if type_app is not None:
+        data['type_app'] = type_app
     return client, client.post('/laboutik/auth/bridge/', data=data)
 
 
@@ -125,6 +127,32 @@ class TestHardwareAuthBridge:
             or b'legacy' in response.content
             or b'historique' in response.content
         )
+
+    def test_les_trois_refus_affichent_la_meme_page(self, termuser_with_key, tenant_lespass):
+        """Clé absente, inconnue ou révoquée → la même page, sans dire pourquoi.
+        / Missing, unknown or revoked key → same page, without the reason."""
+        term_user, api_key = termuser_with_key
+        with tenant_context(tenant_lespass):
+            term_user.is_active = False
+            term_user.save()
+
+        _client, refus_cle_absente = _post_bridge(None)
+        _client, refus_cle_inconnue = _post_bridge('AAAAAA.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB')
+        _client, refus_cle_revoquee = _post_bridge(api_key)
+
+        assert b'data-testid="laboutik-appareil-refuse"' in refus_cle_absente.content
+        assert refus_cle_inconnue.content == refus_cle_absente.content
+        assert refus_cle_revoquee.content == refus_cle_absente.content
+        assert 'sessionid' not in refus_cle_revoquee.cookies
+
+    def test_refus_lien_de_retour_seulement_dans_l_app_android(self):
+        """Le lien de retour n'existe que dans l'application Android (type_app=cordova).
+        / The back link only exists in the Android app."""
+        lien_de_retour = b'data-testid="laboutik-appareil-refuse-retour"'
+        _client, refus_dans_l_app = _post_bridge(None, type_app='cordova')
+        _client, refus_ailleurs = _post_bridge(None, type_app='desktop')
+        assert lien_de_retour in refus_dans_l_app.content
+        assert lien_de_retour not in refus_ailleurs.content
 
     def test_user_revoque_retourne_401(self, termuser_with_key, tenant_lespass):
         """TermUser.is_active=False → 401."""
