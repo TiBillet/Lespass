@@ -5,16 +5,21 @@ Tests du champ « Type de caisse » dans l'admin des points de vente.
 LOCALISATION : tests/pytest/test_admin_point_de_vente_type.py
 
 Le champ est une liste de boutons radio. Chaque choix porte sa description.
-Seuls Direct et Billetterie sont proposes. Les points de vente Cashless
+Seuls Direct, Billetterie et Restaurant sont proposes. Les points de vente Cashless
 n'apparaissent plus dans l'admin : le bouton « check carte » les remplace.
 / The field is a radio list. Each choice carries its description.
-Only Direct and Ticketing are offered. Cashless POS are hidden from the admin.
+Only Direct, Ticketing and Restaurant are offered. Cashless POS are hidden from the admin.
 
-Aucun test n'ecrit en base : les points de vente « existants » sont des
+Sauf mention contraire, un test n'ecrit pas en base : les points de vente « existants » sont des
 instances non enregistrees, marquees comme deja en base.
-/ No test writes to the DB: "existing" POS are unsaved instances flagged as saved.
+/ Unless stated, a test does not write to the DB: "existing" POS are unsaved instances flagged as saved.
 """
 
+import importlib
+
+import pytest
+from django.apps import apps
+from django.db import transaction
 from django.urls import reverse
 from django_tenants.utils import tenant_context
 
@@ -39,9 +44,9 @@ def _point_de_vente_deja_en_base(comportement):
     return point_de_vente
 
 
-def test_creation_propose_seulement_direct_et_billetterie(tenant):
-    """A la creation, ni Cashless, ni Adhesions, ni Avance, ni Tireuse ne sont proposes.
-    / On creation, neither Cashless, Memberships, Advanced nor Tap are offered."""
+def test_creation_propose_direct_billetterie_et_restaurant(tenant):
+    """A la creation, ni Cashless, ni Adhesions, ni Tireuse ne sont proposes.
+    / On creation, neither Cashless, Memberships nor Tap are offered."""
     with tenant_context(tenant):
         formulaire = PointDeVenteForm()
 
@@ -50,6 +55,7 @@ def test_creation_propose_seulement_direct_et_billetterie(tenant):
     assert valeurs_proposees == [
         PointDeVente.DIRECT,
         PointDeVente.BILLETTERIE,
+        PointDeVente.RESTAURANT,
     ]
 
 
@@ -63,7 +69,6 @@ def test_point_de_vente_existant_garde_son_type_non_propose(tenant):
         valeurs_proposees = _valeurs_des_choix_du_type(formulaire)
 
     assert PointDeVente.ADHESION in valeurs_proposees
-    assert PointDeVente.AVANCE not in valeurs_proposees
     assert PointDeVente.TIREUSE not in valeurs_proposees
 
 
@@ -81,8 +86,8 @@ def test_chaque_choix_affiche_sa_description_reliee_au_bouton(tenant):
 
 
 def test_page_d_ajout_affiche_les_boutons_radio(admin_client, tenant):
-    """La page d'ajout de l'admin s'affiche avec les deux boutons radio.
-    / The admin add page renders with the two radio buttons."""
+    """La page d'ajout de l'admin s'affiche avec les trois boutons radio.
+    / The admin add page renders with the three radio buttons."""
     with tenant_context(tenant):
         adresse_de_la_page_d_ajout = reverse("staff_admin:laboutik_pointdevente_add")
 
@@ -93,6 +98,7 @@ def test_page_d_ajout_affiche_les_boutons_radio(admin_client, tenant):
     assert 'data-testid="radio-choix-D"' in contenu
     assert 'data-testid="radio-choix-C"' not in contenu
     assert 'data-testid="radio-choix-T"' in contenu
+    assert 'data-testid="radio-choix-V"' in contenu
     assert 'data-testid="radio-choix-I"' not in contenu
 
 
@@ -168,11 +174,10 @@ def test_la_liste_produits_ne_propose_aucune_recharge(tenant):
         assert produits_proposes.exists()
 
 
-def test_decocher_service_direct_dans_l_admin_active_le_mode_tables(admin_client, tenant):
-    """Un point de vente a « Service direct » et « Accepte les commandes » cochés : la
-    caisse cache alors les tables. Le gestionnaire décoche « Service direct » dans
-    l'admin, et la caisse peut afficher la grille des tables.
-    / Unticking "Direct service" in the admin turns the table mode on.
+def test_choisir_restaurant_dans_l_admin_enregistre_le_type(admin_client, tenant):
+    """Le gestionnaire choisit « Restaurant » dans l'admin : le type est enregistré.
+    Les cases « Service direct » et « Accepte les commandes » ne sont pas affichées.
+    / Picking "Restaurant" in the admin saves the type; both old checkboxes are gone.
 
     Ce test ecrit en base (un point de vente cache), puis le supprime.
     / This test writes to the DB (a hidden POS), then deletes it.
@@ -181,8 +186,6 @@ def test_decocher_service_direct_dans_l_admin_active_le_mode_tables(admin_client
         point_de_vente = PointDeVente.objects.create(
             name="[test_admin_type] PV tables",
             comportement=PointDeVente.DIRECT,
-            service_direct=True,
-            accepte_commandes=True,
             hidden=True,
         )
         adresse_de_la_fiche = reverse(
@@ -190,20 +193,15 @@ def test_decocher_service_direct_dans_l_admin_active_le_mode_tables(admin_client
         )
     try:
         contenu_de_la_fiche = admin_client.get(adresse_de_la_fiche).content.decode()
-
-        # Une case décochée n'est pas envoyée par le navigateur : « service_direct »
-        # est donc absent du formulaire posté.
-        # / An unticked checkbox is not sent by the browser.
         reponse = admin_client.post(
             adresse_de_la_fiche,
             {
                 "name": "[test_admin_type] PV tables",
                 "icon": "",
-                "comportement": PointDeVente.DIRECT,
+                "comportement": PointDeVente.RESTAURANT,
                 "poid_liste": "0",
                 "hidden": "on",
                 "code_journal": "",
-                "accepte_commandes": "on",
             },
         )
         with tenant_context(tenant):
@@ -212,7 +210,50 @@ def test_decocher_service_direct_dans_l_admin_active_le_mode_tables(admin_client
         with tenant_context(tenant):
             point_de_vente.delete()
 
-    assert 'name="service_direct"' in contenu_de_la_fiche
+    assert 'name="service_direct"' not in contenu_de_la_fiche
+    assert 'name="accepte_commandes"' not in contenu_de_la_fiche
     assert reponse.status_code == 302
-    assert point_de_vente.service_direct is False
-    assert point_de_vente.accepte_commandes is True
+    assert point_de_vente.comportement == PointDeVente.RESTAURANT
+
+
+@pytest.mark.parametrize(
+    "type_avant, service_direct, accepte_commandes, type_attendu",
+    [
+        # Mode commande : devient Restaurant. / Order mode: becomes Restaurant.
+        ("D", False, True, "V"),
+        ("D", True, True, "V"),
+        ("D", False, False, "V"),
+        ("A", True, True, "V"),
+        ("V", False, True, "V"),
+        # Pas de mode commande : Direct, ou type garde. / No order mode.
+        ("D", True, False, "D"),
+        ("V", True, False, "D"),
+        ("A", True, False, "A"),
+        # Types jamais changes. / Types never changed.
+        ("T", True, True, "T"),
+        ("C", True, True, "C"),
+        ("I", True, True, "I"),
+    ],
+)
+def test_la_migration_donne_le_type_restaurant(
+    tenant, type_avant, service_direct, accepte_commandes, type_attendu
+):
+    """La migration 0012 lit les deux anciennes cases et choisit le type.
+    Tout est annulé à la fin : la migration agit sur tous les points de vente du lieu.
+    / Migration 0012 turns both old checkboxes into the type. Everything is rolled back."""
+    migration_0012 = importlib.import_module("laboutik.migrations.0012_type_restaurant")
+    with tenant_context(tenant):
+        with transaction.atomic():
+            point_de_vente = PointDeVente.objects.create(
+                name="[test_admin_type] PV migration",
+                comportement=type_avant,
+                service_direct=service_direct,
+                accepte_commandes=accepte_commandes,
+                hidden=True,
+            )
+            migration_0012.donner_le_type_restaurant(apps, None)
+            point_de_vente.refresh_from_db()
+            type_apres = point_de_vente.comportement
+            transaction.set_rollback(True)
+
+    assert type_apres == type_attendu

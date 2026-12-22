@@ -62,7 +62,7 @@
          id="ws-indicator"
          onclick="wsPing()"
          title="{% translate 'Cliquer pour tester la latence' %}">
-      <i class="net-dot"></i><span class="ws-indicator-text">En ligne</span>
+      <i class="net-dot"></i><span class="ws-indicator-text">{% translate "En ligne" %}</span>
     </div>
     {#        <div class="header-status">#}
     {#            <div id="header-status-info1"></div>#}
@@ -76,7 +76,7 @@
 {#    <button class="hdr-nav-btn" data-dest="preparations">#}
 {#      <span class="material-symbols-outlined" aria-hidden="true">assignment</span> Préparations#}
 {#    </button>#}
-    {% if not pv.service_direct %}
+    {% if pv.est_un_restaurant %}
       {# Rechargement complet sans id_table : la vue rend la grille des tables #}
       {# (views/common_user_interface.html). Meme lien que l'entree TABLES du menu. #}
       {# / Full reload without id_table: the view renders the table grid.        #}
@@ -117,7 +117,7 @@
             hx-target="body"
             hx-swap="innerHTML"
             hx-push-url="true">
-      <span class="material-symbols-outlined" aria-hidden="true">bar_chart</span>Ventes
+      <span class="material-symbols-outlined" aria-hidden="true">bar_chart</span>{% translate "Ventes" %}
     </button>
     {% comment %}
     SYNCHRO — recharge la page du point de vente affiché : articles, prix et stock
@@ -177,7 +177,7 @@
 {#      <span class="material-symbols-outlined menu-burger-item-content" aria-hidden="true">room_service</span>#}
 {#      <div class="menu-burger-item-content">{% translate "PREPARATIONS" %}</div>#}
 {#    </div>#}
-    {% if not pv.service_direct %}
+    {% if pv.est_un_restaurant %}
       <a class="menu-burger-item menu-burger-item-content"
          href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}"
          data-nav-spinner

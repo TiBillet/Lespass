@@ -10,8 +10,8 @@ point_de_vente_nouveau() (POST, en cas d'erreur) — laboutik/views.py.
 Ouvert par le bouton « Nouveau point de vente » de l'écran Points de vente.
 
 FLUX :
-1. Le gérant donne un nom, choisit le type (Direct ou Billetterie), les moyens
-   de paiement et une icône.
+1. Le gérant donne un nom, choisit le type (Direct, Billetterie ou Restaurant),
+   les moyens de paiement et une icône.
 2. « Créer » envoie hx-post. Le serveur valide
    (PanneauArticleNouveauPointDeVenteSerializer), crée le point de vente, y ajoute
    l'article, le donne au responsable de la caisse (sinon personne ne peut
@@ -19,11 +19,11 @@ FLUX :
 3. Saisie refusée : ce formulaire revient, avec le message d'erreur et les
    valeurs déjà saisies.
 Les autres types (Cashless, Tireuse...) se créent dans l'administration.
-/ Direct or Ticketing only. The new point of sale is given to the current manager.
+/ Direct, Ticketing or Restaurant only. The new point of sale is given to the current manager.
 
 Variables : product, valeurs_saisies (name, comportement, accepte_especes,
-accepte_carte_bancaire, accepte_cheque, icon), type_direct et type_billetterie
-(PointDeVente.DIRECT et .BILLETTERIE), icones, url_retour, erreur_feedback
+accepte_carte_bancaire, accepte_cheque, icon), type_direct, type_billetterie et
+type_restaurant (PointDeVente.DIRECT, .BILLETTERIE et .RESTAURANT), icones, url_retour, erreur_feedback
 {% endcomment %}
 {% translate "Nouveau point de vente" as titre %}
 {% include "laboutik/partial/article_panel_entete.html" with titre=titre url_retour=url_retour %}
@@ -47,7 +47,7 @@ accepte_carte_bancaire, accepte_cheque, icon), type_direct et type_billetterie
                required
                data-testid="panel-nouveau-pdv-nom">
 
-        {# Type de caisse : Direct ou Billetterie / POS type #}
+        {# Type de caisse : Direct, Billetterie ou Restaurant / POS type #}
         <fieldset class="panel-fieldset">
             <legend class="stock-form-label">{% translate "Type de caisse" %}</legend>
             <label class="panel-option" data-testid="panel-nouveau-pdv-type-direct">
@@ -64,6 +64,14 @@ accepte_carte_bancaire, accepte_cheque, icon), type_direct et type_billetterie
                 <span>
                     <strong>{% translate "Billetterie" %}</strong>
                     <small>{% translate "Vend des billets sur place : les tarifs des événements à venir s'affichent tout seuls, en plus des produits choisis." %}</small>
+                </span>
+            </label>
+            <label class="panel-option" data-testid="panel-nouveau-pdv-type-restaurant">
+                <input type="radio" name="comportement" value="{{ type_restaurant }}"
+                       {% if valeurs_saisies.comportement == type_restaurant %}checked{% endif %}>
+                <span>
+                    <strong>{% translate "Restaurant" %}</strong>
+                    <small>{% translate "Pour servir à table : la caisse s'ouvre sur la grille des tables, et chaque table a son addition." %}</small>
                 </span>
             </label>
         </fieldset>

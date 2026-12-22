@@ -136,9 +136,7 @@ class TestVentesEnPause(FastTenantTestCase):
         self.comptoir.products.add(self.biere, self.burger, self.consigne)
         self.salle = PointDeVente.objects.create(
             name="Salle test pause",
-            comportement=PointDeVente.DIRECT,
-            service_direct=False,
-            accepte_commandes=True,
+            comportement=PointDeVente.RESTAURANT,
             accepte_especes=True,
             accepte_carte_bancaire=True,
             accepte_cheque=True,

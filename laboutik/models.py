@@ -844,7 +844,7 @@ class PointDeVente(models.Model):
     )
 
     # Type du point de vente. Tous les types affichent les articles du M2M products.
-    # DIRECT : rien de plus (bar, restaurant, boutique, accueil...).
+    # DIRECT : rien de plus (bar, boutique, accueil...).
     # ADHESION : se comporte comme DIRECT. N'est plus propose dans l'admin.
     # CASHLESS : N'est plus propose dans l'admin. Les recharges et le vidage de
     #            carte se font depuis le bouton « check carte », sur tous les points
@@ -852,17 +852,18 @@ class PointDeVente(models.Model):
     #            (hidden=True, migration 0009). La constante reste : des lignes « C »
     #            existent en base.
     # BILLETTERIE : ajoute les tarifs des evenements a venir.
-    # AVANCE : mode commande restaurant, pas code. N'est plus propose dans l'admin.
+    # RESTAURANT : la caisse s'ouvre sur la grille des tables et prend des commandes.
     # TIREUSE : cree tout seul avec une tireuse (controlvanne/signals.py).
     # / POS type. Every type shows the M2M products.
     # DIRECT: nothing more. ADHESION: same as DIRECT, no longer offered.
     # CASHLESS: no longer offered, replaced by the "check card" button; hidden.
-    # BILLETTERIE: adds upcoming event prices. AVANCE: not coded. TIREUSE: auto-created.
+    # BILLETTERIE: adds upcoming event prices. RESTAURANT: table grid and table orders.
+    # TIREUSE: auto-created.
     DIRECT = 'D'
     ADHESION = 'A'
     CASHLESS = 'C'
     BILLETTERIE = 'T'
-    AVANCE = 'V'
+    RESTAURANT = 'V'
     # Tireuse connectee — accepte uniquement le paiement cashless NFC
     # / Connected tap — accepts only NFC cashless payment
     TIREUSE = 'I'
@@ -871,22 +872,26 @@ class PointDeVente(models.Model):
         (ADHESION, _('Memberships')),
         (CASHLESS, _('Cashless')),
         (BILLETTERIE, _('Ticketing')),
-        (AVANCE, _('Advanced')),
+        (RESTAURANT, _('Restaurant')),
         (TIREUSE, _('Connected tap')),
     ]
     comportement = models.CharField(
         max_length=1, choices=COMPORTEMENT_CHOICES, default=DIRECT,
         verbose_name=_("POS type"),
         help_text=_(
-            "Determines how articles are loaded. "
-            "Direct: M2M only. Memberships: auto-loads membership products. "
-            "Cashless: auto-loads top-ups. Ticketing: builds from future events. "
-            "Advanced: restaurant order mode."
+            "Direct : vend les produits choisis. "
+            "Billetterie : ajoute les tarifs des événements à venir. "
+            "Restaurant : ouvre la caisse sur la grille des tables."
         ),
     )
 
     # Options de fonctionnement
     # / Operating options
+    # TODO : supprimer service_direct et accepte_commandes dans la version suivante.
+    # Plus aucun code ne lit ces deux champs : le type RESTAURANT decide du mode
+    # tables. Les colonnes doivent rester en base pendant le deploiement, car
+    # l'ancien code les lit encore tant que le serveur n'a pas redemarre.
+    # / Unused fields, replaced by the RESTAURANT type. Drop them in the next release.
     service_direct = models.BooleanField(
         default=True,
         verbose_name=_("Direct service"),
@@ -912,6 +917,8 @@ class PointDeVente(models.Model):
         default=False,
         verbose_name=_("Accepts check"),
     )
+    # Champ non lu, a supprimer : voir le TODO de service_direct.
+    # / Unused field, see the service_direct TODO.
     accepte_commandes = models.BooleanField(
         default=False,
         verbose_name=_("Accepts orders"),

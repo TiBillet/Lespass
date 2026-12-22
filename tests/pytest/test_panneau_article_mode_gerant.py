@@ -147,8 +147,8 @@ def test_l_ecran_restaurant_n_a_pas_d_appui_long_sur_les_tuiles(lieu):
     Sinon longpress.js avalerait le clic, et un appui long n'ajouterait rien.
     / The restaurant screen (tables) has no long press on tiles either."""
     point_de_vente = creer_un_point_de_vente("restaurant")
-    point_de_vente.service_direct = False
-    point_de_vente.save(update_fields=["service_direct"])
+    point_de_vente.comportement = PointDeVente.RESTAURANT
+    point_de_vente.save(update_fields=["comportement"])
     client = client_de_caisse(lieu, mode_gerant=True, points_de_vente=[point_de_vente])
 
     reponse = client.get(
@@ -165,11 +165,11 @@ def test_l_ecran_restaurant_n_a_pas_d_appui_long_sur_les_tuiles(lieu):
 
 
 def creer_un_point_de_vente_restaurant():
-    """Un point de vente avec tables (pas de service direct).
-    / A point of sale with tables (no direct service)."""
+    """Un point de vente avec tables (type Restaurant).
+    / A point of sale with tables (Restaurant type)."""
     point_de_vente = creer_un_point_de_vente("restaurant")
-    point_de_vente.service_direct = False
-    point_de_vente.save(update_fields=["service_direct"])
+    point_de_vente.comportement = PointDeVente.RESTAURANT
+    point_de_vente.save(update_fields=["comportement"])
     return point_de_vente
 
 
@@ -1631,6 +1631,35 @@ def test_creer_un_point_de_vente_y_ajoute_l_article_et_le_donne_au_responsable(l
         .points_de_vente.filter(uuid=point_de_vente.uuid)
         .exists()
     )
+
+
+def test_un_restaurant_cree_depuis_la_caisse_s_ouvre_sur_les_tables(lieu):
+    """Le type Restaurant se choisit dans le formulaire de la caisse. Le point de vente
+    créé s'ouvre sur la grille des tables.
+    / A Restaurant created from the POS opens on the table grid."""
+    article, _tarif = creer_un_article_avec_un_tarif()
+    client = client_de_caisse(lieu, mode_gerant=True)
+    nom = f"TEST_panneau Salle {uuid.uuid4().hex[:6]}"
+    url_de_creation = url_du_panneau(article, "points-de-vente/nouveau/")
+
+    formulaire = client.get(url_de_creation).content.decode()
+    client.post(
+        url_de_creation,
+        {
+            "name": nom,
+            "comportement": PointDeVente.RESTAURANT,
+            "accepte_especes": "true",
+        },
+    )
+
+    assert 'data-testid="panel-nouveau-pdv-type-restaurant"' in formulaire
+    point_de_vente = PointDeVente.objects.get(name=nom)
+    assert point_de_vente.comportement == PointDeVente.RESTAURANT
+    page_de_caisse = client.get(
+        f"/laboutik/caisse/point_de_vente/?uuid_pv={point_de_vente.uuid}"
+    ).content.decode()
+    assert 'data-testid="resto-tables-screen"' in page_de_caisse
+    assert 'data-testid="header-tables"' in page_de_caisse
 
 
 def test_un_point_de_vente_cashless_ne_se_cree_pas_depuis_la_caisse(lieu):

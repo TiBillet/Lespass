@@ -1,7 +1,10 @@
 # Admin : le même titre dans le menu et dans le fil d'Ariane
 
-**Statut :** constat fait le 2026-12-22, solution proposée, **pas encore validée ni codée**.
-Seul « Catégories caisse » est déjà corrigé (voir plus bas).
+**Statut :** solution validée et **codée le 2026-12-22**
+(`CHANGELOG/2026-12-22-titres-menu-et-fil-ariane.md`). « Codes comptables » garde son titre :
+l'entrée « Plan comptable » du menu ouvre une autre page, la balance.
+Le champ « Catégorie de caisse » est devenu « Catégorie de produit » (`BaseBillet/0265`).
+**Reste :** la doc.
 
 ## Le besoin
 Dans l'admin, une page porte souvent deux noms : un dans le menu, un autre dans le fil d'Ariane.
@@ -60,7 +63,7 @@ Le texte était déjà traduit en français et en anglais. Il n'y a pas encore d
    ressources ».
 3. **Un test** parcourt le menu et échoue si une page a un autre titre dans le fil d'Ariane.
 
-Aucune migration. Un futur renommage dans le menu suivra tout seul.
+Aucune migration pour les titres. Un futur renommage dans le menu suivra tout seul.
 
 **Écarté :** corriger les `verbose_name` des modèles. Il faudrait des migrations dans une dizaine
 d'applications, et les deux textes pourraient diverger à nouveau.
@@ -71,11 +74,6 @@ d'applications, et les deux textes pourraient diverger à nouveau.
   Il faut y remplacer le titre aussi, sinon sept écarts restent.
 - Les boutons et les messages de Django (« Ajouter carte cashless ») gardent le nom du modèle.
 - « Bilan des heures » (Bénévolat) n'est pas un écart : cette page a son propre titre.
-
-## À décider
-- Valider la solution ci-dessus.
-- Renommer aussi le champ « Catégorie de caisse » de la fiche produit en « Catégorie de produit » ?
-  C'est le `verbose_name` de `Product.categorie_pos` (`BaseBillet/models.py`) : il faut une migration.
 
 ## Pas vérifié
 - Les écarts viennent d'un script qui compare le menu et les modèles, avec tous les modules

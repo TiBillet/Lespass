@@ -1112,9 +1112,32 @@ class NFCcardFedow():
         return self.create_cards(cartes_completes)
 
     def card_number_retrieve(self, card_number: str):
+        """
+        Lit une carte chez Fedow par son numéro imprimé.
+        / Reads a card on Fedow by its printed number.
+
+        LOCALISATION : fedow_connect/fedow_api.py
+
+        Seul le 404 en JSON veut dire « carte inconnue ». Un 404 en texte ou en HTML
+        vient du reverse-proxy, quand Fedow est arrêté : c'est une panne.
+        / Only a JSON 404 means "unknown card"; an HTML 404 comes from the proxy.
+
+        :param card_number: numéro imprimé (8 caractères hexadécimaux)
+        :return: dict (wallet_uuid, is_wallet_ephemere, origin), ou None si inconnue
+        :raises Exception: Fedow en panne, ou réponse illisible
+        """
         response_qr = _get(self.fedow_config, path=f'card/{card_number}/card_number_retrieve')
-        if not response_qr.status_code == 200:
+        type_de_la_reponse = response_qr.headers.get("Content-Type", "")
+        carte_inconnue_de_fedow = (
+            response_qr.status_code == 404
+            and type_de_la_reponse.startswith("application/json")
+        )
+        if carte_inconnue_de_fedow:
             return None
+        if response_qr.status_code != 200:
+            raise Exception(
+                f"card_number_retrieve : {response_qr.status_code} ({type_de_la_reponse})"
+            )
 
         serialized_card = QrCardValidator(data=response_qr.json())
         if not serialized_card.is_valid():
@@ -1216,7 +1239,7 @@ class NFCcardFedow():
         if response_link.status_code != 200:
             # warning et pas error : un refus peut etre benin (carte deja liee a ce membre,
             # double envoi). C'est l'appelant qui decide de la gravite : voir
-            # lier_la_carte_a_l_adherent_chez_fedow (admin) et laboutik/views.py (caisse).
+            # lier_la_carte_par_numero (QrcodeCashless/services.py) et laboutik/views.py (caisse).
             # / warning, not error: the caller decides how serious a refusal is.
             logger.warning(f"linkwallet_card_number : {response_link.status_code} {response_link.json()}")
             raise Exception(f"linkwallet_card_number : {response_link.status_code} {response_link.json()}")

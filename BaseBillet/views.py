@@ -64,7 +64,7 @@ from BaseBillet.tasks import create_membership_invoice_pdf, send_membership_invo
     send_payment_success_admin, send_payment_success_user, send_reservation_cancellation_user, \
     send_ticket_cancellation_user, send_email_generique, \
     send_membership_payment_link_user
-from BaseBillet.validators import MembershipValidator, ReservationValidator, ContactValidator, QrCodeScanPayNfcValidator, PaiementHorsLigneSerializer, WizardPlaceSelectSerializer, WizardPlaceMapSerializer, \
+from BaseBillet.validators import NumeroDeCarteSerializer, MembershipValidator, ReservationValidator, ContactValidator, QrCodeScanPayNfcValidator, PaiementHorsLigneSerializer, WizardPlaceSelectSerializer, WizardPlaceMapSerializer, \
     WizardEventSerializer
 from BaseBillet.models_vente import Vente
 from BaseBillet.services_libelle_prix import (
@@ -988,7 +988,9 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
            l'argent déjà sur la carte passe sur son compte.
         2. Lespass aligne sa copie locale des cartes sur Fedow, puis lie la carte.
         3. Les adhésions prises en caisse avec ce numéro de carte passent sur le compte.
-        / Fedow merge, local copy, then memberships taken with this card number.
+           La carte d'un responsable de caisse est déclarée carte primaire.
+        Les étapes 2 et 3 : QrcodeCashless/services.py, terminer_la_liaison_de_la_carte.
+        / Fedow merge, local copy, then memberships and primary card.
         """
         try:
             qrcode_uuid = uuid.UUID(pk)
@@ -1020,54 +1022,14 @@ class ScanQrCode(viewsets.ViewSet):  # /qr
                                  _("Cette carte n'est pas reconnue. Elle n'est peut-être pas encore activée."))
             return redirect("/my_account/")
 
-        # 2. La copie locale. D'abord l'état de Fedow : une ancienne carte détachée
-        # chez Fedow sans passer par Lespass (VOID de la caisse V1) bloquerait sinon
-        # la liaison locale de la nouvelle (`UserADejaCarte`). Les deux étapes ne
-        # bloquent jamais : la fusion chez Fedow a réussi, une incohérence locale est
-        # journalisée (logger.error = alerte Sentry), pas montrée à la personne.
-        # / 2. The local copy, aligned on Fedow first. Never blocking: errors are logged.
-        from QrcodeCashless.services import (
-            aligner_les_cartes_locales_sur_fedow,
-            relier_la_copie_locale_de_la_carte,
+        # 2 et 3. La copie locale, les adhésions, la carte primaire d'un responsable de
+        # caisse. Rien ne bloque : la fusion chez Fedow a réussi. Les problèmes sont
+        # journalisés par le service (logger.error = alerte Sentry), pas montrés ici.
+        # / 2 and 3. Local copy, memberships, primary card. Never blocking, only logged.
+        from QrcodeCashless.services import terminer_la_liaison_de_la_carte
+        terminer_la_liaison_de_la_carte(
+            fedow_api, user, carte_liee_chez_fedow, ip=get_client_ip(request),
         )
-        try:
-            cartes_de_la_personne_chez_fedow = fedow_api.NFCcard.retrieve_card_by_signature(user)
-            aligner_les_cartes_locales_sur_fedow(
-                user,
-                cartes_de_la_personne_chez_fedow,
-                ip=get_client_ip(request),
-            )
-        except Exception as erreur_alignement:
-            logger.error(
-                f"Divergence Fedow/Lespass sur les cartes de {uuid_court(user.pk)} : "
-                f"alignement local impossible ({erreur_alignement})."
-            )
-
-        try:
-            relier_la_copie_locale_de_la_carte(
-                carte_liee_chez_fedow,
-                user,
-                ip=get_client_ip(request),
-            )
-        except Exception as erreur_liaison_locale:
-            # INCOHERENCE : Fedow a accepté la liaison, la base locale la refuse. Le
-            # point de vente lit la version LOCALE : à remonter, pas seulement à journaliser.
-            # / INCONSISTENCY: Fedow accepted, local refused. The POS reads the local one.
-            logger.error(
-                f"Divergence Fedow/Lespass sur la carte {carte_courte(qrcode_uuid)} : liee cote Fedow "
-                f"pour {uuid_court(user.pk)}, refusee cote Lespass ({erreur_liaison_locale}). "
-                f"Le point de vente utilisera le proprietaire LOCAL."
-            )
-
-        # 3. Les adhésions prises en caisse avec cette carte, avant qu'elle ait un compte.
-        # / 3. Memberships taken at the POS with this card, before it had an account.
-        numero_de_la_carte = carte_liee_chez_fedow.get('number_printed')
-        if numero_de_la_carte:
-            for adhesion in Membership.objects.filter(user__isnull=True, card_number=numero_de_la_carte):
-                adhesion.user = user
-                adhesion.first_name = user.first_name
-                adhesion.last_name = user.last_name
-                adhesion.save()
 
         logger.info(f"SCAN QRCODE LIER : carte {carte_courte(qrcode_uuid)} liee au portefeuille {uuid_court(portefeuille.uuid)} de {uuid_court(user.pk)}")
         messages.add_message(request, messages.SUCCESS, _("Votre carte est liée à votre compte."))
@@ -1871,17 +1833,51 @@ class MyAccount(viewsets.ViewSet):
 
     @action(detail=True, methods=['GET'], permission_classes=[TenantAdminPermission])
     def admin_my_cards(self, request, pk):
+        """
+        Bouton « tirelire » de la fiche d'une personne, dans l'admin.
+        / "Wallet" button on a person's page, in the admin.
+
+        LOCALISATION : BaseBillet/views.py
+        Appelée par : Administration/templates/admin/human_user/right_and_wallet_info.html.
+        """
+        user = get_object_or_404(HumanUser, pk=pk)
+        return self.rendre_la_tirelire_pour_l_admin(request, user)
+
+    def rendre_la_tirelire_pour_l_admin(self, request, user, message_de_reussite=None,
+                                        avertissements=None, message_d_erreur=None):
+        """
+        Rend les cartes, les soldes et les transactions d'une personne, pour sa fiche admin.
+        Sans carte, le gabarit affiche le formulaire « Lier une carte ».
+        / Renders a person's cards, balances and transactions; without a card, the
+        template shows the "link a card" form.
+
+        LOCALISATION : BaseBillet/views.py
+        Gabarit : Administration/templates/admin/membership/wallet_info.html
+        Appelée par : admin_my_cards et admin_lier_une_carte.
+
+        Les trois messages disent le résultat d'une liaison. Ils sont dans le HTML rendu :
+        les django.messages ne s'affichent pas sur une page de modification de l'admin.
+        / Results are in the rendered HTML: django.messages do not show on admin pages.
+        """
+        # Import ici : Administration.admin_tenant importe beaucoup de modules.
+        # / Local import: Administration.admin_tenant pulls many modules.
+        from Administration.admin_tenant import CardNumberQrScanWidget
+
         config = Configuration.get_solo()
         fedowAPI = FedowAPI()
-        user = get_object_or_404(HumanUser, pk=pk)
 
         # Lecture distante (Fedow) encadree : si le Fedow distant tombe, on affiche
         # au moins les tokens locaux (fedow_core) plutot que de casser la fiche.
         # / Remote read (Fedow) wrapped: if it fails, still show local tokens.
         cards = []
         tokens = []
+        # Sans réponse de Fedow, on ne sait pas si la personne a une carte : le gabarit
+        # n'affiche alors pas le formulaire pour en lier une.
+        # / Without an answer we cannot tell whether a card exists: no link form.
+        fedow_a_repondu = False
         try:
             cards = fedowAPI.NFCcard.retrieve_card_by_signature(user)
+            fedow_a_repondu = True
             wallet = fedowAPI.wallet.cached_retrieve_by_signature(user).validated_data
             tokens = [token for token in wallet.get('tokens', []) if token.get('asset_category') not in ['SUB', 'BDG']]
         except Exception as erreur_fedow_distant:
@@ -1954,7 +1950,22 @@ class MyAccount(viewsets.ViewSet):
             'tokens': tokens,
             'transactions': transactions_recentes,
             'actions_choices': TransactionSimpleValidator.TYPE_ACTION,
-            'user_pk': pk,
+            'user_pk': user.pk,
+            'fedow_a_repondu': fedow_a_repondu,
+            # L'id est obligatoire : le script du champ en dérive tous les siens.
+            # / The id is required: the field's script derives all its ids from it.
+            'champ_numero_de_carte': CardNumberQrScanWidget().render(
+                "numero_de_carte", "",
+                attrs={
+                    "id": "lier-carte-numero",
+                    "maxlength": "8",
+                    "autocomplete": "off",
+                    "data-testid": "lier-carte-numero",
+                },
+            ),
+            'message_de_reussite': message_de_reussite,
+            'avertissements': avertissements or [],
+            'message_d_erreur': message_d_erreur,
             # Le wallet de l'user de la fiche (pas celui de l'admin connecte) : le gabarit
             # en deduit l'autre partie de chaque transaction (le lieu).
             # / The profile user's wallet (not the logged-in admin's): the template uses it
@@ -2209,6 +2220,144 @@ class MyAccount(viewsets.ViewSet):
         messages.add_message(request, messages.SUCCESS,
                              _("Mail sent, please check spam too!"))
         return HttpResponseClientRedirect('/my_account/')
+
+    @action(detail=False, methods=['GET'], permission_classes=[TenantAdminPermission])
+    def admin_numero_de_la_carte(self, request):
+        """
+        Le numéro imprimé d'une carte, d'après l'uuid de son QR code. Texte brut.
+        / A card's printed number, from its QR code uuid. Plain text.
+
+        LOCALISATION : BaseBillet/views.py
+        Appelée par : le bouton « Flasher » (Administration/templates/admin/widgets/
+        card_number_qr_scan.html), sur la fiche d'une personne et dans l'adhésion admin.
+
+        Le numéro imprimé n'est pas toujours le début de l'uuid : cela dépend du lot de
+        cartes. On le lit dans la copie locale. Carte absente d'ici : 404, et le script
+        garde le début de l'uuid. Fedow ne sait pas rendre un numéro d'après un uuid.
+        / The printed number is not always the uuid's start. Unknown here: 404.
+        """
+        from QrcodeCashless.models import CarteCashless
+
+        try:
+            qrcode_uuid = uuid.UUID(request.GET.get("qrcode_uuid", ""))
+        except ValueError:
+            return HttpResponse(status=400)
+        carte = CarteCashless.objects.filter(uuid=qrcode_uuid).first()
+        if carte is None:
+            return HttpResponse(status=404)
+        return HttpResponse(carte.number, content_type="text/plain")
+
+    @action(detail=True, methods=['POST'], permission_classes=[TenantAdminPermission])
+    def admin_verifier_une_carte(self, request, pk):
+        """
+        Bouton « Vérifier la carte » de la fiche d'une personne : contrôle le numéro et
+        demande une confirmation. Ne lie rien.
+        / "Check the card" button: checks the number and asks to confirm. Links nothing.
+
+        LOCALISATION : BaseBillet/views.py
+        Appelée par : Administration/templates/admin/membership/wallet_info.html (hx-post).
+        Rend : admin/membership/lier_carte_confirmation.html, dans #lier-carte-confirmation.
+
+        Un refus répond 200 : htmx n'affiche pas le HTML d'une réponse 4xx.
+        / A refusal answers 200: htmx does not swap 4xx responses.
+
+        :param pk: uuid de la personne
+        """
+        from QrcodeCashless.services import CarteNonLiable, FedowInjoignable
+
+        personne = get_object_or_404(HumanUser, pk=pk)
+        gabarit = "admin/membership/lier_carte_confirmation.html"
+        try:
+            _fedow_api, carte_verifiee = self.verifier_la_carte_postee(request, personne)
+        except (CarteNonLiable, FedowInjoignable) as refus:
+            return render(request, gabarit, {"message_d_erreur": refus.message_pour_l_ecran})
+
+        return render(request, gabarit, {
+            "personne": personne,
+            "numero": carte_verifiee["numero"],
+            "lieu_d_origine": carte_verifiee["lieu_d_origine"],
+        })
+
+    @action(detail=True, methods=['POST'], permission_classes=[TenantAdminPermission])
+    def admin_lier_une_carte(self, request, pk):
+        """
+        Bouton « Lier cette carte » : lie la carte à la personne de la fiche.
+        / "Link this card" button: links the card to the person.
+
+        LOCALISATION : BaseBillet/views.py
+        Appelée par : Administration/templates/admin/membership/lier_carte_confirmation.html.
+        Rend : la tirelire à jour, avec le résultat, à la place de #fiche-tirelire.
+
+        Toutes les vérifications sont refaites : la carte a pu être liée ailleurs entre
+        l'affichage de la confirmation et le clic.
+        / All checks run again: the card may have been linked elsewhere meanwhile.
+
+        :param pk: uuid de la personne
+        """
+        from QrcodeCashless.services import (
+            CarteNonLiable,
+            FedowInjoignable,
+            lier_la_carte_par_numero,
+        )
+
+        personne = get_object_or_404(HumanUser, pk=pk)
+        try:
+            fedow_api, carte_verifiee = self.verifier_la_carte_postee(request, personne)
+            avertissements = lier_la_carte_par_numero(
+                fedow_api, personne, carte_verifiee["numero"],
+                admin=request.user, ip=get_client_ip(request),
+            )
+        except (CarteNonLiable, FedowInjoignable) as refus:
+            return self.rendre_la_tirelire_pour_l_admin(
+                request, personne, message_d_erreur=refus.message_pour_l_ecran,
+            )
+
+        return self.rendre_la_tirelire_pour_l_admin(
+            request, personne,
+            message_de_reussite=_("La carte %(numero)s est liée à %(email)s.") % {
+                "numero": carte_verifiee["numero"],
+                "email": personne.email,
+            },
+            avertissements=avertissements,
+        )
+
+    def verifier_la_carte_postee(self, request, personne):
+        """
+        Lit le numéro posté, déclare le portefeuille de la personne chez Fedow, puis
+        vérifie la carte.
+        / Reads the posted number, declares the person's wallet, then checks the card.
+
+        LOCALISATION : BaseBillet/views.py
+        Appelée par : admin_verifier_une_carte et admin_lier_une_carte.
+
+        :return: (FedowAPI, dict rendu par verifier_la_carte_a_lier)
+        :raises CarteNonLiable: numéro absent, ou carte refusée
+        :raises FedowInjoignable: Fedow ne répond pas
+        """
+        from QrcodeCashless.services import (
+            CarteNonLiable,
+            FedowInjoignable,
+            verifier_la_carte_a_lier,
+        )
+
+        serializer = NumeroDeCarteSerializer(data=request.data)
+        if not serializer.is_valid():
+            raise CarteNonLiable(serializer.errors["numero_de_carte"][0])
+
+        fedow_api = FedowAPI()
+        try:
+            fedow_api.wallet.get_or_create_wallet(personne)
+        except Exception as erreur_de_fedow:
+            logger.error(
+                f"Lier une carte : portefeuille de {uuid_court(personne.pk)} non déclaré "
+                f"chez Fedow : {erreur_de_fedow}"
+            )
+            raise FedowInjoignable(str(erreur_de_fedow))
+
+        carte_verifiee = verifier_la_carte_a_lier(
+            fedow_api, personne, serializer.validated_data["numero_de_carte"],
+        )
+        return fedow_api, carte_verifiee
 
     @action(detail=True, methods=['POST'], permission_classes=[TenantAdminPermission])
     def admin_lost_my_card(self, request, pk, *args, **kwargs):

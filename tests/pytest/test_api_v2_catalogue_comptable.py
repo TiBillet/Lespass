@@ -362,7 +362,7 @@ class TestApiCatalogueComptable(FastTenantTestCase):
         element = self._produit_du_catalogue(sirop)
 
         assert self._propriete(element, "accountingAccount") is None
-        assert "catégorie de caisse" in self._propriete(
+        assert "catégorie de produit" in self._propriete(
             element, "accountingAccountError"
         )
 

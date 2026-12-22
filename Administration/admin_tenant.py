@@ -75,7 +75,6 @@ import hmac
 import json
 from functools import partial
 import logging
-import re
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Optional, Dict
@@ -162,7 +161,7 @@ from ApiBillet.permissions import TenantAdminPermissionWithRequest, RootPermissi
 from ApiBillet.serializers import get_or_create_price_sold, dec_to_int
 from BaseBillet.models import montant_paye_par_les_reservations, reservations_concernees_par_l_annulation
 from AuthBillet.models import HumanUser, TibilletUser, Wallet
-from AuthBillet.utils import get_or_create_user
+from AuthBillet.utils import get_client_ip, get_or_create_user
 from BaseBillet.models import Configuration, Product, Price, Paiement_stripe, Membership, Webhook, Tag, \
     LigneArticle, PaymentMethod, Reservation, ExternalApiKey, GhostConfig, Event, Ticket, PriceSold, SaleOrigin, \
     FederatedPlace, PostalAddress, Carrousel, BrevoConfig, ScanApp, MembershipProduct, FederationConfiguration, ProductSold
@@ -1696,72 +1695,50 @@ from Administration.importers.membership_importers import (
 
 
 # from Administration.importers.event_importers import PostalAddressForeignKeyWidget
-def lier_la_carte_a_l_adherent_chez_fedow(fedow_api, utilisateur, numero_carte):
+def lier_la_carte_de_l_adhesion(request, fedow_api, utilisateur, numero_carte):
     """
-    Lie la carte NFC au wallet de l'adherent chez Fedow. Ne leve JAMAIS d'exception.
-    / Links the NFC card to the member's wallet on Fedow. NEVER raises.
+    Lie la carte saisie dans le formulaire d'adhésion. Ne lève JAMAIS d'exception.
+    / Links the card typed in the membership form. NEVER raises.
 
     LOCALISATION : Administration/admin_tenant.py
 
-    Appelee par MembershipAddForm.save() dans un transaction.on_commit : l'adhesion
-    est DEJA enregistree. Une exception ici donnerait une erreur 500 sur une adhesion
-    reussie ; l'admin renverrait le formulaire et creerait une adhesion en double.
+    Appelée par MembershipAdmin.save_model dans un transaction.on_commit : l'adhésion
+    est DÉJÀ enregistrée. Une exception ici donnerait une erreur 500 sur une adhésion
+    réussie ; l'admin renverrait le formulaire et créerait une adhésion en double.
+    Le résultat s'affiche en haut de la liste des adhésions.
+    / Runs after commit: an exception would give a 500 on a saved membership, and a
+      double submit. The outcome is shown above the membership list.
 
-    Si Fedow accepte, la copie LOCALE de la carte est mise d'accord : elle porte
-    l'adherent (`relier_la_copie_locale_de_la_carte`, fabriquee si elle manque).
-    Sans elle, la caisse V2 ne reconnait pas l'adherent au comptoir.
-    / If Fedow accepts, the LOCAL card copy is brought in line (built if missing).
-
-    Si Fedow refuse, on lui redemande a qui appartient la carte :
-    - au wallet de CET adherent : double envoi du formulaire, la premiere requete
-      l'a deja liee. Simple warning.
-    - a personne ou a un autre : vraie anomalie, l'adhesion reste sans sa carte.
-      logger.error : alerte Sentry, a traiter a la main.
-    / If Fedow refuses, ask who owns the card: this member (double submit) ->
-    warning; anyone else -> error (Sentry alert).
+    Définie hors de MembershipAdmin : Unfold enveloppe les méthodes des ModelAdmin.
+    / Module level on purpose: Unfold wraps ModelAdmin methods.
     """
+    from QrcodeCashless.services import CarteNonLiable, lier_la_carte_par_numero
+
     try:
-        fiche_de_la_carte = fedow_api.NFCcard.linkwallet_card_number(
-            user=utilisateur, card_number=numero_carte
+        avertissements = lier_la_carte_par_numero(
+            fedow_api, utilisateur, numero_carte,
+            admin=request.user, ip=get_client_ip(request),
         )
-    except Exception as erreur_liaison:
-        carte_chez_fedow = None
-        try:
-            carte_chez_fedow = fedow_api.NFCcard.card_number_retrieve(numero_carte)
-        except Exception as erreur_lecture:
-            logger.warning(f"Adhesion admin : lecture de la carte {carte_courte(numero_carte)} impossible : {erreur_lecture}")
-
-        wallet_de_l_adherent = utilisateur.wallet
-        carte_deja_sur_le_wallet_de_l_adherent = (
-            carte_chez_fedow is not None
-            and wallet_de_l_adherent is not None
-            and f"{carte_chez_fedow.get('wallet_uuid')}" == f"{wallet_de_l_adherent.uuid}"
+    except CarteNonLiable as refus:
+        # Déjà journalisée par le service. / Already logged by the service.
+        messages.error(
+            request,
+            _("L'adhésion est enregistrée, mais sans sa carte.") + f" {refus.message_pour_l_ecran}",
         )
-        if carte_deja_sur_le_wallet_de_l_adherent:
-            logger.warning(
-                f"Adhesion admin : carte {carte_courte(numero_carte)} deja liee a {uuid_court(utilisateur.pk)} "
-                f"(double envoi du formulaire) : {erreur_liaison}"
-            )
-            return
-
+        return
+    except Exception as erreur_inattendue:
         logger.error(
-            f"Adhesion admin enregistree, mais carte {carte_courte(numero_carte)} NON liee chez Fedow "
-            f"pour {uuid_court(utilisateur.pk)} : {erreur_liaison}"
+            f"Adhesion admin enregistree, carte {carte_courte(numero_carte)} pour "
+            f"{uuid_court(utilisateur.pk)} : erreur inattendue : {erreur_inattendue}"
+        )
+        messages.error(
+            request,
+            _("L'adhésion est enregistrée, mais sa carte a eu un problème. Vérifiez la fiche de la personne."),
         )
         return
 
-    try:
-        from QrcodeCashless.services import relier_la_copie_locale_de_la_carte
-
-        relier_la_copie_locale_de_la_carte(fiche_de_la_carte, utilisateur)
-    except Exception as erreur_liaison_locale:
-        # Fedow a lie la carte, la base locale refuse : les deux divergent sur le
-        # proprietaire, et la caisse lit la version LOCALE. A traiter a la main.
-        # / Fedow linked the card, the local base refuses: they diverge. Manual fix.
-        logger.error(
-            f"Adhesion admin : carte {carte_courte(numero_carte)} liee chez Fedow pour "
-            f"{uuid_court(utilisateur.pk)}, copie locale non mise d'accord : {erreur_liaison_locale}"
-        )
+    for avertissement in avertissements:
+        messages.warning(request, avertissement)
 
 
 class CardNumberQrScanWidget(UnfoldAdminTextInputWidget):
@@ -1773,10 +1750,12 @@ class CardNumberQrScanWidget(UnfoldAdminTextInputWidget):
     LOCALISATION : Administration/admin_tenant.py
 
     Le gabarit affiche le champ Unfold d'origine, puis le bouton, la vidéo et le
-    script. Tout se passe dans le navigateur : aucune requête serveur au scan.
-    Le serveur vérifie la carte à l'enregistrement (MembershipAddForm.clean_card_number).
+    script. Au scan, le script demande au serveur le numéro imprimé de la carte
+    (BaseBillet/views.py, MyAccount.admin_numero_de_la_carte).
+    La carte est vérifiée ensuite, par `verifier_la_carte_a_lier`.
 
-    Utilisé par : MembershipAddForm.card_number
+    Utilisé par : MembershipAddForm.card_number et la tirelire d'une personne
+    (BaseBillet/views.py, MyAccount.rendre_la_tirelire_pour_l_admin).
     Gabarit : Administration/templates/admin/widgets/card_number_qr_scan.html
     """
     template_name = "admin/widgets/card_number_qr_scan.html"
@@ -1802,7 +1781,7 @@ class MembershipAddForm(ModelForm):
         ).select_related('product', 'fedow_reward_asset').order_by("-free_price","name"),
         # Remplis le champ select avec les objets Price
         # / Fills the select with Price objects
-        empty_label=_("Select an subscription"),  # Texte affiché par défaut
+        empty_label=_("Choisir une adhésion"),  # Texte affiché par défaut
         required=True,
         widget=UnfoldAdminSelectWidget(),
         label=_("Subscriptions"),
@@ -1830,6 +1809,7 @@ class MembershipAddForm(ModelForm):
         label=_("Card number"),
         # validators=[validate_hex8],
         widget=CardNumberQrScanWidget(),
+        help_text=_("L'argent présent sur cette carte sera versé sur le compte."),
     )
 
     class Meta:
@@ -1853,46 +1833,50 @@ class MembershipAddForm(ModelForm):
         self.fields['price'].label_from_instance = _label_price_avec_declencheur
 
     def clean_email(self):
-        cleaned_data = self.cleaned_data
-        email = cleaned_data.get('email')
+        # Le portefeuille de la personne est déclaré chez Fedow dès la vérification :
+        # clean_card_number en a besoin.
+        # / The person's wallet is declared on Fedow now: clean_card_number needs it.
+        email = self.cleaned_data.get('email')
         user = get_or_create_user(email, send_mail=False)
-        self.fedowAPI = FedowAPI()
-        self.fedowAPI.wallet.get_or_create_wallet(user)
-        self.user_wallet_serialized = self.fedowAPI.wallet.cached_retrieve_by_signature(user).validated_data
+        try:
+            self.fedowAPI = FedowAPI()
+            self.fedowAPI.wallet.get_or_create_wallet(user)
+        except Exception as erreur_de_fedow:
+            logger.error(
+                f"Adhesion admin : portefeuille de {uuid_court(user.pk)} non declare chez Fedow : {erreur_de_fedow}"
+            )
+            raise forms.ValidationError(
+                _("Fedow ne répond pas : l'adhésion n'est pas enregistrée. Réessayez dans un instant.")
+            )
+        self.utilisateur_declare = user
         return email
 
     def clean_card_number(self):
-        cleaned_data = self.cleaned_data
-        card_number = cleaned_data.get('card_number')
-        if card_number:
-            # Fedow stocke les numeros en majuscules. Sa recherche accepte toute casse,
-            # mais sa liaison compare la casse exacte : on envoie le meme numero, en
-            # majuscules, aux deux appels.
-            # / Fedow stores numbers uppercase; its link compares exact case.
-            card_number = card_number.strip().upper()
+        from QrcodeCashless.services import (
+            CarteNonLiable,
+            FedowInjoignable,
+            verifier_la_carte_a_lier,
+        )
 
-            # Si clean_email a echoue, le wallet n'existe pas encore — on ne peut pas valider la carte
-            # If clean_email failed, the wallet doesn't exist yet — we can't validate the card
-            if not hasattr(self, 'user_wallet_serialized'):
-                raise forms.ValidationError(_("Please provide a valid email address first."))
+        card_number = self.cleaned_data.get('card_number')
+        if not card_number:
+            return card_number
 
-            if self.user_wallet_serialized.get('has_user_card'):
-                raise forms.ValidationError(_("A card is already linked to this email address."))
+        # Si clean_email a échoué, la personne n'est pas connue : rien à vérifier.
+        # / If clean_email failed, the person is unknown: nothing to check.
+        if not hasattr(self, 'utilisateur_declare'):
+            raise forms.ValidationError(_("Please provide a valid email address first."))
 
-            if not re.match(r'^[0-9A-Fa-f]{8}$', card_number):
-                raise forms.ValidationError(_("Card number must be exactly 8 hexadecimal characters."))
+        try:
+            carte_verifiee = verifier_la_carte_a_lier(
+                self.fedowAPI, self.utilisateur_declare, card_number,
+            )
+        except (CarteNonLiable, FedowInjoignable) as refus:
+            raise forms.ValidationError(refus.message_pour_l_ecran)
 
-            fedowApi = FedowAPI()
-            card_serialized = fedowApi.NFCcard.card_number_retrieve(card_number)
-
-            if not card_serialized:
-                raise forms.ValidationError(_("Unknown card number"))
-            if not card_serialized.get('is_wallet_ephemere'):
-                raise forms.ValidationError(_("This card is already linked to a user."))
-
-            self.card_serialized = card_serialized
-        self.card_number = card_number
-        return card_number
+        # Le numéro rendu est en majuscules : la liaison chez Fedow compare la casse.
+        # / Uppercase number: the Fedow link compares exact case.
+        return carte_verifiee["numero"]
 
     def clean(self):
         # On vérifie que le moyen de paiement est bien entré si > 0
@@ -1945,26 +1929,8 @@ class MembershipAddForm(ModelForm):
         self.instance.last_contribution = timezone.localtime()
         # self.instance.set_deadline()
 
-        if self.card_number:
-            # Ne lier la carte chez Fedow QU'APRES le commit de la transaction.
-            # L'admin Django appelle form.save() AVANT de valider les inlines :
-            # si un formset est invalide, la transaction DB est annulee mais un
-            # appel HTTP deja parti vers Fedow ne peut pas l'etre — la carte
-            # serait liee chez Fedow sans adhesion cote Lespass.
-            # (Bug trouve par tests/pytest/test_membership_card_wallet_fedow.py)
-            # / Only link the card on Fedow AFTER the DB transaction commits.
-            # Django admin calls form.save() BEFORE validating inlines: on an
-            # invalid formset the DB transaction rolls back, but an HTTP call
-            # already sent to Fedow cannot — the card would be linked on Fedow
-            # with no membership on the Lespass side.
-            utilisateur_a_lier = user
-            numero_carte_a_lier = self.card_number
-            fedow_api = self.fedowAPI
-            db_transaction.on_commit(
-                lambda: lier_la_carte_a_l_adherent_chez_fedow(
-                    fedow_api, utilisateur_a_lier, numero_carte_a_lier,
-                )
-            )
+        # La carte est liée par MembershipAdmin.save_model, après le commit.
+        # / The card is linked by MembershipAdmin.save_model, after the commit.
 
         # Le post save BaseBillet.signals.create_lignearticle_if_membership_created_on_admin s'executera
         # # Création de la ligne Article vendu qui envera à la caisse si besoin
@@ -2335,6 +2301,28 @@ class MembershipAdmin(ExportCsvLisibleParExcelMixin, HelpDisplayMixin, ModelAdmi
             defaults['form'] = self.add_form
         defaults.update(kwargs)
         return super().get_form(request, obj, **defaults)
+
+    def save_model(self, request, obj, form, change):
+        """
+        Enregistre l'adhésion, puis lie la carte saisie à la création.
+        / Saves the membership, then links the card typed at creation.
+
+        La carte est liée APRÈS le commit de la transaction. L'admin enregistre
+        l'adhésion avant de valider les inlines : si un inline est invalide, la base est
+        annulée, mais un appel déjà parti vers Fedow ne peut pas l'être. La carte serait
+        liée sans adhésion.
+        / Linked AFTER commit: a rolled-back membership cannot undo a Fedow call.
+        """
+        super().save_model(request, obj, form, change)
+
+        numero_de_carte = form.cleaned_data.get("card_number")
+        if change or not numero_de_carte:
+            return
+        db_transaction.on_commit(
+            lambda: lier_la_carte_de_l_adhesion(
+                request, form.fedowAPI, obj.user, numero_de_carte,
+            )
+        )
 
     def get_changeform_initial_data(self, request):
         """Prefill the add form with values provided in the query string.

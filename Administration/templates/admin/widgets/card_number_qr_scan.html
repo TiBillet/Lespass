@@ -6,18 +6,22 @@ CHAMP « NUMÉRO DE CARTE » + LECTURE DU QR CODE À LA CAMÉRA
 LOCALISATION : Administration/templates/admin/widgets/card_number_qr_scan.html
 Widget : Administration/admin_tenant.py, classe CardNumberQrScanWidget
 Utilisé dans : /admin/BaseBillet/membership/add/ (MembershipAddForm.card_number)
+et la tirelire d'une personne (admin/membership/wallet_info.html, injectée par htmx)
 
 Le QR code d'une carte contient une adresse : https://lieu.tld/qr/<uuid>/
 (ou https://lieu.tld/<uuid>/ pour les anciennes cartes).
-Le numéro imprimé sur la carte = les 8 premiers caractères de l'UUID, en majuscules.
+Le numéro imprimé est demandé au serveur (MyAccount.admin_numero_de_la_carte). Si la
+carte n'est pas connue ici : les 8 premiers caractères de l'UUID, en majuscules, ce qui
+est le cas de la plupart des lots de cartes.
 
 FLUX DU CLIC SUR « FLASHER » :
 1. Affiche la vidéo, puis crée le scanner (au premier clic seulement), puis allume la caméra.
-2. Un QR code de carte est lu : remplit le champ, émet « input », éteint la caméra.
+2. Un QR code de carte est lu : éteint la caméra, cherche le numéro, remplit le champ,
+   émet « input ».
 3. Un autre QR code est lu : message d'erreur, la caméra continue de lire.
 4. Caméra impossible (refus, pas de caméra, page hors HTTPS) : message d'erreur.
 
-Aucune requête serveur. Le serveur vérifie la carte à l'enregistrement du formulaire.
+La carte elle-même est vérifiée ensuite par le serveur, pas ici.
 Lib : BaseBillet/static/commun/js/qr-scanner.min.js (+ son worker, dans le même dossier).
 -->
 <div id="{{ widget.attrs.id }}-qr-scan"
@@ -80,9 +84,9 @@ Lib : BaseBillet/static/commun/js/qr-scanner.min.js (+ son worker, dans le même
     const zone_de_message = document.getElementById("{{ widget.attrs.id }}-qr-message");
 
     // Le chemin de l'adresse doit être /qr/<uuid>/ ou /<uuid>/ (barre finale facultative).
-    // Le groupe 1 capture les 8 premiers caractères de l'UUID : c'est le numéro imprimé.
-    // / The URL path must be /qr/<uuid>/ or /<uuid>/. Group 1 = the printed number.
-    const motif_chemin_de_carte = /^\/(?:qr\/)?([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/?$/i;
+    // Le groupe 1 capture l'UUID du QR code.
+    // / The URL path must be /qr/<uuid>/ or /<uuid>/. Group 1 = the QR code uuid.
+    const motif_chemin_de_carte = /^\/(?:qr\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
 
     // Le scanner est créé au premier clic : pas de demande d'accès caméra au chargement.
     // / The scanner is created on first click: no camera prompt on page load.
@@ -113,10 +117,9 @@ Lib : BaseBillet/static/commun/js/qr-scanner.min.js (+ son worker, dans le même
         afficher_la_camera(false);
     }
 
-    function extraire_le_numero_de_carte(texte_lu) {
-        // Renvoie le numéro imprimé (8 caractères, majuscules), ou null si ce n'est
-        // pas le QR code d'une carte.
-        // / Returns the printed number, or null if it is not a card QR code.
+    function extraire_l_uuid_de_la_carte(texte_lu) {
+        // Renvoie l'UUID du QR code, ou null si ce n'est pas le QR code d'une carte.
+        // / Returns the QR code uuid, or null if it is not a card QR code.
         let adresse_lue;
         try {
             adresse_lue = new URL(texte_lu);
@@ -127,14 +130,30 @@ Lib : BaseBillet/static/commun/js/qr-scanner.min.js (+ son worker, dans le même
         if (!correspondance) {
             return null;
         }
-        return correspondance[1].toUpperCase();
+        return correspondance[1];
     }
 
-    function quand_un_qr_code_est_lu(resultat_du_scan) {
-        const texte_lu = resultat_du_scan.data;
-        const numero_de_carte = extraire_le_numero_de_carte(texte_lu);
+    async function chercher_le_numero_imprime(uuid_de_la_carte) {
+        // Le serveur connaît le vrai numéro. Carte inconnue ici, ou serveur muet :
+        // on prend le début de l'UUID.
+        // / The server knows the real number; otherwise use the start of the uuid.
+        const numero_deduit = uuid_de_la_carte.slice(0, 8).toUpperCase();
+        try {
+            const reponse = await fetch("/my_account/admin_numero_de_la_carte/?qrcode_uuid=" + uuid_de_la_carte);
+            if (!reponse.ok) {
+                return numero_deduit;
+            }
+            return (await reponse.text()).trim();
+        } catch (erreur_reseau) {
+            return numero_deduit;
+        }
+    }
 
-        if (numero_de_carte === null) {
+    async function quand_un_qr_code_est_lu(resultat_du_scan) {
+        const texte_lu = resultat_du_scan.data;
+        const uuid_de_la_carte = extraire_l_uuid_de_la_carte(texte_lu);
+
+        if (uuid_de_la_carte === null) {
             // Pas une carte : on le dit une fois, la caméra continue de lire.
             // / Not a card: say it once, the camera keeps reading.
             if (texte_lu !== dernier_texte_refuse) {
@@ -144,6 +163,11 @@ Lib : BaseBillet/static/commun/js/qr-scanner.min.js (+ son worker, dans le même
             return;
         }
 
+        // La caméra s'éteint AVANT la requête : sinon elle relit la même carte pendant
+        // l'attente, et envoie plusieurs requêtes.
+        // / Stop the camera BEFORE the request, or the same card is read again.
+        eteindre_la_camera();
+        const numero_de_carte = await chercher_le_numero_imprime(uuid_de_la_carte);
         champ_numero_de_carte.value = numero_de_carte;
 
         // Unfold (warn_unsaved_form) écoute l'événement « input » pour savoir que le
@@ -151,7 +175,6 @@ Lib : BaseBillet/static/commun/js/qr-scanner.min.js (+ son worker, dans le même
         // / Unfold listens to "input" to detect changes; setting .value emits nothing.
         champ_numero_de_carte.dispatchEvent(new Event("input", {bubbles: true}));
 
-        eteindre_la_camera();
         zone_de_message.textContent = conteneur_du_scanner.dataset.texteNumeroRempli + " " + numero_de_carte;
     }
 
@@ -185,4 +208,8 @@ Lib : BaseBillet/static/commun/js/qr-scanner.min.js (+ son worker, dans le même
     });
 
     bouton_arreter.addEventListener("click", eteindre_la_camera);
+
+    // htmx retire ce champ de la page (carte liée) : la caméra ne doit pas rester allumée.
+    // / htmx removes this field from the page: do not leave the camera on.
+    conteneur_du_scanner.addEventListener("htmx:beforeCleanupElement", eteindre_la_camera);
 </script>

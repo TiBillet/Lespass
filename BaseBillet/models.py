@@ -1654,7 +1654,7 @@ class Product(models.Model):
         blank=True,
         null=True,
         related_name="products_pos",
-        verbose_name=_("POS category"),
+        verbose_name=_("Product category"),
         help_text=_("Display category on the POS interface."),
     )
     couleur_texte_pos = models.CharField(

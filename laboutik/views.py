@@ -267,7 +267,7 @@ from laboutik.permissions import (
     HasResponsableCaisseEnSession,
 )
 from laboutik.carte_primaire_ancien_fedow import (
-    declarer_la_carte_primaire_a_l_ancien_fedow,
+    declarer_la_carte_du_responsable_sans_bloquer,
 )
 from laboutik.session_caisse import (
     fermer_la_session_de_caisse,
@@ -460,8 +460,6 @@ def _construire_state(point_de_vente=None, responsable=None, user=None):
         state["accepte_especes"] = point_de_vente.accepte_especes
         state["accepte_carte_bancaire"] = point_de_vente.accepte_carte_bancaire
         state["accepte_cheque"] = point_de_vente.accepte_cheque
-        state["accepte_commandes"] = point_de_vente.accepte_commandes
-        state["service_direct"] = point_de_vente.service_direct
         state["monnaie_principale_name"] = "TestCoin"
         # passageModeGerant : autorise le caissier à basculer en mode gérant
         # passageModeGerant: allows the cashier to switch to manager mode
@@ -1670,40 +1668,6 @@ def _tag_de_la_carte_qui_signe(request):
     if carte is None:
         return ""
     return carte.tag_id
-
-
-def _declarer_la_carte_du_responsable_sans_bloquer(responsable):
-    """
-    Déclare la carte du responsable à l'ancien Fedow, sans bloquer l'ouverture.
-    / Declares the manager's card to the old Fedow, without blocking the opening.
-
-    LOCALISATION : laboutik/views.py
-
-    Appelée à l'ouverture PAR LA LISTE. La carte d'un responsable peut avoir été
-    liée APRÈS la création du responsable (ou remplacée après une perte) : elle
-    n'est alors pas déclarée primaire chez l'ancien Fedow, qui refuserait les
-    débits FED et les vidages qu'elle signe. La déclaration est idempotente
-    (réponse 208 si déjà faite).
-    Une erreur ne bloque pas : on ouvre par la liste sans avoir besoin de Fedow.
-    Elle part dans le journal.
-    Le badge, lui, ne déclare rien : une carte posée que Fedow ne confirme pas
-    (carte perdue, VOID) doit être refusée.
-    / Called on opening BY THE LIST. Idempotent. Never blocks. The badge path never
-      declares: an unconfirmed tapped card must be refused.
-
-    :param responsable: ResponsableCaisse
-    """
-    carte_du_responsable = responsable.carte_primaire()
-    if carte_du_responsable is None:
-        return
-    try:
-        declarer_la_carte_primaire_a_l_ancien_fedow(carte_du_responsable)
-    except Exception as erreur_de_l_ancien_fedow:
-        logger.error(
-            f"Ouverture par la liste : carte {carte_courte(carte_du_responsable.number)} "
-            f"du responsable {uuid_court(responsable.uuid)} non déclarée à l'ancien Fedow : "
-            f"{type(erreur_de_l_ancien_fedow).__name__} {erreur_de_l_ancien_fedow}"
-        )
 
 
 def obtenir_wallet_carte_depuis_fedow(carte):
@@ -4239,7 +4203,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # La carte du responsable doit pouvoir signer les débits FED et les
         # vidages sur l'ancien Fedow (voir _tag_de_la_carte_qui_signe).
         # / The manager's card must be able to sign on the old Fedow.
-        _declarer_la_carte_du_responsable_sans_bloquer(responsable)
+        declarer_la_carte_du_responsable_sans_bloquer(responsable)
 
         type_app = serializer.validated_data["type_app"]
         return self._ouvrir_et_rediriger_vers_le_premier_point_de_vente(
@@ -4317,13 +4281,14 @@ class CaisseViewSet(viewsets.ViewSet):
         state = _construire_state(pv, responsable, user=request.user)
 
         # --- Un seul ecran de vente pour tous les modes ---
-        # Le gabarit lit pv.service_direct : en mode restaurant, il ajoute la
+        # Le gabarit lit pv.est_un_restaurant : pour un restaurant, il ajoute la
         # grille des tables et son CSS. Seul le titre change ici.
-        # / One sales screen for every mode: the template reads pv.service_direct.
+        # / One sales screen for every type: the template reads pv.est_un_restaurant.
         template_name = "laboutik/views/common_user_interface.html"
-        titre_page = _("Resto")
-        if pv.service_direct:
-            titre_page = _("Service direct")
+        est_un_restaurant = pv.comportement == PointDeVente.RESTAURANT
+        titre_page = _("Service direct")
+        if est_un_restaurant:
+            titre_page = _("Resto")
 
         # Une table est choisie → l'ecran restaurant reste, sans la grille, avec
         # le bandeau de la table en tete du ticket (partial/_addition_de_table.html).
@@ -4418,7 +4383,7 @@ class CaisseViewSet(viewsets.ViewSet):
             "name": pv.name,
             "icon": pv.icon or "",
             "comportement": pv.comportement,
-            "service_direct": pv.service_direct,
+            "est_un_restaurant": est_un_restaurant,
             "afficher_les_prix": pv.afficher_les_prix,
             "articles": articles,
         }
@@ -4430,7 +4395,7 @@ class CaisseViewSet(viewsets.ViewSet):
         # --- Tables (mode restaurant) ---
         # --- Tables (restaurant mode) ---
         tables_list = []
-        if pv.accepte_commandes:
+        if est_un_restaurant:
             tables_qs = (
                 Table.objects.filter(archive=False)
                 .select_related("categorie")
@@ -20307,6 +20272,7 @@ class ArticlePanelViewSet(viewsets.ViewSet):
             "valeurs_saisies": valeurs_saisies,
             "type_direct": PointDeVente.DIRECT,
             "type_billetterie": PointDeVente.BILLETTERIE,
+            "type_restaurant": PointDeVente.RESTAURANT,
             "icones": ICON_POS,
             "url_retour": f"/laboutik/article-panel/{product.uuid}/points-de-vente/",
             "erreur_feedback": erreur_feedback,

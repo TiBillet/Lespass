@@ -493,7 +493,7 @@ style (couleur, puces, marges), comme pour les intros V2.
 | `pages/templates/pages/classic/vues/accueil.html` | `config.long_description` | dans `<p class="lead">` |
 | `pages/templates/pages/classic/vues/adhesions.html` | `product.long_description` | dans `<p class="card-text">` |
 | `pages/templates/pages/classic/vues/compte/membership/membership_card.html` | `product.long_description` | dans `<p class="card-text">` |
-| `V2/vues/services.html`, `adhesions.html`, `reseau.html`, `agenda.html` | textes d'intro | `<div class="page-intro">` : structure correcte, mais gris et sans puces |
+| `V2/vues/adhesions.html`, `reseau.html`, `agenda.html` | textes d'intro | `<div class="page-intro">` : structure correcte, mais gris et sans puces |
 
 Autres points connus, laissés de côté :
 

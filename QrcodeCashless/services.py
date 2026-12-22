@@ -1,6 +1,6 @@
 """
-Services des cartes NFC : rapatriement depuis l'ancien Fedow.
-/ NFC card services: fetching cards from the old Fedow.
+Services des cartes NFC : rapatriement depuis l'ancien Fedow, liaison à une personne.
+/ NFC card services: fetching cards from the old Fedow, linking them to a person.
 
 LOCALISATION : QrcodeCashless/services.py
 
@@ -9,13 +9,16 @@ un miroir local. Une carte chargée chez Fedow (`import_cards`) n'existe pas enc
 ici : elle est rapatriée au premier scan, carte par carte, comme dans LaBoutik V1.
 Fedow n'a aucune route qui liste les cartes d'un lieu.
 
-Spec : TECH_DOC/SESSIONS/QRCODECASHLESS/CHANTIER-02-rapatriement-cartes-fedow.md
+Specs : TECH_DOC/SESSIONS/QRCODECASHLESS/CHANTIER-02-rapatriement-cartes-fedow.md
+et CHANTIER-05-lier-une-carte-depuis-l-admin.md
 """
 
 import logging
 import re
 
+from django.core.cache import cache
 from django.db import IntegrityError, connection, transaction
+from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 
 from AuthBillet.models import Wallet
@@ -28,8 +31,9 @@ from TiBillet.identifiants_pour_les_logs import carte_courte, uuid_court
 
 logger = logging.getLogger(__name__)
 
-# Un tag NFC : exactement 8 caractères hexadécimaux, en majuscules.
-# / An NFC tag: exactly 8 uppercase hexadecimal characters.
+# Un tag NFC : exactement 8 caractères hexadécimaux, en majuscules. Le numéro imprimé
+# sur la carte a le même format.
+# / An NFC tag: exactly 8 uppercase hexadecimal characters. Same for the printed number.
 MOTIF_TAG_NFC = re.compile(r"^[0-9A-F]{8}$")
 
 
@@ -66,6 +70,22 @@ class CarteDUnLieuNonMigre(Exception):
     message_pour_l_ecran = _(
         "Cette carte vient d'un lieu qui n'utilise pas encore le nouveau moteur TiBillet."
     )
+
+
+class CarteNonLiable(Exception):
+    """
+    La carte ne peut pas être liée à cette personne. L'écran dit pourquoi.
+    / The card cannot be linked to this person. The screen says why.
+
+    LOCALISATION : QrcodeCashless/services.py
+
+    Levée par `verifier_la_carte_a_lier` et `lier_la_carte_par_numero`. Les écrans de
+    l'admin affichent `message_pour_l_ecran`.
+    """
+
+    def __init__(self, message_pour_l_ecran):
+        super().__init__(str(message_pour_l_ecran))
+        self.message_pour_l_ecran = message_pour_l_ecran
 
 
 def trouver_ou_rapatrier_la_carte(tag_id):
@@ -291,9 +311,8 @@ def relier_la_copie_locale_de_la_carte(fiche_fedow, utilisateur, ip="0.0.0.0"):
     / 1. Local card: link it. 2. Former holder on the copy: detach, then link.
       3. Missing in a V2 venue: build its copy. 4. Legacy: none.
 
-    APPELÉE PAR : `BaseBillet/views.py`, `ScanQrCode.link` (liaison par QR code),
-    `aligner_les_cartes_locales_sur_fedow` et `Administration/admin_tenant.py`,
-    `lier_la_carte_a_l_adherent_chez_fedow` (adhésion saisie dans l'admin).
+    APPELÉE PAR :
+    `aligner_les_cartes_locales_sur_fedow` et `terminer_la_liaison_de_la_carte`.
 
     :param fiche_fedow: fiche de la carte rendue par Fedow (CardValidator)
     :param utilisateur: TibilletUser à qui Fedow attribue la carte
@@ -369,7 +388,8 @@ def aligner_les_cartes_locales_sur_fedow(utilisateur, cartes_chez_fedow, ip="0.0
     / 1. Read Fedow's card list first. 2. Detach local cards Fedow no longer has.
       3. Link Fedow cards missing locally, even from a former holder.
 
-    APPELÉE PAR : `BaseBillet/views.py`, `ScanQrCode.link` et `MyAccount.list`.
+    APPELÉE PAR : `terminer_la_liaison_de_la_carte` et `BaseBillet/views.py`,
+    `MyAccount.list`.
     L'appelant ne la lance qu'avec une réponse de Fedow réussie : une liste vide veut
     dire « aucune carte », et détache donc toutes les cartes locales de la personne.
 
@@ -406,6 +426,311 @@ def aligner_les_cartes_locales_sur_fedow(utilisateur, cartes_chez_fedow, ip="0.0
         if deja_liee_en_local:
             continue
         relier_la_copie_locale_de_la_carte(fiche_fedow, utilisateur, ip=ip)
+
+
+def verifier_la_carte_a_lier(fedow_api, utilisateur, numero_de_carte):
+    """
+    Vérifie qu'une carte peut être liée à une personne, d'après son numéro imprimé.
+    N'écrit rien et ne lie rien.
+    / Checks that a card can be linked to a person, from its printed number. Read-only.
+
+    LOCALISATION : QrcodeCashless/services.py
+
+    Le portefeuille de la personne est déjà déclaré chez Fedow par l'appelant
+    (`fedow_api.wallet.get_or_create_wallet`).
+    / The caller has already declared the person's wallet on Fedow.
+
+    FLUX :
+    1. Le numéro a le bon format.
+    2. La personne n'a pas déjà une carte. Lu chez Fedow, sans cache.
+    3. Fedow connaît la carte, et elle est vierge (à personne).
+    4. Dans un lieu V2, une carte absente d'ici doit venir d'un lieu V2 : sinon la
+       caisse la refuserait, même liée.
+    / 1. Format. 2. No card yet. 3. Known and blank on Fedow. 4. V2 venue: V2 card only.
+
+    APPELÉE PAR : `BaseBillet/views.py` (`MyAccount.admin_verifier_une_carte` et
+    `admin_lier_une_carte`) et `Administration/admin_tenant.py`
+    (`MembershipAddForm.clean_card_number`).
+
+    :param fedow_api: FedowAPI du lieu courant
+    :param utilisateur: TibilletUser, avec son portefeuille
+    :param numero_de_carte: str, numéro imprimé, casse libre
+    :return: dict { "numero": numéro en majuscules, "lieu_d_origine": nom du lieu }
+    :raises CarteNonLiable: la carte ne peut pas être liée à cette personne
+    :raises FedowInjoignable: Fedow ne répond pas
+    """
+    # 1. Le format, avant tout appel réseau. / 1. Format, before any network call.
+    numero_propre = str(numero_de_carte or "").strip().upper()
+    if MOTIF_TAG_NFC.match(numero_propre) is None:
+        raise CarteNonLiable(
+            _("Le numéro de carte doit avoir 8 caractères : des chiffres et des lettres de A à F.")
+        )
+
+    try:
+        portefeuille = fedow_api.wallet.retrieve_by_signature(utilisateur).validated_data
+        carte_chez_fedow = fedow_api.NFCcard.card_number_retrieve(numero_propre)
+    except Exception as erreur_de_fedow:
+        logger.error(
+            f"Vérification de la carte {carte_courte(numero_propre)} pour "
+            f"{uuid_court(utilisateur.pk)} : Fedow injoignable : {erreur_de_fedow}"
+        )
+        raise FedowInjoignable(str(erreur_de_fedow))
+
+    # 2. Une seule carte par personne. / 2. One card per person.
+    if portefeuille.get("has_user_card"):
+        raise CarteNonLiable(_("Cette personne a déjà une carte."))
+
+    # 3. La carte existe et n'est à personne. / 3. The card exists and is blank.
+    if carte_chez_fedow is None:
+        raise CarteNonLiable(_("Numéro de carte inconnu."))
+    if not carte_chez_fedow["is_wallet_ephemere"]:
+        raise CarteNonLiable(_("Cette carte est déjà liée à une personne."))
+
+    # 4. Le lieu d'origine, seulement si la copie locale est à fabriquer.
+    # / 4. Venue of origin, only when the local copy has to be built.
+    copie_locale_existe = CarteCashless.objects.filter(number=numero_propre).exists()
+    if not copie_locale_existe and not lieu_en_moteur_legacy():
+        try:
+            _trouver_le_lieu_d_origine(
+                carte_chez_fedow, FedowConfig.get_solo(), numero_propre
+            )
+        except CarteDUnLieuNonMigre as refus:
+            raise CarteNonLiable(refus.message_pour_l_ecran)
+
+    return {
+        "numero": numero_propre,
+        "lieu_d_origine": carte_chez_fedow["origin"]["place"]["name"],
+    }
+
+
+def lier_la_carte_par_numero(fedow_api, utilisateur, numero_de_carte, admin, ip="0.0.0.0"):
+    """
+    Un admin lie une carte à une personne, d'après son numéro imprimé.
+    / An admin links a card to a person, from its printed number.
+
+    LOCALISATION : QrcodeCashless/services.py
+
+    JAMAIS dans un bloc transaction.atomic() : la liaison chez Fedow ne s'annule pas.
+    L'appelant a déjà lancé `verifier_la_carte_a_lier`.
+    / NEVER inside an atomic block. The caller has already checked the card.
+
+    FLUX :
+    1. Fedow lie la carte : l'argent présent dessus passe sur le compte.
+    2. Le solde gardé 10 secondes en cache est effacé : il date d'avant la liaison.
+    3. Fin de la liaison dans Lespass (`terminer_la_liaison_de_la_carte`).
+    4. La personne reçoit un mail.
+    Une fois la carte liée chez Fedow, plus rien ne lève d'exception : un problème
+    devient un avertissement pour l'écran, et une erreur dans le journal.
+    / 1. Fedow links. 2. Drop the cached balance. 3. Finish in Lespass. 4. Email.
+      Once linked on Fedow, nothing raises: problems become warnings.
+
+    APPELÉE PAR : `BaseBillet/views.py`, `MyAccount.admin_lier_une_carte`, et
+    `Administration/admin_tenant.py`, `lier_la_carte_de_l_adhesion`.
+
+    :param admin: TibilletUser qui lie la carte (pour le journal)
+    :param ip: str, IP de la requête
+    :return: liste des avertissements à afficher (vide si tout va bien)
+    :raises CarteNonLiable: Fedow n'a pas lié la carte
+    """
+    numero_propre = str(numero_de_carte).strip().upper()
+
+    # 1. La liaison chez Fedow. / 1. The link on Fedow.
+    try:
+        fiche_de_la_carte = fedow_api.NFCcard.linkwallet_card_number(
+            user=utilisateur, card_number=numero_propre
+        )
+    except Exception as erreur_de_liaison:
+        # La réponse a pu se perdre, ou le formulaire partir deux fois : la carte est
+        # alors déjà à cette personne, et on continue.
+        # / Lost answer or double submit: the card is already theirs, go on.
+        fiche_de_la_carte = _fiche_de_la_carte_de_la_personne(
+            fedow_api, utilisateur, numero_propre
+        )
+        if fiche_de_la_carte is None:
+            logger.error(
+                f"Carte {carte_courte(numero_propre)} NON liée chez Fedow à "
+                f"{uuid_court(utilisateur.pk)} : {erreur_de_liaison}"
+            )
+            raise CarteNonLiable(
+                _("La carte n'a pas pu être liée. Vérifiez les cartes de cette personne, puis réessayez.")
+            )
+        logger.warning(
+            f"Carte {carte_courte(numero_propre)} déjà liée à {uuid_court(utilisateur.pk)} "
+            f"chez Fedow : {erreur_de_liaison}"
+        )
+
+    # 2. Le solde en cache. / 2. The cached balance.
+    cache.delete(f"wallet_user_{utilisateur.wallet.uuid}")
+
+    # 3. La fin de la liaison. / 3. Finish the link.
+    avertissements = terminer_la_liaison_de_la_carte(
+        fedow_api, utilisateur, fiche_de_la_carte, ip=ip
+    )
+    logger.info(
+        f"Carte {carte_courte(numero_propre)} liée à {uuid_court(utilisateur.pk)} "
+        f"par l'admin {uuid_court(admin.pk)}"
+    )
+
+    # 4. Le mail. / 4. The email.
+    try:
+        _prevenir_la_personne_par_mail(utilisateur, numero_propre)
+    except Exception as erreur_de_mail:
+        logger.error(
+            f"Carte {carte_courte(numero_propre)} liée à {uuid_court(utilisateur.pk)}, "
+            f"mail non envoyé : {erreur_de_mail}"
+        )
+        avertissements.append(_("Le mail qui prévient la personne n'a pas pu partir."))
+
+    return avertissements
+
+
+def _fiche_de_la_carte_de_la_personne(fedow_api, utilisateur, numero_propre):
+    """
+    La fiche de la carte si elle est déjà à cette personne chez Fedow, sinon None.
+    None aussi si Fedow ne répond pas : l'appelant garde son erreur d'origine.
+    / The card record if it already belongs to this person on Fedow, else None.
+
+    LOCALISATION : QrcodeCashless/services.py
+    """
+    try:
+        cartes_de_la_personne = fedow_api.NFCcard.retrieve_card_by_signature(utilisateur)
+    except Exception as erreur_de_lecture:
+        logger.warning(
+            f"Lecture des cartes de {uuid_court(utilisateur.pk)} impossible : {erreur_de_lecture}"
+        )
+        return None
+
+    for fiche_fedow in cartes_de_la_personne:
+        if fiche_fedow["number_printed"].upper() == numero_propre:
+            return fiche_fedow
+    return None
+
+
+def _prevenir_la_personne_par_mail(utilisateur, numero_propre):
+    """
+    Demande l'envoi du mail « La carte ... a été liée à votre compte ».
+    / Queues the "card linked to your account" email.
+
+    LOCALISATION : QrcodeCashless/services.py
+
+    La langue est celle du lieu, pas celle de l'admin qui clique.
+    / Written in the venue's language, not the admin's.
+    """
+    from BaseBillet.models import Configuration
+    from BaseBillet.tasks import send_email_generique
+
+    configuration = Configuration.get_solo()
+    with translation.override(configuration.language):
+        texte_du_mail = translation.gettext(
+            "La carte %(numero)s a été liée à votre compte %(email)s "
+            "par un·e administrateur·ice du lieu %(lieu)s."
+        ) % {
+            "numero": numero_propre,
+            "email": utilisateur.email,
+            "lieu": configuration.organisation,
+        }
+        contexte_du_mail = {
+            "title": translation.gettext("Une carte a été liée à votre compte"),
+            "username": utilisateur.first_name,
+            "main_text": texte_du_mail,
+        }
+    send_email_generique.delay(context=contexte_du_mail, email=utilisateur.email)
+
+
+def terminer_la_liaison_de_la_carte(fedow_api, utilisateur, fiche_fedow, ip="0.0.0.0"):
+    """
+    Fin de liaison, une fois la carte liée chez Fedow. Ne lève jamais d'exception.
+    / Finishes a link once Fedow has linked the card. Never raises.
+
+    LOCALISATION : QrcodeCashless/services.py
+
+    FLUX :
+    1. Les cartes locales s'alignent sur Fedow : une ancienne carte détachée chez Fedow
+       sans passer par Lespass (VOID de la caisse V1) bloquerait la liaison locale.
+    2. La copie locale de la carte porte la personne. La caisse V2 lit cette copie.
+    3. Les adhésions prises en caisse avec cette carte anonyme passent sur le compte.
+    4. Si la personne est responsable de caisse ici, sa carte est déclarée carte
+       primaire à l'ancien Fedow.
+    / 1. Align local cards. 2. Link the local copy. 3. Anonymous memberships.
+      4. Register manager: declare the primary card.
+
+    ATTENTION : `fiche_fedow["is_primary"]` ne sert pas ici. Après une liaison, Fedow le
+    calcule pour le lieu d'origine de la carte, pas pour le lieu courant.
+    / WARNING: is_primary concerns the card's venue of origin, not the current venue.
+
+    APPELÉE PAR : `lier_la_carte_par_numero` (admin) et `BaseBillet/views.py`,
+    `ScanQrCode.lier` (QR code).
+
+    :param fiche_fedow: fiche de la carte rendue par Fedow (CardValidator)
+    :return: liste des avertissements (textes traduits), vide si tout va bien
+    """
+    from BaseBillet.models import Membership
+    from laboutik.carte_primaire_ancien_fedow import (
+        declarer_la_carte_du_responsable_sans_bloquer,
+    )
+    from laboutik.models import ResponsableCaisse
+
+    avertissements = []
+    numero_de_la_carte = fiche_fedow["number_printed"].upper()
+
+    # 1. Aligner les cartes locales. / 1. Align the local cards.
+    try:
+        cartes_de_la_personne = fedow_api.NFCcard.retrieve_card_by_signature(utilisateur)
+        aligner_les_cartes_locales_sur_fedow(utilisateur, cartes_de_la_personne, ip=ip)
+    except Exception as erreur_alignement:
+        logger.error(
+            f"Divergence Fedow/Lespass sur les cartes de {uuid_court(utilisateur.pk)} : "
+            f"alignement local impossible ({erreur_alignement})."
+        )
+
+    # 2. La copie locale. / 2. The local copy.
+    try:
+        relier_la_copie_locale_de_la_carte(fiche_fedow, utilisateur, ip=ip)
+    except Exception as erreur_liaison_locale:
+        # INCOHERENCE : Fedow a accepté la liaison, la base locale la refuse. Le point
+        # de vente lit la version LOCALE : à remonter, pas seulement à journaliser.
+        # / INCONSISTENCY: Fedow accepted, local refused. The POS reads the local one.
+        logger.error(
+            f"Divergence Fedow/Lespass sur la carte {carte_courte(numero_de_la_carte)} : liee cote "
+            f"Fedow pour {uuid_court(utilisateur.pk)}, refusee cote Lespass ({erreur_liaison_locale}). "
+            f"Le point de vente utilisera le proprietaire LOCAL."
+        )
+        avertissements.append(
+            _("La carte est liée, mais la caisse ne la reconnaît pas encore. Contactez l'équipe TiBillet.")
+        )
+
+    # 3. Les adhésions prises en caisse avec cette carte, avant qu'elle ait un compte.
+    # / 3. Memberships taken at the POS with this card, before it had an account.
+    try:
+        adhesions_anonymes = Membership.objects.filter(
+            user__isnull=True, card_number=numero_de_la_carte
+        )
+        for adhesion in adhesions_anonymes:
+            adhesion.user = utilisateur
+            adhesion.first_name = utilisateur.first_name
+            adhesion.last_name = utilisateur.last_name
+            adhesion.save()
+    except Exception as erreur_adhesions:
+        logger.error(
+            f"Carte {carte_courte(numero_de_la_carte)} liée à {uuid_court(utilisateur.pk)}, "
+            f"adhésions anonymes non rattachées : {erreur_adhesions}"
+        )
+        avertissements.append(
+            _("Les adhésions prises avec cette carte n'ont pas pu être rattachées au compte.")
+        )
+
+    # 4. La carte primaire, seulement pour un responsable de caisse de ce lieu.
+    # / 4. The primary card, only for a register manager of this venue.
+    responsable = ResponsableCaisse.objects.filter(user_id=utilisateur.pk).first()
+    if responsable is not None:
+        carte_primaire_declaree = declarer_la_carte_du_responsable_sans_bloquer(responsable)
+        if not carte_primaire_declaree:
+            avertissements.append(
+                _("Cette personne est responsable de caisse, mais sa carte n'a pas pu être "
+                  "déclarée comme carte primaire. Enregistrez de nouveau sa fiche de responsable de caisse.")
+            )
+
+    return avertissements
 
 
 def _trouver_le_lieu_d_origine(fiche_fedow, fedow_config, tag_id):

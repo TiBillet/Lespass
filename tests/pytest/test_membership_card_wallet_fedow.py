@@ -10,7 +10,7 @@ FLUX TESTE :
 1. L'admin cree une adhesion via le formulaire admin (email + numero de carte).
 2. `MembershipAddForm.clean_card_number()` verifie la carte chez Fedow
    (elle doit exister et avoir un wallet ephemere).
-3. `MembershipAddForm.save()` appelle `fedowAPI.NFCcard.linkwallet_card_number()`
+3. Après le commit, `lier_la_carte_de_l_adhesion` appelle `linkwallet_card_number()`
    qui lie la carte au wallet de l'utilisateur chez Fedow.
 4. On verifie chez Fedow que le wallet de l'utilisateur a bien la carte
    (`has_user_card`) et que la carte n'est plus ephemere.
@@ -129,7 +129,7 @@ def test_carte_liee_au_wallet_via_formulaire_admin_avec_verif_fedow(
     # / FREE payment + empty contribution: no payment needed, we only
     # test the card → wallet link.
     # django_capture_on_commit_callbacks(execute=True) : le lien de la carte
-    # est differe par transaction.on_commit (voir MembershipAddForm.save) et
+    # est differe par transaction.on_commit (voir MembershipAdmin.save_model) et
     # le test tourne dans une transaction rollbackee — sans cette fixture,
     # le callback ne s'executerait jamais.
     # / The card link is deferred via transaction.on_commit and the test runs
@@ -457,7 +457,7 @@ def test_carte_deja_liee_a_ce_membre_double_envoi_simple_avertissement(tenant, c
     no error log, only a warning.
     """
     import logging
-    from Administration.admin_tenant import lier_la_carte_a_l_adherent_chez_fedow
+    from QrcodeCashless.services import lier_la_carte_par_numero
 
     suffixe = uuid_module.uuid4().hex[:8]
     utilisateur = _membre_avec_wallet_fedow(tenant, f"jturbeaux+cartedouble{suffixe}@pm.me")
@@ -473,7 +473,7 @@ def test_carte_deja_liee_a_ce_membre_double_envoi_simple_avertissement(tenant, c
         # Seconde requete : Fedow refuse, la carte n'est plus libre.
         # / Second request: Fedow refuses, the card is no longer free.
         with caplog.at_level(logging.WARNING):
-            lier_la_carte_a_l_adherent_chez_fedow(FedowAPI(), utilisateur, numero_carte)
+            lier_la_carte_par_numero(FedowAPI(), utilisateur, numero_carte, admin=utilisateur)
 
         carte_chez_fedow = FedowAPI().NFCcard.card_number_retrieve(numero_carte)
         assert f"{carte_chez_fedow.get('wallet_uuid')}" == f"{utilisateur.wallet.uuid}"
@@ -494,12 +494,12 @@ def test_carte_deja_liee_a_ce_membre_double_envoi_simple_avertissement(tenant, c
 def test_carte_liee_a_un_autre_membre_alerte_sans_planter(tenant, caplog):
     """
     La carte appartient deja a un AUTRE membre chez Fedow. La liaison est refusee :
-    pas d'exception (l'adhesion est deja enregistree), mais une erreur journalisee,
+    `CarteNonLiable` (l'adhesion admin l'attrape et l'affiche), et une erreur journalisee,
     parce qu'une adhesion se retrouve sans sa carte.
-    / The card belongs to ANOTHER member: no exception, but an error is logged.
+    / The card belongs to ANOTHER member: refused, and an error is logged.
     """
     import logging
-    from Administration.admin_tenant import lier_la_carte_a_l_adherent_chez_fedow
+    from QrcodeCashless.services import CarteNonLiable, lier_la_carte_par_numero
 
     suffixe = uuid_module.uuid4().hex[:8]
     premier_membre = _membre_avec_wallet_fedow(tenant, f"jturbeaux+carteA{suffixe}@pm.me")
@@ -512,7 +512,8 @@ def test_carte_liee_a_un_autre_membre_alerte_sans_planter(tenant, caplog):
         FedowAPI().NFCcard.linkwallet_card_number(user=premier_membre, card_number=numero_carte)
 
         with caplog.at_level(logging.WARNING):
-            lier_la_carte_a_l_adherent_chez_fedow(FedowAPI(), second_membre, numero_carte)
+            with pytest.raises(CarteNonLiable):
+                lier_la_carte_par_numero(FedowAPI(), second_membre, numero_carte, admin=second_membre)
 
         # La carte reste au premier membre. / The card stays with the first member.
         carte_chez_fedow = FedowAPI().NFCcard.card_number_retrieve(numero_carte)

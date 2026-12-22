@@ -88,7 +88,7 @@ def salle(lieu):
     jus = creer_un_article_de_caisse("jus", prix_en_euros="3.50", taux_tva="20.00")
     point_de_vente = creer_un_point_de_vente([biere.produit, jus.produit])
     PointDeVente.objects.filter(pk=point_de_vente.pk).update(
-        service_direct=False, accepte_commandes=True
+        comportement=PointDeVente.RESTAURANT
     )
     point_de_vente.refresh_from_db()
     table = Table.objects.create(name=f"Table NFC {uuid_module.uuid4().hex[:6]}")

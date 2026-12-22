@@ -51,11 +51,11 @@
 # UN SEUL ECRAN DE VENTE, SERVICE DIRECT ET RESTAURANT :
 # ------------------------------------------------------
 # Ce gabarit est rendu par CaisseViewSet.point_de_vente (laboutik/views.py) pour
-# tous les points de vente. Seul pv.service_direct change ce qui s'affiche.
+# tous les points de vente. Seul pv.est_un_restaurant change ce qui s'affiche.
 # Tout le reste (mode edition, marqueur « articles modifies », alertes
 # d'impression) est commun : l'ajouter ici le donne aux deux modes.
 #
-# Mode restaurant (pv.service_direct faux) :
+# Mode restaurant (point de vente de type Restaurant, pv.est_un_restaurant vrai) :
 # 1. L'ecran de vente est construit, comme en service direct.
 # 2. Sans id_table : par-dessus, sous l'en-tete, la grille des tables
 #    (cotton/tables_definition.html, sous afficher_la_grille_des_tables). Sauf a la
@@ -70,7 +70,7 @@
 # Ils portent les touches par moyen de paiement, Check carte, CB / Especes et Table.
 # Ces touches sont cachees en attendant la suite du mode resto. L'addition d'une
 # table s'encaisse avec le bouton de son bandeau (partial/_addition_de_table.html).
-# / One sales screen for direct service and restaurant: only pv.service_direct
+# / One sales screen for direct service and restaurant: only pv.est_un_restaurant
 # / changes the table grid and its CSS. Everything else is shared.
 {% endcomment %}
 {% block content %}
@@ -128,7 +128,7 @@ Structure en 3 colonnes sur desktop :
 		- responsable : Nom du responsable de caisse (affichage, non lu par le serveur)
 		  Le responsable qui encaisse est lu dans la SESSION par le serveur, jamais ici.
 		- tag_id (nfc-tag-id) : ID de la carte client (pour paiement NFC)
-		- comportement : Mode d'interface du point de vente (D=direct, V=avance)
+		- comportement : Mode d'interface du point de vente (D=direct, T=billetterie, V=restaurant)
 		- total (addition-total) : Montant total de la commande en centimes
 		- moyen_paiement (addition-moyen-paiement) : Type de paiement choisi
 		- hostname_client : Nom de l'appareil client
@@ -227,7 +227,7 @@ Contient un message d'erreur et un bouton de retour pour fermer l'overlay.
     {# vente en pause reprise au comptoir. Calcul : afficher_la_grille_des_tables, #}
     {# CaisseViewSet.point_de_vente.                                               #}
     {# / Table grid, restaurant mode only: no chosen table, no resumed sale.       #}
-    {% if not pv.service_direct and afficher_la_grille_des_tables %}
+    {% if pv.est_un_restaurant and afficher_la_grille_des_tables %}
       <c-tables-definition />
     {% endif %}
     <!-- Indicateur WebSocket (CSS + JS) — charge en fin de page pour que le DOM soit pret
@@ -248,7 +248,7 @@ Contient un message d'erreur et un bouton de retour pour fermer l'overlay.
   {# Mode restaurant : defilement du ticket et grille des tables.          #}
   {# Pas en service direct, pour ne pas changer sa mise en page.           #}
   {# / Restaurant mode only: ticket scrolling and table grid.              #}
-  {% if not pv.service_direct %}
+  {% if pv.est_un_restaurant %}
     <link rel="stylesheet" href="{% static 'css/restaurant_interface.css' %}" />
   {% endif %}
 {% endblock css %}

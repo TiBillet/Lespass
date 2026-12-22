@@ -1890,6 +1890,29 @@ class QrCodeScanPayNfcValidator(serializers.Serializer):
 #         return event
 
 
+class NumeroDeCarteSerializer(serializers.Serializer):
+    """
+    Le numéro de carte tapé sur la fiche d'une personne, dans l'admin.
+    / The card number typed on a person's admin page.
+
+    LOCALISATION : BaseBillet/validators.py
+    Utilisé par : BaseBillet/views.py, MyAccount.admin_verifier_une_carte et
+    MyAccount.admin_lier_une_carte.
+
+    Le format (8 hexadécimaux) est contrôlé par `verifier_la_carte_a_lier`
+    (QrcodeCashless/services.py), commun avec le formulaire d'adhésion.
+    / The format is checked by the shared service.
+    """
+    numero_de_carte = serializers.CharField(
+        max_length=20,
+        error_messages={
+            "required": _("Entrez le numéro imprimé sur la carte."),
+            "blank": _("Entrez le numéro imprimé sur la carte."),
+            "max_length": _("Le numéro de carte doit avoir 8 caractères : des chiffres et des lettres de A à F."),
+        },
+    )
+
+
 class PaiementHorsLigneSerializer(serializers.Serializer):
     """
     Valide les données d'un paiement hors-ligne (espèces, chèque, virement).

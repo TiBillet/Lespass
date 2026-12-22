@@ -965,7 +965,7 @@ def compte_pour_produit(produit, comptes_du_plan_par_defaut=None, monnaie_de_la_
         )
     if produit.methode_caisse in METHODES_CAISSE_QUI_EXIGENT_UNE_CATEGORIE:
         raise CompteComptableManquant(
-            f"Le produit « {produit.name} » n'a pas de catégorie de caisse reliée à "
+            f"Le produit « {produit.name} » n'a pas de catégorie de produit reliée à "
             f"un compte."
         )
 
@@ -1474,7 +1474,7 @@ def ce_qui_manque_pour_exporter():
                 {
                     "phrase": gettext(
                         "Le produit « %(nom)s » est vendu, mais il n'a pas de "
-                        "compte. Rangez-le dans une catégorie de caisse reliée à un "
+                        "compte. Rangez-le dans une catégorie de produit reliée à un "
                         "compte."
                     )
                     % {"nom": produit.name},

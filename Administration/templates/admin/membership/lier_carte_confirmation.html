@@ -1,0 +1,37 @@
+{% load i18n %}
+{# CONFIRMATION AVANT DE LIER UNE CARTE, ou raison du refus. #}
+{# / Confirmation before linking a card, or the refusal reason. #}
+{# LOCALISATION : Administration/templates/admin/membership/lier_carte_confirmation.html #}
+{# Rendu par : BaseBillet/views.py, MyAccount.admin_verifier_une_carte #}
+{# Affiché dans : #lier-carte-confirmation (admin/membership/wallet_info.html) #}
+{# Le bouton poste le numéro VÉRIFIÉ (hx-vals), pas le champ, qui a pu changer depuis. #}
+{# / The button posts the CHECKED number, not the field, which may have changed. #}
+{% if message_d_erreur %}
+    <p role="alert" data-testid="lier-carte-refus"
+       style="padding: 10px 14px; border-radius: 6px; background-color: #fee2e2; color: #991b1b;">{{ message_d_erreur }}</p>
+{% else %}
+    <div data-testid="lier-carte-confirmation" style="padding: 14px; border-radius: 6px; border: 1px solid #9ca3af;">
+        <p>
+            {% blocktranslate trimmed with email=personne.email %}
+                Lier la carte <strong>{{ numero }}</strong> (lieu d'origine : {{ lieu_d_origine }})
+                au compte <strong>{{ email }}</strong> ?
+            {% endblocktranslate %}
+        </p>
+        <p style="margin-top: 8px;">
+            {% translate "L'argent présent sur cette carte sera versé sur le compte. La personne recevra un mail." %}
+        </p>
+        <button type="button"
+                class="border font-medium px-3 py-2 rounded-default text-center whitespace-nowrap bg-primary-600 border-transparent text-white"
+                style="margin-top: 12px;"
+                hx-post="/my_account/{{ personne.pk }}/admin_lier_une_carte/"
+                hx-vals='{"numero_de_carte": "{{ numero }}"}'
+                hx-params="numero_de_carte"
+                hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                hx-target="#fiche-tirelire"
+                hx-swap="outerHTML"
+                hx-disabled-elt="this"
+                data-testid="lier-carte-confirmer">
+            {% translate "Lier cette carte" %}
+        </button>
+    </div>
+{% endif %}

@@ -402,7 +402,7 @@ def _construire_sections_modules(request):
                         "permission": admin_permission,
                     },
                     {
-                        "title": _("Carousel"),
+                        "title": _("Carrousels"),
                         "icon": "photo_library",
                         "link": _safe_rev(
                             "staff_admin:BaseBillet_carrousel_changelist"
@@ -904,7 +904,7 @@ def _construire_sections_modules(request):
                 "collapsible": True,
                 "items": [
                     {
-                        "title": _("Produit ressources"),
+                        "title": _("Resources products"),
                         "icon": "chair",
                         "link": reverse_lazy("staff_admin:BaseBillet_resourceproduct_changelist"),
                         "permission": admin_permission,
@@ -1111,7 +1111,7 @@ def _construire_sections_modules(request):
                         "permission": admin_permission,
                     },
                     {
-                        "title": _("Initiative"),
+                        "title": _("Initiatives"),
                         "icon": "crowdsource",
                         "link": _safe_rev(
                             "staff_admin:crowds_initiative_changelist"

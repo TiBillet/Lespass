@@ -141,9 +141,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
 
         self.point_de_vente = PointDeVente.objects.create(
             name="Salle test addition",
-            comportement=PointDeVente.DIRECT,
-            service_direct=False,
-            accepte_commandes=True,
+            comportement=PointDeVente.RESTAURANT,
             accepte_especes=True,
             accepte_carte_bancaire=True,
             accepte_cheque=True,
@@ -208,9 +206,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
         / A 2nd point of sale, also selling the burger and the coffee."""
         terrasse = PointDeVente.objects.create(
             name="Terrasse test addition",
-            comportement=PointDeVente.DIRECT,
-            service_direct=False,
-            accepte_commandes=True,
+            comportement=PointDeVente.RESTAURANT,
             accepte_especes=True,
             accepte_carte_bancaire=True,
             accepte_cheque=True,

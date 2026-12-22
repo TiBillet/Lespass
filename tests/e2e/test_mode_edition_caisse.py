@@ -745,10 +745,10 @@ def test_une_autre_caisse_en_mode_edition_attend_terminer(
 # Écran restaurant : le même mode édition que le service direct
 # Restaurant screen: the same edit mode as direct service
 # --------------------------------------------------------------------------
-# « Restaurant » (seed create_test_pos_data) n'est pas en service direct : la caisse
+# « Restaurant » (seed create_test_pos_data) est de type Restaurant : la caisse
 # s'ouvre sous la grille des tables. Le gabarit est le même que celui du service
 # direct (views/common_user_interface.html) : il charge mode_edition.js.
-# / "Restaurant" has no direct service: the POS opens under the table grid.
+# / "Restaurant" has the Restaurant type: the POS opens under the table grid.
 
 NOM_DU_POINT_DE_VENTE_RESTAURANT = "Restaurant"
 

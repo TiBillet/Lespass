@@ -104,9 +104,7 @@ class TestClotureGarderOuAbandonner(FastTenantTestCase):
 
         self.salle = PointDeVente.objects.create(
             name="Salle test garder",
-            comportement=PointDeVente.DIRECT,
-            service_direct=False,
-            accepte_commandes=True,
+            comportement=PointDeVente.RESTAURANT,
             accepte_especes=True,
             accepte_carte_bancaire=True,
             accepte_cheque=True,

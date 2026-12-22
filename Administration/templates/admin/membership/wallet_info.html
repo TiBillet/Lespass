@@ -1,5 +1,28 @@
 {% load tibitags unfold %}
 {% load humanize i18n %}
+{# TIRELIRE D'UNE PERSONNE, sur sa fiche admin : cartes, soldes, transactions. #}
+{# / A person's wallet on their admin page: cards, balances, transactions. #}
+{# LOCALISATION : Administration/templates/admin/membership/wallet_info.html #}
+{# Rendu par : BaseBillet/views.py, MyAccount.rendre_la_tirelire_pour_l_admin #}
+{# Ce bloc est DANS le <form> de la fiche : aucun <form> ici, et des boutons type="button". #}
+{# / This block sits INSIDE the page's <form>: no nested <form>, only type="button". #}
+<div id="fiche-tirelire" data-testid="fiche-tirelire">
+
+{# Résultat d'une liaison de carte. / Result of a card link. #}
+<div aria-live="polite">
+    {% if message_de_reussite %}
+        <p role="status" data-testid="lier-carte-reussite"
+           style="padding: 10px 14px; margin-bottom: 12px; border-radius: 6px; background-color: #dcfce7; color: #166534;">{{ message_de_reussite }}</p>
+    {% endif %}
+    {% for avertissement in avertissements %}
+        <p role="alert" data-testid="lier-carte-avertissement"
+           style="padding: 10px 14px; margin-bottom: 12px; border-radius: 6px; background-color: #fef3c7; color: #92400e;">{{ avertissement }}</p>
+    {% endfor %}
+    {% if message_d_erreur %}
+        <p role="alert" data-testid="lier-carte-erreur"
+           style="padding: 10px 14px; margin-bottom: 12px; border-radius: 6px; background-color: #fee2e2; color: #991b1b;">{{ message_d_erreur }}</p>
+    {% endif %}
+</div>
 
 {% if cards %}
     <div class="border flex flex-col flex-grow overflow-hidden p-6 relative rounded-md shadow-sm dark:border-gray-800">
@@ -77,6 +100,38 @@
         <h2 class="bg-gray-50 border-b font-semibold mb-6 -mt-6 -mx-6 py-4 px-6 text-font-important-light dark:text-font-important-dark dark:border-gray-800 dark:bg-white/[.02]">
             {% translate "No card" %}
         </h2>
+        {% if fedow_a_repondu %}
+            {# LIER UNE CARTE. « Vérifier » remplit #lier-carte-confirmation, à part du champ : #}
+            {# le remplacer pendant la lecture d'un QR code laisserait la caméra allumée. #}
+            {# Entrée lance la vérification : sinon elle enregistrerait toute la fiche. #}
+            {# / Link a card. The confirmation has its own area; Enter checks the card instead #}
+            {# of submitting the whole admin page. #}
+            <div data-testid="lier-carte-formulaire"
+                 onkeydown="if (event.key === 'Enter' && event.target.id === 'lier-carte-numero') { event.preventDefault(); document.getElementById('lier-carte-verifier').click(); }">
+                <label for="lier-carte-numero" class="font-semibold text-sm" style="display: block; margin-bottom: 6px;">
+                    {% translate "Lier une carte : numéro imprimé sur la carte" %}
+                </label>
+                {{ champ_numero_de_carte }}
+                <button type="button" id="lier-carte-verifier"
+                        class="border font-medium px-3 py-2 rounded-default text-center whitespace-nowrap bg-primary-600 border-transparent text-white"
+                        style="margin-top: 12px;"
+                        hx-post="/my_account/{{ user_pk }}/admin_verifier_une_carte/"
+                        hx-include="#lier-carte-numero"
+                        hx-params="numero_de_carte"
+                        hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                        hx-target="#lier-carte-confirmation"
+                        hx-swap="innerHTML"
+                        hx-disabled-elt="this"
+                        data-testid="lier-carte-verifier">
+                    {% translate "Vérifier la carte" %}
+                </button>
+                <div id="lier-carte-confirmation" aria-live="polite" style="margin-top: 12px;"></div>
+            </div>
+        {% else %}
+            <p class="text-sm" data-testid="lier-carte-fedow-injoignable">
+                {% translate "Fedow ne répond pas : impossible de savoir si cette personne a une carte. Réessayez dans un instant." %}
+            </p>
+        {% endif %}
     </div>
 {% endif %}
 
@@ -221,3 +276,5 @@
         </h2>
     </div>
 {% endif %}
+
+</div>

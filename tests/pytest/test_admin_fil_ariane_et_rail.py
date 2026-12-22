@@ -37,11 +37,14 @@ import re
 
 import pytest
 from django.test import Client as HttpClient, RequestFactory
+from django.urls import reverse
 from django_tenants.utils import tenant_context
 
 from Administration.admin import dashboard
 from Administration.admin.site import staff_admin_site
+from Administration.templatetags.tb_admin import fil_ariane_par_module
 from AuthBillet.models import TibilletUser
+from BaseBillet.models import Configuration
 from Customers.models import Client
 
 
@@ -356,3 +359,96 @@ def test_les_pages_sans_modele_gardent_un_seul_titre(navigateur, chemin):
     html = reponse.content.decode()
     assert html.count("<h1") == 1
     assert len(_entrees_du_fil(html)) <= 1
+
+
+# --------------------------------------------------------------------------- #
+# Volet 3 — une page porte le meme titre dans le menu et dans le fil d'Ariane  #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ancien_moteur", [False, True])
+def test_le_menu_et_le_fil_d_ariane_donnent_le_meme_titre(
+    lieu_avec_agenda, monkeypatch, ancien_moteur
+):
+    """
+    Tous les modules allumes, chaque liste du menu porte le meme titre dans le
+    fil d'Ariane.
+    / With every module on, each list has one title in both places.
+
+    On construit les entrees comme header_title (Unfold) : application, puis
+    modele. Afficher les pages une par une serait bien plus long.
+    / Entries are built the way Unfold's header_title builds them.
+
+    Le menu change avec le moteur du lieu : sur l'ancien, Caisse, Tireuses et
+    Kiosque n'y sont pas. On compare donc les deux menus.
+    / The menu depends on the venue's engine: both menus are compared.
+    """
+    monkeypatch.setattr(dashboard, "lieu_en_moteur_legacy", lambda: ancien_moteur)
+    tenant, _domaine, _utilisateur = lieu_avec_agenda
+    with tenant_context(tenant):
+        configuration = Configuration.get_solo()
+        for champ in dashboard.MODULE_FIELDS:
+            setattr(configuration, champ, True)
+        # Rien n'est enregistre : le menu lit cet objet en memoire.
+        # / Nothing is saved: the menu reads this in-memory object.
+        monkeypatch.setattr(Configuration, "get_solo", lambda: configuration)
+
+        sections = dashboard._construire_sections_modules(
+            RequestFactory().get("/admin/")
+        )
+        titre_du_menu_par_lien = {}
+        for section in sections:
+            for page in section.get("items") or []:
+                titre_du_menu_par_lien[str(page["link"])] = str(page["title"])
+
+        nombre_de_listes_comparees = 0
+        ecarts = []
+        for modele in staff_admin_site._registry:
+            options = modele._meta
+            adresse_de_la_liste = reverse(
+                f"staff_admin:{options.app_label}_{options.model_name}_changelist"
+            )
+            if adresse_de_la_liste not in titre_du_menu_par_lien:
+                continue
+
+            entrees_d_unfold = [
+                {
+                    "link": reverse("staff_admin:app_list", args=[options.app_label]),
+                    "title": options.app_config.verbose_name,
+                },
+                {"link": adresse_de_la_liste, "title": options.verbose_name_plural},
+            ]
+            requete = RequestFactory().get(adresse_de_la_liste)
+            entrees = fil_ariane_par_module({"request": requete}, entrees_d_unfold)
+
+            nombre_de_listes_comparees += 1
+            titre_du_menu = titre_du_menu_par_lien[adresse_de_la_liste]
+            titre_du_fil = str(entrees[-1]["title"])
+            if titre_du_fil != titre_du_menu:
+                ecarts.append((adresse_de_la_liste, titre_du_menu, titre_du_fil))
+
+    if not ancien_moteur:
+        # La caisse est bien dans le menu compare. / The POS is in the menu.
+        assert "/admin/laboutik/laboutikconfiguration/" in titre_du_menu_par_lien
+    assert nombre_de_listes_comparees > 30, nombre_de_listes_comparees
+    assert not ecarts, f"(page, titre du menu, titre du fil d'Ariane) : {ecarts}"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "chemin, titre_attendu",
+    [
+        # Une page d'un module. / A module page.
+        ("/admin/BaseBillet/postaladdress/", "Adresses"),
+        # Une page sans module. / A module-less page.
+        ("/admin/AuthBillet/humanuser/", "Comptes utilisateur·ice"),
+    ],
+)
+def test_la_page_affiche_le_titre_du_menu(navigateur, chemin, titre_attendu):
+    """
+    Le titre du menu arrive bien jusqu'a la page affichee.
+    / The menu title does reach the rendered page.
+    """
+    entrees = _entrees_du_fil(navigateur.get(chemin).content.decode())
+    assert entrees[-1] == (titre_attendu, chemin)

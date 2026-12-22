@@ -1,6 +1,6 @@
 # CHANTIER 05 — Lier une carte à une personne depuis l'admin
 
-Date : 2026-12-22. Statut : **plan validé par le mainteneur, relecture Fable intégrée, rien de codé, § 4.6 à trancher**.
+Date : 2026-12-22. Statut : **codé et testé, non commité ; page de doc en brouillon, à publier après la mise en production**.
 
 ## 1. Besoin
 
@@ -49,7 +49,7 @@ le champ « Numéro de carte » de l'adhésion admin, dont on corrige aussi les 
 
 Imports de `BaseBillet` et `laboutik` dans les fonctions (app partagée -> apps de lieu).
 
-`verifier_la_carte_a_lier(utilisateur, numero)` — le portefeuille de la personne est déjà
+`verifier_la_carte_a_lier(fedow_api, utilisateur, numero_de_carte)` — le portefeuille de la personne est déjà
 déclaré par l'appelant. Lève une exception qui porte `message_pour_l_ecran` :
 1. format : 8 hexadécimaux, en majuscules (même motif que `MOTIF_TAG_NFC`) ;
 2. pas déjà de carte, lu chez Fedow **sans cache** (`retrieve_by_signature`) ;
@@ -58,7 +58,7 @@ déclaré par l'appelant. Lève une exception qui porte `message_pour_l_ecran` :
    -> refus (réutilise `_trouver_le_lieu_d_origine`).
 Fedow en panne -> `FedowInjoignable`.
 
-`lier_la_carte_par_numero(utilisateur, numero, admin, ip)` — JAMAIS dans un `atomic` :
+`lier_la_carte_par_numero(fedow_api, utilisateur, numero_de_carte, admin, ip)` — JAMAIS dans un `atomic` :
 1. `linkwallet_card_number`. En cas d'échec, relire la carte : si elle est déjà sur le
    portefeuille de la personne (réponse perdue), continuer avec la fiche de
    `retrieve_card_by_signature`. Sinon, exception avec `message_pour_l_ecran` ;
@@ -72,7 +72,7 @@ Fedow : avertissement et `logger.error`.
 
 ### 4.3 Fin de liaison, commune à l'admin et au QR code
 
-`terminer_la_liaison_de_la_carte(utilisateur, fiche_fedow, ip)` reprend la fin de
+`terminer_la_liaison_de_la_carte(fedow_api, utilisateur, fiche_fedow, ip)` reprend la fin de
 `ScanQrCode.lier`, qui l'appelle à son tour :
 1. aligner les cartes locales sur Fedow, puis relier la copie locale ;
 2. rattacher les adhésions anonymes du lieu courant qui portent ce numéro ;
@@ -117,11 +117,12 @@ carte : ne pas s'en servir.
 - `lier_la_carte_a_l_adherent_chez_fedow` est remplacée par le service 4.2.
 - Texte d'aide : « L'argent présent sur cette carte sera versé sur le compte. »
 
-### 4.6 Bouton « Flasher » — EN ATTENTE D'UNE DÉCISION
+### 4.6 Bouton « Flasher »
 
-Plan validé : chercher le vrai numéro dans `CarteCashless` à partir de l'uuid. La relecture
-propose de le sortir du chantier : une carte absente en local garderait le calcul actuel,
-et un mauvais numéro donne en pratique « carte inconnue », donc l'admin le retape.
+Décision du mainteneur : le bouton reste, sur l'adhésion et aussi sur la fiche de la personne.
+Le script demande le numéro imprimé à `MyAccount.admin_numero_de_la_carte` (réservé aux
+admins), à partir de l'uuid du QR code. Une carte absente de la base locale garde le calcul
+par les 8 premiers caractères de l'uuid : si ce numéro est faux, la vérification le refuse.
 
 ## 5. Tests
 

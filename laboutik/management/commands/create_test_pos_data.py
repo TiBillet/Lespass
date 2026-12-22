@@ -1058,30 +1058,25 @@ class Command(BaseCommand):
                 defaults={
                     "icon": "local_bar",
                     "comportement": PointDeVente.DIRECT,
-                    "service_direct": True,
                     "afficher_les_prix": True,
                     "accepte_especes": True,
                     "accepte_carte_bancaire": True,
                     "accepte_cheque": False,
-                    "accepte_commandes": False,
                     "poid_liste": 0,
                 },
             )
-            # Restaurant : le point de vente du mode tables. Il n'est pas en service
-            # direct : la caisse s'ouvre sur la grille des tables, et il prend des
-            # commandes (additions de table).
+            # Restaurant : le point de vente du mode tables. La caisse s'ouvre sur la
+            # grille des tables, et il prend des commandes (additions de table).
             # / Restaurant: the table-mode POS. Opens on the table grid, takes orders.
             pdv_restaurant, _ = PointDeVente.objects.update_or_create(
                 name="Restaurant",
                 defaults={
                     "icon": "restaurant",
-                    "comportement": PointDeVente.DIRECT,
-                    "service_direct": False,
+                    "comportement": PointDeVente.RESTAURANT,
                     "afficher_les_prix": True,
                     "accepte_especes": True,
                     "accepte_carte_bancaire": True,
                     "accepte_cheque": False,
-                    "accepte_commandes": True,
                     "poid_liste": 1,
                 },
             )
@@ -1172,12 +1167,10 @@ class Command(BaseCommand):
                 defaults={
                     "icon": "badge",
                     "comportement": PointDeVente.ADHESION,
-                    "service_direct": True,
                     "afficher_les_prix": True,
                     "accepte_especes": True,
                     "accepte_carte_bancaire": True,
                     "accepte_cheque": False,
-                    "accepte_commandes": False,
                     "poid_liste": 4,
                 },
             )
@@ -1256,12 +1249,10 @@ class Command(BaseCommand):
                 defaults={
                     "icon": "confirmation_number",
                     "comportement": PointDeVente.BILLETTERIE,
-                    "service_direct": True,
                     "afficher_les_prix": True,
                     "accepte_especes": True,
                     "accepte_carte_bancaire": True,
                     "accepte_cheque": False,
-                    "accepte_commandes": False,
                     "poid_liste": 6,
                 },
             )

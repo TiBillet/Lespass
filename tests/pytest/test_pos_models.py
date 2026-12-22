@@ -503,8 +503,7 @@ def test_create_test_pos_data_command(tenant):
         # de la demo sont dans la categorie « Salle ».
         # / The Restaurant POS carries the table mode; demo tables are in "Salle".
         from laboutik.models import Table
-        assert pdv_resto.service_direct is False, "PdV 'Restaurant' : mode tables"
-        assert pdv_resto.accepte_commandes is True, "PdV 'Restaurant' prend des commandes"
+        assert pdv_resto.comportement == PointDeVente.RESTAURANT, "PdV 'Restaurant' : mode tables"
         for nom_de_la_table in ['Table 1', 'Table 2', 'Table 3']:
             table_de_demo = Table.objects.get(name=nom_de_la_table)
             assert table_de_demo.categorie.name == 'Salle', (

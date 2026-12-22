@@ -206,14 +206,13 @@ class RadioAvecDescriptionWidget(UnfoldAdminRadioSelectWidget):
 # Ne sont PAS proposes :
 # - ADHESION : il se comporte comme DIRECT. Les adhesions se choisissent
 #   dans la liste « Produits », sur n'importe quel point de vente.
-# - AVANCE : le mode commande restaurant n'est pas encore code.
 # - TIREUSE : le point de vente d'une tireuse est cree tout seul avec la tireuse
 #   (controlvanne/signals.py).
 # - CASHLESS : les recharges et le vidage de carte se font depuis le bouton
 #   « check carte », sur n'importe quel point de vente. Les points de vente
 #   Cashless existants sont caches (migration laboutik 0009) et absents de l'admin.
 # / POS types offered in the admin, with their explanation.
-#   ADHESION behaves like DIRECT, AVANCE is not coded, TIREUSE is auto-created,
+#   ADHESION behaves like DIRECT, TIREUSE is auto-created,
 #   CASHLESS is replaced by the "check card" button.
 DESCRIPTIONS_DES_TYPES_DE_POINT_DE_VENTE = {
     PointDeVente.DIRECT: _(
@@ -233,6 +232,10 @@ DESCRIPTIONS_DES_TYPES_DE_POINT_DE_VENTE = {
     PointDeVente.BILLETTERIE: _(
         "Pour vendre des billets sur place. Les tarifs des événements à venir "
         "s'affichent tout seuls, en plus des produits de la liste « Produits »."
+    ),
+    PointDeVente.RESTAURANT: _(
+        "Pour servir à table. La caisse s'ouvre sur la grille des tables, et chaque "
+        "table a son addition. Les produits viennent de la liste « Produits »."
     ),
 }
 
@@ -275,7 +278,7 @@ class PointDeVenteForm(forms.ModelForm):
                 choix_proposes.append((valeur, libelle))
 
         # Un point de vente existant peut deja avoir un type non propose
-        # (Adhesions, Avance). On le garde dans la liste pour lui seul :
+        # (Adhesions). On le garde dans la liste pour lui seul :
         # sinon l'enregistrement serait refuse ou changerait son type.
         # / An existing POS may already have a type that is not offered.
         #   Keep it in the list for this POS only, so saving never changes it.
@@ -311,7 +314,7 @@ class PointDeVenteAdmin(ModelAdmin):
     compressed_fields = True
     warn_unsaved_form = True
 
-    list_display = ('name', 'comportement', 'service_direct', 'hidden')
+    list_display = ('name', 'comportement', 'hidden')
     list_filter = ['comportement', 'hidden']
     search_fields = ['name']
     ordering = ('poid_liste', 'name')
@@ -330,11 +333,6 @@ class PointDeVenteAdmin(ModelAdmin):
         }),
         (_('Options'), {
             'fields': (
-                # Pour afficher la grille des tables en caisse, il faut les deux :
-                # « Service direct » décoché ET « Accepte les commandes » coché.
-                # / Table grid needs both: direct service off AND accepts orders on.
-                'service_direct',
-                'accepte_commandes',
                 'afficher_les_prix',
                 'accepte_especes',
                 'accepte_carte_bancaire',

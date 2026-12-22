@@ -110,9 +110,8 @@ Tests : `tests/pytest/test_booking_carte_prix.py`.
 - Un vrai prix par créneau en base (10 € pile pour 3 h) demanderait un chantier à part :
   la durée est portée par chaque `OpeningEntry`, et une même ressource peut mélanger
   plusieurs durées.
-- Gabarit mort : `pages/templates/pages/V2/vues/services.html` (page « Adhésions & services »,
-  créée le 2026-10-07, rendue par aucune vue depuis le revert `9226b5de`) et l'appel commenté
-  à `ressource_card` dans `pages/V2/vues/adhesions.html`. À supprimer, après accord de NothRen.
+- Fait le 2026-12-22 : suppression du code mort (gabarit `V2/vues/services.html` et appel
+  commenté à `ressource_card` dans `V2/vues/adhesions.html`).
 
 ## Réservation par un administrateur (fait)
 

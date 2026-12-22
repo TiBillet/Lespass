@@ -231,6 +231,7 @@ COMPTE_ATTENDU_PAR_MOYEN = {
     "LE": "419100",
     "LG": "419100",
     "UK": "471000",
+    "RS": "471000",  # reprise de solde / balance carry-over
 }
 MOYENS_SANS_CORRESPONDANCE = ["NA", "NM", "SF", "QR"]
 

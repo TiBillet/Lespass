@@ -58,9 +58,10 @@ les adhésions : une seule section, donc pas de sommaire pour l'instant.
 
     {% block adhesions_grille %}
     <section class="section" id="adhesions" data-testid="adhesions-grille">
-        <h2 class="section__title">{% translate 'Adhésions' %}</h2>
-        <p class="section__desc"> {% translate "Une relation d'appartenance, pas seulement un service" %}</p>
-        <hr/>
+        {# Le <h1> titre déjà la page. Ce <h2> reste pour les lecteurs d'écran : #}
+        {# sans lui, on passerait du <h1> aux <h3> des cartes. #}
+        {# / The <h1> already titles the page. Kept for screen readers: h1 > h2 > h3. #}
+        <h2 class="visually-hidden">{% translate 'Adhésions' %}</h2>
         <div class="grid grid--3 grid--sous-titre">
             {% for product in products %}
                 {% if product.publish %}
@@ -73,28 +74,6 @@ les adhésions : une seule section, donc pas de sommaire pour l'instant.
     </section>
     {% endblock adhesions_grille %}
 
-{#    {% block resources_grille %}#}
-{#        <section class="section" id="ressources" data-testid="ressources-grille">#}
-{#            <h2 class="section__title">{% translate 'Réservations' %}</h2>#}
-{#            <p class="section__desc"> {% translate "Réserver un espace ou une ressource" %}</p>#}
-{#            <hr/>#}
-{#            {% for group_entry in ressources_grouped %}#}
-{##}
-{#            <h4 class="ressource-group-title" data-testid="booking-group-{{ group_entry.pk }}">#}
-{#                {{ group_entry.name }}#}
-{#            </h4>#}
-{#            {% if group_entry.description %}#}
-{#                <p class="text-muted mb-3">{{ group_entry.description }}</p>#}
-{#            {% endif %}#}
-{#                <div class="grid grid--3 grid--sous-titre">#}
-{#                    {% for ressource in group_entry.resources.all %}#}
-{#                        <c-V2.ressource_card :ressource="ressource" />#}
-{#                    {% endfor %}#}
-{#                </div>#}
-{#            {% endfor %}w#}
-{#        </section>#}
-{#    	#}
-{#    {% endblock %}#}
     {% block adhesions_federees %}
     {% if federated_tenants %}
         {# Les lieux voisins : c'est leur contenu, donc des cartes neutres (DA v1). #}

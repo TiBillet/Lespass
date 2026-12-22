@@ -1080,12 +1080,12 @@ class PanneauArticleNouveauPointDeVenteSerializer(serializers.Serializer):
 
     Utilise par ArticlePanelViewSet.point_de_vente_nouveau() (POST).
     - name : obligatoire, unique (sans tenir compte des majuscules).
-    - comportement : Direct ou Billetterie, comme dans l'admin. Les autres types ne
-      se créent plus à la main (Cashless, Adhésions, Avancé), ou se créent tout
+    - comportement : Direct, Billetterie ou Restaurant, comme dans l'admin. Les autres
+      types ne se créent plus à la main (Cashless, Adhésions), ou se créent tout
       seuls (Tireuse).
     - accepte_especes, accepte_carte_bancaire, accepte_cheque : cases à cocher.
       Une case décochée n'est pas envoyée par le navigateur : DRF la lit comme False.
-    / Direct or Ticketing only; unchecked boxes are not posted and read as False.
+    / Direct, Ticketing or Restaurant only; unchecked boxes are not posted and read as False.
     """
 
     name = serializers.CharField(
@@ -1099,7 +1099,11 @@ class PanneauArticleNouveauPointDeVenteSerializer(serializers.Serializer):
         allow_blank=True, required=False, default="", max_length=50
     )
     comportement = serializers.ChoiceField(
-        choices=[PointDeVente.DIRECT, PointDeVente.BILLETTERIE],
+        choices=[
+            PointDeVente.DIRECT,
+            PointDeVente.BILLETTERIE,
+            PointDeVente.RESTAURANT,
+        ],
         error_messages={"invalid_choice": _("Type de caisse inconnu.")},
     )
     accepte_especes = serializers.BooleanField()

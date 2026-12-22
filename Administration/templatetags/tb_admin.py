@@ -55,6 +55,11 @@ def fil_ariane_par_module(context, parts):
     renvoie vers le tableau de bord. Les autres entrees ne bougent pas.
     / No module: the Django app entry is removed (its page is never shown).
 
+    LE TITRE DE LA LISTE. Il vient du menu, pas du modele : une page porte
+    ainsi le meme nom aux deux endroits (« Cartes NFC », et non « Carte
+    cashless »). Voir _avec_les_titres_du_menu ci-dessous.
+    / The list title comes from the menu, so a page has one name everywhere.
+
     CE QUE CETTE BALISE NE FAIT JAMAIS. Elle n'ajoute aucune entree, et ne
     retire que celle de l'application Django, reconnue par la route de son
     lien. Au moindre doute, on rend « parts » tel quel.
@@ -81,9 +86,16 @@ def fil_ariane_par_module(context, parts):
     if request is None or not parts or len(parts) < 2:
         return parts
 
+    sections_du_menu = _construire_sections_modules(request)
+
+    # Avant la recherche du module : les pages sans module (Comptes
+    # utilisateurs, Rapport des ventes...) prennent aussi le titre du menu.
+    # / Before the module lookup: module-less pages get the menu title too.
+    parts = _avec_les_titres_du_menu(parts, sections_du_menu)
+
     module = _module_du_chemin(
         request.path,
-        _construire_sections_modules(request),
+        sections_du_menu,
         # La page du module ne doit PAS compter : elle deviendrait son propre
         # parent, et le fil d'Ariane pointerait sur lui-meme.
         # / The module page must not count: it would become its own parent.
@@ -104,6 +116,36 @@ def fil_ariane_par_module(context, parts):
         "title": module["title"],
     }
     return remplacees
+
+
+def _avec_les_titres_du_menu(parts, sections_du_menu):
+    """
+    Donne a chaque entree du fil d'Ariane le titre de la page du menu qui a
+    le meme lien. Une entree absente du menu garde son titre.
+    / Gives each breadcrumb entry the title of the menu page with the same
+      link. An entry missing from the menu keeps its own title.
+
+    LOCALISATION : Administration/templatetags/tb_admin.py
+
+    :param parts: la liste d'entrees construite par header_title
+    :param sections_du_menu: sections de _construire_sections_modules
+    :return: une nouvelle liste, de meme longueur
+    """
+    titre_du_menu_par_lien = {}
+    for section in sections_du_menu:
+        for page in section.get("items") or []:
+            lien_de_la_page = str(page.get("link") or "")
+            titre_du_menu_par_lien[lien_de_la_page] = page["title"]
+
+    entrees_renommees = []
+    for entree in parts:
+        lien_de_l_entree = str(entree.get("link") or "")
+        # Une entree sans lien n'est pas une page du menu.
+        # / An entry without a link is not a menu page.
+        if lien_de_l_entree and lien_de_l_entree in titre_du_menu_par_lien:
+            entree = {**entree, "title": titre_du_menu_par_lien[lien_de_l_entree]}
+        entrees_renommees.append(entree)
+    return entrees_renommees
 
 
 def _sans_l_entree_de_l_application(parts):

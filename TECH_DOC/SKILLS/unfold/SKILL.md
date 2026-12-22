@@ -630,6 +630,23 @@ def environment_callback(request):
     return [_("Production"), "primary"]
 ```
 
+### Une page, un seul nom : celui du menu
+
+Le titre écrit dans `_construire_sections_modules()` (`Administration/admin/dashboard.py`)
+est la référence. Le fil d'Ariane le reprend tout seul quand l'entrée du menu et la liste
+ont le même lien (`_avec_les_titres_du_menu`, `Administration/templatetags/tb_admin.py`).
+
+- **Renommer une page** : changer le titre du menu, rien d'autre. Ne pas toucher au
+  `verbose_name_plural` pour ça : il faudrait une migration.
+- **Une liste d'objets** : titre au pluriel (« Carrousels », « Initiatives »).
+- **Nouveau modèle** : donner quand même un `verbose_name` et un `verbose_name_plural`
+  corrects. Les boutons et messages de Django (« Ajouter … ») les affichent, et le fil
+  d'Ariane aussi si la page n'est pas dans le menu.
+- **Après un renommage** : chercher l'ancien titre dans la doc (doc.tibillet.coop).
+
+Test : `test_le_menu_et_le_fil_d_ariane_donnent_le_meme_titre`
+(`tests/pytest/test_admin_fil_ariane_et_rail.py`).
+
 ---
 
 ## 20. Autocomplete

@@ -82,9 +82,7 @@ class TestRestoTouchesEtTables(FastTenantTestCase):
         )
         self.point_de_vente = PointDeVente.objects.create(
             name="Salle test resto touches",
-            comportement=PointDeVente.DIRECT,
-            service_direct=False,
-            accepte_commandes=True,
+            comportement=PointDeVente.RESTAURANT,
             accepte_especes=True,
             accepte_carte_bancaire=True,
             accepte_cheque=True,
