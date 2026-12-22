@@ -677,6 +677,86 @@ def test_recharge_payee_en_especes_credite_la_carte(
     assert solde_local == 500
 
 
+def test_une_recharge_depubliee_s_affiche_et_credite_la_carte(
+    tenant_lespass,
+    point_de_vente,
+    carte_caissier,
+    carte_caissier_en_mode_recharge,
+    carte_client,
+    produits_de_recharge,
+):
+    """La case « Publier » du produit ne bloque ni l'affichage ni l'encaissement.
+    / The product's "publish" box blocks neither the tile nor the payment."""
+    produit_local = produits_de_recharge["produit_local"]
+    tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
+    client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
+
+    with schema_context("lespass"):
+        Product.objects.filter(pk=produit_local.pk).update(publish=False)
+    try:
+        reponse_du_scan = client_http.post(
+            URL_RETOUR_CARTE,
+            {"tag_id": carte_client.tag_id, "uuid_pv": str(point_de_vente.uuid)},
+        )
+        reponse_confirmation = client_http.post(
+            URL_RECHARGE_CARTE,
+            {
+                "tag_id": carte_client.tag_id,
+                "uuid_pv": str(point_de_vente.uuid),
+                "produit": str(produit_local.uuid),
+                "ajouts": str(tarif_5_euros.uuid),
+                "valider_le_cumul": "1",
+            },
+        )
+        champs = _champs_du_formulaire_de_recharge(
+            reponse_confirmation.content.decode()
+        )
+        champs["moyen_paiement"] = "espece"
+        reponse_paiement = client_http.post(URL_PAYER, champs)
+    finally:
+        with schema_context("lespass"):
+            Product.objects.filter(pk=produit_local.pk).update(publish=True)
+
+    assert str(produit_local.uuid) in reponse_du_scan.content.decode()
+    assert 'data-testid="paiement-succes"' in reponse_paiement.content.decode()
+    with schema_context("lespass"):
+        solde_local = WalletService.obtenir_solde(
+            carte_client.wallet_ephemere, produits_de_recharge["asset_local"]
+        )
+    assert solde_local == 500
+
+
+def test_une_monnaie_desactivee_n_est_pas_proposee_a_la_recharge(
+    tenant_lespass,
+    point_de_vente,
+    carte_caissier,
+    carte_caissier_en_mode_recharge,
+    carte_client,
+    produits_de_recharge,
+):
+    """Desactiver la monnaie retire sa recharge du check carte.
+    / Disabling the currency removes its top-up from the card check."""
+    asset_local = produits_de_recharge["asset_local"]
+    client_http = _client_connecte_admin(tenant_lespass)
+    _ouvrir_la_caisse_du_caissier(client_http, carte_caissier)
+
+    with schema_context("lespass"):
+        Asset.objects.filter(pk=asset_local.pk).update(active=False)
+    try:
+        reponse = client_http.post(
+            URL_RETOUR_CARTE,
+            {"tag_id": carte_client.tag_id, "uuid_pv": str(point_de_vente.uuid)},
+        )
+    finally:
+        with schema_context("lespass"):
+            Asset.objects.filter(pk=asset_local.pk).update(active=True)
+
+    contenu = reponse.content.decode()
+    assert str(produits_de_recharge["produit_local"].uuid) not in contenu
+    assert str(produits_de_recharge["produit_cadeau"].uuid) in contenu
+
+
 def test_recharge_tuiles_payantes_ouvrent_la_popup_de_confirmation(
     tenant_lespass, point_de_vente, carte_client, produits_de_recharge
 ):

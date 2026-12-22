@@ -3019,9 +3019,13 @@ def _produits_de_recharge_du_lieu():
     / Top-ups are allowed from EVERY POS, not only those holding the product,
     but only for a cashier in top-up mode.
 
-    Un produit est retenu s'il est publie, non archive, et lie a un Asset
-    actif et non archive (meme regle que l'ecran de vente).
-    / Kept if published, not archived, linked to an active non-archived Asset.
+    Un produit est retenu s'il est non archive, et lie a un Asset actif et non
+    archive. La case « Publier » du produit ne compte pas : un produit de recharge
+    depublie reste utilisable a la caisse. Pour retirer une recharge, on desactive
+    ou on archive sa monnaie.
+    / Kept if not archived and linked to an active non-archived Asset. The
+    product's "publish" box is ignored. To remove a top-up, disable or archive
+    its currency.
 
     Utilise par / Used by :
     - _construire_contexte_recharge() : les tuiles « Recharger »
@@ -3039,7 +3043,6 @@ def _produits_de_recharge_du_lieu():
     return (
         Product.objects.filter(
             methode_caisse__in=METHODES_RECHARGE,
-            publish=True,
             archive=False,
             asset__isnull=False,
             asset__archive=False,
