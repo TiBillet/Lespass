@@ -1,7 +1,7 @@
 # Admin : cacher les objets archivés dans toutes les listes
 
-**Statut :** codé et testé le 2026-12-22, puis **annulé le même jour**, avant tout commit. Un autre
-développeur travaille sur les mêmes fichiers. À reprendre **une fois son merge fait**.
+**Statut :** fait le 2026-12-22, après le commit `b9a08b7f4` (filtre des articles de caisse et
+libellé « Non archivés »). Le patch ci-dessous est appliqué : ne pas le rejouer.
 
 ## Le besoin
 Dans l'admin, une liste ne doit pas montrer les objets archivés. On les voit seulement en

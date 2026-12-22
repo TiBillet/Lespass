@@ -128,7 +128,7 @@ from root_billet.models import RootConfiguration
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
 from Administration.admin.base import ModelAdmin, SingletonAdmin
-from Administration.admin.filtres import RangeDateTimeFilterWithTimeZone
+from Administration.admin.filtres import ArchivedFilter, ArchiveFilter, RangeDateTimeFilterWithTimeZone
 from unfold.admin import TabularInline
 from unfold.components import register_component, BaseComponent
 from unfold.contrib.filters.admin import (
@@ -393,6 +393,8 @@ class ScanAppAdmin(ModelAdmin):
         'claimed',
         'archive',
     ]
+
+    list_filter = [ArchiveFilter]
 
     fields = [
         'name',
@@ -8137,7 +8139,7 @@ class InitiativeAdmin(ModelAdmin):
     # Filtre en liste déroulante avec recherche (Unfold), envoyé par le bouton « Filtrer ».
     # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
     # / Searchable dropdown filter (Unfold), sent by the "Filter" button.
-    list_filter = ("created_at", ("tags", RelatedDropdownFilter))
+    list_filter = ("created_at", ("tags", RelatedDropdownFilter), ArchivedFilter)
     search_fields = ("name", "description", "tags__name")
     date_hierarchy = "created_at"
     inlines = [VoteInline, BudgetItemInline, ContributionInline, ParticipationInline]

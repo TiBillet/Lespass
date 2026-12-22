@@ -24,6 +24,7 @@ from django.utils.translation import gettext_lazy as _
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
 from Administration.admin.base import ModelAdmin, SingletonAdmin
+from Administration.admin.filtres import ArchivedFilter, ArchiveFilter
 from unfold.admin import TabularInline
 from unfold.contrib.filters.admin import RelatedDropdownFilter
 from unfold.decorators import display, action
@@ -329,13 +330,15 @@ class PointDeVenteAdmin(ModelAdmin):
         }),
         (_('Options'), {
             'fields': (
-                # TODO : Ré-Ajouter ce champ quand le mode restaurant sera là
-                # 'service_direct',
+                # Pour afficher la grille des tables en caisse, il faut les deux :
+                # « Service direct » décoché ET « Accepte les commandes » coché.
+                # / Table grid needs both: direct service off AND accepts orders on.
+                'service_direct',
+                'accepte_commandes',
                 'afficher_les_prix',
                 'accepte_especes',
                 'accepte_carte_bancaire',
                 'accepte_cheque',
-                'accepte_commandes',
             ),
         }),
         (_('Products'), {
@@ -727,7 +730,7 @@ class TerminalAdmin(ModelAdmin):
         'printer', 'lecteur_de_carte', 'archived',
     )
     list_select_related = ('term_user', 'printer', 'tpe')
-    list_filter = ['terminal_role', 'archived']
+    list_filter = ['terminal_role', ArchivedFilter]
     search_fields = ['name']
 
     # Le compte de l'appareil est en LECTURE SEULE. Il est pose par l'appairage (le claim),
@@ -1442,7 +1445,7 @@ class TableAdmin(ModelAdmin):
     """
     form = TableAdminForm
     list_display = ('name', 'categorie', 'poids', 'statut', 'archive')
-    list_filter = ['categorie', 'archive']
+    list_filter = ['categorie', ArchiveFilter]
     search_fields = ['name']
     ordering = ('poids', 'name')
     fields = ('name', 'categorie', 'poids', 'archive')

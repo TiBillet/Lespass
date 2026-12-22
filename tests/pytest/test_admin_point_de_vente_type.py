@@ -166,3 +166,53 @@ def test_la_liste_produits_ne_propose_aucune_recharge(tenant):
 
         assert not produits_proposes.filter(pk__in=produits_de_recharge).exists()
         assert produits_proposes.exists()
+
+
+def test_decocher_service_direct_dans_l_admin_active_le_mode_tables(admin_client, tenant):
+    """Un point de vente a « Service direct » et « Accepte les commandes » cochés : la
+    caisse cache alors les tables. Le gestionnaire décoche « Service direct » dans
+    l'admin, et la caisse peut afficher la grille des tables.
+    / Unticking "Direct service" in the admin turns the table mode on.
+
+    Ce test ecrit en base (un point de vente cache), puis le supprime.
+    / This test writes to the DB (a hidden POS), then deletes it.
+    """
+    with tenant_context(tenant):
+        point_de_vente = PointDeVente.objects.create(
+            name="[test_admin_type] PV tables",
+            comportement=PointDeVente.DIRECT,
+            service_direct=True,
+            accepte_commandes=True,
+            hidden=True,
+        )
+        adresse_de_la_fiche = reverse(
+            "staff_admin:laboutik_pointdevente_change", args=[point_de_vente.pk]
+        )
+    try:
+        contenu_de_la_fiche = admin_client.get(adresse_de_la_fiche).content.decode()
+
+        # Une case décochée n'est pas envoyée par le navigateur : « service_direct »
+        # est donc absent du formulaire posté.
+        # / An unticked checkbox is not sent by the browser.
+        reponse = admin_client.post(
+            adresse_de_la_fiche,
+            {
+                "name": "[test_admin_type] PV tables",
+                "icon": "",
+                "comportement": PointDeVente.DIRECT,
+                "poid_liste": "0",
+                "hidden": "on",
+                "code_journal": "",
+                "accepte_commandes": "on",
+            },
+        )
+        with tenant_context(tenant):
+            point_de_vente.refresh_from_db()
+    finally:
+        with tenant_context(tenant):
+            point_de_vente.delete()
+
+    assert 'name="service_direct"' in contenu_de_la_fiche
+    assert reponse.status_code == 302
+    assert point_de_vente.service_direct is False
+    assert point_de_vente.accepte_commandes is True

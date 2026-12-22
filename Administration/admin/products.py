@@ -20,6 +20,7 @@ from django.utils.translation import gettext_lazy as _
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
 from Administration.admin.base import ModelAdmin
+from Administration.admin.filtres import ArchiveFilter
 from unfold.admin import StackedInline, TabularInline
 from unfold.components import register_component, BaseComponent
 from unfold.contrib.filters.admin import ChoicesDropdownFilter, RelatedDropdownFilter
@@ -1385,33 +1386,6 @@ def un_autre_produit_non_archive_porte_ce_nom(produit):
     return autres_produits_non_archives_du_meme_nom.exists()
 
 
-class ProductArchiveFilter(admin.SimpleListFilter):
-    title = _("Archivé")
-    parameter_name = "archive"
-
-    def choices(self, changelist):
-        choices = list(super().choices(changelist))
-        choices[0]['display'] = _('Non archivés')
-        return choices
-
-    def lookups(self, request, model_admin):
-        return [
-            # En premier filtre unfold met par défaut "all", il est remplacé par "non archivés" (voir "choices" juste au dessus)
-            ("yes", _("Archivés")),
-            ("all", _("Tous")),
-        ]
-
-    def queryset(self, request, queryset):
-        value = self.value()
-        if value is None: # Le filtre non archivé est par défaut, donc égale à None
-            return queryset.exclude(archive=True)
-        if value == "yes":
-            return queryset.filter(archive=True)
-        if value == "all":
-            return queryset
-        return queryset
-
-
 @admin.register(Product, site=staff_admin_site)
 class ProductAdmin(ModelAdmin):
     compressed_fields = True  # Default: False
@@ -1463,7 +1437,7 @@ class ProductAdmin(ModelAdmin):
         "categorie_article",
         "poids",
     )
-    list_filter = ["publish", "categorie_article", ProductArchiveFilter]
+    list_filter = ["publish", "categorie_article", ArchiveFilter]
     search_fields = ["name"]
 
     # Pour les bouton en haut de la vue change
@@ -1804,7 +1778,7 @@ class ProductAdmin(ModelAdmin):
         ]
 
         # Get the archived filter value
-        filter_param = request.GET.get(ProductArchiveFilter.parameter_name, None)
+        filter_param = request.GET.get(ArchiveFilter.parameter_name, None)
 
         # Check the archived filter status
         if filter_param == "yes":
@@ -2181,7 +2155,7 @@ class TicketProductAdmin(ProductAdmin):
     form = TicketProductForm
     inlines = [TicketPriceInline, ProductFormFieldInline]
 
-    list_filter = ["publish", ProductArchiveFilter]  # categorie_article inutile, deja filtre
+    list_filter = ["publish", ArchiveFilter]  # categorie_article inutile, deja filtre
 
     # Onglet « Badges » (app openbadge), seulement si le module est actif.
     # / "Badges" tab (openbadge app), only when the module is on.
@@ -2205,7 +2179,7 @@ class PassProductAdmin(ProductAdmin):
     # / Events first: the price derives from them.
     inlines = [EvenementDuPassInline, PassPriceInline, ProductFormFieldInline]
 
-    list_filter = ["publish", ProductArchiveFilter]
+    list_filter = ["publish", ArchiveFilter]
 
     # Sans les champs réservés aux adhésions : descriptions, texte du bouton d'adhésion,
     # lien vers les mentions légales. Sans le maximum par personne du produit : celui du
@@ -2317,7 +2291,7 @@ class MembershipProductAdmin(HelpDisplayMixin, ProductAdmin):
     changeform_help_text = HELP_MESSAGES_DICT["ADHESION_PRODUIT"]["changeform_help_text"]
     changeform_help_url = HELP_MESSAGES_DICT["ADHESION_PRODUIT"]["changeform_help_url"]
 
-    list_filter = ["publish", ProductArchiveFilter]  # categorie_article inutile, deja filtre
+    list_filter = ["publish", ArchiveFilter]  # categorie_article inutile, deja filtre
 
     # Onglet « Badges » (app openbadge), seulement si le module est actif.
     # / "Badges" tab (openbadge app), only when the module is on.
@@ -2376,7 +2350,7 @@ class ResourceProductAdmin(ProductAdmin):
     )
     list_display = ("name",)
     ordering = ("name",)
-    list_filter = [ProductArchiveFilter]  # categorie_article inutile, deja filtre
+    list_filter = [ArchiveFilter]  # categorie_article inutile, deja filtre
     # Pas de get_queryset : ResourceProduct.objects (ResourceProductManager) filtre deja.
     # / No get_queryset: ResourceProduct.objects (ResourceProductManager) already filters.
 
@@ -2740,7 +2714,9 @@ class POSProductAdmin(ProductAdmin):
     # Une liste de liens devient illisible dès qu'il y a beaucoup de choix.
     # / Searchable dropdown filter (Unfold), sent by the "Filter" button.
     list_filter = [
-        ProductArchiveFilter,
+        # Cache les articles archivés, sauf si on les demande dans le filtre.
+        # / Hides archived products unless the filter asks for them.
+        ArchiveFilter,
         "publish",
         ("methode_caisse", ChoicesDropdownFilter),
         ("categorie_pos", RelatedDropdownFilter),
@@ -3204,7 +3180,9 @@ class FutProductAdmin(ProductAdmin):
         "publish",
     )
 
-    list_filter = ["publish", EtatStockFilter]
+    # ArchiveFilter cache les fûts archivés, sauf si on les demande dans le filtre.
+    # / ArchiveFilter hides archived kegs unless the filter asks for them.
+    list_filter = ["publish", EtatStockFilter, ArchiveFilter]
     search_fields = ["name"]
 
     def get_fieldsets(self, request, obj=None):

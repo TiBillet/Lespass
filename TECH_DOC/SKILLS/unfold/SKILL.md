@@ -335,7 +335,7 @@ class MyFilter(admin.SimpleListFilter):
         return queryset.filter(some_field=False)
 ```
 
-Exemples réels : `ProductArchiveFilter`, `MembershipStatusFilter`, `EventFutureFilter`.
+Exemples réels : `ArchiveFilter` / `ArchivedFilter` (`Administration/admin/filtres.py`), `MembershipStatusFilter`, `EventFutureFilter`.
 
 ---
 

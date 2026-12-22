@@ -9,8 +9,10 @@ modules d'Administration/admin/, l'import en retour serait circulaire.
 / Never import from admin_tenant.py here: it would be a circular import.
 """
 
+from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.core.validators import EMPTY_VALUES
+from django.utils.translation import gettext_lazy as _
 from unfold.contrib.filters.admin import RangeDateTimeFilter
 from unfold.utils import parse_datetime_str
 
@@ -66,3 +68,59 @@ class RangeDateTimeFilterWithTimeZone(RangeDateTimeFilter):
             return queryset.filter(**filters)
         except (ValueError, ValidationError):
             return None
+
+
+class ArchiveFilter(admin.SimpleListFilter):
+    """
+    Filtre « Archivé » : la liste cache les objets archivés, sauf si on les demande.
+    / "Archived" filter: the list hides archived objects unless asked for.
+
+    LOCALISATION : Administration/admin/filtres.py
+
+    - « Non archivés » (par défaut) : seulement les objets non archivés ;
+    - « Archivés » : seulement les objets archivés ;
+    - « Tous » : les deux.
+
+    Pour un modèle dont le champ s'appelle `archive`. Si le champ s'appelle `archived`,
+    utiliser ArchivedFilter, plus bas.
+    / For models whose field is named `archive`. See ArchivedFilter for `archived`.
+    """
+
+    title = _("Archivé")
+    parameter_name = "archive"
+    nom_du_champ = "archive"
+
+    def lookups(self, request, model_admin):
+        return [
+            ("yes", _("Archivés")),
+            ("all", _("Tous")),
+        ]
+
+    def choices(self, changelist):
+        # Django nomme « Tous » le choix par défaut (aucune valeur). Ici, ce choix cache
+        # les archivés : on l'appelle donc « Non archivés ».
+        # / Django labels the default choice "All"; here it hides archived objects.
+        choix_du_filtre = list(super().choices(changelist))
+        choix_du_filtre[0]["display"] = _("Non archivés")
+        return choix_du_filtre
+
+    def queryset(self, request, queryset):
+        objets_archives_seulement = {self.nom_du_champ: True}
+        value = self.value()
+        if value is None:
+            return queryset.exclude(**objets_archives_seulement)
+        if value == "yes":
+            return queryset.filter(**objets_archives_seulement)
+        return queryset
+
+
+class ArchivedFilter(ArchiveFilter):
+    """
+    Le même filtre, pour un modèle dont le champ s'appelle `archived`.
+    / Same filter, for models whose field is named `archived`.
+
+    LOCALISATION : Administration/admin/filtres.py
+    """
+
+    parameter_name = "archived"
+    nom_du_champ = "archived"

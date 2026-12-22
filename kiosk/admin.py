@@ -21,6 +21,7 @@ from unfold.admin import StackedInline
 # d'Unfold plus le placeholder de recherche tire de search_fields.
 # / Project ModelAdmin: Unfold's, plus the search placeholder.
 from Administration.admin.base import ModelAdmin
+from Administration.admin.filtres import ArchivedFilter
 
 from Administration.admin_tenant import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
@@ -164,7 +165,7 @@ class BorneAdmin(TerminalAdmin):
     list_display = (
         "name", "etat_de_l_appairage", "printer", "lecteur_de_carte", "archived",
     )
-    list_filter = ["archived"]
+    list_filter = [ArchivedFilter]
 
     def save_model(self, request, obj, form, change):
         """
