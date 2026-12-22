@@ -209,15 +209,13 @@ def test_les_noms_de_menu_personnalises_s_affichent_et_sont_echappes(tenant):
 
 
 @pytest.mark.django_db
-def test_les_textes_d_introduction_remplacent_le_texte_par_defaut(tenant):
+def test_les_textes_d_introduction_s_affichent_seulement_s_ils_sont_remplis(tenant):
     """
     Avec un texte : il s'affiche en haut de /booking/ et /booking/benevolat/.
-    Sans texte : /booking/benevolat/ garde son chapô par défaut.
-    / With a text it is shown; without, the volunteering page keeps its default.
+    Sans texte : aucune introduction ne s'affiche sous le titre.
+    / With a text it is shown; without, no intro is displayed under the title.
     """
     from BaseBillet.models import Configuration
-
-    chapo_par_defaut = "Les coups de main dont le lieu a besoin."
 
     with tenant_context(tenant):
         etat_d_origine_des_modules = _activer_les_modules_des_pages()
@@ -225,7 +223,7 @@ def test_les_textes_d_introduction_remplacent_le_texte_par_defaut(tenant):
             _remettre_la_personnalisation_a_vide()
 
             navigateur = DjangoClient(HTTP_HOST=HOTE_DU_LIEU)
-            assert chapo_par_defaut in navigateur.get("/booking/benevolat/").content.decode()
+            assert 'class="bv-chapo"' not in navigateur.get("/booking/benevolat/").content.decode()
             assert 'data-testid="booking-description-page"' not in navigateur.get("/booking/").content.decode()
 
             configuration = Configuration.get_solo()
@@ -237,7 +235,6 @@ def test_les_textes_d_introduction_remplacent_le_texte_par_defaut(tenant):
             page_benevolat = navigateur.get("/booking/benevolat/").content.decode()
             assert "Intro des <b>salles</b>" in page_ressources
             assert "Intro des <b>bénévoles</b>" in page_benevolat
-            assert chapo_par_defaut not in page_benevolat
         finally:
             _remettre_la_personnalisation_a_vide(etat_d_origine_des_modules)
 

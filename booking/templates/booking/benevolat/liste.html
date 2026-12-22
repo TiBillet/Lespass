@@ -37,13 +37,11 @@ qui affiche aussi l'état vide). benevolat.css est chargé dans le <head> du she
 <div class="benevolat" data-testid="benevolat-liste">
     <header class="bv-entete">
         <h1 class="bv-titre">{% if config.benevolat_menu_name %}{{ config.benevolat_menu_name }}{% else %}{% translate "Bénévolat" %}{% endif %}</h1>
-        {# Texte d'introduction (Configuration.description_benevolat_page), sinon le texte par défaut. #}
+        {# Texte d'introduction (Configuration.description_benevolat_page). Vide : rien ne s'affiche. #}
         {# |safe : nettoyé (clean_html) à l'enregistrement dans l'admin Configuration. #}
-        {# / Intro text or default; |safe because sanitized on admin save. #}
+        {# / Intro text, nothing if empty; |safe because sanitized on admin save. #}
         {% if config.description_benevolat_page %}
             <div class="bv-chapo" data-testid="benevolat-description-page">{{ config.description_benevolat_page|safe }}</div>
-        {% else %}
-            <p class="bv-chapo">{% translate "Les coups de main dont le lieu a besoin. Choisis un planning, puis une case : c'est noté." %}</p>
         {% endif %}
     </header>
     {% include "booking/benevolat/partials/cartes_accueil.html" with plannings=plannings %}

@@ -65,7 +65,6 @@
     {# En-tete de page, au style de la maquette autour-du-lieu. #}
     {# / Page header, mockup style. #}
     <div class="page-header">
-        <div class="eyebrow">{% translate "Nos relations" %}</div>
         {# Nom choisi dans Configuration (federation_menu_name), sinon « Autour de <lieu> ». #}
         {# / Name set in Configuration, else "Autour de <venue>". #}
         <h1 class="page-title">{% if config.federation_menu_name %}{{ config.federation_menu_name }}{% else %}{% blocktranslate with organisation=config.organisation %}Autour de {{ organisation }}{% endblocktranslate %}{% endif %}</h1>
@@ -74,8 +73,6 @@
             {# Rendu |safe car contenu admin sanitize cote save_model. #}
             {# / Optional editorial intro, |safe because admin content sanitized on save. #}
             <div class="page-intro" data-testid="federation-intro">{{ texte_introduction|safe }}</div>
-        {% else %}
-            <p class="page-intro">{% blocktranslate with organisation=config.organisation %}{{ organisation }} n'est pas seule : elle est reliée à d'autres lieux, collectifs et compagnies — chacun de ces liens s'incarne dans ce qu'on fait ensemble.{% endblocktranslate %}</p>
         {% endif %}
     </div>
 

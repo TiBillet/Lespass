@@ -885,7 +885,7 @@ def test_rendu_bloc_integration_widget(tenant, whitelist_embed, nettoyer_pages):
         )
         html_ko = render_to_string("pages/classic/partials/bloc_integration_widget.html", {"bloc": bloc_ko})
         assert "<iframe" not in html_ko
-        assert ("hote non autoris" in html_ko.lower()) or ("host" in html_ko.lower())
+        assert ("hôte non autoris" in html_ko.lower()) or ("host" in html_ko.lower())
 
 
 def test_rendu_bloc_images_bande_logos_lien(tenant, nettoyer_pages):

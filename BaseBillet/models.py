@@ -912,8 +912,7 @@ class Configuration(SingletonModel):
                                                 help_text=_("Affichée au-dessus des ressources."))
 
     description_benevolat_page = models.TextField(blank=True, verbose_name=_("Description de la page Bénévolat"),
-                                                  help_text=_("Affichée au-dessus des plannings. "
-                                                              "Remplace le texte par défaut."))
+                                                  help_text=_("Affichée au-dessus des plannings."))
 
     """
     ######### CASHLESS #########

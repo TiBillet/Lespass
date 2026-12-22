@@ -2,7 +2,7 @@
 
 **Date :** 2026-12-22
 **Migration :** Oui — `BaseBillet/0265_libelle_categorie_de_produit` (`migrate_schemas`), libellé seul, aucun changement en base / label only
-**Documentation :** à mettre à jour après la mise en production (voir plus bas)
+**Documentation :** https://doc.tibillet.coop/docs/creer-des-categories-darticles
 
 ## Résumé / Summary
 
@@ -29,7 +29,13 @@ Sur la fiche d'un article, le champ « Catégorie de caisse » devient « Catég
 
 ### Documentation
 
-Titres du menu à corriger dans cinq pages / Menu titles to fix in five pages : `creer-des-categories-darticles`, `reservation-de-ressources` et `creer-une-ressource-a-reserver`, `creer-et-gerer-vos-evenements`, `budgets-contributifs`.
+Neuf pages citent les nouveaux titres du menu : « Catégories de produits », « Carrousels », « Produits de ressources », « Initiatives » et « Options ».
+/ Nine pages use the new menu titles.
+
+Les captures qui montraient les anciens titres sont refaites : 50 images, sur 32 pages. Tout est publié depuis le 2026-12-22, avant la mise en production.
+/ 50 screenshots redone on 32 pages. All published on 2026-12-22, before the production release.
+
+Pages au texte corrigé / Pages with updated text: `creer-des-categories-darticles`, `creer-des-articles`, `un-plan-comptable`, `remontee-des-ventes-et-articles`, `reservation-de-ressources`, `creer-une-ressource-a-reserver`, `creer-et-gerer-vos-evenements`, `budgets-contributifs`, `proposer-a-vos-utilisateur-rices-de-suggerer-des-evenements`.
 
 ### À savoir / Notes
 

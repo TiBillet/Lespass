@@ -436,7 +436,7 @@ class BenevolatViewSet(viewsets.ViewSet):
 
         # Texte de partage et des moteurs (meta description, og, twitter) : le texte
         # d'introduction de la page en texte brut (texte_brut_d_un_texte_riche),
-        # coupé à 20 mots, sinon la phrase affichée par défaut sous le titre (liste.html).
+        # coupé à 20 mots, sinon une phrase par défaut (absente de la page visible).
         # / Sharing and search text: the intro text as plain text, else the default sentence.
         config = context["config"]
         introduction_en_texte_brut = texte_brut_d_un_texte_riche(config.description_benevolat_page)

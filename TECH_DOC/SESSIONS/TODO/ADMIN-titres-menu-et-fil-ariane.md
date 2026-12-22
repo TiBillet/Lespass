@@ -4,7 +4,8 @@
 (`CHANGELOG/2026-12-22-titres-menu-et-fil-ariane.md`). « Codes comptables » garde son titre :
 l'entrée « Plan comptable » du menu ouvre une autre page, la balance.
 Le champ « Catégorie de caisse » est devenu « Catégorie de produit » (`BaseBillet/0265`).
-**Reste :** la doc.
+**Doc :** neuf pages corrigées et 50 captures refaites, publiées le 2026-12-22.
+**Reste :** mettre en production, et traduire « Carrousels » et « Initiatives » en anglais.
 
 ## Le besoin
 Dans l'admin, une page porte souvent deux noms : un dans le menu, un autre dans le fil d'Ariane.

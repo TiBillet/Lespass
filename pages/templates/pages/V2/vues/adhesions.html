@@ -41,7 +41,6 @@ les adhésions : une seule section, donc pas de sommaire pour l'instant.
 
     {% block adhesions_entete %}
     <div class="page-header">
-        <div class="eyebrow">{% translate 'À disposition' %}</div>
         <h1 class="page-title">{% if config.membership_menu_name %}{{ config.membership_menu_name }}{% else %}{% translate 'Adhésions' %}{% endif %}</h1>
         {% if config.description_membership_page %}
             <div class="page-intro">{{ config.description_membership_page | safe }}</div>

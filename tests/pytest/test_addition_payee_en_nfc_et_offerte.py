@@ -28,6 +28,7 @@ monnaies du lieu en base locale.
 Lancer / Run : poetry run pytest tests/pytest/test_addition_payee_en_nfc_et_offerte.py
 """
 
+import html
 import uuid as uuid_module
 from decimal import Decimal
 from types import SimpleNamespace
@@ -194,7 +195,14 @@ def test_une_table_encaissee_ailleurs_pendant_la_lecture_du_solde_n_est_pas_debi
 
     assert debit_sur_l_ancien_fedow.call_count == 0
     assert reponse.status_code == 400
-    assert "Cette table vient d" in reponse.content.decode()
+    # La reponse est dans la langue negociee avec le client de test : on traduit le
+    # message attendu dans cette langue avant de comparer.
+    # / The answer uses the negotiated language: translate the expected message first.
+    with translation.override(reponse["Content-Language"]):
+        message_de_refus_attendu = translation.gettext(
+            "Cette table vient d'être encaissée."
+        )
+    assert message_de_refus_attendu in html.unescape(reponse.content.decode())
 
 
 def test_une_table_se_paie_en_nfc_sans_nouvelle_ligne(salle):

@@ -255,7 +255,7 @@ BOUTON_CORRIGER_DU_DETAIL = 'data-testid="btn-corriger"'
 # Les messages de refus attendus, écrits à la main (la caisse répond en français).
 # / The expected refusal messages, hand-written (the register answers in French).
 MESSAGE_VENTE_COUVERTE = (
-    "Cette vente est couverte par une cloture. Modification interdite."
+    "Cette vente est couverte par une clôture. Modification interdite."
 )
 MESSAGE_VENTE_PAS_REGLEE = "Seule une vente réglée peut être corrigée."
 MESSAGE_VENTE_PAS_FAITE_A_LA_CAISSE = (

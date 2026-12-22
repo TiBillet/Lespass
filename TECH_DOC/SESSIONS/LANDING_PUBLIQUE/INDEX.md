@@ -3,8 +3,8 @@
 > **Objet :** tout ce qui est servi sur le domaine racine `tibillet.coop` : landing, pages
 > fonctionnalités, explorer, wizard d'onboarding, appairage des terminaux, guichet SSO.
 
-**Statut :** chantier 01 étudié et relu le 2026-11-29. **À reprendre après la fusion du
-chantier OTP** (guichet SSO sur le domaine racine).
+**Statut :** repris le 2026-12-22, après la fusion d'OTP. Architecture validée par le
+mainteneur ; relecture Fable en cours ; rien n'est codé.
 
 ---
 
@@ -13,14 +13,14 @@ chantier OTP** (guichet SSO sur le domaine racine).
 | Document | Contenu | Statut |
 |---|---|---|
 | [AUDIT-SEO.md](AUDIT-SEO.md) | Audit SEO du site public (landing, features, explorer, sitemaps). | Fait (2026-07-17) |
-| [SPEC.md](SPEC.md) | Chantier 01 : ne plus servir de pages depuis le schéma `public`, tout passer sur un tenant de catégorie `LANDING`. Inventaire, proposition, liste des fichiers, déploiement, décisions D1 à D10. | Étude relue, décisions à trancher |
+| [SPEC.md](SPEC.md) | Chantier 01 : la landing devient un lieu comme les autres, le guichet SSO part sur `auth.<DOMAIN>`, les pages passent dans le CMS. | Validée le 2026-12-22, relecture en cours |
 
 ---
 
 ## En une phrase
 
-Le schéma `public` garde les tables partagées mais ne sert plus de pages : un tenant
-`LANDING` reprend les domaines de la racine, donc aucune URL externe ne change.
+Un vrai lieu, de catégorie `LANDING`, reprend les domaines de la racine ; le schéma `public`
+garde les tables partagées et ne sert plus que le guichet, sur `auth.<DOMAIN>`.
 
 ## Ajouter un chantier
 

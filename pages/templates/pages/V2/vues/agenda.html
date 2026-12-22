@@ -38,7 +38,6 @@ TiBillet. Les pastilles de tags et le bouton de filtres restent donc neutres.
 {% block main %}
 
     <div class="page-header">
-        <div class="eyebrow">{% translate 'Ce qui se passe' %}</div>
         <div class="page-header__top">
             <h1 class="page-title">{% if config.event_menu_name %}{{ config.event_menu_name }}{% else %}{% translate 'Agenda' %}{% endif %}</h1>
 
@@ -66,13 +65,9 @@ TiBillet. Les pastilles de tags et le bouton de filtres restent donc neutres.
             {% endif %}
         </div>
 
-        <div class="page-intro">
-            {% if config.description_event_page %}
-                {{ config.description_event_page | safe }}
-            {% else %}
-                {% translate "Bienvenue sur l'agenda !" %}
-            {% endif %}
-        </div>
+        {% if config.description_event_page %}
+            <div class="page-intro">{{ config.description_event_page | safe }}</div>
+        {% endif %}
     </div>
 
     {# Pastilles de tags : un clic recharge l'agenda filtré (HTMX, anti-clignotement). #}

@@ -837,7 +837,7 @@ class TestTicketClientImprime(FastTenantTestCase):
     def test_une_vente_en_ligne_ne_s_imprime_pas_a_la_caisse(self):
         """
         Un billet vendu en ligne (aucun point de vente) : la route d'impression
-        refuse (« Donnees manquantes pour l'impression ») et ne demande aucune
+        refuse (« Données manquantes pour l'impression ») et ne demande aucune
         impression.
         / An online sale (no point of sale) is not printed at the register.
         """
@@ -871,7 +871,7 @@ class TestTicketClientImprime(FastTenantTestCase):
                 )
 
         assert reponse.status_code == 200
-        assert "Donnees manquantes pour l'impression" in html.unescape(
+        assert "Données manquantes pour l'impression" in html.unescape(
             reponse.content.decode()
         )
         assert taches_demandees == []
