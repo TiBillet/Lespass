@@ -6,8 +6,8 @@ MODE ÉDITION — ÉCRAN « AJOUTER UN ARTICLE » AU POINT DE VENTE
 LOCALISATION : laboutik/templates/laboutik/partial/point_de_vente_ajout_article.html
 STYLE : laboutik/static/css/mode_edition.css (bloc « Ajouter un article »)
 
-Rendu par ModeEditionViewSet.ajout_article_formulaire() (GET) et ajout_article()
-(POST) — laboutik/views.py. Affiché dans #article-panel.
+Rendu par ModeEditionViewSet.ajout_article_formulaire() (GET) et
+nouvel_article() (POST réussi) — laboutik/views.py. Affiché dans #article-panel.
 Ouvert par la tuile « + » de la vue « Tous » (mode_edition.js:ouvrirLAjoutDArticle).
 
 FLUX :
@@ -18,6 +18,8 @@ FLUX :
    message s'affiche en bas (point_de_vente_ajout_article_reponse.html), et l'en-tête
    HX-Trigger « articleModifieDepuisLePanneau » fait recharger la grille
    (articles.js : la tuile apparaît).
+3. « Créer un nouvel article » ouvre nouvel_article.html. Après la création, cet
+   écran revient avec un message.
 / Search refreshes the list; tapping an article adds it to this POS.
 
 SYNCHRONISATION (hx-sync sur .panel-body) — INDISPENSABLE :
@@ -55,6 +57,25 @@ Variables : point_de_vente, recherche, lignes, message_feedback, erreur_feedback
                hx-sync="closest .panel-body:drop"
                data-testid="point-de-vente-ajout-recherche">
     </div>
+
+    {% comment %}
+    Ouvre le formulaire « Nouvel article » (nouvel_article.html). La recherche en
+    cours est envoyée : elle devient le nom proposé.
+    / Opens the "New article" form; the current search becomes the proposed name.
+    {% endcomment %}
+    <button type="button"
+            class="panel-menu-btn"
+            hx-get="/laboutik/mode-edition/articles/nouveau/"
+            hx-vals='{"uuid_pv": "{{ point_de_vente.uuid }}"}'
+            hx-include="#point-de-vente-ajout-recherche"
+            hx-target="#article-panel"
+            hx-swap="innerHTML"
+            hx-sync="closest .panel-body:replace"
+            data-loading-disable
+            data-testid="nouvel-article-ouvrir">
+        <span class="material-symbols-outlined panel-menu-icon" aria-hidden="true">add</span>
+        <span class="panel-menu-label">{% translate "Créer un nouvel article" %}</span>
+    </button>
 
     {# Zone mise à jour par la recherche : annoncée par les lecteurs d'écran. #}
     {# / Region updated by the search: announced by screen readers.          #}

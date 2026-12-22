@@ -1,6 +1,6 @@
 from Administration.admin.dashboard import (  # noqa: F401
     dashboard_callback, environment_callback, get_sidebar_navigation,
-    get_tabs, nom_du_lieu,
+    get_tabs, menu_du_lieu, nom_du_lieu,
     MODULE_FIELDS, BETA_NOTICE, _build_modules_context, adhesion_badge_callback,
     MODULES_EN_ATTENTE_D_ACTIVATION,
 )

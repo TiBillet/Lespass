@@ -942,13 +942,24 @@ def test_recharge_carte_refuse_le_get(
     assert reponse.status_code == 405
 
 
+def _balise_du_bouton(contenu, data_testid):
+    """
+    La balise ouvrante du bouton qui porte ce data-testid.
+    / The opening tag of the button holding this data-testid.
+    """
+    position = contenu.index(f'data-testid="{data_testid}"')
+    return contenu[contenu.rindex("<button", 0, position) : contenu.index(">", position)]
+
+
 def test_recharge_les_appuis_s_additionnent_dans_le_cumul(
     tenant_lespass, point_de_vente, carte_client, produits_de_recharge
 ):
     """
-    « +5 », « +5 », « +1 » : le cumul affiche 11 €, la confirmation n'est pas encore
-    là, « Effacer » apparaît, et le bouton « +5 » enverra la liste plus lui-même.
-    / "+5", "+5", "+1": the sum shows 11 €, no confirmation yet, "Clear" shows up.
+    Retour depuis la confirmation avec « +5 », « +5 », « +1 » : le serveur remet le
+    cumul (11 €) et la liste des appuis dans le formulaire, « Effacer » est visible,
+    et le bouton « +5 » porte ce que le JS additionne (uuid et centimes).
+    / Back from confirmation: the server puts the sum and tap list back in the form,
+    "Clear" is visible, and "+5" carries what the JS sums (uuid and cents).
     """
     produit_local = produits_de_recharge["produit_local"]
     tarif_5_euros = _tarif(produit_local, montant_en_euros=5)
@@ -969,16 +980,24 @@ def test_recharge_les_appuis_s_additionnent_dans_le_cumul(
     assert reponse.status_code == 200
     assert reponse.context["recharge"]["cumul_centimes"] == 1100
     assert 'data-testid="recharge-confirmation"' not in contenu
-    assert 'data-testid="recharge-btn-effacer"' in contenu
-    assert f'"ajouts": "{liste_des_appuis},{tarif_5_euros.uuid}"' in contenu
+    assert 'data-cumul-centimes="1100"' in contenu
+    assert f'name="ajouts" value="{liste_des_appuis}"' in contenu
+    assert " hidden" not in _balise_du_bouton(contenu, "recharge-btn-effacer")
+
+    position_du_tarif = contenu.index(f'data-uuid-tarif="{tarif_5_euros.uuid}"')
+    bouton_plus_5 = contenu[
+        contenu.rindex("<button", 0, position_du_tarif) : contenu.index(">", position_du_tarif)
+    ]
+    assert 'data-montant-centimes="500"' in bouton_plus_5
+    assert "hx-post" not in bouton_plus_5
 
 
 def test_recharge_sans_appui_le_cumul_est_desactive(
     tenant_lespass, point_de_vente, carte_client, produits_de_recharge
 ):
     """
-    Aucun appui : le cumul vaut 0, son bouton est désactivé, pas de « Effacer ».
-    / No tap: the sum is 0, its button is disabled, no "Clear".
+    Aucun appui : le cumul vaut 0, son bouton est désactivé, « Effacer » est masqué.
+    / No tap: the sum is 0, its button is disabled, "Clear" is hidden.
     """
     produit_local = produits_de_recharge["produit_local"]
     client_http = _client_connecte_admin(tenant_lespass, mode_recharge=True)
@@ -995,10 +1014,8 @@ def test_recharge_sans_appui_le_cumul_est_desactive(
 
     assert reponse.context["recharge"]["cumul_centimes"] == 0
     assert 'data-testid="recharge-confirmation"' not in contenu
-    assert 'data-testid="recharge-btn-effacer"' not in contenu
-    debut_du_bouton = contenu.index('data-testid="recharge-btn-cumul"')
-    bouton_du_cumul = contenu[contenu.rindex("<button", 0, debut_du_bouton):debut_du_bouton]
-    assert "disabled" in bouton_du_cumul
+    assert " hidden" in _balise_du_bouton(contenu, "recharge-btn-effacer")
+    assert "disabled" in _balise_du_bouton(contenu, "recharge-btn-cumul")
 
 
 def test_recharge_un_tarif_d_un_autre_produit_est_ignore_dans_le_cumul(

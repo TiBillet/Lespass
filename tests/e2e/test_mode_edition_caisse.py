@@ -92,6 +92,19 @@ def entrer_en_mode_edition(page):
     page.locator("#bandeau-mode-edition").wait_for(state="visible")
 
 
+def attendre_que_le_panneau_soit_branche(page):
+    """
+    htmx affiche le panneau, puis branche ses attributs hx-* 20 ms plus tard, en
+    retirant la classe htmx-added. Un texte tapé entre les deux ne lance pas la
+    recherche : on attend le branchement.
+    / htmx wires hx-* 20 ms after showing the panel, removing htmx-added.
+    """
+    page.locator('[data-testid="point-de-vente-ajout-recherche"]').wait_for(
+        state="visible"
+    )
+    page.wait_for_function("!document.querySelector('#article-panel .htmx-added')")
+
+
 def noms_des_tuiles_visibles(page):
     return page.locator(SELECTEUR_DES_TUILES_VISIBLES).evaluate_all(
         "tuiles => tuiles.map(tuile => tuile.dataset.name)"
@@ -483,6 +496,7 @@ def test_ajouter_pizza_au_point_de_vente_depuis_la_vue_tous(
     page.locator("#category-all").click()
 
     tuile_ajouter.click()
+    attendre_que_le_panneau_soit_branche(page)
     # « a » : Pizza, et d'autres articles (Salade, Cafe...) qui doivent rester.
     # / "a": Pizza and other articles that must stay.
     # On attend la réponse de la recherche (différée de 300 ms) : sinon elle peut
@@ -520,6 +534,64 @@ def test_ajouter_pizza_au_point_de_vente_depuis_la_vue_tous(
     # La tuile « + » revient à la fin du rechargement (évènement grilleRechargee).
     # / The "+" tile comes back at the end of the reload.
     tuile_ajouter.wait_for(state="visible")
+
+
+# --------------------------------------------------------------------------
+# Créer un article (chantier 07) / Create an article
+# --------------------------------------------------------------------------
+
+NOM_DE_L_ARTICLE_CREE = "E2E Limonade maison"
+
+
+@pytest.fixture
+def article_cree_supprime(django_shell):
+    """
+    Supprime l'article du test, avant (reste d'un passage coupé) et après.
+    / Deletes the test article, before (interrupted run) and after.
+    """
+    suppression = (
+        "from BaseBillet.models import Price, Product\n"
+        f"Price.objects.filter(product__name={NOM_DE_L_ARTICLE_CREE!r}).delete()\n"
+        f"Product.objects.filter(name={NOM_DE_L_ARTICLE_CREE!r}).delete()\n"
+    )
+    django_shell(suppression)
+    yield
+    django_shell(suppression)
+
+
+def test_creer_un_article_depuis_la_vue_tous(
+    page, pos_page, ordre_du_lieu_restaure, article_cree_supprime
+):
+    """
+    Tuile « + », recherche sans résultat, « Créer un nouvel article » : le nom est
+    déjà rempli. Prix et catégorie, « Créer l'article » : le message s'affiche et la
+    tuile apparaît dans la caisse, sans recharger la page.
+    / "+" tile, search, create: the name is prefilled and the tile appears.
+    """
+    pos_page(page, "Bar")
+    page.emulate_media(reduced_motion="reduce")
+    entrer_en_mode_edition(page)
+    page.locator('[data-testid="categorie-tuile-ajouter"]').click()
+    attendre_que_le_panneau_soit_branche(page)
+
+    with page.expect_response(lambda reponse: "liste_seulement" in reponse.url):
+        page.locator('[data-testid="point-de-vente-ajout-recherche"]').fill(
+            NOM_DE_L_ARTICLE_CREE
+        )
+    page.locator('[data-testid="nouvel-article-ouvrir"]').click()
+
+    champ_nom = page.locator('[data-testid="nouvel-article-nom"]')
+    champ_nom.wait_for(state="visible")
+    assert champ_nom.input_value() == NOM_DE_L_ARTICLE_CREE
+
+    page.locator('[data-testid="nouvel-article-prix"]').fill("3,50")
+    page.locator('label[data-testid^="nouvel-article-categorie-"]').first.click()
+    page.locator('[data-testid="nouvel-article-creer"]').click()
+
+    page.locator('[data-testid="panel-feedback-success"]').wait_for(state="visible")
+    page.locator(
+        f'#products .article-deplacable[data-name="{NOM_DE_L_ARTICLE_CREE}"]'
+    ).wait_for(state="visible")
 
 
 

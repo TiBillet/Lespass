@@ -524,7 +524,7 @@ def _construire_sections_modules(request):
                 "collapsible": True,
                 "items": [
                     {
-                        "title": _("POS categories"),
+                        "title": _("Product categories"),
                         "icon": "category",
                         "link": _safe_rev(
                             "staff_admin:BaseBillet_categorieproduct_changelist"
@@ -2459,6 +2459,75 @@ def nom_du_lieu(request):
         return "TiBillet"
 
     return organisation or "TiBillet"
+
+
+def menu_du_lieu(request):
+    """
+    Le menu qui s'ouvre sous le nom du lieu, en haut du rail.
+    / The menu that opens under the venue name, at the top of the sidebar.
+
+    LOCALISATION : Administration/admin/dashboard.py
+    Appelee par Unfold via UNFOLD["SITE_DROPDOWN"].
+
+    « Ouvrir la caisse » suit la meme regle que le bouton de la page du module
+    Caisse (page_de_module) : le module est actif, et le lieu n'est pas legacy.
+    La caisse V2 refuse un lieu legacy : le lien menerait a une erreur 403.
+    / "Open the POS" follows the same rule as the Caisse module page button.
+
+    :param request: objet Request Django
+    :return: les entrees du menu, dans l'ordre d'affichage (list de dict)
+    """
+    entrees_du_menu = [
+        {
+            # La racine du domaine du lieu : un lien relatif est juste partout.
+            # / The root of the venue's own domain: a relative link is enough.
+            "icon": "home",
+            "title": _("Voir mon site"),
+            "link": "/",
+        },
+    ]
+
+    # Le moteur se teste EN PREMIER : il compte le schema public comme legacy.
+    # La Configuration n'est donc jamais lue la ou sa table n'existe pas.
+    # / Test the engine FIRST: the public schema counts as legacy, so
+    #   Configuration is never read where its table does not exist.
+    if not lieu_en_moteur_legacy() and Configuration.get_solo().module_caisse:
+        entrees_du_menu.append(
+            {
+                "icon": MODULE_FIELDS["module_caisse"]["icone"],
+                "title": MODULE_FIELDS["module_caisse"]["link_label"],
+                "link": MODULE_FIELDS["module_caisse"]["link_url"],
+                # Nouvel onglet : l'admin reste ouverte derriere.
+                # / New tab: the admin stays open behind.
+                "attrs": {
+                    "target": "_blank",
+                    "rel": "noopener",
+                    "aria-label": _("Ouvrir la caisse (nouvel onglet)"),
+                    "data-testid": "menu-lieu-ouvrir-la-caisse",
+                },
+            }
+        )
+
+    entrees_du_menu.append(
+        {
+            # Raccourci vers la configuration du lieu. Il vit dans ce menu car
+            # unfold/helpers/navigation_header.html n'a aucun point d'insertion.
+            # / Shortcut to the venue's settings. It lives in this menu because
+            #   Unfold's navigation header offers no insertion point.
+            "icon": "edit",
+            "title": _("Modifier l'identité de mon lieu"),
+            "link": reverse("staff_admin:BaseBillet_configuration_changelist"),
+        }
+    )
+    entrees_du_menu.append(
+        {
+            "icon": "diamond",
+            "title": _("TiBillet"),
+            "link": "https://tibillet.coop",
+        }
+    )
+
+    return entrees_du_menu
 
 
 def environment_callback(request):

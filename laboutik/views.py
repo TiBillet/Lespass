@@ -252,6 +252,7 @@ from laboutik.serializers import (
     filtre_des_articles_modifiables_depuis_la_caisse,
     l_article_se_modifie_depuis_la_caisse,
     CategorieModifierSerializer,
+    NouvelArticleSerializer,
     articles_ajoutables_au_point_de_vente,
     OrdreDesCategoriesSerializer,
     OrdreDesProduitsSerializer,
@@ -3065,16 +3066,16 @@ def _construire_contexte_recharge(
 
     LOCALISATION : laboutik/views.py
 
-    La zone avance par etapes. Chaque clic renvoie la zone entiere,
-    recalculee ici (HTMX en POST, pas d'etat cote JS) :
+    La zone avance par etapes. Chaque changement d'etape renvoie la zone
+    entiere, recalculee ici (HTMX en POST) :
     1. Choisir QUOI : une tuile par produit de recharge du lieu
        (monnaie locale RE, cadeau RC, temps TM), depuis n'importe quel PV,
        si le responsable est en mode recharge (sinon retour_carte passe None).
     2. Choisir COMBIEN : des boutons « +1 », « +5 », « +10 » (les tarifs fixes du
-       produit). Chaque appui ajoute son montant au cumul. Le serveur relit la
-       liste des appuis a chaque fois (uuids_des_ajouts) : le total affiche est
-       toujours calcule ici. Un bouton « Effacer » remet le cumul a zero.
-       Un appui sur le cumul (valider_le_cumul) passe a l'etape 4.
+       produit). Chaque appui ajoute son montant au cumul, dans le navigateur,
+       sans appel reseau. « Effacer » remet le cumul a zero, sans appel non plus.
+       Un appui sur le cumul (valider_le_cumul) envoie la liste des appuis
+       (uuids_des_ajouts) : le montant est recalcule ici, et on passe a l'etape 4.
     3. Montant libre : un champ de saisie (seulement si le tarif est libre).
     4. Confirmer : le montant, le solde apres recharge, puis
        - RE (payante) : les tuiles des moyens de paiement du point de vente ;
@@ -3084,8 +3085,9 @@ def _construire_contexte_recharge(
     La vente garde le detail : une ligne par tarif, avec sa quantite
     (deux appuis sur « +5 » = 2 x le tarif « 5 »).
     / The zone moves step by step (what, how much, free amount, confirm).
-    "+1 / +5 / +10" taps add up; the server recomputes the total from the list
-    of taps. The top-up itself is done by the existing payer() / identifier_client().
+    "+1 / +5 / +10" taps add up in the browser; on validation the server
+    recomputes the total from the list of taps. The top-up itself is done by the
+    existing payer() / identifier_client().
     The sale keeps one line per price, with its quantity.
 
     Utilise par / Used by : PaiementViewSet.retour_carte() et
@@ -3198,20 +3200,17 @@ def _construire_contexte_recharge(
     contexte_recharge["ajouts_csv"] = ajouts_csv
     contexte_recharge["cumul_centimes"] = cumul_centimes
 
-    # 2c. Les boutons de l'etape 2. Chaque bouton fixe connait la liste des appuis
-    #     qu'il enverra : la liste actuelle, plus lui-meme.
-    # / 2c. Step 2 buttons. Each fixed button knows the tap list it will send.
+    # 2c. Les boutons de l'etape 2. Le navigateur additionne prix_centimes pour
+    #     afficher le cumul : meme arrondi qu'en 2b, sinon les deux totaux different.
+    # / 2c. Step 2 buttons. The browser sums prix_centimes to display the total:
+    #   same rounding as in 2b, otherwise the two totals differ.
     for tarif in produit_choisi_en_base.prix_euros:
-        if ajouts_csv:
-            ajouts_apres_cet_appui = f"{ajouts_csv},{tarif.uuid}"
-        else:
-            ajouts_apres_cet_appui = str(tarif.uuid)
         contexte_recharge["tarifs"].append(
             {
                 "uuid": str(tarif.uuid),
                 "prix_euros": tarif.prix,
+                "prix_centimes": int(round(tarif.prix * 100)),
                 "est_libre": tarif.free_price,
-                "ajouts_apres_cet_appui": ajouts_apres_cet_appui,
             }
         )
 
@@ -16635,7 +16634,8 @@ class PaiementViewSet(viewsets.ViewSet):
 
         FLUX :
         1. hx_card_feedback.html inclut hx_card_recharge.html (etape 1 : quoi)
-        2. Chaque tuile / bouton de la zone fait un hx-post ici avec :
+        2. Chaque changement d'etape fait un hx-post ici (les appuis « +5 » et
+           « Effacer » restent dans le navigateur) avec :
            tag_id, uuid_pv, produit, prix (tarif libre), montant (montant libre
            en euros), ajouts (uuids des tarifs appuyes, separes par des virgules),
            valider_le_cumul ("1" quand on appuie sur le cumul)
@@ -21272,6 +21272,135 @@ class ModeEditionViewSet(viewsets.ViewSet):
         response["HX-Trigger"] = "articleModifieDepuisLePanneau"
         return response
 
+    # --- Créer un article / Create an article ------------------------------- #
+
+    def _contexte_nouvel_article(
+        self, point_de_vente, valeurs_saisies, erreur_feedback=None
+    ):
+        """
+        Contexte du formulaire « Nouvel article » : valeurs saisies, catégories
+        avec leur TVA, palette pastel et icônes de l'admin.
+        / Context of the "New article" form.
+
+        LOCALISATION : laboutik/views.py
+        Gabarit : laboutik/templates/laboutik/partial/nouvel_article.html
+        """
+        # Import local : Administration importe laboutik.views (import circulaire).
+        # / Local import: circular import.
+        from Administration.admin.products import ICON_POS, PALETTE_PASTEL_CAISSE
+
+        return {
+            "point_de_vente": point_de_vente,
+            "valeurs_saisies": valeurs_saisies,
+            "categories": categories_proposees_dans_le_panneau(),
+            "groupes_de_couleurs": PALETTE_PASTEL_CAISSE,
+            "icones": ICON_POS,
+            "url_retour": f"/laboutik/mode-edition/articles/?uuid_pv={point_de_vente.uuid}",
+            "erreur_feedback": erreur_feedback,
+        }
+
+    def nouvel_article_formulaire(self, request):
+        """
+        GET — Formulaire « Nouvel article ». La recherche en cours de l'écran
+        « Ajouter à <point de vente> » (q) devient le nom proposé.
+        / GET — "New article" form; the current search becomes the proposed name.
+        """
+        self._verifier_mode_gerant(request)
+        point_de_vente = self._point_de_vente_du_responsable_ou_404(
+            request, request.GET.get("uuid_pv", "")
+        )
+        valeurs_par_defaut = {
+            "name": request.GET.get("q", "").strip(),
+            "prix": "",
+            "prix_achat": "",
+            "categorie_uuid": "",
+            "couleur_fond_pos": "",
+            "icon_pos": "",
+        }
+        context = self._contexte_nouvel_article(point_de_vente, valeurs_par_defaut)
+        return render(request, "laboutik/partial/nouvel_article.html", context)
+
+    def nouvel_article(self, request):
+        """
+        POST — Crée un article de vente avec un tarif fixe en euros, et l'ajoute à
+        ce point de vente. Puis revient à l'écran « Ajouter à <point de vente> ».
+        / POST — Creates a sale article with one fixed euro price, adds it to this
+        POS, then goes back to the "Add to..." screen.
+
+        TVA : l'article prend celle de sa catégorie. Une catégorie sans TVA donne un
+        article sans TVA : la vente prend alors le taux du lieu
+        (taux_de_tva_du_produit, laboutik/plan_comptable.py).
+        Place : la dernière de l'ordre global du lieu (plus grand poids + 1).
+        / VAT comes from the category; the article is placed last.
+        """
+        from Administration.admin.products import couleur_de_texte_pour_un_fond_pastel
+
+        self._verifier_mode_gerant(request)
+        point_de_vente = self._point_de_vente_du_responsable_ou_404(
+            request, request.POST.get("uuid_pv", "")
+        )
+
+        serializer = NouvelArticleSerializer(data=request.POST)
+        if not serializer.is_valid():
+            context = self._contexte_nouvel_article(
+                point_de_vente,
+                valeurs_saisies=serializer.data,
+                erreur_feedback=_messages_d_erreur_du_serializer(serializer),
+            )
+            return render(request, "laboutik/partial/nouvel_article.html", context)
+
+        categorie = serializer.validated_data["categorie"]
+        prix_de_vente = serializer.validated_data["prix"]
+        couleur_de_fond = serializer.validated_data["couleur_fond_pos"]
+        prix_lisible = f"{prix_de_vente:.2f}".replace(".", ",")
+
+        # Tout ou rien : jamais d'article sans tarif ni hors du point de vente.
+        # / All or nothing: never an article without price or outside the POS.
+        with db_transaction.atomic():
+            plus_grand_poids = Product.objects.aggregate(plus_grand=Max("poids"))[
+                "plus_grand"
+            ]
+            article = Product.objects.create(
+                name=serializer.validated_data["name"],
+                methode_caisse=Product.VENTE,
+                categorie_pos=categorie,
+                tva=categorie.tva,
+                prix_achat=serializer.validated_data["prix_achat"],
+                couleur_fond_pos=couleur_de_fond or None,
+                couleur_texte_pos=couleur_de_texte_pour_un_fond_pastel(
+                    couleur_de_fond, None
+                ),
+                icon_pos=serializer.validated_data["icon_pos"] or None,
+                poids=(plus_grand_poids or 0) + 1,
+            )
+            Price.objects.create(
+                product=article,
+                name=f"{prix_lisible} €",
+                prix=prix_de_vente,
+            )
+            point_de_vente.products.add(article)
+
+        noter_dans_l_historique_de_l_admin(
+            request,
+            article,
+            _("créé à %(prix)s €, ajouté au point de vente « %(nom)s »")
+            % {"prix": prix_lisible, "nom": point_de_vente.name},
+            action=AJOUT,
+        )
+        # Les autres caisses du lieu se rechargeront dès qu'elles seront libres
+        # (chantier 05, wsocket/broadcast.py). / Other terminals reload when free.
+        prevenir_les_caisses_que_les_articles_ont_change()
+
+        message = _("« %(article)s » créé et ajouté à %(point_de_vente)s.") % {
+            "article": article.name,
+            "point_de_vente": point_de_vente.name,
+        }
+        context = self._contexte_ajout_article(point_de_vente, message_feedback=message)
+        response = render(
+            request, "laboutik/partial/point_de_vente_ajout_article.html", context
+        )
+        response["HX-Trigger"] = "articleModifieDepuisLePanneau"
+        return response
 
     # --- Couleur, icône et TVA d'une catégorie (crayon du menu de gauche) ------ #
     # --- Category color, icon and VAT (left menu pencil) ----------------------- #

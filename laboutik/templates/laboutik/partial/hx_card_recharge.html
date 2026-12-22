@@ -9,13 +9,14 @@ Maquette : TEMP-tibillet-laboutik-main/caisse/Laboutik.js, renderCardModal
 (card-modes, card-amounts, card-clavier, card-confirm).
 Style : overlay.css, bloc « POPUP CENTREE V2 ».
 
-La zone avance par etapes. Chaque clic fait un hx-post vers
+La zone avance par etapes. Chaque changement d'etape fait un hx-post vers
 recharge_carte() qui renvoie CETTE zone recalculee (outerHTML sur
-#card-recharge-zone). Aucun etat cote JS.
+#card-recharge-zone). Seule exception : les appuis sur « +5 » et « Effacer »
+restent dans le navigateur (voir l'etape 2).
 Toujours hx-post avec hx-vals, jamais hx-get : le tag de la carte du client
 ne doit pas passer dans une URL (journaux d'acces, Sentry).
-/ Step by step. Each tap hx-posts recharge_carte(), which returns this zone
-re-rendered. No JS state. Always POST: the card tag must never be in a URL.
+/ Step by step. Each step change hx-posts recharge_carte(), which returns this
+zone re-rendered. Only the "+5" and "Clear" taps stay in the browser. Always POST: the card tag must never be in a URL.
 
 ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
 1. QUOI    : une tuile par produit de recharge du lieu (tous les PV).
@@ -23,10 +24,11 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
              (voir retour_carte dans laboutik/views.py).
              Toucher la tuile deja choisie la deselectionne.
 2. COMBIEN : « +1 », « +5 », « +10 » (les tarifs fixes du produit choisi),
-             et « Montant libre ». Chaque appui ajoute son montant au cumul :
-             le bouton envoie la liste des appuis (ajouts), le serveur
-             recalcule le total. « Effacer » remet le cumul a zero. Un appui
-             sur le cumul (valider_le_cumul) passe a l'etape 4.
+             et « Montant libre ». Chaque appui ajoute son montant au cumul,
+             sans appel reseau : rechargeAjouterMontant() met a jour
+             #card-recharge-cumul-form. « Effacer » remet le cumul a zero.
+             « Recharger » envoie la liste des appuis (ajouts) : le serveur
+             relit les tarifs, recalcule le total et passe a l'etape 4.
 3. LIBRE   : pave numerique (cotton/numpad.html) si le tarif est libre.
 4. CONFIRMER : montant, solde apres recharge, puis
    - recharge payante (RE) : tuiles de paiement → popup de confirmation
@@ -58,12 +60,11 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
       {% with produit=recharge.produit_choisi %}
 
       {# --- ETAPE 2 : COMBIEN / STEP 2: HOW MUCH --- #}
-      {# « +5 » envoie la liste des appuis deja faits, plus le sien (ajouts_apres_cet_appui). #}
-      {# Le serveur recalcule le cumul : le total affiche ne vient jamais du navigateur.       #}
-      {# hx-sync « drop » : un appui pendant qu'une requete est en route est ignore. Sinon il #}
-      {# partirait avec l'ancienne liste et effacerait l'appui precedent.                     #}
-      {# / "+5" sends the taps so far plus its own; the server recomputes the sum. "drop":    #}
-      {# a tap while a request is in flight is ignored (it would carry the stale list).       #}
+      {# « +5 » et « Effacer » ne font aucun appel reseau : le JS additionne pour l'affichage. #}
+      {# Le montant a payer vient toujours du serveur : « Recharger » lui envoie la liste des  #}
+      {# appuis (uuid des tarifs), jamais un total.                                            #}
+      {# / "+5" and "Clear" make no network call: the JS only sums for display. The amount to  #}
+      {# pay always comes from the server, which gets the list of taps, never a total.         #}
       {% if not recharge.montant_a_saisir and not recharge.montant_centimes %}
         <div class="card-amounts" role="group" aria-label="{% translate 'Montant' %}">
           {% for tarif in recharge.tarifs %}
@@ -77,10 +78,9 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
               </button>
             {% else %}
               <button type="button" class="card-amount"
-                      hx-post="{{ url_recharge }}"
-                      hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}", "ajouts": "{{ tarif.ajouts_apres_cet_appui }}"}'
-                      hx-target="#card-recharge-zone" hx-swap="outerHTML"
-                      hx-sync="#card-recharge-zone:drop"
+                      data-uuid-tarif="{{ tarif.uuid }}"
+                      data-montant-centimes="{{ tarif.prix_centimes }}"
+                      onclick="rechargeAjouterMontant(this)"
                       data-testid="recharge-montant-{{ forloop.counter }}">
                 +{{ tarif.prix_euros|floatformat:"-2" }}{% if not produit.est_offert %} {{ currency_data.symbol }}{% endif %}
               </button>
@@ -88,25 +88,105 @@ ETAPES (contexte « recharge » construit par _construire_contexte_recharge) :
           {% endfor %}
         </div>
 
-        {# Le cumul : un appui passe a la confirmation. « Effacer » remet a zero. #}
-        {# / The sum: a tap goes to confirmation. "Clear" resets it.             #}
-        <div class="card-confirm-acts">
-          {% if recharge.cumul_centimes %}
-            <button type="button" class="card-confirm-cancel"
-                    hx-post="{{ url_recharge }}"
-                    hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}"}'
-                    hx-target="#card-recharge-zone" hx-swap="outerHTML"
-                    data-testid="recharge-btn-effacer">{% translate "Effacer" %}</button>
-          {% endif %}
-          <button type="button" class="card-valider"
-                  hx-post="{{ url_recharge }}"
-                  hx-vals='{"tag_id": "{{ recharge.tag_id|escapejs }}", "uuid_pv": "{{ recharge.uuid_pv }}", "produit": "{{ produit.uuid }}", "ajouts": "{{ recharge.ajouts_csv }}", "valider_le_cumul": "1"}'
-                  hx-target="#card-recharge-zone" hx-swap="outerHTML"
+        {# Le cumul vit dans ce formulaire : la liste des appuis (ajouts) et son montant       #}
+        {# (data-cumul-centimes). Le serveur les remplit aussi : « Annuler », a l'etape 4,     #}
+        {# retrouve donc le cumul.                                                             #}
+        {# Les boutons « +5 » et « Montant libre » restent HORS du formulaire : htmx ajoute    #}
+        {# les champs du formulaire parent aux hx-post qu'il contient.                         #}
+        {# / The sum lives in this form (tap list and amount), also filled by the server, so   #}
+        {# "Cancel" at step 4 finds it back. Amount buttons stay OUTSIDE: htmx adds the        #}
+        {# enclosing form's fields to any hx-post inside it.                                   #}
+        <form id="card-recharge-cumul-form" class="card-confirm-acts"
+              hx-post="{{ url_recharge }}"
+              hx-target="#card-recharge-zone" hx-swap="outerHTML"
+              hx-sync="this:drop"
+              data-cumul-centimes="{{ recharge.cumul_centimes }}"
+              data-symbole="{% if not produit.est_offert %}{{ currency_data.symbol }}{% endif %}"
+              data-testid="recharge-form-cumul">
+          <input type="hidden" name="tag_id" value="{{ recharge.tag_id }}" />
+          <input type="hidden" name="uuid_pv" value="{{ recharge.uuid_pv }}" />
+          <input type="hidden" name="produit" value="{{ produit.uuid }}" />
+          <input type="hidden" name="valider_le_cumul" value="1" />
+          <input type="hidden" name="ajouts" value="{{ recharge.ajouts_csv }}" data-testid="recharge-input-ajouts" />
+
+          <button type="button" class="card-confirm-cancel"
+                  onclick="rechargeEffacerCumul()"
+                  {% if not recharge.cumul_centimes %}hidden{% endif %}
+                  data-testid="recharge-btn-effacer">{% translate "Effacer" %}</button>
+          <button type="submit" class="card-valider"
                   {% if not recharge.cumul_centimes %}disabled{% endif %}
                   data-testid="recharge-btn-cumul">
             {% translate "Recharger" %}<span class="card-valider-montant" data-testid="recharge-cumul"> · {% if produit.est_offert %}{{ recharge.cumul_centimes|divide_by:100|floatformat:"-2" }}{% else %}{{ recharge.cumul_centimes|euros }}{% endif %}</span>
           </button>
-        </div>
+        </form>
+
+        <script>
+          /**
+           * Ajoute le montant d'un bouton « +5 » au cumul affiche.
+           * / Adds a "+5" button's amount to the displayed sum.
+           *
+           * LOCALISATION : laboutik/templates/laboutik/partial/hx_card_recharge.html
+           *
+           * Ajoute l'uuid du tarif a la liste « ajouts », lue par recharge_carte()
+           * quand le caissier appuie sur « Recharger ».
+           * / Appends the price uuid to "ajouts", read by recharge_carte() on submit.
+           *
+           * @param {HTMLElement} boutonMontant - porte data-uuid-tarif et data-montant-centimes
+           */
+          function rechargeAjouterMontant(boutonMontant) {
+            const formulaire = document.querySelector('#card-recharge-cumul-form')
+            const champAjouts = formulaire.querySelector('input[name="ajouts"]')
+            const uuidDuTarif = boutonMontant.dataset.uuidTarif
+
+            if (champAjouts.value === '') {
+              champAjouts.value = uuidDuTarif
+            } else {
+              champAjouts.value = champAjouts.value + ',' + uuidDuTarif
+            }
+
+            // Des centimes entiers : pas d'erreur d'arrondi en additionnant
+            // / Whole cents: no rounding error when summing
+            const cumulActuel = parseInt(formulaire.dataset.cumulCentimes, 10)
+            const montantAjoute = parseInt(boutonMontant.dataset.montantCentimes, 10)
+            rechargeAfficherCumul(cumulActuel + montantAjoute)
+          }
+
+          /**
+           * Remet le cumul a zero (bouton « Effacer »).
+           * / Resets the sum ("Clear" button).
+           */
+          function rechargeEffacerCumul() {
+            const formulaire = document.querySelector('#card-recharge-cumul-form')
+            formulaire.querySelector('input[name="ajouts"]').value = ''
+            rechargeAfficherCumul(0)
+          }
+
+          /**
+           * Range le cumul dans le formulaire et met a jour les deux boutons.
+           * Meme ecriture que le serveur : « 15,00 € », ou « 15 » pour une monnaie offerte.
+           * / Stores the sum and updates both buttons. Same format as the server.
+           *
+           * @param {number} cumulCentimes - le nouveau cumul, en centimes
+           */
+          function rechargeAfficherCumul(cumulCentimes) {
+            const formulaire = document.querySelector('#card-recharge-cumul-form')
+            const boutonEffacer = formulaire.querySelector('.card-confirm-cancel')
+            const boutonRecharger = formulaire.querySelector('.card-valider')
+            const symbole = formulaire.dataset.symbole
+
+            let montantAffiche = (cumulCentimes / 100).toFixed(2).replace('.', ',')
+            if (symbole === '') {
+              montantAffiche = montantAffiche.replace(',00', '')
+            } else {
+              montantAffiche = montantAffiche + ' ' + symbole
+            }
+
+            formulaire.dataset.cumulCentimes = cumulCentimes
+            boutonRecharger.querySelector('.card-valider-montant').textContent = ' · ' + montantAffiche
+            boutonRecharger.disabled = cumulCentimes === 0
+            boutonEffacer.hidden = cumulCentimes === 0
+          }
+        </script>
 
       {# --- ETAPE 3 : MONTANT LIBRE / STEP 3: FREE AMOUNT --- #}
       {# Maquette : .card-clavier = titre + montant en grand + pave + « Valider · montant ».  #}

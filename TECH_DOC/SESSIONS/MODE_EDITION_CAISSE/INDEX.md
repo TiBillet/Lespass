@@ -27,6 +27,7 @@ category color, icon and VAT, adding an article to the point of sale. Edit mode 
 | D25 | (2026-12-13) Le mode édition ne modifie que les **articles de vente** ; adhésion et billetterie : administration seulement. |
 | D26 | (2026-12-13) Chaque modification faite depuis la caisse s'écrit dans l'**historique de l'admin** de la fiche. |
 | D27 | (2026-12-13) Le refus d'un tarif entre 0 et 1 € ne vaut que pour un produit vendu en ligne (minimum Stripe). |
+| D28 | (2026-12-22) Créer un article de vente depuis la caisse : nom, prix, prix d'achat facultatif, couleur, icône, et une **catégorie obligatoire** dont l'article prend la TVA (chantier 07). |
 
 ## Chantiers
 
@@ -38,6 +39,7 @@ category color, icon and VAT, adding an article to the point of sale. Edit mode 
 | 04 | Créer un tarif (euros, prix libre) depuis le panneau article | Codé 2026-12-13, non commité — `CHANGELOG/2026-12-13-caisse-nouveau-tarif.md` | [CHANTIER-04-nouveau-tarif.md](CHANTIER-04-nouveau-tarif.md) |
 | 05 | Les autres caisses se rechargent par WebSocket quand le panier est vide | Codé 2026-12-13, non commité — `CHANGELOG/2026-12-13-caisse-rechargement-websocket.md` | [CHANTIER-05-rechargement-par-websocket.md](CHANTIER-05-rechargement-par-websocket.md) |
 | 06 | Articles de vente seulement, historique admin, minimum de 1 € en ligne seulement | Codé 2026-12-13, non commité — `CHANGELOG/2026-12-13-caisse-articles-de-vente-et-historique.md` | [CHANTIER-06-articles-de-vente-et-historique.md](CHANTIER-06-articles-de-vente-et-historique.md) |
+| 07 | Créer un article depuis « Ajouter à <point de vente> » | Codé 2026-12-22, non commité — `CHANGELOG/2026-12-22-caisse-creer-un-article.md` | [CHANTIER-07-nouvel-article.md](CHANTIER-07-nouvel-article.md) |
 
 Chaque chantier se livre seul (CHANGELOG, tests).
 

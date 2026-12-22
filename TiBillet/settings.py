@@ -17,7 +17,6 @@ from pathlib import Path
 from django.db import connection
 from django.utils.translation import gettext_lazy as _
 from django.templatetags.static import static
-from django.urls import reverse_lazy
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve(strict=True).parent.parent
@@ -986,42 +985,10 @@ UNFOLD = {
         },
     ],
     # Le menu qui s'ouvre sous le nom du lieu, en haut du rail.
-    # / The menu that opens under the venue name, at the top of the rail.
-    "SITE_DROPDOWN": [
-        {
-            # Retour au site public du lieu. C'est la racine de SON domaine :
-            # un lien relatif suffit, et il reste juste pour tous les lieux
-            # sans avoir a fabriquer d'URL absolue.
-            # / Back to the venue's public site: the root of its own domain,
-            #   so a relative link is correct for every tenant.
-            "icon": "home",
-            "title": _("Voir mon site"),
-            "link": "/",
-        },
-        {
-            # Raccourci vers la page de configuration du lieu. La maquette en
-            # fait un crayon epingle au nom ; le mettre ici evite de forker
-            # unfold/helpers/navigation_header.html, qui n'offre aucun point
-            # d'insertion (element_classes n'injecte que des classes).
-            # / Shortcut to the venue's settings page. The mockup pins a pencil
-            #   next to the name; putting it here avoids forking Unfold's
-            #   navigation header, which offers no insertion point.
-            #
-            # reverse_lazy plutot qu'un chemin ecrit a la main : si ce
-            # ModelAdmin est un jour desenregistre, on le saura au demarrage
-            # plutot que par un lien mort.
-            # / reverse_lazy rather than a hand-written path: a missing admin
-            #   fails at startup instead of leaving a dead link.
-            "icon": "edit",
-            "title": _("Modifier l'identité de mon lieu"),
-            "link": reverse_lazy("staff_admin:BaseBillet_configuration_changelist"),
-        },
-        {
-            "icon": "diamond",
-            "title": _("TiBillet"),
-            "link": "https://tibillet.coop",
-        },
-    ],
+    # Un callable, car « Ouvrir la caisse » depend des modules actifs du lieu.
+    # / The menu under the venue name. A callable, because "Open the POS"
+    #   depends on the venue's active modules.
+    "SITE_DROPDOWN": "Administration.admin_tenant.menu_du_lieu",
     # Barres d'onglets, construites depuis la meme source que la sidebar.
     #
     # POURQUOI UN CALLABLE : depuis le passage aux domaines, la sidebar

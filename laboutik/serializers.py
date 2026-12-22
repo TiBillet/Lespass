@@ -1386,6 +1386,106 @@ class AjoutArticleAuPointDeVenteSerializer(serializers.Serializer):
         return attrs
 
 
+class NouvelArticleSerializer(PanneauArticleTarifSerializer):
+    """
+    Valide un article créé depuis la caisse (formulaire « Nouvel article »).
+    / Validates an article created from the POS ("New article" form).
+
+    LOCALISATION : laboutik/serializers.py
+
+    Utilise par ModeEditionViewSet.nouvel_article() (POST).
+    - name : obligatoire, pas déjà pris par un article non archivé.
+    - prix : obligatoire, en euros. Champ et règles hérités de
+      PanneauArticleTarifSerializer (virgule acceptée, 0 à 9999,99).
+    - prix_achat : facultatif, saisi en euros avec les mêmes règles. Résultat en
+      CENTIMES, comme Product.prix_achat ; vide = 0 = inconnu.
+    - categorie_uuid : obligatoire. Le compte comptable d'une vente est celui de la
+      catégorie (compte_pour_produit) : sans elle, l'export comptable est en erreur.
+      Résultat : validated_data["categorie"].
+    - couleur_fond_pos, icon_pos : vides (= ceux de la catégorie), ou un choix de la
+      palette pastel et des icônes de l'admin.
+    / Purchase price: typed in euros, returned in cents. Category is required: it
+    carries the sale's accounting account.
+    """
+
+    name = serializers.CharField(
+        max_length=200,
+        error_messages={
+            "required": _("Donnez un nom à l'article."),
+            "blank": _("Donnez un nom à l'article."),
+        },
+    )
+    prix_achat = serializers.CharField(
+        allow_blank=True, required=False, default="", max_length=12
+    )
+    categorie_uuid = serializers.UUIDField(
+        error_messages={
+            "required": _("Choisissez une catégorie."),
+            "invalid": _("Choisissez une catégorie."),
+        }
+    )
+    couleur_fond_pos = serializers.CharField(
+        allow_blank=True, required=False, default=""
+    )
+    icon_pos = serializers.CharField(
+        allow_blank=True, required=False, default="", max_length=50
+    )
+
+    def validate_name(self, value):
+        from BaseBillet.models import Product
+
+        # Même périmètre que la contrainte unique_product_non_archive_par_categorie_et_nom :
+        # un article archivé libère son nom.
+        # / Same scope as the database constraint: an archived article frees its name.
+        nom_deja_pris = Product.objects.filter(
+            name__iexact=value,
+            categorie_article=Product.NONE,
+            archive=False,
+        ).exists()
+        if nom_deja_pris:
+            raise serializers.ValidationError(
+                _("Un article porte déjà ce nom. Choisissez un autre nom.")
+            )
+        return value
+
+    def validate_prix_achat(self, value):
+        if not value:
+            return 0
+        try:
+            prix_achat_en_euros = self.validate_prix(value)
+        except serializers.ValidationError as erreur:
+            # Le formulaire a deux montants : le message dit lequel est faux.
+            # / The form has two amounts: the message says which one is wrong.
+            raise serializers.ValidationError(
+                _("Prix d'achat : %(erreur)s") % {"erreur": erreur.detail[0]}
+            )
+        return int(prix_achat_en_euros * 100)
+
+    def validate_couleur_fond_pos(self, value):
+        from Administration.admin.products import codes_de_la_palette_pastel_caisse
+
+        couleur = value.lower()
+        if couleur and couleur not in codes_de_la_palette_pastel_caisse():
+            raise serializers.ValidationError(_("Couleur inconnue."))
+        return couleur
+
+    def validate_icon_pos(self, value):
+        return _valider_un_nom_d_icone(value)
+
+    def validate(self, attrs):
+        categorie_trouvee = (
+            categories_proposees_dans_le_panneau()
+            .filter(uuid=attrs["categorie_uuid"])
+            .first()
+        )
+        if categorie_trouvee is None:
+            raise serializers.ValidationError(
+                {"categorie_uuid": _("Catégorie introuvable.")}
+            )
+        attrs["categorie"] = categorie_trouvee
+        return attrs
+
+
 class OffrirLeResteSerializer(serializers.Serializer):
     """
     Valide le POST de « Offrir le reste » d'une addition partagée.

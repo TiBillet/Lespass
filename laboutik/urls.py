@@ -37,6 +37,7 @@
 #   /laboutik/mode-edition/ordre-des-articles/   → ModeEditionViewSet.ordre_des_articles (POST)
 #   /laboutik/mode-edition/ordre-des-categories/ → ModeEditionViewSet.ordre_des_categories (POST)
 #   /laboutik/mode-edition/articles/ → ModeEditionViewSet : GET ajout_article_formulaire, POST ajout_article
+#   /laboutik/mode-edition/articles/nouveau/ → ModeEditionViewSet : GET nouvel_article_formulaire, POST nouvel_article
 #   /laboutik/mode-edition/categories/<uuid>/ → ModeEditionViewSet : GET categorie_formulaire, POST categorie_modifier
 
 from django.urls import path
@@ -108,6 +109,12 @@ _ordre_des_categories = ModeEditionViewSet.as_view({"post": "ordre_des_categorie
 # / Add an article to the point of sale (edit mode "All" view)
 _ajout_article_au_point_de_vente = ModeEditionViewSet.as_view(
     {"get": "ajout_article_formulaire", "post": "ajout_article"}
+)
+
+# Créer un article et l'ajouter au point de vente (mode édition)
+# / Create an article and add it to the point of sale (edit mode)
+_nouvel_article = ModeEditionViewSet.as_view(
+    {"get": "nouvel_article_formulaire", "post": "nouvel_article"}
 )
 
 # Couleur, icône et TVA d'une catégorie (crayon du menu, mode édition)
@@ -226,6 +233,11 @@ urlpatterns = [
         "mode-edition/articles/",
         _ajout_article_au_point_de_vente,
         name="laboutik-mode-edition-articles",
+    ),
+    path(
+        "mode-edition/articles/nouveau/",
+        _nouvel_article,
+        name="laboutik-mode-edition-nouvel-article",
     ),
     path(
         "mode-edition/categories/<uuid:categorie_uuid>/",

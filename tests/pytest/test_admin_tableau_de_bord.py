@@ -879,7 +879,10 @@ def _liens_du_menu_du_lieu(navigateur, adresse):
     contenu = navigateur.get(adresse).content.decode()
     debut = contenu.find('x-show="openDropdown"')
     assert debut > 0, f"Le menu du lieu est introuvable sur {adresse}."
-    return re.findall(r'<a href="([^"]+)"', contenu[debut:debut + 1800])
+    # Les entrees ne contiennent aucun <div> : le premier </div> ferme le menu.
+    # / Entries hold no <div>: the first </div> closes the menu.
+    fin = contenu.index("</div>", debut)
+    return re.findall(r'<a href="([^"]+)"', contenu[debut:fin])
 
 
 @pytest.mark.django_db
@@ -923,7 +926,11 @@ def test_le_menu_du_lieu_mene_a_sa_page_d_identite(navigateur):
     adresse_identite = reverse("staff_admin:BaseBillet_configuration_changelist")
     liens = _liens_du_menu_du_lieu(navigateur, "/admin/")
 
-    assert liens == ["/", adresse_identite, "https://tibillet.coop"], (
+    # « Ouvrir la caisse » depend du module du lieu : elle a ses propres tests,
+    # dans test_admin_menu_du_lieu.py. On la retire pour comparer l'ordre du reste.
+    # / "Open the POS" depends on the venue's module and has its own tests.
+    liens_toujours_presents = [lien for lien in liens if lien != "/laboutik/caisse/"]
+    assert liens_toujours_presents == ["/", adresse_identite, "https://tibillet.coop"], (
         f"L'ordre du menu a changé : {liens}"
     )
 
