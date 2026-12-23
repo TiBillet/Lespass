@@ -117,6 +117,7 @@ def tireusebec_pre_save(sender, instance, **kwargs):
     # Valeur par defaut : pas de changement detecte
     # / Default: no change detected
     instance._old_fut_id = None
+    instance._old_nom_tireuse = None
 
     # Nouvel objet non encore persiste : rien a comparer
     # / New unsaved object: nothing to compare
@@ -126,6 +127,7 @@ def tireusebec_pre_save(sender, instance, **kwargs):
     try:
         old = TireuseBec.objects.get(pk=instance.pk)
         instance._old_fut_id = old.fut_actif_id
+        instance._old_nom_tireuse = old.nom_tireuse
     except TireuseBec.DoesNotExist:
         return
 
@@ -165,6 +167,21 @@ def tireusebec_pre_save(sender, instance, **kwargs):
                 f"Réservoir non initialisé pour la tireuse {instance.pk} (fût changé)",
                 exc_info=True,
             )
+
+    if (instance._old_nom_tireuse != instance.nom_tireuse
+        and instance._old_nom_tireuse is not None ) :
+        try:
+            # Met à jour le nom du point de vente associé, si le nom de la tireuse change,
+            # pour que dans l'écran des ventes on ai le même nom que la tireuse.
+            from laboutik.models import PointDeVente
+            instance.point_de_vente.name = instance.nom_tireuse
+            PointDeVente.objects.filter(pk=instance.point_de_vente.pk).update(**{"name":instance.nom_tireuse})
+        except Exception:
+            logger.warning(
+                f"Point de vente non trouvé, ou point de vente avec le même nom qui existe déjà pour la tireuse {instance.pk}",
+                exc_info=True,
+            )
+
 
 
 # ──────────────────────────────────────────────────────────────────────
