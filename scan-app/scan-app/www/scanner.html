@@ -96,6 +96,15 @@
       <div id="scan-details" class="retour-scan__corps" data-testid="retour-scan-corps"></div>
       <div class="retour-scan__actions">
         <button id="scan-valider-reservation" type="button" class="bouton bouton--sur-aplat bouton--bloc" data-testid="retour-scan-valider-reservation" hidden></button>
+        <!-- Confirmation qui remplace le bouton ci-dessus
+             Confirmation replacing the button above. -->
+        <div id="scan-confirmation-reservation" class="retour-scan__confirmation" role="group" aria-labelledby="scan-question-reservation" data-testid="retour-scan-confirmation-reservation" hidden>
+          <p id="scan-question-reservation" class="retour-scan__question" data-testid="retour-scan-question-reservation"></p>
+          <div class="groupe-boutons">
+            <button id="scan-confirmer-reservation" type="button" class="bouton bouton--sur-aplat" data-testid="retour-scan-confirmer-reservation">Oui, valider</button>
+            <button id="scan-annuler-reservation" type="button" class="bouton bouton--contour-sur-aplat" data-testid="retour-scan-annuler-reservation">Non</button>
+          </div>
+        </div>
         <button id="scan-continuer" type="button" class="retour-scan__continuer" data-testid="retour-scan-continuer">Continuer le scan</button>
       </div>
     </section>

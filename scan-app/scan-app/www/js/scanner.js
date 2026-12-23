@@ -25,7 +25,8 @@
  *   téléphone sans réseau : vérification locale de la signature (rsa.js) et du
  *   registre « déjà vu » (db.js). Le billet accepté est gardé « en_attente ».
  * - après un billet valide d'une réservation de plusieurs billets (serveur 1.2) :
- *   bouton « Valider les N autres billets » → POST /scan/validate_reservation/.
+ *   bouton « Valider les N autres billets », puis confirmation « Faire entrer les N
+ *   autres billets ? » → POST /scan/validate_reservation/.
  *
  * SYNCHRO (synchro.js) : à l'ouverture, au retour du réseau, après chaque scan en
  * ligne réussi. COMPTEUR (compteur.js) : rafraîchi après chaque scan.
@@ -72,6 +73,12 @@ let dernierToucherLe = null;
 let retourAfficheLe = null;
 let dernierToucherAvantLAffichage = null;
 
+// Même chose pour la confirmation de la réservation : un double toucher sur « Valider
+// les N autres billets » ne doit pas toucher aussi « Oui, valider ».
+// / Same for the reservation confirmation: a double tap must not also hit "Yes".
+let confirmationAfficheeLe = null;
+let dernierToucherAvantLaConfirmation = null;
+
 /**
  * Durée d'affichage de l'écran vert, en millisecondes.
  * / Display time of the green screen, in milliseconds.
@@ -95,8 +102,22 @@ document.addEventListener("deviceready", function () {
     evenementDeClic.stopPropagation();
     quandOnToucheLeRetour();
   });
+  // stopPropagation : un toucher sur ces boutons ne doit pas fermer l'écran de retour.
+  // / These taps must not close the feedback screen.
   document.getElementById("scan-valider-reservation").addEventListener("click", function (evenementDeClic) {
     evenementDeClic.stopPropagation();
+    ouvrirLaConfirmationDeLaReservation();
+  });
+  document.getElementById("scan-confirmation-reservation").addEventListener("click", function (evenementDeClic) {
+    evenementDeClic.stopPropagation();
+  });
+  document.getElementById("scan-annuler-reservation").addEventListener("click", function () {
+    fermerLaConfirmationDeLaReservation();
+  });
+  document.getElementById("scan-confirmer-reservation").addEventListener("click", function () {
+    if (leToucherEstLaSuiteDUnDoubleToucher(Date.now(), confirmationAfficheeLe, dernierToucherAvantLaConfirmation)) {
+      return;
+    }
     validerLesAutresBilletsDeLaReservation();
   });
   document.getElementById("btn-liste-billets").addEventListener("click", function () {
@@ -718,10 +739,10 @@ function afficherLeRetourDuScan(resultat) {
   // Bouton « Valider les N autres billets » (#539).
   // / "Validate the N other tickets" button.
   const nombreDAutresBillets = nombreDAutresBilletsAProposer(resultat, leServeurEstEnVersion12());
+  cacherLaConfirmationDeLaReservation();
   if (nombreDAutresBillets > 0) {
+    boutonDeLaReservation.setAttribute("data-nombre", String(nombreDAutresBillets));
     boutonDeLaReservation.textContent = texteDuBoutonDeLaReservation(nombreDAutresBillets);
-    boutonDeLaReservation.disabled = false;
-    boutonDeLaReservation.removeAttribute("aria-busy");
     boutonDeLaReservation.hidden = false;
   } else {
     boutonDeLaReservation.hidden = true;
@@ -883,6 +904,7 @@ function fermerLeRetourDuScan() {
   ecranDeRetour.hidden = true;
   ecranDeRetour.removeAttribute("data-etat");
   document.getElementById("scan-valider-reservation").hidden = true;
+  cacherLaConfirmationDeLaReservation();
   rendreLeFondInactif(false);
 
   lancerLeScan();
@@ -902,6 +924,56 @@ function fermerLeRetourDuScan() {
 // Validation des autres billets de la réservation (#539)
 // / Validation of the reservation's other tickets
 // ---------------------------------------------------------------------------
+
+/**
+ * Remplace « Valider les N autres billets » par la question « Faire entrer les N
+ * autres billets ? » et les boutons « Oui, valider » / « Non ».
+ * / Replaces the button with an "Let the N others in?" confirmation.
+ */
+function ouvrirLaConfirmationDeLaReservation() {
+  if (resultatAffiche === null || laReservationEstEnCoursDeValidation) {
+    return;
+  }
+  const boutonDeLaReservation = document.getElementById("scan-valider-reservation");
+  const nombreDAutresBillets = Number(boutonDeLaReservation.getAttribute("data-nombre"));
+  document.getElementById("scan-question-reservation").textContent =
+    questionDeLaConfirmationDeLaReservation(nombreDAutresBillets);
+
+  confirmationAfficheeLe = Date.now();
+  dernierToucherAvantLaConfirmation = dernierToucherLe;
+
+  boutonDeLaReservation.hidden = true;
+  document.getElementById("scan-confirmation-reservation").hidden = false;
+  document.getElementById("scan-confirmer-reservation").focus();
+}
+
+/**
+ * « Non » : revient au bouton « Valider les N autres billets ».
+ * / "No": back to the "Validate the N other tickets" button.
+ */
+function fermerLaConfirmationDeLaReservation() {
+  if (laReservationEstEnCoursDeValidation) {
+    return;
+  }
+  cacherLaConfirmationDeLaReservation();
+  const boutonDeLaReservation = document.getElementById("scan-valider-reservation");
+  boutonDeLaReservation.hidden = false;
+  boutonDeLaReservation.focus();
+}
+
+/**
+ * Cache la confirmation et remet ses boutons dans leur état de départ.
+ * / Hides the confirmation and resets its buttons.
+ */
+function cacherLaConfirmationDeLaReservation() {
+  document.getElementById("scan-confirmation-reservation").hidden = true;
+  const boutonOui = document.getElementById("scan-confirmer-reservation");
+  boutonOui.disabled = false;
+  boutonOui.removeAttribute("aria-busy");
+  document.getElementById("scan-annuler-reservation").disabled = false;
+  confirmationAfficheeLe = null;
+  dernierToucherAvantLaConfirmation = null;
+}
 
 /**
  * Valide d'un coup les autres billets de la réservation du billet affiché.
@@ -924,9 +996,10 @@ async function validerLesAutresBilletsDeLaReservation() {
   }
 
   laReservationEstEnCoursDeValidation = true;
-  const boutonDeLaReservation = document.getElementById("scan-valider-reservation");
-  boutonDeLaReservation.disabled = true;
-  boutonDeLaReservation.setAttribute("aria-busy", "true");
+  const boutonOui = document.getElementById("scan-confirmer-reservation");
+  boutonOui.disabled = true;
+  boutonOui.setAttribute("aria-busy", "true");
+  document.getElementById("scan-annuler-reservation").disabled = true;
 
   const reponse = await envoyerUneRequete(
     "post",
