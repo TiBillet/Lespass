@@ -103,7 +103,9 @@ def test_la_landing_figure_dans_les_lieux_connus_de_fedow(lieu_lespass):
 # --- Tenant de la racine / Root tenant ---
 
 
-def test_avant_la_bascule_la_racine_appartient_au_schema_public():
+def test_avant_la_bascule_la_racine_appartient_au_schema_public(
+    racine_servie_par_public,
+):
     assert tenant_de_la_racine().schema_name == get_public_schema_name()
 
 

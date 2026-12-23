@@ -11,7 +11,7 @@ Code testé :
   (le lieu).
 
 QUI VISE QUOI :
-- le guichet : client de test avec HTTP_HOST="tibillet.localhost" (domaine
+- le guichet : client de test avec HTTP_HOST="auth.tibillet.localhost" (domaine
   principal du tenant public) ;
 - le lieu : client de test avec HTTP_HOST="lespass.tibillet.localhost".
 / Desk: HTTP_HOST of the public tenant. Venue: HTTP_HOST of lespass.
@@ -58,7 +58,7 @@ from AuthBillet.sso import (
 from BaseBillet.models import Event, Reservation, Ticket
 from Customers.models import Client
 
-DOMAINE_DU_GUICHET = "tibillet.localhost"
+DOMAINE_DU_GUICHET = "auth.tibillet.localhost"
 DOMAINE_DU_LIEU = "lespass.tibillet.localhost"
 DOMAINE_DU_DEUXIEME_LIEU = "festival.tibillet.localhost"
 

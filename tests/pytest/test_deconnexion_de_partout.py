@@ -19,7 +19,7 @@ compte, donc ferme toutes ses sessions (tous les lieux et le guichet).
 
 QUI VISE QUOI :
 - le lieu : client de test avec HTTP_HOST="lespass.tibillet.localhost" ;
-- le guichet : client de test avec HTTP_HOST="tibillet.localhost" (tenant public).
+- le guichet : client de test avec HTTP_HOST="auth.tibillet.localhost" (tenant public).
 La table des sessions est unique (django.contrib.sessions est en SHARED_APPS).
 
 COMMENT ON SAIT QU'UN CLIENT EST CONNECTÉ :
@@ -51,7 +51,7 @@ from AuthBillet.models import TibilletUser
 pytestmark = pytest.mark.django_db
 
 DOMAINE_DU_LIEU = "lespass.tibillet.localhost"
-DOMAINE_DU_GUICHET = "tibillet.localhost"
+DOMAINE_DU_GUICHET = "auth.tibillet.localhost"
 
 PAGE_DE_RETOUR = "/page-de-retour-du-test/"
 

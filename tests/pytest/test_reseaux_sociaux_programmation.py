@@ -351,10 +351,13 @@ class TestLaProgrammation(ProgrammationTestCase):
 
     def date_lointaine(self):
         """
-        Dans 30 jours : toutes les annonces sont encore à venir.
-        / In 30 days: every announcement is still ahead.
+        Dans 30 jours à 20 h, heure de Paris : toutes les annonces sont encore à venir.
+        L'heure est fixe : les annonces du jour J partent à 10 h, et un évènement qui
+        commence avant 10 h n'en a pas.
+        / In 30 days at 8 pm: day-of posts go out at 10 am, before the event starts.
         """
-        return timezone.now() + timedelta(days=30)
+        jour = timezone.now().astimezone(FUSEAU_DE_PARIS) + timedelta(days=30)
+        return heure_de_paris(jour.year, jour.month, jour.day, 20)
 
     def test_programmer_passe_le_statut_a_programmee(self):
         """
@@ -391,6 +394,30 @@ class TestLaProgrammation(ProgrammationTestCase):
         erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
 
         assert len(erreurs) == 1
+        assert Publication.objects.filter(event=evenement).count() == 0
+        assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_PROGRAMMER
+
+    def test_programmer_un_texte_trop_long_renvoie_une_erreur_et_ne_cree_rien(self):
+        """
+        Passé « à programmer » depuis la liste, avec un texte Mastodon trop long une
+        fois les mentions ajoutées : une erreur, aucune Publication.
+        / Set to "to schedule" from the list with a too long Mastodon text (mentions
+        included): one error, no Publication.
+        """
+        self.configuration_reseaux.mastodon_limite_de_caracteres = 500
+        self.configuration_reseaux.save()
+        evenement = self.creer_un_evenement(
+            self.date_lointaine(), Event.COMMUNICATION_A_PROGRAMMER
+        )
+        preparation = self.creer_une_preparation_complete(evenement)
+        preparation.texte_mastodon = "{mentions}" + "a" * 480
+        preparation.mentions_mastodon = "artiste_un@pouet.example"
+        preparation.save()
+
+        erreurs = synchroniser_les_publications(evenement, la_date_a_change=False)
+
+        assert len(erreurs) == 1
+        assert "Le texte Mastodon fait 505 caractères" in erreurs[0]
         assert Publication.objects.filter(event=evenement).count() == 0
         assert self.lire_le_statut_en_base(evenement) == Event.COMMUNICATION_A_PROGRAMMER
 

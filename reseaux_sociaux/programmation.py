@@ -29,6 +29,7 @@ from reseaux_sociaux.models import (
     PreparationCommunication,
     Publication,
 )
+from reseaux_sociaux.textes import erreurs_de_longueur
 
 
 def calculer_les_annonces(event, configuration_reseaux, maintenant):
@@ -181,6 +182,9 @@ def verifier_avant_de_programmer(event, configuration_reseaux):
     - l'événement est publié et n'est pas archivé ;
     - au moins un réseau est connecté ;
     - les textes des réseaux connectés ne sont pas vides ;
+    - ces textes tiennent dans la limite de leur réseau, mentions comprises. La fiche
+      accepte un texte trop long tant que rien n'est à programmer, et la liste des
+      événements programme sans passer par la fiche : ce contrôle est indispensable ;
     - si un modèle de texte d'un réseau connecté utilise {description_courte}, la
       description courte de l'événement n'est pas vide. Une description longue vide
       ne bloque pas : sa ligne disparaît du texte ;
@@ -236,6 +240,22 @@ def verifier_avant_de_programmer(event, configuration_reseaux):
             erreurs.append(_("Le texte Mastodon est vide."))
         if mastodon_est_connecte and not preparation.texte_relance_mastodon.strip():
             erreurs.append(_("Le texte de relance Mastodon est vide."))
+
+        # Un texte trop long serait refusé par le réseau au moment de l'envoi.
+        # / A text that is too long would be refused by the network when sent.
+        textes_de_la_preparation = {
+            "texte_instagram": preparation.texte_instagram,
+            "texte_mastodon": preparation.texte_mastodon,
+            "texte_relance_mastodon": preparation.texte_relance_mastodon,
+        }
+        erreurs_par_champ = erreurs_de_longueur(
+            textes_de_la_preparation,
+            preparation.mentions_instagram,
+            preparation.mentions_mastodon,
+            configuration_reseaux,
+        )
+        for message_d_erreur in erreurs_par_champ.values():
+            erreurs.append(message_d_erreur)
 
     # Les textes sont fabriqués depuis les modèles du lieu à l'ouverture de la fiche.
     # Une description courte vide laisse alors un trou dans le texte. On ne regarde

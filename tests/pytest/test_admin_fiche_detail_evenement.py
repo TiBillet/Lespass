@@ -357,9 +357,10 @@ def test_la_page_d_ajout_d_un_evenement_n_a_pas_de_bouton_vers_le_detail(
     assert 'data-testid="event-change-form-detail-link"' not in reponse.content.decode()
 
 
-def test_le_bouton_voir_de_la_liste_est_un_lien_classique(admin_client, tenant):
-    """Le bouton « Voir » de la liste est un vrai lien (href), sans HTMX vers #content.
-    / The list "Voir" button is a real link (href), without HTMX to #content."""
+def test_la_liste_des_evenements_n_a_pas_de_lien_vers_le_detail(admin_client, tenant):
+    """La liste affiche l'évènement, sans lien vers la fiche de détail :
+    ce lien est en haut de la fiche de l'évènement.
+    / The list shows the event without a detail link: that link is on the change form."""
     from django.urls import reverse
 
     evenement, _reservations = creer_un_evenement_avec_formulaire(
@@ -370,10 +371,46 @@ def test_le_bouton_voir_de_la_liste_est_un_lien_classique(admin_client, tenant):
         reponse = admin_client.get(
             reverse("staff_admin:BaseBillet_event_changelist"), {"q": evenement.name}
         )
+        adresse_de_la_fiche = reverse(
+            "staff_admin:BaseBillet_event_change", args=[evenement.pk]
+        )
 
     contenu = reponse.content.decode()
-    assert f"href='/event/{evenement.pk}/admin_show_event_detail/'" in contenu
-    assert "hx-get='/event/" not in contenu
+    assert reponse.status_code == 200
+    # L'évènement est bien dans la liste : sinon l'absence du lien ne prouverait rien.
+    # / The event is in the list, otherwise the missing link would prove nothing.
+    assert adresse_de_la_fiche in contenu
+    assert "admin_show_event_detail" not in contenu
+
+
+def test_la_colonne_date_affiche_le_debut_puis_la_fin_et_trie_sur_le_debut(tenant):
+    """Colonne « Date » : début, puis fin sur la ligne suivante. Sans fin, une seule ligne.
+    / "Date" column: start, then end on the next line. Without an end, a single line."""
+    from datetime import datetime, timezone as fuseaux
+
+    from Administration.admin_tenant import EventAdmin, staff_admin_site
+    from BaseBillet.models import Event
+
+    admin_des_evenements = EventAdmin(Event, staff_admin_site)
+    evenement = Event(
+        name="Festival",
+        datetime=datetime(2027, 3, 10, 12, 0, tzinfo=fuseaux.utc),
+        end_datetime=datetime(2027, 3, 12, 12, 0, tzinfo=fuseaux.utc),
+    )
+
+    with tenant_context(tenant):
+        ligne_du_debut, ligne_de_la_fin = (
+            admin_des_evenements.display_datetime_with_weekday(evenement).split("<br>")
+        )
+        assert "10" in ligne_du_debut
+        assert "12" in ligne_de_la_fin
+        assert ligne_du_debut != ligne_de_la_fin
+        assert "2027" not in ligne_du_debut + ligne_de_la_fin
+
+        evenement.end_datetime = None
+        assert "<br>" not in admin_des_evenements.display_datetime_with_weekday(evenement)
+
+    assert EventAdmin.display_datetime_with_weekday.admin_order_field == "datetime"
 
 
 def test_la_fiche_affiche_le_total_des_billets_valides(admin_client, tenant):

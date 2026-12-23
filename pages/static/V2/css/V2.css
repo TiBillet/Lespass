@@ -3482,6 +3482,16 @@ details.module + details.module { margin-top: var(--space-4); }
    / Hero card inset via the CARD's margin, never the section's padding (the
    base pairs a negative margin with a computed padding on full-bleed blocks).
    The hero title gets page-title size. */
+/* La bannière garde la largeur du contenu. Le socle l'étale sur toute la fenêtre
+   (100vw), mais .tb-page coupe ce qui dépasse : l'image serait agrandie pour une
+   largeur que personne ne voit. Mêmes valeurs que sur une page à menu latéral.
+   / The banner keeps the content width. The base spreads it over 100vw and .tb-page
+   clips the overflow, so the image would be scaled up for an unseen width. */
+.tb-page.tb-flux > .tb-bloc--hero {
+  margin-inline: 0;
+  padding-inline: clamp(1.25rem, 3vw, 2.25rem);
+  border-radius: var(--tb-rayon);
+}
 /* Retrait des DEUX côtés : sur mobile la carte occupe toute la largeur et
    doit rester centrée dans l'image ; sur ordinateur sa largeur max (44rem)
    la laisse à gauche, le retrait droit n'y change rien.
@@ -3498,6 +3508,14 @@ details.module + details.module { margin-top: var(--space-4); }
   font-size: var(--text-display);
   font-weight: 800;
   line-height: 1.1;
+}
+/* Sur téléphone, un mot plus long que la carte se coupe avec un trait d'union.
+   / On phones, a word wider than the card breaks with a hyphen. */
+@media (max-width: 30rem) {
+  .tb-page .tb-bloc--hero .tb-bloc__titre {
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
 }
 .tb-page .tb-bloc--hero .tb-bloc__sous-titre {
   margin-top: var(--space-3);

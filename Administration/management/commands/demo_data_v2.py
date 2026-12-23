@@ -412,6 +412,10 @@ class Command(BaseCommand):
         # leave an EMPTY site with the flush reporting success. So we check.
         self._verifier_les_sites_de_demo()
 
+        # La landing prend le domaine racine, le guichet de connexion passe sur auth.
+        # / The landing takes the root domain; the login desk moves to auth.
+        self._donner_la_racine_a_la_landing()
+
         # En dernier : le récap du matin de lespass, envoyé à son admin, avec la J
         # créée plus haut. Sans les ventes (--no-sales), rien à résumer.
         # / Last: lespass's morning recap, sent to its admin, with the J created above.
@@ -588,6 +592,30 @@ class Command(BaseCommand):
                 f"Site 'landing' non généré (non bloquant) : {erreur}"
             ))
 
+
+    def _donner_la_racine_a_la_landing(self):
+        """
+        Donne le domaine racine au lieu `landing`, comme en production : `public` ne garde
+        que le guichet de connexion, sur auth.<DOMAIN>.
+        Ne fait rien si le lieu n'existe pas, ou s'il porte déjà la racine.
+        / Gives the root domain to `landing`, as in production. No-op when already done.
+        """
+        from django.core.management import call_command
+
+        from Customers.models import tenant_de_la_racine
+
+        if not Client.objects.filter(schema_name="landing").exists():
+            return
+        if tenant_de_la_racine().schema_name == "landing":
+            return
+        call_command(
+            "basculer_la_racine",
+            "basculer",
+            "--landing", "landing",
+            "--guichet", f"auth.{os.environ['DOMAIN']}",
+            "--appliquer",
+            stdout=self.stdout,
+        )
 
     def _verifier_caisse_ouvrable_ou_planter(self, options):
         """
@@ -2588,7 +2616,10 @@ class Command(BaseCommand):
                         tenant=tenant,
                         defaults=dict(is_primary=True)
                     )
-                    if not getattr(domain_obj, 'is_primary', False):
+                    # La landing garde le domaine racine comme domaine principal.
+                    # / The landing keeps the root domain as its primary one.
+                    porte_la_racine = tenant.domains.filter(domain=domain_base).exists()
+                    if not getattr(domain_obj, 'is_primary', False) and not porte_la_racine:
                         domain_obj.is_primary = True
                         try:
                             domain_obj.save(update_fields=['is_primary'])
@@ -3622,6 +3653,10 @@ class Command(BaseCommand):
         bg_index = 0
         for tenant in created_tenants:
             with tenant_context(tenant):
+                # L'image de la landing est posée par charger_site_tibillet.
+                # / The landing's image is set by charger_site_tibillet.
+                if tenant.schema_name == "landing":
+                    continue
                 config = Configuration.get_solo()
                 if config.img:
                     try:

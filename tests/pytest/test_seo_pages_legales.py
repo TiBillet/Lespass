@@ -33,7 +33,7 @@ from django.urls import reverse
 # et les routes de seo/urls.py n'existent pas.
 # / Public tenant domain in dev. django-tenants picks the schema from the Host
 # header; without it the request lands on another tenant.
-DOMAINE_TENANT_PUBLIC = "tibillet.localhost"
+DOMAINE_TENANT_PUBLIC = "auth.tibillet.localhost"
 
 # reverse() interroge l'urlconf par DEFAUT, qui est celui des tenants
 # (TiBillet/urls_tenants.py). L'app `seo` n'y est pas montee : elle ne vit que

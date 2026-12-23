@@ -23,6 +23,7 @@ from django.test import Client as ClientDeTest
 from django.utils.html import strip_tags
 from django_tenants.utils import tenant_context
 
+from BaseBillet.models import Configuration
 from Customers.models import Client, Domain
 from pages.fixtures.site_tibillet.fiches import FICHES
 from pages.management.commands.charger_site_tibillet import (
@@ -37,6 +38,8 @@ from seo.features import FEATURE_DETAILS
 pytestmark = pytest.mark.django_db
 
 DOMAINE_DU_LIEU = f"lespass.{os.environ['DOMAIN']}"
+# Les anciennes pages sont servies par le schéma public. / Former pages: public schema.
+DOMAINE_DE_PUBLIC = f"auth.{os.environ['DOMAIN']}"
 
 
 @pytest.fixture
@@ -97,6 +100,53 @@ def test_chaque_fiche_est_une_sous_page_de_features(lieu):
             .values_list("slug", flat=True)
         )
     assert slugs_en_base == [fiche["slug"] for fiche in FICHES]
+
+
+@pytest.fixture
+def poser_l_image_de_fond(lieu):
+    """
+    Change l'image de fond du lieu, et vide le cache de sa Configuration avant et après :
+    ce cache est partagé avec le serveur de dev.
+    / Sets the venue's background image and clears its shared Configuration cache.
+    """
+
+    def poser(nom_du_fichier):
+        with tenant_context(lieu):
+            Configuration.objects.update(img=nom_du_fichier)
+            Configuration.clear_cache()
+
+    yield poser
+    with tenant_context(lieu):
+        Configuration.clear_cache()
+
+
+def image_de_fond(lieu):
+    with tenant_context(lieu):
+        return Configuration.objects.get().img.name
+
+
+def test_l_image_des_bannieres_est_posee_sur_un_lieu_sans_image(
+    lieu, poser_l_image_de_fond
+):
+    poser_l_image_de_fond("")
+
+    charger()
+
+    assert "banniere" in image_de_fond(lieu)
+    page = ClientDeTest(HTTP_HOST=DOMAINE_DU_LIEU).get("/caisse/").content.decode()
+    assert "tb-bloc--hero-image" in page
+
+
+def test_l_image_choisie_par_le_lieu_est_gardee_sauf_avec_ecraser(
+    lieu, poser_l_image_de_fond
+):
+    poser_l_image_de_fond("images/choisie-par-le-lieu.jpg")
+
+    charger()
+    assert image_de_fond(lieu) == "images/choisie-par-le-lieu.jpg"
+
+    charger(ecraser=True)
+    assert "banniere" in image_de_fond(lieu)
 
 
 def test_toutes_les_captures_sont_utilisees_et_presentes():
@@ -188,7 +238,7 @@ def test_le_texte_legal_est_le_meme_que_l_ancienne_page(slug):
     / Remove together with the `seo/legal/` templates.
     """
     ancienne_page = (
-        ClientDeTest(HTTP_HOST=os.environ["DOMAIN"], HTTP_ACCEPT_LANGUAGE="fr")
+        ClientDeTest(HTTP_HOST=DOMAINE_DE_PUBLIC, HTTP_ACCEPT_LANGUAGE="fr")
         .get(f"/{slug}/")
         .content.decode()
     )

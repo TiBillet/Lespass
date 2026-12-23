@@ -44,8 +44,10 @@ def navigateur(lieu_lespass):
 
 @pytest.fixture
 def lespass_est_la_landing(lieu_lespass):
-    lieu_lespass.categorie = Client.LANDING
-    lieu_lespass.save()
+    # `.update()` : `Client.save()` refuse d'écrire depuis le schéma d'un autre lieu.
+    # / `.update()`: `Client.save()` refuses to write from another venue's schema.
+    Client.objects.filter(pk=lieu_lespass.pk).update(categorie=Client.LANDING)
+    lieu_lespass.refresh_from_db()
     return lieu_lespass
 
 

@@ -9,9 +9,8 @@ Contenu de la fiche. Il n'étend pas le gabarit de l'admin :
 admin/reservation/event_detail_page.html l'inclut dans la page complète.
 
 FLUX :
-1. Lien « Voir » de la liste des évènements (EventAdmin.event_detail_page_button,
-   Administration/admin_tenant.py) ou bouton en haut de la fiche d'un évènement
-   (admin/event/change_form_before.html)
+1. Bouton « Voir le détail » en haut de la fiche d'un évènement
+   (admin/event/change_form.html)
 2. GET /event/<pk>/admin_show_event_detail/ (EventMVT.admin_show_event_detail, BaseBillet/views.py)
 3. La vue rend la page complète. Le bouton « retour » du navigateur fonctionne.
 

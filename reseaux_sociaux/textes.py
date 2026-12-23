@@ -12,7 +12,7 @@ Fonctions :
 - textes_depuis_les_modeles() : les trois textes d'un événement, depuis les modèles du lieu ;
 - remplacer_les_mentions() : remplace {mentions} par les comptes à mentionner du réseau ;
 - longueur_pour_le_reseau() : la longueur d'un texte, comptée comme le réseau la compte ;
-- erreurs_de_longueur() : les textes trop longs, mentions comprises.
+- erreurs_de_longueur() : les textes trop longs des réseaux connectés, mentions comprises.
 
 Le remplacement est un simple str.replace : pas de moteur de template.
 {mentions} reste tel quel dans les textes validés. Il est remplacé au moment de
@@ -403,15 +403,24 @@ def remplacer_les_mentions(texte, mentions):
     return texte.replace("{mentions}", " ".join(mentions_propres))
 
 
-def erreurs_de_longueur(textes, mentions_instagram, mentions_mastodon, limite_mastodon):
+def erreurs_de_longueur(
+    textes, mentions_instagram, mentions_mastodon, configuration_reseaux
+):
     """
     Les textes trop longs, comptés APRÈS le remplacement des mentions.
     / The texts that are too long, counted AFTER replacing the mentions.
 
     LOCALISATION : reseaux_sociaux/textes.py
 
-    Limites : 2 200 caractères pour Instagram, `limite_mastodon` pour les deux
-    textes Mastodon. La longueur est comptée comme le réseau la compte
+    Appelée par le formulaire de l'onglet « Réseaux sociaux » (Administration/admin/
+    reseaux_sociaux.py) et par verifier_avant_de_programmer() (programmation.py).
+    / Called by the event tab's form and by verifier_avant_de_programmer().
+
+    Seuls les réseaux connectés sont vérifiés : les textes des autres ne partent pas.
+    / Only connected networks are checked: the other texts are never sent.
+
+    Limites : 2 200 caractères pour Instagram, `mastodon_limite_de_caracteres` de la
+    configuration pour les deux textes Mastodon. La longueur est comptée comme le réseau la compte
     (longueur_pour_le_reseau : une adresse web compte pour 23 sur Mastodon).
 
     Chaque erreur est rangée sous le nom de son champ. Le formulaire de l'onglet
@@ -428,35 +437,43 @@ def erreurs_de_longueur(textes, mentions_instagram, mentions_mastodon, limite_ma
     :param textes: un dict avec les clés de textes_depuis_les_modeles()
     :param mentions_instagram: les comptes Instagram à mentionner (str)
     :param mentions_mastodon: les comptes Mastodon à mentionner (str)
-    :param limite_mastodon: la limite de caractères de l'instance Mastodon (int)
+    :param configuration_reseaux: la ConfigurationReseauxSociaux du lieu
     :return: un dict {nom du champ: message d'erreur traduit} ; vide si tout tient
     """
     # Chaque ligne : (clé du texte, réseau, mentions du réseau, limite, nom du
     # texte pour le message).
     # / Each row: (text key, network, network mentions, limit, text name).
-    textes_a_verifier = [
-        (
-            "texte_instagram",
-            Publication.RESEAU_INSTAGRAM,
-            mentions_instagram,
-            LIMITE_INSTAGRAM,
-            _("Le texte Instagram"),
-        ),
-        (
-            "texte_mastodon",
-            Publication.RESEAU_MASTODON,
-            mentions_mastodon,
-            limite_mastodon,
-            _("Le texte Mastodon"),
-        ),
-        (
-            "texte_relance_mastodon",
-            Publication.RESEAU_MASTODON,
-            mentions_mastodon,
-            limite_mastodon,
-            _("Le texte de relance Mastodon"),
-        ),
-    ]
+    textes_a_verifier = []
+    if configuration_reseaux.instagram_est_connecte():
+        textes_a_verifier.append(
+            (
+                "texte_instagram",
+                Publication.RESEAU_INSTAGRAM,
+                mentions_instagram,
+                LIMITE_INSTAGRAM,
+                _("Le texte Instagram"),
+            )
+        )
+    if configuration_reseaux.mastodon_est_connecte():
+        limite_mastodon = configuration_reseaux.mastodon_limite_de_caracteres
+        textes_a_verifier.append(
+            (
+                "texte_mastodon",
+                Publication.RESEAU_MASTODON,
+                mentions_mastodon,
+                limite_mastodon,
+                _("Le texte Mastodon"),
+            )
+        )
+        textes_a_verifier.append(
+            (
+                "texte_relance_mastodon",
+                Publication.RESEAU_MASTODON,
+                mentions_mastodon,
+                limite_mastodon,
+                _("Le texte de relance Mastodon"),
+            )
+        )
 
     erreurs_par_champ = {}
     for (

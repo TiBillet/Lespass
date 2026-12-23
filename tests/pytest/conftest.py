@@ -602,3 +602,21 @@ def mock_stripe():
             mock_pi=mock_pi,
             mock_invoice=mock_invoice,
         )
+
+
+@pytest.fixture
+def racine_servie_par_public(db):
+    """
+    L'état d'avant la bascule : `public` porte le domaine racine et son alias `www.`.
+    La transaction du test est annulée à la fin : la base de dev reste basculée.
+    / The state before the switch: `public` owns the root domain. Rolled back at test end.
+    """
+    from Customers.models import Client, Domain
+
+    tenant_public = Client.objects.get(schema_name="public")
+    domaine_racine = os.environ["DOMAIN"]
+    for nom, est_principal in ((domaine_racine, True), (f"www.{domaine_racine}", False)):
+        domaine = Domain.objects.get(domain=nom)
+        domaine.tenant = tenant_public
+        domaine.is_primary = est_principal
+        domaine.save()

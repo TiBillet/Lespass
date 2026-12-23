@@ -11,9 +11,8 @@ barre latérale, en-tête, thème. C'est une vraie page avec sa propre adresse :
 le bouton « retour » du navigateur, le rafraîchissement et l'ouverture dans un nouvel
 onglet fonctionnent.
 
-On y arrive par un lien classique :
-- le bouton « Voir » de la liste des évènements (EventAdmin.event_detail_page_button)
-- le bouton en haut de la fiche d'un évènement (admin/event/change_form_before.html)
+On y arrive par un lien classique : le bouton « Voir le détail » en haut de la fiche
+d'un évènement (admin/event/change_form.html).
 
 Rendue par EventMVT.admin_show_event_detail (BaseBillet/views.py), qui ajoute au contexte
 admin_site.each_context(request) : sans lui, la barre latérale de l'admin serait vide.

@@ -4446,6 +4446,13 @@ class EventResource(resources.ModelResource):
                 clean_html(texte_brut_vers_html(instance.long_description))
             )
 
+        # Evenement cree par l'import : l'auteur est l'admin qui importe.
+        # Un evenement deja en base garde son auteur.
+        # / Event created by the import: the importing admin is the author.
+        evenement_cree_par_l_import = instance._state.adding
+        if evenement_cree_par_l_import:
+            instance.created_by = kwargs.get("user")
+
 
 def evenements_affiches_par_defaut(queryset):
     """
@@ -4596,7 +4603,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
                 # Retiré par get_fieldsets() quand le module bénévolat est éteint.
                 # / Removed by get_fieldsets() when the volunteering module is off.
                 'afficher_invitation_benevolat',
-                # Auteur de l'event (ex : proposeur via le wizard public), en lecture seule.
+                # Auteur de l'event (admin, ou proposeur via le wizard public), en lecture seule.
                 # / Event author (e.g. public-wizard proposer), read-only.
                 'display_created_by',
             ),
@@ -4622,13 +4629,11 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         'published',
         'statut_communication',
         'display_ressource_utilisee',
-        'event_detail_page_button',
     ]
 
     list_editable = ['published', 'statut_communication', ]
     readonly_fields = (
         'display_valid_tickets_count',
-        'event_detail_page_button',
         # Affiche en lecture seule sur la fiche event (bas du bloc Publier).
         # / Read-only on the event change form (bottom of the Publish block).
         'display_created_by',
@@ -4787,6 +4792,12 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
     def save_model(self, request, obj: Event, form, change):
         # Sanitize all TextField inputs to avoid XSS via WysiwYG/TextField
         sanitize_textfields(obj)
+
+        # A la creation seulement : l'admin connecte est l'auteur de l'evenement.
+        # Modifier un evenement ne change pas son auteur (ex : une proposition publique).
+        # / On creation only: the logged-in admin is the author. Editing never changes it.
+        if not change:
+            obj.created_by = request.user
 
         super().save_model(request, obj, form, change)
         self._avertir_si_le_creneau_est_deja_occupe(request, obj)
@@ -5070,7 +5081,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             count = instance.valid_tickets_count()
         return f"{count} / {instance.jauge_max}"
 
-    @display(description=_("Ressource utilisée"), boolean=True, ordering="ressource_bloquee")
+    @display(description=_("Ressource"), boolean=True, ordering="ressource_bloquee")
     def display_ressource_utilisee(self, instance: Event):
         # Vrai si l'événement bloque une ressource du module réservation.
         # On lit l'identifiant de la clé étrangère : aucune requête en plus par ligne.
@@ -5080,8 +5091,8 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
     def get_list_display(self, request):
         """
         Les colonnes de la liste des événements. Sans le module réservation,
-        la colonne « Ressource utilisée » n'a pas de sens : on la retire.
-        / Without the booking module, the "Resource used" column is removed.
+        la colonne « Ressource » n'a pas de sens : on la retire.
+        / Without the booking module, the "Resource" column is removed.
 
         LOCALISATION : Administration/admin_tenant.py
         """
@@ -5174,37 +5185,35 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             fieldsets_sans_les_champs_retires.append((titre_du_bloc, options_du_bloc_filtre))
         return fieldsets_sans_les_champs_retires
 
-    @display(description=_("Event start"), ordering="datetime")
+    @display(description=_("Date"), ordering="datetime")
     def display_datetime_with_weekday(self, instance: Event):
-        # Affiche la date de debut, precedee du jour de la semaine en abrege (« Lun », « Mar »...).
-        # Le format "D" de Django est traduit selon la langue active : rien a traduire a la main.
+        # Affiche le debut sur une ligne, puis la fin sur la ligne du dessous si elle existe.
+        # Chaque date est precedee du jour de la semaine en abrege (« Lun », « Mar »...).
+        # L'annee n'est pas affichee, pour garder une colonne etroite.
+        # Les formats "D" et "F" de Django sont traduits selon la langue active : rien a traduire a la main.
         # On passe par localtime : sinon la date s'afficherait en UTC.
-        # ordering="datetime" garde le tri par clic sur l'en-tete de colonne.
-        # / Start date prefixed with the localised abbreviated weekday; sortable by datetime.
+        # ordering="datetime" : un clic sur l'en-tete de colonne trie sur la date de debut.
+        # / Start on one line, end (if any) below, with the abbreviated weekday, without the year; sorts by start.
         date_de_debut_locale = timezone.localtime(instance.datetime)
-        jour_de_la_semaine_abrege = date_format(date_de_debut_locale, "D").capitalize()
-        date_et_heure = date_format(date_de_debut_locale, "DATETIME_FORMAT")
-        return f"{jour_de_la_semaine_abrege} {date_et_heure}"
+        jour_du_debut = date_format(date_de_debut_locale, "D").capitalize()
+        texte_du_debut = f"{jour_du_debut} {date_format(date_de_debut_locale, 'j F H:i')}"
 
-    @display(description=_("Détail"))
-    def event_detail_page_button(self, instance: Event):
-        # Lien classique (pas de HTMX) : la fiche de détail est une vraie page de l'admin,
-        # le bouton « retour » du navigateur ramène donc à la liste.
-        # / Plain link (no HTMX): the detail is a full admin page, so browser "back" works.
-        event_detail_url = reverse("event-admin-show-event-detail", args=[instance.pk])
+        if instance.end_datetime is None:
+            return format_html('<span style="white-space: nowrap;">{}</span>', texte_du_debut)
+
+        date_de_fin_locale = timezone.localtime(instance.end_datetime)
+        jour_de_la_fin = date_format(date_de_fin_locale, "D").capitalize()
+        texte_de_la_fin = f"{jour_de_la_fin} {date_format(date_de_fin_locale, 'j F H:i')}"
         return format_html(
-            "<a class='font-medium inline-flex group items-center gap-1 relative rounded-default justify-center whitespace-nowrap cursor-pointer px-3 py-2 border border-base-200 bg-primary-600 border-transparent text-white hover:bg-primary-600/80 w-full' href='{}' data-testid='event-list-detail-link'>{}</a>",
-            event_detail_url,
-            _("Voir"),
+            '<span style="white-space: nowrap;">{}<br>{}</span>', texte_du_debut, texte_de_la_fin
         )
-
 
     @display(description=_("Créé par"))
     def display_created_by(self, instance: Event):
-        # Affiche l'utilisateur qui a cree l'event (ex : proposeur via le wizard
-        # public). Tiret si inconnu (events anciens ou crees par script/import).
-        # / Show the user who created the event (e.g. public-wizard proposer).
-        # Dash if unknown (legacy events or created by a script/import).
+        # Affiche l'utilisateur qui a cree l'event : l'admin, ou le proposeur via le
+        # wizard public. Tiret si inconnu (events anciens, crees par script ou par l'API).
+        # / Show the user who created the event: the admin, or the public-wizard proposer.
+        # Dash if unknown (legacy events, or created by a script or the API).
         if instance.created_by:
             return instance.created_by.email
         return "—"
@@ -5228,7 +5237,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         """Duplicate an event with the date set to the next day"""
         obj = Event.objects.get(pk=object_id)
         try:
-            duplicate = self._duplicate_event(obj, date_adjustment="day")
+            duplicate = self._duplicate_event(obj, date_adjustment="day", created_by=request.user)
             messages.success(request, _("Event duplicated successfully"))
         except IntegrityError:
             messages.error(request, _("Un evenement avec le même nom et date semble déja dupliqué"))
@@ -5245,7 +5254,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         """Duplicate an event with the date set to the next week"""
         obj = Event.objects.get(pk=object_id)
         try:
-            duplicate = self._duplicate_event(obj, date_adjustment="week")
+            duplicate = self._duplicate_event(obj, date_adjustment="week", created_by=request.user)
             messages.success(request, _("Event duplicated successfully"))
         except IntegrityError:
             messages.error(request, _("Un evenement avec le même nom et date semble déja dupliqué"))
@@ -5262,7 +5271,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         """Duplicate an event with the date set to two weeks ahead"""
         obj = Event.objects.get(pk=object_id)
         try:
-            duplicate = self._duplicate_event(obj, date_adjustment="week2")
+            duplicate = self._duplicate_event(obj, date_adjustment="week2", created_by=request.user)
             messages.success(request, _("Event duplicated successfully"))
         except IntegrityError:
             messages.error(request, _("Un evenement avec le même nom et date semble déja dupliqué"))
@@ -5279,7 +5288,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         """Duplicate an event with the date set to the next month"""
         obj = Event.objects.get(pk=object_id)
         try:
-            duplicate = self._duplicate_event(obj, date_adjustment="month")
+            duplicate = self._duplicate_event(obj, date_adjustment="month", created_by=request.user)
             messages.success(request, _("Event duplicated successfully"))
         except IntegrityError:
             messages.error(request, _("Un evenement avec le même nom et date semble déja dupliqué"))
@@ -5287,13 +5296,14 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
 
         # return redirect(reverse('staff:BaseBillet_event_change', args=[duplicate.uuid]))
 
-    def _duplicate_event(self, obj, date_adjustment=None):
+    def _duplicate_event(self, obj, date_adjustment=None, created_by=None):
         """
         Helper method to duplicate an event
 
         Args:
             obj: The event to duplicate
             date_adjustment: Type of date adjustment to apply ("day", "week", "month", or None for same date)
+            created_by: The admin who duplicates. Author of the duplicate and of its children
 
         Returns:
             The duplicated event
@@ -5306,6 +5316,10 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
 
         # Set the name (no prefix)
         duplicate.name = obj.name
+
+        # L'auteur du doublon est l'admin qui duplique, pas l'auteur de l'original.
+        # / The duplicate's author is the admin who duplicates, not the original author.
+        duplicate.created_by = created_by
 
         # Set published to False
         duplicate.published = False
@@ -5356,6 +5370,7 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
             child_duplicate.rsa_key = None  # Ensure a new RSA key is generated
             child_duplicate.slug = None  # Ensure a new slug is generated
             child_duplicate.parent = duplicate
+            child_duplicate.created_by = created_by
 
             # Child events should be published
             child_duplicate.published = True

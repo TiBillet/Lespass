@@ -20,9 +20,11 @@ from urllib.parse import urlparse
 import pytest
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import Client as ClientDeTest
 from django_tenants.utils import tenant_context
 
+from Administration.management.commands.demo_data_v2 import Command as CommandeDeDemo
 from AuthBillet.models import TibilletUser
 from Customers.models import Client, Domain
 from pages.models import Page
@@ -48,6 +50,9 @@ DOMAINE_D_UN_LIEU = f"festival.{DOMAINE_RACINE}"
 
 @pytest.fixture(autouse=True)
 def recalcul_seo():
+    # La commande tourne depuis public, comme en ligne de commande.
+    # / The command runs from public, as on the command line.
+    connection.set_schema_to_public()
     with patch("seo.tasks.refresh_seo_cache") as tache:
         yield tache
 
@@ -64,7 +69,7 @@ def aucune_landing():
 
 
 @pytest.fixture
-def guichet_reserve(tenant_public):  # noqa: F811
+def guichet_reserve(racine_servie_par_public, tenant_public):  # noqa: F811
     """La ligne `auth.` de public, non principale. / Public's `auth.` row, not primary."""
     Domain.objects.filter(domain=DOMAINE_DU_GUICHET_APRES).delete()
     return Domain.objects.create(
@@ -273,6 +278,23 @@ def test_apres_la_bascule_on_se_connecte_sur_un_lieu_et_sur_la_landing(
 
         compte = TibilletUser.objects.get(email=email)
         assert compte_connecte(client_du_lieu) == str(compte.pk)
+
+
+# --- Les données de démo / Demo data ---
+
+
+def test_la_demo_donne_la_racine_a_la_landing_une_seule_fois(
+    racine_servie_par_public, recalcul_seo
+):
+    demo = CommandeDeDemo(stdout=StringIO())
+
+    demo._donner_la_racine_a_la_landing()
+    demo._donner_la_racine_a_la_landing()
+
+    domaines = photo_des_domaines()
+    assert domaines[DOMAINE_RACINE] == ("landing", True)
+    assert domaines[DOMAINE_DU_GUICHET_APRES] == ("public", True)
+    recalcul_seo.delay.assert_called_once_with()
 
 
 # --- revenir ---

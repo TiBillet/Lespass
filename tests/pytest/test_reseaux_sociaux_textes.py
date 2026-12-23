@@ -364,7 +364,12 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
             "texte_relance_mastodon": "",
         }
 
-        erreurs = erreurs_de_longueur(textes, "", "artiste_un@pouet.example", 500)
+        self.connecter_mastodon()
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+
+        erreurs = erreurs_de_longueur(
+            textes, "", "artiste_un@pouet.example", configuration_reseaux
+        )
 
         assert len(erreurs) == 1
 
@@ -396,7 +401,10 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         }
         assert len(textes["texte_mastodon"]) > 500
 
-        erreurs = erreurs_de_longueur(textes, "", "", 500)
+        self.connecter_mastodon()
+        configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
+
+        erreurs = erreurs_de_longueur(textes, "", "", configuration_reseaux)
 
         assert erreurs == {}
 
@@ -408,7 +416,10 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         une fois la mention tapée remplacée.
         / The tab form refuses a Mastodon text that exceeds the limit with the mention.
         """
+        self.connecter_mastodon()
         evenement = self.creer_un_evenement("TEST_textes formulaire de l'onglet")
+        evenement.statut_communication = Event.COMMUNICATION_A_PROGRAMMER
+        evenement.save()
         preparation = PreparationCommunication.objects.create(event=evenement)
         donnees_postees = {
             "texte_instagram": "",
@@ -430,7 +441,10 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         entier : le gabarit d'onglet d'Unfold n'affiche pas les erreurs générales.
         / The length error is attached to the text field, never as a general error.
         """
+        self.connecter_mastodon()
         evenement = self.creer_un_evenement("TEST_textes erreur sous son champ")
+        evenement.statut_communication = Event.COMMUNICATION_A_PROGRAMMER
+        evenement.save()
         preparation = PreparationCommunication.objects.create(event=evenement)
         donnees_postees = {
             "texte_instagram": "",
@@ -701,3 +715,95 @@ class TextesDesReseauxSociauxTestCase(FastTenantTestCase):
         )
         assert "TEST_textes refus de programmation" in messages_d_erreur[0]
         assert "<li>" in messages_d_erreur[0]
+
+    def poster_la_fiche_avec_un_texte_mastodon_trop_long(
+        self, statut_en_base, statut_choisi
+    ):
+        """
+        Ouvre la fiche d'un événement, puis la poste avec un texte Mastodon de 501
+        caractères et le statut choisi. Renvoie l'événement et la réponse.
+        / Opens the event page, then posts it with a 501-char Mastodon text.
+        """
+        evenement = self.creer_un_evenement(
+            f"TEST_textes trop long {statut_en_base} vers {statut_choisi}"
+        )
+        client_de_l_admin = TenantClient(self.tenant)
+        client_de_l_admin.force_login(self.administrateur)
+        adresse_de_la_fiche = reverse(
+            "staff_admin:BaseBillet_event_change", args=[evenement.pk]
+        )
+        client_de_l_admin.get(adresse_de_la_fiche)
+        Event.objects.filter(pk=evenement.pk).update(statut_communication=statut_en_base)
+        donnees_postees = self.donnees_postees_de_la_fiche(evenement, statut_choisi)
+        donnees_postees["preparation_communication-0-texte_mastodon"] = "a" * 501
+
+        reponse = client_de_l_admin.post(adresse_de_la_fiche, donnees_postees)
+        return evenement, reponse
+
+    def test_un_texte_trop_long_s_enregistre_quand_rien_ne_part(self):
+        """
+        « Pas besoin », « Com' à faire » et « Publiée » : la fiche s'enregistre avec
+        un texte trop long. L'ancien statut est « En erreur », un statut vérifié :
+        c'est donc bien le statut choisi à l'écran qui compte.
+        / Nothing will be sent: the page saves. The stored status is a checked one, so
+        this proves the status chosen on screen is used.
+        """
+        self.connecter_mastodon()
+        for statut_choisi in (
+            Event.COMMUNICATION_PAS_BESOIN,
+            Event.COMMUNICATION_A_FAIRE,
+            Event.COMMUNICATION_FAITE,
+        ):
+            with self.subTest(statut_choisi=statut_choisi):
+                evenement, reponse = (
+                    self.poster_la_fiche_avec_un_texte_mastodon_trop_long(
+                        Event.COMMUNICATION_EN_ERREUR, statut_choisi
+                    )
+                )
+
+                assert reponse.status_code == 302
+                preparation = PreparationCommunication.objects.get(event=evenement)
+                assert len(preparation.texte_mastodon) == 501
+
+    def test_un_texte_trop_long_est_refuse_quand_des_annonces_peuvent_partir(self):
+        """
+        « À programmer », « Programmée » et « En erreur » : la fiche est refusée, même
+        si l'ancien statut est « Pas besoin ». Le message est sous le champ.
+        / Announcements may be sent: the page is refused, with the error shown.
+        """
+        self.connecter_mastodon()
+        for statut_choisi in (
+            Event.COMMUNICATION_A_PROGRAMMER,
+            Event.COMMUNICATION_PROGRAMMEE,
+            Event.COMMUNICATION_EN_ERREUR,
+        ):
+            with self.subTest(statut_choisi=statut_choisi):
+                evenement, reponse = (
+                    self.poster_la_fiche_avec_un_texte_mastodon_trop_long(
+                        Event.COMMUNICATION_PAS_BESOIN, statut_choisi
+                    )
+                )
+
+                assert reponse.status_code == 200
+                assert "fait 501 caractères" in reponse.content.decode()
+                evenement.refresh_from_db()
+                assert evenement.statut_communication == Event.COMMUNICATION_PAS_BESOIN
+
+    def test_le_texte_d_un_reseau_non_connecte_n_est_pas_verifie(self):
+        """
+        Seul Mastodon est connecté : un texte Instagram trop long ne donne pas d'erreur,
+        un texte Mastodon trop long en donne une.
+        / Only Mastodon is connected: a too long Instagram text is ignored.
+        """
+        self.connecter_mastodon()
+        textes = {
+            "texte_instagram": "a" * (LIMITE_INSTAGRAM + 1),
+            "texte_mastodon": "a" * 501,
+            "texte_relance_mastodon": "",
+        }
+
+        erreurs = erreurs_de_longueur(
+            textes, "", "", ConfigurationReseauxSociaux.get_solo()
+        )
+
+        assert list(erreurs) == ["texte_mastodon"]

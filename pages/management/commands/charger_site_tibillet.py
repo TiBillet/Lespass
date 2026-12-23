@@ -16,8 +16,9 @@ CE QUE LA COMMANDE CRÉE, dans cet ordre de navigation :
 RELANCER LA COMMANDE EST SANS DANGER :
 - une page déjà présente n'est pas touchée : le travail fait dans l'admin est gardé ;
 - les trois pages légales sont TOUJOURS réécrites : leur texte de référence est dans git ;
-- `--ecraser` réécrit toutes les pages de la commande, et efface donc ce que l'admin y a
-  changé.
+- une image de fond déjà choisie par le lieu est gardée ;
+- `--ecraser` réécrit toutes les pages et l'image de fond, et efface donc ce que l'admin
+  y a changé.
 / Safe to re-run: existing pages are kept, except the three legal pages, whose reference
 text is in git. `--ecraser` rewrites every page.
 
@@ -40,6 +41,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django_tenants.utils import get_public_schema_name, tenant_context
 
+from BaseBillet.models import Configuration
 from Customers.models import Client
 from pages.fixtures.site_tibillet import accueil
 from pages.fixtures.site_tibillet.fiches import FICHES
@@ -49,6 +51,7 @@ DOSSIER_DU_CONTENU = Path(settings.BASE_DIR) / "pages" / "fixtures" / "site_tibi
 DOSSIER_DES_CAPTURES = DOSSIER_DU_CONTENU / "captures"
 DOSSIER_DES_LOGOS = DOSSIER_DU_CONTENU / "logos"
 DOSSIER_DES_TEXTES_LEGAUX = DOSSIER_DU_CONTENU / "legal"
+IMAGE_DES_BANNIERES = DOSSIER_DU_CONTENU / "banniere.jpg"
 
 # La carte montrée quand l'accueil est partagé sur un réseau social ou une messagerie.
 # / The card shown when the home page is shared.
@@ -111,6 +114,7 @@ class Command(BaseCommand):
         # Tout ou rien : une erreur au milieu ne laisse pas un site à moitié chargé.
         # / All or nothing: an error never leaves a half-loaded site.
         with tenant_context(lieu), transaction.atomic():
+            self._poser_l_image_des_bannieres()
             self._charger_l_accueil_et_les_fiches()
             self._charger_les_pages_legales()
 
@@ -163,6 +167,19 @@ class Command(BaseCommand):
             titre=titre,
             sous_titre=sous_titre,
         )
+
+    def _poser_l_image_des_bannieres(self):
+        """
+        Le fond d'une bannière est l'image de fond du lieu (Paramètres), pas un champ du
+        bloc. Une seule image suffit donc pour toutes les pages.
+        / A banner's background is the venue's own image, so one image covers every page.
+        """
+        configuration = Configuration.get_solo()
+        if configuration.img and not self.ecraser:
+            self.stdout.write("  gardée    image de fond du lieu")
+            return
+        self._poser_un_fichier(configuration, "img", IMAGE_DES_BANNIERES)
+        self.stdout.write("  posée     image de fond du lieu")
 
     def _poser_un_fichier(self, objet, nom_du_champ, chemin):
         """Copie un fichier du dépôt dans le média du lieu. / Copies a repo file to media."""

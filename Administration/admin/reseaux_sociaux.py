@@ -52,7 +52,7 @@ from Administration.admin.base import ModelAdmin, SingletonAdmin
 from Administration.admin.filtres import RangeDateTimeFilterWithTimeZone
 from Administration.admin.site import staff_admin_site
 from ApiBillet.permissions import TenantAdminPermissionWithRequest
-from BaseBillet.models import Configuration
+from BaseBillet.models import Configuration, Event
 from reseaux_sociaux.copie_mobilizon import (
     adresse_de_retour_mobilizon,
     copier_les_evenements_a_venir,
@@ -1542,6 +1542,20 @@ class PublicationAdmin(ModelAdmin):
         return False
 
 
+# Les statuts de communication où la longueur des textes est vérifiée : des annonces
+# vont être créées (« À programmer »), ou des annonces déjà prévues peuvent encore
+# partir (« Programmée », « En erreur »).
+# Avec « Pas besoin », « Com' à faire » et « Publiée », rien ne part : la fiche
+# s'enregistre même avec un texte trop long.
+# / Statuses where text length is checked: announcements will be created or may still
+# be sent. With the other statuses nothing is sent, so the page always saves.
+STATUTS_OU_LES_TEXTES_SONT_VERIFIES = [
+    Event.COMMUNICATION_A_PROGRAMMER,
+    Event.COMMUNICATION_PROGRAMMEE,
+    Event.COMMUNICATION_EN_ERREUR,
+]
+
+
 class PreparationCommunicationForm(forms.ModelForm):
     """
     Formulaire de l'onglet « Réseaux sociaux » de la fiche événement.
@@ -1554,8 +1568,9 @@ class PreparationCommunicationForm(forms.ModelForm):
     l'enregistrement. Pas de bouton ni de JavaScript.
     / One non-model field: the "regenerate" box rewrites the three texts on save.
 
-    clean() refuse un texte trop long, compté APRÈS le remplacement des mentions.
-    / clean() refuses a text that is too long once the mentions are replaced.
+    clean() refuse un texte trop long, compté APRÈS le remplacement des mentions,
+    seulement si des annonces peuvent partir (voir STATUTS_OU_LES_TEXTES_SONT_VERIFIES).
+    / clean() refuses a too long text, only when announcements may be sent.
     """
 
     regenerer_depuis_le_modele = forms.BooleanField(
@@ -1589,8 +1604,9 @@ class PreparationCommunicationForm(forms.ModelForm):
 
     def clean(self):
         """
-        Vérifie la longueur des textes, mentions comprises.
-        / Checks the texts' length, mentions included.
+        Vérifie la longueur des textes des réseaux connectés, mentions comprises, si le
+        statut de la com' choisi à l'écran le demande.
+        / Checks the connected networks' texts, if the chosen status requires it.
 
         Les valeurs viennent de cleaned_data, pas de l'instance : l'instance n'a pas
         encore les textes et les comptes saisis.
@@ -1600,11 +1616,23 @@ class PreparationCommunicationForm(forms.ModelForm):
         texts are the ones saved, so they are the ones checked.
         """
         cleaned_data = super().clean()
+
+        # INDISPENSABLE : l'événement vient de cleaned_data["event"], ajouté par le
+        # formset de l'admin. Il porte les valeurs saisies à l'écran, dont le statut.
+        # Ici, self.instance.event est encore l'événement relu en base, avec l'ANCIEN
+        # statut. Il ne sert que si le formulaire est utilisé seul, sans formset.
+        # / REQUIRED: the formset's "event" holds the typed values, including the
+        # status. self.instance.event is still the database version at this point.
+        evenement = cleaned_data.get("event") or self.instance.event
+
+        if evenement.statut_communication not in STATUTS_OU_LES_TEXTES_SONT_VERIFIES:
+            return cleaned_data
+
         configuration_reseaux = ConfigurationReseauxSociaux.get_solo()
 
         if cleaned_data.get("regenerer_depuis_le_modele"):
             textes_a_verifier = textes_depuis_les_modeles(
-                self.instance.event,
+                evenement,
                 configuration_reseaux,
                 mentions_instagram=cleaned_data.get("mentions_instagram") or "",
                 mentions_mastodon=cleaned_data.get("mentions_mastodon") or "",
@@ -1618,7 +1646,7 @@ class PreparationCommunicationForm(forms.ModelForm):
             textes_a_verifier,
             cleaned_data.get("mentions_instagram") or "",
             cleaned_data.get("mentions_mastodon") or "",
-            configuration_reseaux.mastodon_limite_de_caracteres,
+            configuration_reseaux,
         )
         # Chaque erreur va sous son champ, jamais en erreur générale : le gabarit
         # d'onglet d'Unfold n'affiche pas les erreurs générales. On ne verrait que

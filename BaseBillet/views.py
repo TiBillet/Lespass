@@ -4902,9 +4902,8 @@ class EventMVT(viewsets.ViewSet):
         LOCALISATION : BaseBillet/views.py
 
         FLUX :
-        1. Clic sur « Voir » dans la liste des évènements de l'admin
-           (EventAdmin.event_detail_page_button, Administration/admin_tenant.py)
-           ou sur le bouton en haut de la fiche d'un évènement (admin/event/change_form_before.html)
+        1. Clic sur « Voir le détail » en haut de la fiche d'un évènement
+           (admin/event/change_form.html)
         2. Lien classique vers GET /event/<pk>/admin_show_event_detail/ : la vue rend la page
            complète admin/reservation/event_detail_page.html (gabarit de l'admin Unfold).
            Le bouton « retour » du navigateur ramène à la page précédente.

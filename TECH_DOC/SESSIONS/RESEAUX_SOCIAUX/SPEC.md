@@ -313,6 +313,10 @@ variables disponibles : `{nom}`, `{date}`, `{heure}`, `{lieu}`, `{lien}`, `{ment
 - Le serveur **refuse l'enregistrement** si un texte dépasse sa limite : 2 200 caractères pour
   Instagram, la limite de l'instance pour Mastodon (500 par défaut). Le compte se fait après le
   remplacement des mentions.
+  Seuls les réseaux connectés sont vérifiés, et seulement avec les statuts « À programmer »,
+  « Programmée » et « En erreur ». Avec les autres statuts, rien ne part : la fiche s'enregistre.
+  `verifier_avant_de_programmer()` refait ce contrôle, car la liste des événements programme sans
+  passer par la fiche.
 
 **Les images :**
 - **L'image principale** est celle de `Event.get_img()` (repli événement → lieu → configuration).
