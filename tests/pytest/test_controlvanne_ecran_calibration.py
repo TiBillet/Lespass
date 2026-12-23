@@ -68,28 +68,35 @@ class TestPaletteDesFuts:
             assert code_couleur == code_couleur.lower(), nom_couleur
 
 
-class _TagsFictifs:
-    """Imite fut_actif.tag (un gestionnaire avec .all()). / Mimics fut_actif.tag."""
+class _RelationFictive:
+    """Imite une relation Django (un gestionnaire avec .all()). / Mimics a related manager."""
 
-    def __init__(self, noms):
-        self.noms = noms
+    def __init__(self, objets):
+        self.objets = objets
 
     def all(self):
-        return [SimpleNamespace(name=nom) for nom in self.noms]
+        return self.objets
 
 
-def _tireuse_fictive(couleur="#8b5cf6", avec_fut=True):
+def _tireuse_fictive(couleur="#8b5cf6", avec_fut=True, textes=("Blanche", "4,4°")):
     """
     Tireuse en mémoire, sans base de données, pour tester le rendu des templates.
     / In-memory tap, no database, to test template rendering.
     """
+    caracteristiques = []
+    for texte in textes:
+        caracteristiques.append(SimpleNamespace(texte=texte))
+
     fut = None
     prix_litre = Decimal("0")
     if avec_fut:
         fut = SimpleNamespace(
             name="Ramberte",
             couleur_fond_pos=couleur,
-            tag=_TagsFictifs(["Blanche", "4,4°"]),
+            caracteristiques_du_fut=_RelationFictive(caracteristiques),
+            # Un tag posé sur le fût ne doit jamais s'afficher sur le kiosk
+            # / A tag on the keg must never show on the kiosk
+            tag=_RelationFictive([SimpleNamespace(name="Tag agenda")]),
             long_description="<p>Fraîche.</p>",
             short_description="Brasserie de la Loire",
             img=None,
@@ -153,6 +160,35 @@ class TestRenduKiosk:
         )
         assert "--tireuse-accent: #884dff;" in html
         assert "--tireuse-accent: #228747;" in html
+
+
+def _rendre_les_pastilles(textes):
+    """Le HTML des pastilles d'un fût qui porte ces textes. / Chips HTML for these texts."""
+    return render_to_string(
+        "controlvanne/partial/biere_pastilles.html",
+        {"bec": _tireuse_fictive(textes=textes)},
+    )
+
+
+class TestPastillesDuFut:
+    """Les textes du fût s'affichent en pastilles. / Keg texts are shown as chips."""
+
+    def test_les_pastilles_suivent_l_ordre_choisi(self):
+        """L'ordre du tableau est gardé, sans tri alphabétique."""
+        html = _rendre_les_pastilles(["Triple", "8°", "Bio"])
+        assert html.index("Triple") < html.index("8°") < html.index("Bio")
+
+    def test_un_fut_sans_texte_n_affiche_ni_pastille_ni_tag(self):
+        """Sans texte, la liste est absente. Les tags du fût sont ignorés."""
+        html = _rendre_les_pastilles([])
+        assert "tireuse-pastilles" not in html
+        assert "Tag agenda" not in html
+
+    def test_le_html_saisi_est_echappe(self):
+        """Une balise saisie dans l'admin s'affiche comme du texte."""
+        html = _rendre_les_pastilles(["<script>alert(1)</script>"])
+        assert "<script>" not in html
+        assert "&lt;script&gt;" in html
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -315,3 +351,98 @@ class TestRechargementDuKiosk:
 
         assert canal.demandes_de_rechargement(tireuse) == []
         assert canal.messages_envoyes, "un snapshot doit quand même partir"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Fiche du fût dans l'admin / Keg admin form
+# ─────────────────────────────────────────────────────────────────────
+
+
+class TestCaracteristiquesDansLAdmin:
+    """Le tableau des textes de la fiche du fût. / The keg form's text table."""
+
+    @pytest.mark.parametrize(
+        "lignes_postees, textes_attendus",
+        [
+            # Lignes ajoutées sans glisser-déposer : l'ordre de saisie est gardé
+            # / Rows added without dragging: typing order is kept
+            (
+                [("Triple", ""), ("8°", ""), ("Bio", ""), ("IBU 25", ""), ("Citra", "")],
+                ["Triple", "8°", "Bio", "IBU 25", "Citra"],
+            ),
+            # Deux lignes déplacées, puis une ligne ajoutée : elle va à la fin
+            # / Two dragged rows, then one added row: it goes last
+            (
+                [("4,4°", "1"), ("Blanche", "0"), ("Bio", "")],
+                ["Blanche", "4,4°", "Bio"],
+            ),
+        ],
+    )
+    def test_enregistrer_la_fiche_garde_l_ordre_et_recharge_le_kiosk(
+        self,
+        tireuse_et_deux_futs,
+        tenant,
+        admin_client,
+        lignes_postees,
+        textes_attendus,
+    ):
+        """
+        Poster la vraie fiche du fût : les textes sont enregistrés dans l'ordre
+        affiché, et le kiosk de la tireuse reçoit une demande de rechargement.
+        / Posting the real keg form saves the texts in order and reloads the kiosk.
+        """
+        from unittest import mock
+
+        fut = tireuse_et_deux_futs.fut_a
+        url_de_la_fiche = f"/admin/BaseBillet/futproduct/{fut.pk}/change/"
+
+        reponse = admin_client.get(url_de_la_fiche)
+        assert reponse.status_code == 200
+        formulaire = reponse.context["adminform"].form
+        assert "tag" not in formulaire.fields
+
+        donnees = {}
+        for champ in formulaire:
+            valeur = champ.value()
+            if valeur not in (None, False) and champ.name != "img":
+                donnees[champ.html_name] = valeur
+        for formset_admin in reponse.context["inline_admin_formsets"]:
+            for champ in formset_admin.formset.management_form:
+                donnees[champ.html_name] = champ.value() or 0
+
+        prefixe = "caracteristiques_du_fut"
+        donnees[f"{prefixe}-TOTAL_FORMS"] = len(lignes_postees)
+        for numero, (texte, ordre) in enumerate(lignes_postees):
+            donnees[f"{prefixe}-{numero}-texte"] = texte
+            donnees[f"{prefixe}-{numero}-ordre"] = ordre
+            donnees[f"{prefixe}-{numero}-fut"] = str(fut.pk)
+
+        canal = _CanalFictif()
+        with mock.patch("controlvanne.groupes_ws.get_channel_layer", return_value=canal):
+            reponse = admin_client.post(url_de_la_fiche, donnees)
+        if reponse.status_code != 302:
+            pytest.fail(str(reponse.context["errors"]))
+
+        with tenant_context(tenant):
+            textes = [ligne.texte for ligne in fut.caracteristiques_du_fut.all()]
+        assert textes == textes_attendus
+        assert canal.demandes_de_rechargement(tireuse_et_deux_futs.tireuse)
+
+    def test_dupliquer_un_fut_copie_ses_textes(self, tireuse_et_deux_futs, tenant):
+        """La copie porte les mêmes textes, dans le même ordre. L'original les garde."""
+        with tenant_context(tenant):
+            from Administration.admin.site import staff_admin_site
+            from BaseBillet.models import FutProduct
+            from controlvanne.models import CaracteristiqueDuFut
+
+            fut = tireuse_et_deux_futs.fut_a
+            CaracteristiqueDuFut.objects.create(fut=fut, texte="Triple", ordre=0)
+            CaracteristiqueDuFut.objects.create(fut=fut, texte="8°", ordre=1)
+
+            copie = staff_admin_site._registry[FutProduct]._duplicate_product(fut)
+            try:
+                textes_copies = [ligne.texte for ligne in copie.caracteristiques_du_fut.all()]
+                assert textes_copies == ["Triple", "8°"]
+                assert fut.caracteristiques_du_fut.count() == 2
+            finally:
+                copie.delete()

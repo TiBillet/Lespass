@@ -71,6 +71,7 @@ from BaseBillet.models import (
     EvenementDuPass,
     Event,
 )
+from controlvanne.models import CaracteristiqueDuFut
 
 logger = logging.getLogger(__name__)
 
@@ -2836,10 +2837,6 @@ class FutProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
 
     class Meta(ProductAdminCustomForm.Meta):
         model = FutProduct
-        # "tag" en plus : les tags deviennent les pastilles de l'écran de la tireuse.
-        # Ajouté ici seulement, pas dans ProductAdminCustomForm.
-        # / "tag" added: tags become the chips on the tap screen. Only here.
-        fields = ProductAdminCustomForm.Meta.fields + ("tag",)
 
     # Categorie forcee a FUT — cachee dans le formulaire
     # / Category forced to FUT — hidden in the form
@@ -2924,11 +2921,6 @@ class FutProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
             "long_description": (
                 _("Description de la bière"),
                 _("Texte affiché sur l'écran de la tireuse, quand personne ne se sert."),
-            ),
-            "tag": (
-                _("Caractéristiques (style, degré, IBU…)"),
-                _("Une pastille par tag, triées par ordre alphabétique. La première est mise en couleur. "
-                  "Exemple : « 4,4° », « Blanche », « IBU 25 »."),
             ),
             "img": (
                 _("Étiquette de la bière"),
@@ -3026,6 +3018,79 @@ class FutPriceInline(BasePriceInline):
     fields = ("name", "prix", ("publish", "order"))
 
 
+class CaracteristiqueDuFutInlineForm(ModelForm):
+    """Une ligne du tableau des caractéristiques d'un fût.
+    / One row of the keg characteristics table.
+    LOCALISATION : Administration/admin/products.py"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Le champ « ordre » est masqué. Il est rempli par le glisser-déposer.
+        # Une ligne neuve le laisse vide : vide veut dire « jamais déplacée ».
+        # Avec la valeur 0 du modèle, on la confondrait avec une ligne mise en tête.
+        # / A new row leaves "ordre" empty, meaning "never dragged". The model's
+        # default 0 would look like a row dragged to the top.
+        self.fields["ordre"].required = False
+        if self.instance._state.adding:
+            self.initial["ordre"] = None
+
+
+class CaracteristiqueDuFutFormSet(PaginationInlineFormSet):
+    """Range les lignes jamais déplacées à la suite des autres.
+    / Puts rows that were never dragged after the others.
+    LOCALISATION : Administration/admin/products.py"""
+
+    def clean(self):
+        super().clean()
+
+        lignes_jamais_deplacees = []
+        plus_grand_ordre = -1
+        for formulaire in self.forms:
+            ordre = getattr(formulaire, "cleaned_data", {}).get("ordre")
+            if ordre is None:
+                lignes_jamais_deplacees.append(formulaire)
+            elif ordre > plus_grand_ordre:
+                plus_grand_ordre = ordre
+
+        # self.forms suit l'ordre d'ajout des lignes dans la page
+        # / self.forms follows the order in which rows were added
+        for formulaire in lignes_jamais_deplacees:
+            plus_grand_ordre = plus_grand_ordre + 1
+            formulaire.instance.ordre = plus_grand_ordre
+
+
+class CaracteristiqueDuFutInline(TabularInline):
+    """Tableau des textes affichés en pastilles sur l'écran de la tireuse.
+    Une ligne = une pastille. L'ordre se règle par glisser-déposer.
+    La première pastille est mise en couleur (tireuse.css).
+    / Table of texts shown as chips on the tap screen. One row = one chip.
+    LOCALISATION : Administration/admin/products.py"""
+
+    model = CaracteristiqueDuFut
+    form = CaracteristiqueDuFutInlineForm
+    formset = CaracteristiqueDuFutFormSet
+    fk_name = "fut"
+    extra = 0
+
+    # Glisser-déposer d'Unfold : la poignée remplace le champ « ordre »
+    # / Unfold drag and drop: the handle replaces the "ordre" field
+    ordering_field = "ordre"
+    hide_ordering_field = True
+    fields = ("texte", "ordre")
+
+    def has_delete_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_add_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_change_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_view_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+
 @display(description=_("Brasserie"))
 def fut_brasserie(obj):
     """Colonne « Brasserie » de la liste des fûts (champ short_description).
@@ -3043,10 +3108,7 @@ class FutProductAdmin(ProductAdmin):
     compressed_fields = True
     warn_unsaved_form = True
     form = FutProductForm
-    inlines = [FutPriceInline]
-    # Recherche des tags (TagAdmin a search_fields = ["name"])
-    # / Tag search (TagAdmin has search_fields = ["name"])
-    autocomplete_fields = ["tag"]
+    inlines = [CaracteristiqueDuFutInline, FutPriceInline]
     change_form_after_template = "admin/product/inline_conditional_fields.html"
 
     class Media:
@@ -3072,6 +3134,20 @@ class FutProductAdmin(ProductAdmin):
         )
         extra_context["inline_conditional_rules"] = json.dumps(regles_conditionnelles)
         return super().changeform_view(request, object_id, form_url, extra_context)
+
+    def _duplicate_product(self, produit_source):
+        """Duplique le fût, puis copie les textes affichés sur la tireuse.
+        / Duplicates the keg, then copies the texts shown on the tap."""
+        nouveau_fut = super()._duplicate_product(produit_source)
+
+        for caracteristique in produit_source.caracteristiques_du_fut.all():
+            CaracteristiqueDuFut.objects.create(
+                fut=nouveau_fut,
+                texte=caracteristique.texte,
+                ordre=caracteristique.ordre,
+            )
+
+        return nouveau_fut
 
     def save_related(self, request, form, formsets, change):
         """Apres sauvegarde des inlines : si un tarif a poids_mesure=True
@@ -3154,7 +3230,6 @@ class FutProductAdmin(ProductAdmin):
                 "fields": (
                     "name",
                     "categorie_article",
-                    "tag",
                     "short_description",
                     "long_description",
                     "img",

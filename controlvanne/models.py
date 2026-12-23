@@ -7,6 +7,7 @@ LOCALISATION : controlvanne/models.py
 Modeles definis ici :
 - TireuseBec : une tireuse physique avec son etat (en service / rincage / maintenance),
   son fut, son debitmetre (modele et facteur), son point de vente
+- CaracteristiqueDuFut : un texte affiche en pastille sur l'ecran de la tireuse
 - RfidSession : session de service d'un liquide (de la pose a la depose de la carte NFC),
   avec son mode (client / offert / rincage / etalonnage)
 - HistoriqueTireuse : proxy RfidSession pour les debits par tireuse
@@ -336,6 +337,57 @@ class TireuseBec(models.Model):
 
     def __str__(self):
         return self.nom_tireuse
+
+
+# ──────────────────────────────────────────────────────────────────────
+# CaracteristiqueDuFut — pastilles de l'écran de la tireuse
+# / CaracteristiqueDuFut — chips on the tap screen
+# ──────────────────────────────────────────────────────────────────────
+
+
+class CaracteristiqueDuFut(models.Model):
+    """
+    Un texte court qui décrit la boisson d'un fût : « Blanche », « 4,4° », « IBU 25 ».
+    Un fût a autant de textes que le lieu le souhaite.
+    / A short text describing a keg's drink. A keg has as many as the venue wants.
+
+    LOCALISATION : controlvanne/models.py
+
+    Saisi dans la fiche du fût (CaracteristiqueDuFutInline, Administration/admin/products.py).
+    Affiché en pastille sur le kiosk (controlvanne/partial/biere_pastilles.html).
+    / Entered in the keg admin form, shown as a chip on the kiosk.
+    """
+
+    uuid = models.UUIDField(default=uuid4, primary_key=True, editable=False)
+
+    # Le lien vise Product, la vraie table. FutProduct est un modèle proxy.
+    # / Points to Product, the real table. FutProduct is a proxy model.
+    fut = models.ForeignKey(
+        "BaseBillet.Product",
+        on_delete=models.CASCADE,
+        related_name="caracteristiques_du_fut",
+        verbose_name=_("Fût"),
+    )
+    texte = models.CharField(
+        max_length=50,
+        verbose_name=_("Texte affiché"),
+        help_text=_("Exemples : « Blanche », « 4,4° », « IBU 25 »."),
+    )
+
+    # Position de la pastille, enregistrée par le glisser-déposer de l'admin.
+    # / Chip position, saved by the admin drag and drop.
+    ordre = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name=_("Ordre d'affichage"),
+    )
+
+    class Meta:
+        ordering = ("ordre", "uuid")
+        verbose_name = _("Caractéristique de la boisson")
+        verbose_name_plural = _("Caractéristiques de la boisson")
+
+    def __str__(self):
+        return self.texte
 
 
 # ──────────────────────────────────────────────────────────────────────
