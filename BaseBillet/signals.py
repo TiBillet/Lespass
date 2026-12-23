@@ -14,7 +14,7 @@ from AuthBillet.models import TibilletUser
 from BaseBillet.models import Reservation, LigneArticle, Ticket, Paiement_stripe, Product, Price, \
     PaymentMethod, Membership, SaleOrigin, Configuration, Event, PostalAddress, PROXYS_PRODUCT, \
     DUREE_D_UN_PAIEMENT_EN_COURS
-from BaseBillet.tasks import ticket_celery_mailer, webhook_reservation, \
+from BaseBillet.tasks import ticket_celery_mailer, webhook_reservation, notifier_une_reservation, \
     trigger_product_update_tasks, send_sale_to_laboutik, send_refund_to_laboutik, webhook_membership, \
     refill_from_lespass_to_user_wallet_from_ticket_scanned
 from BaseBillet.models_vente import Vente
@@ -285,6 +285,21 @@ def reservation_paid(old_instance: Reservation, new_instance: Reservation):
         logger.info(f"         mail déja envoyé : {new_instance.mail_send}")
         # Le mail a déja été envoyé
         set_paiement_valid(old_instance, new_instance)
+
+    # Le mail immédiat à l'équipe, si la case est cochée dans « Envoi des rapports ».
+    # Seulement à la PREMIÈRE confirmation : cette fonction repasse aussi de « payée » à
+    # « payée » (retour Stripe après le webhook, renvoi des billets).
+    # / The team's immediate mail, if ticked, on the FIRST confirmation only: this
+    # function also runs from "paid" to "paid" (Stripe return, tickets sent again).
+    from comptabilite.models import ConfigurationDesRapports
+    premiere_confirmation = old_instance.status in [
+        Reservation.CREATED,
+        Reservation.UNPAID,
+        Reservation.FREERES,
+    ]
+    if premiere_confirmation and ConfigurationDesRapports.get_solo().notifier_les_reservations:
+        uuid_de_la_reservation = str(new_instance.pk)
+        transaction.on_commit(lambda: notifier_une_reservation.delay(uuid_de_la_reservation))
 
     logger.info(f"    END SIGNAL RESERVATION reservation_paid")
 

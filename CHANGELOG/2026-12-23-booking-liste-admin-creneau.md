@@ -36,6 +36,13 @@ Les statuts d'une réservation de ressource sont plus clairs, dans l'admin, dans
 | `tests/e2e/test_booking_validation_manuelle_stripe.py` | Libellé attendu : « Payé » |
 | `tests/pytest/test_booking_validation_manuelle.py` | Test de la colonne dans la liste |
 
+### Documentation
+
+Les nouveaux statuts d'une réservation de ressource sont repris dans la page : **À valider par un administrateur**, **Validé, en attente de paiement**, **Payé**, **Offert**, **Annulé par un administrateur**.
+/ The new booking status labels are used in the page.
+
+Reste à faire : citer la colonne **Créneau** dans la partie 1, et refaire la capture de la liste.
+
 ---
 
 ## Comment tester (a la main) / Manual test

@@ -1,0 +1,27 @@
+<!--
+FOND PAR JOUR D'UNE LISTE DE L'ADMIN
+/ One background per day in an admin list
+
+LOCALISATION : Administration/templates/admin/fond_par_jour/list_before.html
+
+Inclus par FondParJourMixin (Administration/admin/mixins.py, list_before_template).
+La colonne de date de chaque ligne porte data-fond-du-jour="colore" ou "neutre".
+Le fond change à chaque nouveau jour : les lignes du même jour forment un bloc.
+Sans cet attribut (liste triée autrement), les lignes gardent le fond d'Unfold.
+La couleur n'est jamais seule à porter l'information : la date est écrite sur la ligne.
+/ The date column carries the attribute; the background flips on each new day.
+Without it (other sort), rows keep Unfold's background.
+-->
+<style>
+    #result_list tbody:has([data-fond-du-jour="colore"]) {
+        background-color: var(--color-primary-100);
+    }
+
+    #result_list tbody:has([data-fond-du-jour="neutre"]) {
+        background-color: transparent;
+    }
+
+    .dark #result_list tbody:has([data-fond-du-jour="colore"]) {
+        background-color: var(--color-primary-950);
+    }
+</style>

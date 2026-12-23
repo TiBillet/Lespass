@@ -1,0 +1,14 @@
+{% extends 'emails/email_generique.html' %}
+{% load i18n %}
+{% comment %}
+MAIL IMMÉDIAT À L'ÉQUIPE : le mail générique, avec un pied de page qui mène aux réglages.
+/ Immediate team mail: the generic mail, with a footer linking to the mail settings.
+
+LOCALISATION : BaseBillet/templates/emails/notification_equipe.html
+
+Rendu par envoyer_une_notification_aux_destinataires (BaseBillet/tasks.py).
+Variables : celles de email_generique.html, plus lien_des_reglages_des_envois.
+{% endcomment %}
+
+{% block raison_du_mail %}<span data-testid="notification-reglages">{% translate "Vous recevez ce mail car vous êtes dans la liste des destinataires du lieu :" %}
+    <a href="{{ lien_des_reglages_des_envois }}" target="_blank" style="color:#584854;">{% translate "réglages des envois" %}</a></span>{% endblock %}

@@ -1242,6 +1242,8 @@ class Webhook_stripe(APIView):
                     try:
                         from crowds.models import Contribution
                         from crowds.tasks import email_contribution_paid_user
+                        from BaseBillet.tasks import notifier_une_contribution
+                        from comptabilite.models import ConfigurationDesRapports
                         contribution = Contribution.objects.select_related(
                             "ligne_article",
                         ).get(pk=contribution_uuid)
@@ -1267,6 +1269,13 @@ class Webhook_stripe(APIView):
                                 tenant.schema_name,
                                 str(contribution.pk),
                             )
+
+                            # Le mail immédiat à l'équipe, si la case est cochée dans
+                            # « Envoi des rapports ». Même appel au retour de Stripe
+                            # (crowds/views.py, contribution_stripe_return).
+                            # / The team's immediate mail, if ticked. Same call in crowds/views.py.
+                            if ConfigurationDesRapports.get_solo().notifier_les_contributions:
+                                notifier_une_contribution.delay(str(contribution.pk))
                     except Exception as e:
                         logger.error(f"Webhook_stripe: erreur mise à jour contribution Crowds: {e}")
 

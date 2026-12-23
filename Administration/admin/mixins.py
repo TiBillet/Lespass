@@ -2,6 +2,7 @@ import logging
 
 from django.http import HttpResponseRedirect
 from django.urls import reverse
+from django.utils import timezone
 
 # ModelAdmin vient de Administration/admin/base.py : c'est le ModelAdmin
 # d'Unfold plus le placeholder de recherche tire de search_fields.
@@ -98,6 +99,53 @@ class ExportToutSelectionnerParLesFiltresMixin:
         if filtres_de_la_liste:
             url_d_export = f"{url_d_export}?{filtres_de_la_liste}"
         return HttpResponseRedirect(url_d_export)
+
+
+class FondParJourMixin:
+    """
+    Donne le même fond aux lignes d'un même jour, dans une liste de l'admin.
+    Le fond change à chaque nouveau jour : coloré, neutre, coloré, neutre...
+    / Rows of the same day share a background, which flips on each new day.
+
+    LOCALISATION : Administration/admin/mixins.py
+
+    UTILISATION :
+    1. Placer ce mixin AVANT ModelAdmin dans l'héritage.
+    2. Donner `champ_du_jour` : le nom du champ date qui décide du jour.
+    3. Dans la colonne de date, écrire l'attribut HTML
+       data-fond-du-jour="{valeur}", avec getattr(objet, "fond_du_jour", "").
+
+    FLUX : ouverture de la liste -> CETTE METHODE pose `fond_du_jour` sur chaque objet
+    -> la colonne de date écrit data-fond-du-jour -> le CSS de
+    admin/fond_par_jour/list_before.html colore la ligne entière.
+    """
+
+    champ_du_jour = ""
+    list_before_template = "admin/fond_par_jour/list_before.html"
+
+    def get_changelist_instance(self, request):
+        liste = super().get_changelist_instance(request)
+
+        # Triée par une autre colonne, la liste mélange les jours : pas de fond par jour.
+        # / Sorted by another column, days are mixed: no background per day.
+        tri_de_la_liste = liste.queryset.query.order_by
+        premier_champ_du_tri = str(tri_de_la_liste[0]).lstrip("-") if tri_de_la_liste else ""
+        if premier_champ_du_tri != self.champ_du_jour:
+            return liste
+
+        jour_precedent = None
+        fond_du_jour = "neutre"
+        for objet in liste.result_list:
+            # localtime, comme la colonne de date : le fond suit le jour AFFICHÉ,
+            # pas le jour en UTC de la base.
+            # / localtime, like the date column: the background follows the DISPLAYED day.
+            jour_de_l_objet = timezone.localtime(getattr(objet, self.champ_du_jour)).date()
+            if jour_de_l_objet != jour_precedent:
+                fond_du_jour = "neutre" if fond_du_jour == "colore" else "colore"
+                jour_precedent = jour_de_l_objet
+            objet.fond_du_jour = fond_du_jour
+
+        return liste
 
 
 class HelpDisplayMixin:

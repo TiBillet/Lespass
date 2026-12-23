@@ -160,6 +160,10 @@ def test_enregistrer_une_page_de_configuration_reste_sur_la_page(
             "envoyer_le_rapport_hebdomadaire",
             "envoyer_le_rapport_mensuel",
             "envoyer_le_rapport_annuel",
+            "notifier_les_propositions_d_evenement",
+            "notifier_les_adhesions",
+            "notifier_les_reservations",
+            "notifier_les_contributions",
         ):
             if getattr(reglages_actuels, nom_du_champ):
                 donnees_du_formulaire[nom_du_champ] = "on"

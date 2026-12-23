@@ -213,8 +213,9 @@ class ClotureCaisse(models.Model):
 class ConfigurationDesRapports(SingletonModel):
     """
     Les réglages des envois automatiques du lieu : le récap du matin et les rapports
-    de clôture hebdomadaire, mensuelle et annuelle. Un booléen par envoi, une seule
-    liste de destinataires pour tous.
+    de clôture hebdomadaire, mensuelle et annuelle, et les mails immédiats
+    (proposition d'évènement, adhésion, réservation, contribution). Un booléen par
+    envoi, une seule liste de destinataires pour tous.
     / The venue's automatic mail settings: one boolean per mail, one recipient list.
 
     LOCALISATION : comptabilite/models.py
@@ -223,11 +224,13 @@ class ConfigurationDesRapports(SingletonModel):
     - Administration/recap_quotidien.py (`destinataires_du_recap`,
       `envoyer_le_recap_du_lieu_si_c_est_l_heure`) : le booléen J et la liste ;
     - comptabilite/tasks.py (`demander_l_email_automatique_si_configure`,
-      `_envoyer_l_email_de_la_cloture`) : les booléens H, M, A et la liste.
+      `_envoyer_l_email_de_la_cloture`) : les booléens H, M, A et la liste ;
+    - BaseBillet/tasks.py (`envoyer_une_notification_aux_destinataires`) : la liste.
     Seule la liste reçoit les mails : aucun admin n'est destinataire d'office.
     / Only the list receives the mails: no admin is a recipient by default.
 
-    Spécification : TECH_DOC/SESSIONS/RECAP_QUOTIDIEN/CHANTIER-02-recap-allege.md §5.
+    Spécification : TECH_DOC/SESSIONS/RECAP_QUOTIDIEN/CHANTIER-02-recap-allege.md §5
+    et CHANTIER-03-mails-immediats.md.
     """
 
     envoyer_le_recap_quotidien = models.BooleanField(
@@ -254,6 +257,47 @@ class ConfigurationDesRapports(SingletonModel):
         default=True,
         verbose_name=_("Rapport annuel"),
         help_text=_("Le ticket Z de l'année."),
+    )
+
+    # Les mails immédiats : un mail dès que la chose arrive, en plus du récap du matin.
+    # Chaque booléen est lu là où la chose arrive, avant de demander la tâche Celery :
+    # EventWizard (BaseBillet/views.py), trigger_A (BaseBillet/triggers.py),
+    # reservation_paid (BaseBillet/signals.py), et pour les contributions
+    # crowds/views.py et ApiBillet/views.py. Les tâches sont dans BaseBillet/tasks.py.
+    # / Immediate mails, on top of the morning recap. Each boolean is read where the
+    # thing happens, before requesting the Celery task (BaseBillet/tasks.py).
+    notifier_les_propositions_d_evenement = models.BooleanField(
+        default=True,
+        verbose_name=_("Proposition d'évènement : mail immédiat"),
+        help_text=_(
+            "Un mail dès qu'une personne propose un évènement depuis l'agenda, "
+            "connectée ou non."
+        ),
+    )
+    notifier_les_adhesions = models.BooleanField(
+        default=False,
+        verbose_name=_("Nouvelle adhésion : mail immédiat"),
+        help_text=_(
+            "Un mail à chaque nouvelle adhésion prise en ligne. Pas de mail pour un "
+            "renouvellement automatique, une vente en caisse ou une saisie dans "
+            "l'administration."
+        ),
+    )
+    notifier_les_reservations = models.BooleanField(
+        default=False,
+        verbose_name=_("Nouvelle réservation : mail immédiat"),
+        help_text=_(
+            "Un mail à chaque réservation de billets confirmée en ligne. Pas de mail "
+            "pour une vente en caisse ou une saisie dans l'administration."
+        ),
+    )
+    notifier_les_contributions = models.BooleanField(
+        default=False,
+        verbose_name=_("Nouvelle contribution payée : mail immédiat"),
+        help_text=_(
+            "Un mail à chaque contribution payée en ligne pour un projet de "
+            "financement participatif."
+        ),
     )
 
     # Le M2M vise le proxy HumanUser, pas TibilletUser : son manager ne rend que les

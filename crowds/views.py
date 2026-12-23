@@ -48,6 +48,8 @@ from laboutik.plan_comptable_par_defaut import (
     COMPTE_PAR_DEFAUT,
     NOM_CATEGORIE_FINANCEMENT_PARTICIPATIF,
 )
+from BaseBillet.tasks import notifier_une_contribution
+from comptabilite.models import ConfigurationDesRapports
 from PaiementStripe.views import CreationPaiementStripe
 
 from django.contrib.auth import get_user_model
@@ -133,6 +135,12 @@ def contribution_stripe_return(request, initiative_uuid, contribution_uuid, paie
                     connection.tenant.schema_name,
                     str(contribution.pk),
                 )
+
+                # Le mail immédiat à l'équipe, si la case est cochée dans
+                # « Envoi des rapports ». Même appel dans le webhook (ApiBillet/views.py).
+                # / The team's immediate mail, if ticked. Same call in the webhook.
+                if ConfigurationDesRapports.get_solo().notifier_les_contributions:
+                    notifier_une_contribution.delay(str(contribution.pk))
 
     # FR: Redirection vers la page de détail de l'initiative
     # EN: Redirect to the initiative detail page

@@ -60,6 +60,7 @@ from BaseBillet.models import Configuration, Ticket, Product, Event, Tag, Paieme
     Price, PaymentMethod, PostalAddress, SaleOrigin, ProductFormField, GhostConfig, BrevoConfig, \
     FederationConfiguration, MembershipProduct
 from BaseBillet.tasks import create_membership_invoice_pdf, send_membership_invoice_to_email, \
+    notifier_des_propositions_d_evenement, \
     contact_mailer, send_to_ghost_email, \
     send_payment_success_admin, send_payment_success_user, send_reservation_cancellation_user, \
     send_ticket_cancellation_user, send_email_generique, \
@@ -98,6 +99,7 @@ from booking.models import Booking, Resource, ResourceGroup
 # / Django's lazy settings, aliased: the module imported above is frozen at import
 # time and ignores `override_settings()` in tests.
 from django.conf import settings as django_settings
+from comptabilite.models import ConfigurationDesRapports
 from crowds.models import CrowdConfig, Initiative
 from fedow_connect.fedow_api import FedowAPI
 from fedow_connect.models import FedowConfig
@@ -7722,6 +7724,15 @@ class EventWizard(viewsets.ViewSet):
             chemin_temp = draft.get("image")
             if chemin_temp and default_storage.exists(chemin_temp):
                 default_storage.delete(chemin_temp)
+
+        # Une proposition du public prévient tout de suite l'équipe, si la case est
+        # cochée dans « Envoi des rapports ». Un évènement créé par l'équipe : pas de mail.
+        # / A public proposal tells the team right away, if ticked in the mail settings.
+        if not est_staff and ConfigurationDesRapports.get_solo().notifier_les_propositions_d_evenement:
+            uuids_des_propositions = [str(evenement.pk) for evenement in evenements_crees]
+            db_transaction.on_commit(
+                lambda: notifier_des_propositions_d_evenement.delay(uuids_des_propositions)
+            )
 
         request.session.pop(_wizard_drafts_key(self.SESSION_PREFIX), None)
         request.session.pop(self._session_key("postal_address_pk"), None)

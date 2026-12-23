@@ -26,11 +26,11 @@ from django.core.signing import TimestampSigner
 from django.db import connection
 from django.db.models import Q
 from django.template.loader import render_to_string, get_template
-from django.utils import timezone
+from django.utils import timezone, translation
 from django.utils.encoding import force_bytes, force_str
 from django.utils.formats import date_format
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
-from django.utils.translation import activate
+from django.utils.translation import activate, gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 from django_tenants.utils import get_tenant_model, tenant_context
 from weasyprint import HTML, CSS
@@ -43,7 +43,7 @@ from ApiBillet.serializers import LigneArticleSerializer, MembershipSerializer
 from AuthBillet.models import TibilletUser
 from AuthBillet.otp_service import envoyer_email_otp
 from BaseBillet.models import Reservation, Ticket, Configuration, Membership, Webhook, LigneArticle, \
-    GhostConfig, BrevoConfig, Product, Price, Paiement_stripe
+    GhostConfig, BrevoConfig, Product, Price, Paiement_stripe, Event
 from Customers.models import Client
 from MetaBillet.models import WaitingConfiguration
 from TiBillet.celery import app
@@ -2622,3 +2622,263 @@ def send_ticket_cancellation_user(ticket_uuid: str, montant_rembourse_en_centime
     )
     mail.send()
     return bool(mail.sended)
+
+
+# ---------------------------------------------------------------------------
+# LES MAILS IMMÉDIATS DE L'ÉQUIPE
+# / THE TEAM'S IMMEDIATE MAILS
+# Spec : TECH_DOC/SESSIONS/RECAP_QUOTIDIEN/CHANTIER-03-mails-immediats.md
+#
+# Un mail dès que la chose arrive : proposition d'évènement, adhésion, réservation,
+# contribution. Le récap du matin les montre aussi, le lendemain.
+# Le booléen de chaque mail est lu par l'APPELANT, avant de demander la tâche : une case
+# décochée ne demande aucune tâche.
+# / One mail as soon as it happens. The CALLER reads the boolean before requesting the task.
+# ---------------------------------------------------------------------------
+
+
+def envoyer_une_notification_aux_destinataires(
+    titre, etiquette, texte, informations, texte_du_bouton, chemin_dans_l_admin
+):
+    """
+    Envoie un mail immédiat aux destinataires de la page « Envoi des rapports ».
+    Liste vide : aucun mail, aucun repli sur les admins.
+    / Sends an immediate mail to the recipients of the mail settings page. Empty list:
+    no mail, no fallback to the admins.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    Appelée par les quatre tâches ci-dessous, dans `translation.override` : les textes
+    reçus sont déjà dans la langue du lieu.
+    / Called by the four tasks below, inside translation.override.
+
+    :param titre: le titre du mail, sans le nom du lieu (str)
+    :param etiquette: le petit libellé au-dessus du titre (str)
+    :param texte: la phrase d'explication (str)
+    :param informations: le tableau du mail, {libellé: valeur} (dict)
+    :param texte_du_bouton: le texte du bouton (str)
+    :param chemin_dans_l_admin: l'adresse du bouton, sans le domaine (str)
+    :return: True si le mail est parti
+    """
+    # Imports locaux : comptabilite et Administration importent ce module.
+    # / Local imports: comptabilite and Administration import this module.
+    from Administration.recap_quotidien import lien_des_reglages_des_envois
+    from comptabilite.models import ConfigurationDesRapports
+
+    adresses = ConfigurationDesRapports.get_solo().adresses_des_destinataires()
+    if not adresses:
+        logger.info("Mail immédiat : aucun destinataire, aucun mail envoyé.")
+        return False
+
+    configuration = Configuration.get_solo()
+    domaine = connection.tenant.get_primary_domain().domain
+    mail = CeleryMailerClass(
+        email=adresses,
+        title=f"[{configuration.organisation}] {titre}",
+        template="emails/notification_equipe.html",
+        context={
+            "title": f"[{configuration.organisation}] {titre}",
+            "sub_title": etiquette,
+            "main_text": texte,
+            "table_info": informations,
+            "button": {
+                "text": texte_du_bouton,
+                "url": f"https://{domaine}{chemin_dans_l_admin}",
+            },
+            "lien_des_reglages_des_envois": lien_des_reglages_des_envois(domaine),
+        },
+    )
+    return bool(mail.send())
+
+
+@app.task
+def notifier_des_propositions_d_evenement(uuids_des_evenements):
+    """
+    Une personne vient de proposer un ou plusieurs évènements : UN mail pour l'envoi.
+    / Someone just proposed one or several events: ONE mail per submission.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    Demandée par EventWizard.step2_event (BaseBillet/views.py), après le commit.
+    :param uuids_des_evenements: liste d'uuid (str) des évènements créés
+    """
+    configuration = Configuration.get_solo()
+    evenements = list(
+        Event.objects.filter(pk__in=uuids_des_evenements)
+        .select_related("created_by", "postal_address")
+        .order_by("datetime")
+    )
+    # Propositions supprimées entre-temps : plus rien à annoncer.
+    # / Proposals deleted meanwhile: nothing left to announce.
+    if not evenements:
+        return False
+
+    with translation.override(configuration.language):
+        informations = {}
+        for numero, evenement in enumerate(evenements, start=1):
+            date_locale = timezone.localtime(
+                evenement.datetime, configuration.get_tzinfo()
+            )
+            libelle = gettext("Évènement")
+            if len(evenements) > 1:
+                libelle = f"{libelle} {numero}"
+            informations[libelle] = (
+                f"{evenement.name} — {date_format(date_locale, 'DATETIME_FORMAT')}"
+            )
+
+        # Toutes les propositions d'un envoi ont le même lieu et le même auteur.
+        # / All proposals of one submission share the same place and author.
+        premiere_proposition = evenements[0]
+        if premiere_proposition.postal_address:
+            informations[gettext("Lieu")] = str(premiere_proposition.postal_address)
+        if premiere_proposition.created_by:
+            informations[gettext("Proposé par")] = premiere_proposition.created_by.email
+
+        # Un seul évènement : le bouton ouvre sa fiche. Plusieurs : la liste.
+        # / One event: the button opens its page. Several: the list.
+        chemin_dans_l_admin = "/admin/BaseBillet/event/"
+        if len(evenements) == 1:
+            chemin_dans_l_admin += f"{premiere_proposition.pk}/change/"
+
+        return envoyer_une_notification_aux_destinataires(
+            titre=ngettext(
+                "Nouvelle proposition d'évènement",
+                "Nouvelles propositions d'évènements",
+                len(evenements),
+            ),
+            etiquette=gettext("Agenda"),
+            texte=ngettext(
+                "Une proposition vient d'arriver depuis l'agenda. "
+                "Elle attend votre décision : rien n'est publié.",
+                "Des propositions viennent d'arriver depuis l'agenda. "
+                "Elles attendent votre décision : rien n'est publié.",
+                len(evenements),
+            ),
+            informations=informations,
+            texte_du_bouton=ngettext(
+                "Voir la proposition", "Voir les propositions", len(evenements)
+            ),
+            chemin_dans_l_admin=chemin_dans_l_admin,
+        )
+
+
+@app.task
+def notifier_une_adhesion(uuid_de_l_adhesion):
+    """
+    Une adhésion vient d'être prise en ligne.
+    / A membership was just taken online.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    Demandée par trigger_A (BaseBillet/triggers.py), après le commit.
+    """
+    from Administration.recap_quotidien import _nom_de_la_personne
+
+    configuration = Configuration.get_solo()
+    adhesion = Membership.objects.select_related("user", "price__product").get(
+        uuid=uuid_de_l_adhesion
+    )
+    with translation.override(configuration.language):
+        informations = {
+            gettext("Personne"): _nom_de_la_personne(
+                adhesion.user, adhesion.first_name, adhesion.last_name
+            ),
+            gettext("Adhésion"): f"{adhesion.price.product.name} — {adhesion.price.name}",
+            gettext("Montant"): f"{adhesion.contribution_value} {configuration.currency_code}",
+        }
+        if adhesion.user:
+            informations[gettext("E-mail")] = adhesion.user.email
+
+        return envoyer_une_notification_aux_destinataires(
+            titre=gettext("Nouvelle adhésion"),
+            etiquette=gettext("Adhésions"),
+            texte=gettext("Une personne vient d'adhérer en ligne."),
+            informations=informations,
+            texte_du_bouton=gettext("Voir l'adhésion"),
+            chemin_dans_l_admin=f"/admin/BaseBillet/membership/{adhesion.pk}/change/",
+        )
+
+
+@app.task
+def notifier_une_reservation(uuid_de_la_reservation):
+    """
+    Une réservation de billets vient d'être confirmée en ligne.
+    / A ticket booking was just confirmed online.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    Demandée par reservation_paid (BaseBillet/signals.py), après le commit.
+    """
+    from Administration.recap_quotidien import _nom_de_la_personne
+
+    configuration = Configuration.get_solo()
+    reservation = Reservation.objects.select_related("user_commande", "event").get(
+        pk=uuid_de_la_reservation
+    )
+    with translation.override(configuration.language):
+        date_locale = timezone.localtime(
+            reservation.event.datetime, configuration.get_tzinfo()
+        )
+        informations = {
+            gettext("Personne"): _nom_de_la_personne(reservation.user_commande),
+            gettext("E-mail"): reservation.user_commande.email,
+            gettext("Évènement"): reservation.event.name,
+            gettext("Date"): date_format(date_locale, "DATETIME_FORMAT"),
+            gettext("Nombre de billets"): reservation.tickets.count(),
+        }
+        return envoyer_une_notification_aux_destinataires(
+            titre=gettext("Nouvelle réservation"),
+            etiquette=gettext("Réservations"),
+            texte=gettext("Une personne vient de réserver en ligne."),
+            informations=informations,
+            texte_du_bouton=gettext("Voir la réservation"),
+            chemin_dans_l_admin=f"/admin/BaseBillet/reservation/{reservation.pk}/change/",
+        )
+
+
+@app.task
+def notifier_une_contribution(uuid_de_la_contribution):
+    """
+    Une contribution à un projet de financement participatif vient d'être payée en ligne.
+    / A contribution to a crowdfunding project was just paid online.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    Demandée par contribution_stripe_return (crowds/views.py) ou par le webhook Stripe
+    (ApiBillet/views.py) : le premier des deux qui passe la contribution à « payée ».
+    / Requested by whichever of the return page or the webhook marks it paid first.
+    """
+    from Administration.recap_quotidien import (
+        _montant_dans_la_devise_du_projet,
+        _nom_de_la_personne,
+    )
+    from crowds.models import Contribution
+
+    configuration = Configuration.get_solo()
+    contribution = Contribution.objects.select_related("initiative", "contributor").get(
+        pk=uuid_de_la_contribution
+    )
+    projet = contribution.initiative
+    with translation.override(configuration.language):
+        informations = {
+            gettext("Projet"): projet.name,
+            gettext("Personne"): _nom_de_la_personne(
+                contribution.contributor, contribution.contributor_name
+            ),
+            gettext("Montant"): _montant_dans_la_devise_du_projet(
+                contribution.amount, projet
+            ),
+        }
+        if contribution.contributor:
+            informations[gettext("E-mail")] = contribution.contributor.email
+        if contribution.description:
+            informations[gettext("Message")] = contribution.description
+
+        return envoyer_une_notification_aux_destinataires(
+            titre=gettext("Nouvelle contribution payée"),
+            etiquette=gettext("Financement participatif"),
+            texte=gettext("Une contribution vient d'être payée en ligne."),
+            informations=informations,
+            texte_du_bouton=gettext("Voir le projet"),
+            chemin_dans_l_admin=f"/admin/crowds/initiative/{projet.pk}/change/",
+        )

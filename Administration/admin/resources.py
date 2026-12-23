@@ -34,7 +34,7 @@ from unfold.widgets import (
 from import_export.admin import ExportActionModelAdmin
 from unfold.contrib.import_export.forms import ExportForm
 from unfold.contrib.forms.widgets import WysiwygWidget
-from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin
+from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, FondParJourMixin
 from Administration.importers.resources_bookings_exporters import BookingExportResource
 from Administration.admin.site import staff_admin_site, sanitize_textfields
 # L'onglet « Badges » des fiches (app openbadge).
@@ -347,9 +347,13 @@ class BookingAddForm(ModelForm):
 
 
 @admin.register(Booking, site=staff_admin_site)
-class BookingAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, ModelAdmin, ExportActionModelAdmin):
+class BookingAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, ModelAdmin, ExportActionModelAdmin):
 
-    ordering = ("-booked_at",)
+    # Triée par créneau, le plus lointain en haut : les créneaux passés restent en bas.
+    # Les réservations du même jour ont le même fond.
+    # / Sorted by slot, furthest first, past slots at the bottom; same day, same background.
+    ordering = ("-start_datetime",)
+    champ_du_jour = "start_datetime"
 
     # custom_form est retiré du formulaire : pas d'édition du JSON brut.
     # Les réponses s'affichent en tableau sous la fiche (change_form_after_template).
@@ -372,7 +376,13 @@ class BookingAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFi
     # / Slot day and times, in venue time. The header sorts by slot start.
     @admin.display(description=_("Créneau"), ordering="start_datetime")
     def creneau_reserve(self, obj):
-        return self._horaire_lisible(obj.start_datetime, obj.end_datetime)
+        # fond_du_jour est posé par FondParJourMixin, seulement si la liste est triée par créneau.
+        # / Set by FondParJourMixin, only when the list is sorted by slot.
+        return format_html(
+            '<span data-fond-du-jour="{}">{}</span>',
+            getattr(obj, "fond_du_jour", ""),
+            self._horaire_lisible(obj.start_datetime, obj.end_datetime),
+        )
 
     # Libellés français des deux colonnes calculées : les méthodes du modèle
     # (Booking.total_time, Booking.total_paid) n'en ont pas.

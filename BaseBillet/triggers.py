@@ -5,9 +5,10 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import LigneArticle, Product, Membership, Price, Configuration, Paiement_stripe, PaymentMethod
+from BaseBillet.models import LigneArticle, Product, Membership, Price, Configuration, Paiement_stripe, PaymentMethod, \
+    SaleOrigin
 from BaseBillet.tasks import send_to_ghost, send_membership_invoice_to_email, send_sale_to_laboutik, webhook_membership, \
-    send_to_brevo, refill_from_lespass_to_user_wallet_from_price_solded
+    send_to_brevo, refill_from_lespass_to_user_wallet_from_price_solded, notifier_une_adhesion
 from BaseBillet.templatetags.tibitags import dround
 # NOTE : plus aucun appel Fedow dans ce module depuis le retrait du push d'adhesion.
 # / NOTE: no Fedow call left in this module since the membership push was removed.
@@ -266,6 +267,53 @@ def demander_les_taches_d_une_adhesion_payee(adhesion: Membership, ligne_article
     )
 
 
+def demander_le_mail_immediat_d_une_nouvelle_adhesion(adhesion: Membership, ligne_article: LigneArticle):
+    """
+    Prévient tout de suite l'équipe d'une NOUVELLE adhésion prise en ligne, si la case
+    est cochée dans « Envoi des rapports ».
+    / Tells the team right away about a NEW online membership, if the setting is ticked.
+
+    LOCALISATION : BaseBillet/triggers.py
+
+    Appelée par trigger_A. La caisse n'y passe pas.
+    / Called by trigger_A, which the register does not go through.
+
+    :param adhesion: Membership payée
+    :param ligne_article: la ligne qui passe à « payée », pas encore enregistrée
+    """
+    # Import local : comptabilite.models importe BaseBillet.
+    # / Local import: comptabilite.models imports BaseBillet.
+    from comptabilite.models import ConfigurationDesRapports
+
+    if not ConfigurationDesRapports.get_solo().notifier_les_adhesions:
+        return
+
+    # Une saisie de l'équipe (admin, caisse) ne prévient pas l'équipe.
+    # / What the team itself typed in does not notify the team.
+    if ligne_article.sale_origin in [SaleOrigin.ADMIN, SaleOrigin.LABOUTIK]:
+        return
+
+    # Une adhésion annulée par un admin n'est pas réactivée par un paiement.
+    # / An admin-cancelled membership is not revived by a payment.
+    if adhesion.status == Membership.ADMIN_CANCELED:
+        return
+
+    # Un paiement venu d'une facture Stripe est l'échéance suivante d'un abonnement
+    # (webhook `invoice.paid`, motif `subscription_cycle`). On lit la source du paiement,
+    # pas les lignes déjà payées : une ancienne adhésion peut n'en avoir aucune.
+    # / An invoice payment is a subscription's next instalment. We read the payment source,
+    # not the paid lines: an old membership may have none.
+    paiement_stripe = ligne_article.paiement_stripe
+    est_un_renouvellement = (
+        paiement_stripe is not None and paiement_stripe.source == Paiement_stripe.INVOICE
+    )
+    if est_un_renouvellement:
+        return
+
+    uuid_de_l_adhesion = str(adhesion.uuid)
+    transaction.on_commit(lambda: notifier_une_adhesion.delay(uuid_de_l_adhesion))
+
+
 def donner_les_badges_d_une_adhesion_payee(pk_de_l_adhesion):
     """
     Donne à l'adhérent les badges de son produit d'adhésion.
@@ -441,6 +489,7 @@ class TRIGGER_LigneArticlePaid_ActionByCategorie:
         # writes, then tasks. The task order is a contract.
         appliquer_les_effets_d_une_adhesion_payee(membership)
         demander_les_taches_d_une_adhesion_payee(membership, ligne_article)
+        demander_le_mail_immediat_d_une_nouvelle_adhesion(membership, ligne_article)
 
         # L'adhésion n'est PLUS poussée vers Fedow.
         # Ce push existait pour que LaBoutik V1 lise l'adhésion sous forme de jeton SUB dans

@@ -501,7 +501,7 @@ class ConfigurationDesRapportsForm(ModelForm):
 class ConfigurationDesRapportsAdmin(SingletonAdmin):
     """
     Les réglages des envois du lieu : un booléen par mail (récap du matin, rapports
-    hebdomadaire, mensuel, annuel) et la liste des destinataires.
+    hebdomadaire, mensuel, annuel, mails immédiats) et la liste des destinataires.
     / The venue's mail settings: one boolean per mail and the recipient list.
 
     LOCALISATION : comptabilite/admin.py
@@ -526,6 +526,10 @@ class ConfigurationDesRapportsAdmin(SingletonAdmin):
         "envoyer_le_rapport_hebdomadaire",
         "envoyer_le_rapport_mensuel",
         "envoyer_le_rapport_annuel",
+        "notifier_les_propositions_d_evenement",
+        "notifier_les_adhesions",
+        "notifier_les_reservations",
+        "notifier_les_contributions",
         "destinataires",
         "ajouter_un_destinataire_par_email",
     )

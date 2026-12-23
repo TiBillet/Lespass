@@ -15,7 +15,7 @@ from Administration.admin.benevolat import (  # noqa: F401
     TacheBenevoleAdmin, PlanningBenevoleAdmin, InscriptionBenevoleAdmin
 )
 from Administration.admin.help_messages_dictionnary import HELP_MESSAGES_DICT
-from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, HelpDisplayMixin
+from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFiltresMixin, FondParJourMixin, HelpDisplayMixin
 from Administration.utils import clean_html, normaliser_html_editeur, texte_brut_vers_html
 
 from Administration.admin.site import staff_admin_site, sanitize_textfields
@@ -4536,7 +4536,11 @@ class IsProposalFilter(admin.SimpleListFilter):
 
 
 @admin.register(Event, site=staff_admin_site)
-class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdmin):
+class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdmin):
+    # Les événements qui commencent le même jour ont le même fond dans la liste.
+    # / Events starting on the same day share a background in the list.
+    champ_du_jour = "datetime"
+
     form = EventForm
     compressed_fields = True  # Default: False
     warn_unsaved_form = True  # Default: False
@@ -5198,14 +5202,22 @@ class EventAdmin(ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdm
         jour_du_debut = date_format(date_de_debut_locale, "D").capitalize()
         texte_du_debut = f"{jour_du_debut} {date_format(date_de_debut_locale, 'j F H:i')}"
 
+        # Posé par FondParJourMixin, seulement quand la liste est triée par date.
+        # / Set by FondParJourMixin, only when the list is sorted by date.
+        fond_du_jour = getattr(instance, "fond_du_jour", "")
+
         if instance.end_datetime is None:
-            return format_html('<span style="white-space: nowrap;">{}</span>', texte_du_debut)
+            return format_html(
+                '<span style="white-space: nowrap;" data-fond-du-jour="{}">{}</span>',
+                fond_du_jour, texte_du_debut,
+            )
 
         date_de_fin_locale = timezone.localtime(instance.end_datetime)
         jour_de_la_fin = date_format(date_de_fin_locale, "D").capitalize()
         texte_de_la_fin = f"{jour_de_la_fin} {date_format(date_de_fin_locale, 'j F H:i')}"
         return format_html(
-            '<span style="white-space: nowrap;">{}<br>{}</span>', texte_du_debut, texte_de_la_fin
+            '<span style="white-space: nowrap;" data-fond-du-jour="{}">{}<br>{}</span>',
+            fond_du_jour, texte_du_debut, texte_de_la_fin,
         )
 
     @display(description=_("Créé par"))
