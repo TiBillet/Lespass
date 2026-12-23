@@ -29,9 +29,57 @@ def dec_to_int(value):
     return int(value * 100)
 
 
-def get_img_from_url(url):
+def _url_image_autorisee(url):
+    """
+    Verifie qu'une URL d'image pointe vers un hote public (anti-SSRF).
+    Rejette tout schema autre que http/https et toute adresse privee,
+    loopback, link-local, reservee ou multicast. Resout le nom d'hote pour
+    bloquer un DNS qui renverrait une IP interne.
+    / Checks that an image URL targets a public host (anti-SSRF): only
+    http/https, and no private/loopback/link-local/reserved address.
+    """
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
     try:
-        res = requests.get(url, stream=True)
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    hostname = parsed.hostname
+    if not hostname:
+        return False
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, ValueError):
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            return False
+    return True
+
+
+def get_img_from_url(url):
+    # Garde anti-SSRF : l'URL est fournie par un client API et declenche une
+    # requete sortante cote serveur. Sans ce controle, un hote interne ou les
+    # metadonnees cloud (169.254.169.254) seraient joignables. Les redirections
+    # sont desactivees pour qu'un hote public ne renvoie pas vers une IP interne.
+    # / Anti-SSRF guard: the URL comes from an API client and triggers a
+    # server-side fetch. Redirects are disabled so a public host cannot bounce
+    # the request to an internal IP.
+    if not _url_image_autorisee(url):
+        raise serializers.ValidationError(_("Invalid image URL."))
+    try:
+        res = requests.get(url, stream=True, timeout=5, allow_redirects=False)
+        res.raise_for_status()
         file_name = url.split('/')[-1]
         file_img = Image.open(res.raw)
     except Exception as e:
