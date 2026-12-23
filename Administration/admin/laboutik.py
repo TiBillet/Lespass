@@ -301,6 +301,9 @@ class PointDeVenteForm(forms.ModelForm):
                 Product.RECHARGE_EUROS,
                 Product.RECHARGE_CADEAU,
                 Product.RECHARGE_TEMPS,
+            ],
+            categorie_article__in=[
+                Product.FUT,
             ]
         )
 
