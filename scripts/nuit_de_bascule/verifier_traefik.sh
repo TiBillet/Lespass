@@ -37,7 +37,7 @@ ADRESSE_IP_ATTENDUE="${1:-}"
 # Les domaines personnalisés sont ceux du routeur `custom_dns` du compose de prod.
 # / Domains to check. A made-up subdomain proves the wildcard certificate.
 DOMAINES_APEX="tibillet.re tibillet.coop"
-SOUS_DOMAINES_WILDCARD="verification-wildcard.tibillet.re verification-wildcard.tibillet.coop"
+SOUS_DOMAINES_WILDCARD="verification-wildcard.tibillet.re verification-wildcard.tibillet.coop auth.tibillet.coop"
 DOMAINES_PERSONNALISES="guichet.latendresse.fr guichet.cafeasso.latendresse.fr fairefestival.fr www.fairefestival.fr tibillet.org"
 # Fedow tourne sur un AUTRE serveur (autre adresse IP) : son DNS n'est pas comparé à
 # l'IP attendue, mais son certificat et sa réponse HTTPS sont vérifiés (Lespass l'appelle).

@@ -4,7 +4,7 @@
 {% comment %}
   LOCALISATION: onboard/templates/onboard/steps/06_launch.html
 
-  Step 6 du wizard d'onboarding (Task 19) : ecran d'attente pendant la
+  Etape 4 du wizard d'onboarding : ecran d'attente pendant la
   creation asynchrone du tenant. Affiche :
     - un message d'accueil personnalise ("Bienvenue ! Ton espace X arrive..."),
     - un container `#status` polled toutes les 2s via HTMX (rend l'un des
@@ -21,14 +21,13 @@
 
   Contexte attendu :
     - `wc`           : instance WaitingConfiguration (pour `organisation`).
-    - `events_count` : nombre d'events draft (deja calcule par la vue).
     - `step`         : "launch" (utilise par le progress panel).
 
   Choix : le carrousel rend les 6 cards en HTML. Le JS dans
   `wizard.js` ajoute `.is-active` sur la card courante toutes les 5s
   (CSS `display:none` par defaut, `display:block` pour `.is-active`).
 
-  / Step 6 of the onboarding wizard (Task 19): waiting screen during
+  / Step 4 of the onboarding wizard: waiting screen during
   async tenant creation. Displays:
     - a personalized welcome message,
     - a `#status` container polled every 2s via HTMX (renders one of
@@ -45,7 +44,6 @@
 
   Expected context:
     - `wc`           : WaitingConfiguration instance.
-    - `events_count` : number of event drafts (already computed by view).
     - `step`         : "launch" (used by the progress panel).
 
   Choice: the carousel renders all 6 cards in HTML. The JS in
@@ -57,7 +55,7 @@
 
 {% block step_content %}
 <header class="mb-4" data-testid="onboard-launch-page">
-    <p class="onboard-step-counter mb-1">{% translate "Étape 7 / 7" %}</p>
+    <p class="onboard-step-counter mb-1">{% translate "Étape 4 / 4" %}</p>
     <h1 class="onboard-h1 mb-2">
         🎉
         {% blocktranslate trimmed with name=wc.organisation %}
@@ -70,6 +68,9 @@
             quelques secondes. Vous pouvez fermer cet onglet : un email
             vous sera envoyé dès que tout sera prêt.
         {% endblocktranslate %}
+    </p>
+    <p class="text-muted mb-0">
+        {% translate "Vous ajouterez ensuite votre logo et vos textes depuis l'administration de votre espace." %}
     </p>
 </header>
 

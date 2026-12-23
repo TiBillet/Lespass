@@ -31,9 +31,6 @@ STEP_ORDER = [
     "identity",
     "verify",
     "venue",
-    "place",
-    "descriptions",
-    "events",
     "launch",
 ]
 

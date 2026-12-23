@@ -47,7 +47,7 @@ if [ "$DEBUG" = "1" ]; then
   poetry run python manage.py migrate_schemas
   poetry run python manage.py install
 
-  # Charge toutes les données de démo (5 tenants, initiatives, fédérations).
+  # Charge toutes les données de démo (6 tenants, initiatives, fédérations).
   # --quick restaure à la place le dump SQL d'une exécution précédente.
   poetry run python manage.py demo_data_v2
 

@@ -8,13 +8,11 @@ ViewSet DRF explicite (`viewsets.ViewSet`, PAS `ModelViewSet`) : chaque
 etape du wizard est une `@action` explicite. Cf. djc / FALC guidelines
 du projet.
 
-Etapes (Tasks 10 a 15 du plan `TECH_DOC/SESSIONS/ONBOARD/02-implementation-plan.md`) :
-  - identity     (Task 10) — formulaire complet : email + CGU + invitation + OTP send
-  - verify       (Task 11) — saisie de l'OTP (placeholder pour l'instant)
-  - place        (Task 12) — adresse + GPS (placeholder pour l'instant)
-  - descriptions (Task 13) — texte long + logo (placeholder pour l'instant)
-  - events       (Task 14) — brouillons d'events (placeholder pour l'instant)
-  - launch       (Task 15) — declenche la creation async (placeholder pour l'instant)
+Etapes :
+  - identity : prenom, nom, e-mail, CGU, anti-spam, puis envoi du code
+  - verify   : saisie du code recu par e-mail
+  - venue    : nom, adresse web, adresse facultative, puis lancement de la creation
+  - launch   : attente de la creation, puis lien vers l'admin
 
 Helpers de session : `_get_or_none_wc`, `_set_session_wc`, `_clear_session_wc`
 encapsulent la clef `onboard_wc_uuid` pour ne pas la dupliquer dans chaque
@@ -22,8 +20,7 @@ step. `_redirect_to_current_step` factorise la redirection vers la step
 courante d'un brouillon, via la table `STEP_TO_URL_NAME`.
 
 / Explicit DRF `ViewSet` (NOT `ModelViewSet`) : each wizard step is its
-own `@action`. Session helpers wrap the `onboard_wc_uuid` key. Steps 11-15
-are placeholders (Task 10 only implements `identity`).
+own `@action`. Session helpers wrap the `onboard_wc_uuid` key.
 """
 
 import logging
@@ -103,9 +100,12 @@ STEP_TO_URL_NAME = {
     WaitingConfiguration.STEP_IDENTITY: "onboard-identity",
     WaitingConfiguration.STEP_VERIFY: "onboard-verify",
     WaitingConfiguration.STEP_VENUE: "onboard-venue",
-    WaitingConfiguration.STEP_PLACE: "onboard-place",
-    WaitingConfiguration.STEP_DESCRIPTIONS: "onboard-descriptions",
-    WaitingConfiguration.STEP_EVENTS: "onboard-events",
+    # Le wizard n'a plus ces trois étapes. Un brouillon qui les porte reprend à
+    # « Votre lieu », la dernière étape de saisie.
+    # / The wizard no longer has these steps: such drafts resume at "Your venue".
+    WaitingConfiguration.STEP_PLACE: "onboard-venue",
+    WaitingConfiguration.STEP_DESCRIPTIONS: "onboard-venue",
+    WaitingConfiguration.STEP_EVENTS: "onboard-venue",
     WaitingConfiguration.STEP_LAUNCH: "onboard-launch",
 }
 
@@ -169,8 +169,7 @@ def _redirect_to_current_step(request, wc):
 
 def _get_confirmed_wc_or_redirect(request):
     """
-    Garde de session pour les vues "navigationnelles" du wizard (steps
-    place / descriptions / events GET / launch GET).
+    Garde de session des etapes qui suivent le code (venue, launch).
 
     Verifie 3 conditions :
       1. Un brouillon est present en session.
@@ -206,28 +205,6 @@ def _get_confirmed_wc_or_redirect(request):
         # qui re-creera un WC + OTP.
         # / Silent logout between 2 steps. Force re-verification.
         return None, redirect("onboard-identity")
-    return wc, None
-
-
-def _get_confirmed_wc_or_404(request):
-    """
-    Variante du garde precedent pour les actions HTMX (events add /
-    remove, etc.) ou un `redirect` n'aurait pas de sens cote client
-    (HTMX ne suit pas les 302 vers une page complete proprement). On
-    renvoie `(None, HttpResponse(status=404))` qui se traduit cote
-    navigateur par une erreur HTMX visible.
-
-    Memes 3 conditions que `_get_confirmed_wc_or_redirect` (WC en session
-    + email_confirmed + user authentifie).
-
-    / Same as `_get_confirmed_wc_or_redirect` but for HTMX actions:
-    returns a 404 response instead of a redirect.
-    """
-    wc = _get_or_none_wc(request)
-    if wc is None or not wc.email_confirmed:
-        return None, HttpResponse(status=404)
-    if not request.user.is_authenticated:
-        return None, HttpResponse(status=404)
     return wc, None
 
 
@@ -316,7 +293,7 @@ def _finalize_otp_success(request, wc):
 
     Etapes :
       - Update WC en schema `meta` : `email_confirmed=True`,
-        `current_step=PLACE`, purge OTP (`otp_hash=""`, `otp_expires_at=None`).
+        `current_step=VENUE`, purge OTP (`otp_hash=""`, `otp_expires_at=None`).
       - get_or_create_user(wc.email) : idempotent, cree si absent.
       - Si retour None (cas `email_error` sur user existant) -> on retourne
         None pour signaler l'echec a l'appelant qui rendra son template.
@@ -410,7 +387,7 @@ def _finalize_otp_success(request, wc):
     # 2026-05-17 une perte de la clef `onboard_wc_uuid` apres verify success
     # (probablement liee a `SESSION_SAVE_EVERY_REQUEST=True` + cycle_key qui
     # interagissent mal cote backend session DB). Symptome : verify OK ->
-    # redirect vers `onboard-place` -> `_get_or_none_wc()` retourne None ->
+    # redirect vers `onboard-venue` -> `_get_or_none_wc()` retourne None ->
     # `_get_confirmed_wc_or_redirect` renvoie sur `onboard-identity`, qui
     # tombe sur la branche "Priorite 2" (user authentifie + pas de wc) et
     # pre-remplit email depuis `request.user` mais laisse first_name /
@@ -742,68 +719,43 @@ def _redirect_stripping_sso_param(request):
 
 def _redirect_to_root_if_tenant(request):
     """
-    Si l'utilisateur accede au wizard depuis un tenant (subdomain d'un lieu),
-    on le renvoie vers le meme path sur le tenant ROOT (tibillet.org).
+    Si la personne ouvre le wizard ailleurs que sur le domaine racine, on la renvoie
+    vers la meme adresse sur le tenant qui porte ce domaine.
+    / If the wizard is opened anywhere but on the root domain, redirect to the same
+    path on the tenant owning it.
 
-    Pourquoi : le wizard `base_wizard.html` etend `seo/base.html`, dont la
-    navbar est codee pour le contexte ROOT (Explorer / Documentation / logo
-    TiBillet). Sur un tenant, on heritait de cette navbar ROOT au lieu de
-    celle du lieu — incoherent visuellement. Choix mainteneur 2026-05-16 :
-    plutot que de fabriquer un base wizard double-skin (ROOT/tenant), on
-    redirige tout simplement vers ROOT. Le wizard vit toujours sur le meme
-    domaine, et le bouton "Creer son espace" des footers tenant pointe en
-    fait vers la meme experience.
+    LOCALISATION : onboard/views.py
 
-    Renvoie `None` si on est deja sur ROOT (schema `public`), sinon un
-    `HttpResponseRedirect` vers `https://<root_domain><path_complet>`.
-    Le path complet est preserve (identity / verify / ...) ainsi que la
-    query string (`?invite=<code>`) pour ne pas casser les invitations.
+    Pourquoi : le wizard `base_wizard.html` etend `seo/base.html`, dont la navbar est
+    celle du reseau TiBillet (Explorer, Documentation, logo TiBillet). Sur un lieu, elle
+    remplacerait celle du lieu. Le wizard vit donc a une seule adresse.
+    / The wizard uses the network navbar, so it lives at a single address.
 
-    / If the user reaches the wizard from a tenant (venue subdomain), we
-    redirect to the same path on the ROOT tenant (tibillet.org).
-    Reason: `base_wizard.html` extends `seo/base.html` whose navbar is
-    hardcoded for the ROOT context. On a tenant, we'd inherit the ROOT
-    navbar instead of the venue's — visually inconsistent. Maintainer
-    choice 2026-05-16: simpler to redirect than to build a dual-skin base.
-    Returns `None` if already on ROOT (`public` schema), otherwise an
-    `HttpResponseRedirect` preserving full path + query string.
+    Le tenant de la racine est le schema `public`, ou la landing quand elle a recu ce
+    domaine : voir `tenant_de_la_racine()` (Customers/models.py).
+    / The root tenant is `public`, or the landing once it owns the domain.
+
+    Le chemin complet est garde (identity / verify / ...), ainsi que la query string
+    (`?invite=<code>`), pour ne pas casser les invitations.
+    / Full path and query string are preserved.
+
+    :return: None si on est deja sur la racine, sinon un HttpResponseRedirect
     """
     # Import local : evite de charger django.db.connection au top du module.
     # / Local import: avoid loading django.db.connection at module top.
     from django.db import connection
     from django.http import HttpResponseRedirect
 
-    if connection.schema_name == "public":
-        # Deja sur ROOT, rien a faire. / Already on ROOT, nothing to do.
+    from Customers.models import tenant_de_la_racine
+
+    # On compare les schemas : sous `schema_context()`, connection.tenant est un
+    # FakeTenant, qui n'a pas de cle primaire.
+    # / Compare schemas: under schema_context(), connection.tenant is a FakeTenant.
+    racine = tenant_de_la_racine()
+    if connection.schema_name == racine.schema_name:
         return None
 
-    # Recupere le domaine primary du tenant ROOT. Le Client ROOT vit dans
-    # SHARED_APPS, donc visible depuis n'importe quel schema, mais on force
-    # le contexte `public` par defense en profondeur (au cas ou le futur).
-    # / Lookup ROOT tenant's primary domain. SHARED_APPS so visible from
-    # anywhere, but we still scope to `public` for defense in depth.
-    from Customers.models import Client
-
-    with schema_context("public"):
-        try:
-            root = Client.objects.get(categorie=Client.ROOT)
-        except Client.DoesNotExist:
-            # Installation incomplete : pas de fallback possible. ERROR level
-            # (PAS warning) car sans tenant ROOT, la plateforme est cassee
-            # dans son setup de base. Sentry doit alerter ops pour qu'ils
-            # lancent `manage.py install` ou creent le ROOT a la main.
-            # / Incomplete install. ERROR level (not warning): without ROOT
-            # tenant, the platform is broken at its base setup. Sentry must
-            # alert ops to run install.
-            logger.error(
-                "Onboard: ROOT tenant (Client.categorie=ROOT) introuvable. "
-                "Wizard servi sur tenant '%s' avec skin incoherent. "
-                "Action ops : lancer `manage.py install` ou creer le tenant "
-                "ROOT manuellement.",
-                connection.schema_name,
-            )
-            return None
-        root_domain = root.get_primary_domain().domain
+    root_domain = racine.get_primary_domain().domain
 
     # Construit la query string cible : on conserve TOUS les params actuels
     # (ex: `?invite=abc`) et on injecte `?sso=<token>` si l'utilisateur est
@@ -986,7 +938,7 @@ class OnboardViewSet(viewsets.ViewSet):
         GET  `/onboard/identity/` -> rend le formulaire d'identite.
         POST `/onboard/identity/` -> valide, cree le brouillon, declenche
         l'envoi de l'OTP, et redirige vers la step suivante :
-          - `onboard-place` si l'utilisateur est deja authentifie + email
+          - `onboard-venue` si l'utilisateur est deja authentifie + email
             verifie (skip OTP),
           - `onboard-verify` sinon.
 
@@ -998,7 +950,7 @@ class OnboardViewSet(viewsets.ViewSet):
         / GET `/onboard/identity/` -> renders the identity form.
         POST `/onboard/identity/` -> validates, creates the draft, sends
         the OTP, and redirects to the next step:
-          - `onboard-place` if user already authenticated + email verified
+          - `onboard-venue` if user already authenticated + email verified
             (skip OTP),
           - `onboard-verify` otherwise.
 
@@ -1224,7 +1176,7 @@ class OnboardViewSet(viewsets.ViewSet):
         """
         GET  `/onboard/verify/` -> rend le formulaire de saisie OTP.
         POST `/onboard/verify/` -> verifie le code, met a jour le brouillon,
-        et redirige vers `onboard-place`.
+        et redirige vers `onboard-venue`.
 
         Securite :
           - Apres 5 tentatives ratees -> compte verrouille (status 422).
@@ -1235,7 +1187,7 @@ class OnboardViewSet(viewsets.ViewSet):
 
         / GET `/onboard/verify/` -> renders OTP entry form.
         POST `/onboard/verify/` -> verifies the code, updates the draft,
-        redirects to `onboard-place`.
+        redirects to `onboard-venue`.
 
         Security:
           - After 5 failed attempts -> account locked (status 422).
@@ -1485,35 +1437,39 @@ class OnboardViewSet(viewsets.ViewSet):
         return render(request, "onboard/partials/resend_sent.html")
 
     # ------------------------------------------------------------------
-    # Step 3 — Place (Task 12).
+    # Étape 3 — Votre lieu : nom, adresse web, adresse facultative.
+    # / Step 3 — Your venue: name, web address, optional address.
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=["GET", "POST"], url_path="venue")
     def venue(self, request):
         """
-        GET  `/onboard/venue/` -> rend l'étape « Votre lieu » : recherche
-        Tiers-Lieux + nom du lieu + domaine (slug éditable + suffixe tibillet.coop).
-        POST `/onboard/venue/` -> valide nom + slug + domaine, met à jour le
-        brouillon, et redirige vers `onboard-place` (adresse).
-
-        Pré-requis : brouillon en session ET `email_confirmed=True` (comme
-        place). Si une fiche Tiers-Lieux a été choisie, son adresse est gardée
-        en session pour pré-remplir l'étape Adresse.
-
-        / GET renders the "Your venue" step (Tiers-Lieux search + name + domain).
-        POST validates and advances to the address step. The chosen Tiers-Lieux
-        address (if any) is kept in session to pre-fill the Address step.
+        GET  `/onboard/venue/` -> formulaire « Votre lieu ».
+        POST `/onboard/venue/` -> enregistre le brouillon et lance la création du lieu.
+        / GET renders the "Your venue" form. POST saves the draft and starts the creation.
 
         LOCALISATION : onboard/views.py
+
+        Pré-requis : e-mail confirmé et personne connectée
+        (`_get_confirmed_wc_or_redirect`).
+
+        FLUX du POST :
+        1. `OnboardVenueSerializer` valide le nom, l'adresse web et l'adresse ;
+        2. le brouillon (schéma `meta`) est mis à jour et passe à « launch » ;
+        3. `create_tenant_from_draft` (Celery) crée le lieu ;
+        4. redirection vers `onboard-launch`, la page d'attente.
         """
         wc, redirect_response = _get_confirmed_wc_or_redirect(request)
         if redirect_response is not None:
             return redirect_response
 
-        # Suffixes DNS proposes : la meme liste que celle validee par le
-        # serializer (pour l'instant, le seul 1er suffixe derive de l'env).
+        # Imports locaux pour eviter une dependance circulaire au chargement
+        # de l'app onboard. / Local imports to avoid circular import.
+        from onboard.serializers import DNS_CHOICES, OnboardVenueSerializer
+        from onboard.tasks import create_tenant_from_draft
+
+        # Suffixes DNS proposes : la meme liste que celle validee par le serializer.
         # / Offered DNS suffixes: same list as the serializer validates.
-        from onboard.serializers import DNS_CHOICES
         dns_choices = list(DNS_CHOICES)
 
         if request.method == "GET":
@@ -1531,22 +1487,31 @@ class OnboardViewSet(viewsets.ViewSet):
                     "name": wc.organisation,
                     "slug": wc.slug,
                     "dns_choice": dns_choice_initial,
+                    "street_address": wc.street_address,
+                    "postal_code": wc.postal_code,
+                    "address_locality": wc.address_locality,
+                    "place_latitude": wc.latitude,
+                    "place_longitude": wc.longitude,
                 },
             })
 
         # === POST ===
-        from onboard.serializers import OnboardVenueSerializer
-
         serializer = OnboardVenueSerializer(data=request.data)
-        initial = {
-            key: request.data.get(key, "")
-            for key in ("name", "slug", "dns_choice")
-        }
         if not serializer.is_valid():
+            # 422 : on rend la saisie telle quelle, pour que rien ne soit perdu.
+            # / 422: echo the input back so nothing is lost.
+            saisie_rendue = {
+                champ: request.data.get(champ, "")
+                for champ in (
+                    "name", "slug", "dns_choice",
+                    "street_address", "postal_code", "address_locality",
+                    "place_latitude", "place_longitude",
+                )
+            }
             return render(request, "onboard/steps/03_venue.html", {
                 "step": "venue", "wc": wc,
                 "dns_choices": dns_choices,
-                "errors": serializer.errors, "initial": initial,
+                "errors": serializer.errors, "initial": saisie_rendue,
             }, status=422)
 
         data = serializer.validated_data
@@ -1555,622 +1520,23 @@ class OnboardViewSet(viewsets.ViewSet):
                 organisation=data["name"],
                 slug=data["slug"],
                 dns_choice=data["dns_choice"],
-                current_step=WaitingConfiguration.STEP_PLACE,
-            )
-
-        # Données de la fiche Tiers-Lieux choisie (champs cachés) : GPS + adresse
-        # structurée. On les garde en session pour pré-remplir le widget carte de
-        # l'étape Adresse : marqueur posé sur la géoloc de l'API + champs remplis
-        # directement (sans géocodage Nominatim, qui échoue sur les libellés
-        # complexes). `adresse_recherche` reste un repli (recherche Nominatim) si
-        # la fiche n'a pas de GPS, ou en saisie manuelle. Sinon on nettoie.
-        # / Chosen Tiers-Lieux record (hidden fields): GPS + structured address,
-        # kept in session to pre-fill the Address step (marker on the API geoloc +
-        # fields filled directly, no Nominatim). `adresse_recherche` is the
-        # fallback (Nominatim search) when there's no GPS. Otherwise clear.
-        from BaseBillet.services.tiers_lieux import valider_coordonnees
-
-        # Champs cachés bornés (fiche choisie OU POST forgé) et coordonnées
-        # validées (un POST forgé pourrait envoyer du texte au lieu d'un float).
-        # / Hidden fields bounded (chosen record OR forged POST) and coordinates
-        # validated (a forged POST could send text instead of a float).
-        adresse_tl = (request.data.get("tl_adresse") or "").strip()[:250]
-        lat_tl, lng_tl = valider_coordonnees(
-            request.data.get("tl_lat"), request.data.get("tl_lng"))
-        coords_ok = lat_tl is not None and lng_tl is not None
-        if adresse_tl or coords_ok:
-            request.session["onboard_venue_prefill"] = {
-                "adresse_recherche": adresse_tl,
-                "latitude": lat_tl if coords_ok else "",
-                "longitude": lng_tl if coords_ok else "",
-                "street_address": (request.data.get("tl_street") or "").strip()[:250],
-                "postal_code": (request.data.get("tl_cp") or "").strip()[:20],
-                "address_locality": (request.data.get("tl_ville") or "").strip()[:120],
-            }
-        else:
-            request.session.pop("onboard_venue_prefill", None)
-        request.session.modified = True
-
-        return redirect("onboard-place")
-
-    @action(detail=False, methods=["GET"], url_path="venue-search")
-    def venue_search(self, request):
-        """
-        Recherche dans le recensement national Tiers-Lieux (partial HTMX),
-        déclenchée par le champ de recherche de l'étape « Votre lieu ».
-        / National Tiers-Lieux directory search (HTMX partial) for the Venue step.
-
-        LOCALISATION : onboard/views.py
-        """
-        from BaseBillet.services.tiers_lieux import rechercher_tiers_lieux
-
-        terme = (request.GET.get("q") or "").strip()
-        # On évite les recherches trop courtes (bruit + charge API externe).
-        # / Avoid too-short searches (noise + external API load).
-        if len(terme) < 3:
-            return HttpResponse("")
-        fiches = rechercher_tiers_lieux(terme)
-        return render(request, "onboard/partials/venue_tierslieux.html", {
-            "fiches": fiches, "terme": terme,
-        })
-
-    @action(detail=False, methods=["GET", "POST"], url_path="place")
-    def place(self, request):
-        """
-        GET  `/onboard/place/` -> rend le formulaire d'adresse + GPS.
-        POST `/onboard/place/` -> valide, met a jour le brouillon, et
-        redirige vers `onboard-descriptions`.
-
-        Pre-requis : brouillon en session ET `email_confirmed=True`. Sinon
-        -> redirection silencieuse vers `onboard-identity` (l'utilisateur
-        ne doit pas pouvoir contourner la verification OTP).
-
-        Champs persistes en cas de succes :
-          street_address, postal_code, address_locality, address_country,
-          latitude, longitude, current_step="descriptions".
-
-        NOTE : `short_description` est desormais saisi sur la step suivante
-        ("Presentation") avec la `long_description` et le logo
-        (feedback mainteneur 2026-05-14).
-
-        / GET `/onboard/place/` -> renders the address + GPS form.
-        POST `/onboard/place/` -> validates, updates the draft, redirects
-        to `onboard-descriptions`.
-
-        NOTE: `short_description` is now collected on the next step
-        ("Presentation") alongside the long description and the logo.
-
-        Prerequisite: draft in session AND `email_confirmed=True`. Otherwise
-        -> silent redirect to `onboard-identity` (user must not bypass OTP).
-        """
-        wc, redirect_response = _get_confirmed_wc_or_redirect(request)
-        if redirect_response is not None:
-            return redirect_response
-
-        # Pré-remplissage depuis la fiche Tiers-Lieux choisie à l'étape « Votre
-        # lieu » : géoloc + adresse structurée passées au widget carte (marqueur
-        # posé + champs remplis directement, sans géocodage). On garantit TOUTES
-        # les clés (même vides) : dans un template Django, `valeur|default:prefill.x`
-        # lève VariableDoesNotExist si la clé `x` manque (la résolution d'un
-        # ARGUMENT de filtre ne tolère pas une clé absente). En saisie manuelle, le
-        # prefill est absent -> clés vides -> le widget bascule sur Nominatim.
-        # `adresse_recherche` = repli (recherche Nominatim).
-        # / Pre-fill from the chosen Tiers-Lieux record. We ensure ALL keys (even
-        # empty): a missing dict key in a filter argument raises VariableDoesNotExist.
-        prefill_session = request.session.get("onboard_venue_prefill") or {}
-        prefill = {
-            "latitude": prefill_session.get("latitude", ""),
-            "longitude": prefill_session.get("longitude", ""),
-            "street_address": prefill_session.get("street_address", ""),
-            "postal_code": prefill_session.get("postal_code", ""),
-            "address_locality": prefill_session.get("address_locality", ""),
-            "adresse_recherche": prefill_session.get("adresse_recherche", ""),
-        }
-
-        if request.method == "GET":
-            return render(request, "onboard/steps/03_place.html", {
-                "step": "place", "wc": wc,
-                "prefill": prefill,
-            })
-
-        # === POST ===
-        # Adresse OPTIONNELLE : si l'utilisateur passe l'étape (bouton « passer »)
-        # ou n'a placé aucun point sur la carte, on avance sans adresse.
-        # / OPTIONAL address: if the user skips or didn't place a marker, advance
-        # without an address.
-        passer = bool(request.data.get("skip_address"))
-        lat_brut = (request.data.get("place_latitude") or "").strip()
-        lng_brut = (request.data.get("place_longitude") or "").strip()
-        if passer or not lat_brut or not lng_brut:
-            with schema_context("meta"):
-                WaitingConfiguration.objects.filter(uuid=wc.uuid).update(
-                    current_step=WaitingConfiguration.STEP_DESCRIPTIONS,
-                )
-            request.session.pop("onboard_venue_prefill", None)
-            request.session.modified = True
-            return redirect("onboard-descriptions")
-
-        # Import local pour eviter une dependance circulaire au chargement
-        # de l'app onboard. / Local import to avoid circular import.
-        from onboard.serializers import OnboardPlaceSerializer
-
-        serializer = OnboardPlaceSerializer(data=request.data)
-        # Whitelist explicite des champs renvoyes au template en cas d'erreur.
-        # On evite `request.data.dict()` qui n'est pas portable (MultiValueDict
-        # vs dict simple selon le parser DRF).
-        # / Explicit whitelist of fields echoed back to the template on
-        # error. We avoid `request.data.dict()` which isn't portable across
-        # DRF parsers (MultiValueDict vs plain dict).
-        initial = {
-            key: request.data.get(key, "")
-            for key in (
-                "street_address", "postal_code", "address_locality",
-                "address_country",
-                "place_latitude", "place_longitude", "place_adresse",
-            )
-        }
-        if not serializer.is_valid():
-            # 422 + re-rendu : les valeurs re-soumises (`initial`) priment sur le
-            # pré-remplissage Tiers-Lieux (`prefill`) côté template.
-            # / 422 + re-render: submitted values (`initial`) take precedence over
-            # the Tiers-Lieux pre-fill (`prefill`) in the template.
-            return render(request, "onboard/steps/03_place.html", {
-                "step": "place", "wc": wc,
-                "errors": serializer.errors, "initial": initial,
-                "prefill": prefill,
-            }, status=422)
-
-        data = serializer.validated_data
-        # Persistance dans le schema `meta` via `.update()` atomique (pas
-        # besoin de re-fetch). / Persist in the `meta` schema via atomic
-        # `.update()` (no re-fetch needed).
-        with schema_context("meta"):
-            WaitingConfiguration.objects.filter(uuid=wc.uuid).update(
                 street_address=data["street_address"],
                 postal_code=data["postal_code"],
                 address_locality=data["address_locality"],
                 address_country=data["address_country"],
-                latitude=data["place_latitude"],   # nouveau nom prefixe widget
-                longitude=data["place_longitude"], # idem
-                current_step=WaitingConfiguration.STEP_DESCRIPTIONS,
-            )
-        # Adresse enregistrée : on nettoie le pré-remplissage Tiers-Lieux.
-        # / Address saved: clear the Tiers-Lieux pre-fill.
-        request.session.pop("onboard_venue_prefill", None)
-        request.session.modified = True
-        return redirect("onboard-descriptions")
-
-    # ------------------------------------------------------------------
-    # Step 4 — Descriptions + logo (Task 13).
-    # ------------------------------------------------------------------
-
-    @action(detail=False, methods=["GET", "POST"], url_path="descriptions")
-    def descriptions(self, request):
-        """
-        GET  `/onboard/descriptions/` -> rend le formulaire "Presentation"
-        (description courte + description longue + upload logo).
-        POST `/onboard/descriptions/` -> valide, met a jour le brouillon,
-        et redirige vers `onboard-events`.
-
-        Pre-requis : brouillon en session ET `email_confirmed=True`. Sinon
-        -> redirection silencieuse vers `onboard-identity` (l'utilisateur
-        ne doit pas pouvoir contourner la verification OTP).
-
-        Champs persistes en cas de succes :
-          short_description (obligatoire), long_description (optionnel),
-          logo (optionnel), current_step="events".
-
-        NOTE : `short_description` etait initialement saisi sur la step
-        "Place" mais a ete deplace ici (feedback mainteneur 2026-05-14)
-        pour regrouper toutes les descriptions sur une meme page
-        "Presentation".
-
-        PIEGE : `logo` est un `StdImageField`. On NE peut PAS utiliser
-        `.update(logo=...)` (QuerySet.update bypass `save()` et ne genere
-        donc pas les variations StdImage). On doit charger l'instance,
-        affecter l'attribut, puis appeler `wc.save()` pour declencher la
-        generation des variations (med, hdr, fhd, thumbnail).
-
-        / GET `/onboard/descriptions/` -> renders the "Presentation" form
-        (short description + long description + logo upload).
-        POST `/onboard/descriptions/` -> validates, updates the draft,
-        redirects to `onboard-events`.
-
-        Prerequisite: draft in session AND `email_confirmed=True`. Otherwise
-        -> silent redirect to `onboard-identity`.
-
-        Persisted fields on success:
-          short_description (required), long_description (optional),
-          logo (optional), current_step="events".
-
-        NOTE: `short_description` was initially collected on the "Place"
-        step but moved here so all descriptions live on the same page.
-
-        PITFALL: `logo` is a `StdImageField`. We MUST NOT use
-        `.update(logo=...)` (QuerySet.update bypasses `save()` and skips
-        StdImage variations generation). Instead, load the instance, set
-        the attribute, then call `wc.save()` to trigger variations
-        generation (med, hdr, fhd, thumbnail).
-        """
-        wc, redirect_response = _get_confirmed_wc_or_redirect(request)
-        if redirect_response is not None:
-            return redirect_response
-
-        if request.method == "GET":
-            return render(request, "onboard/steps/04_descriptions.html", {
-                "step": "descriptions", "wc": wc,
-            })
-
-        # === POST ===
-        # Import local pour eviter une dependance circulaire au chargement
-        # de l'app onboard. / Local import to avoid circular import.
-        from onboard.serializers import OnboardDescriptionsSerializer
-
-        # `request.data` contient files + form fields grace au MultiPartParser
-        # par defaut de DRF (active automatiquement avec `enctype="multipart/form-data"`).
-        # / `request.data` exposes files + form fields thanks to DRF's
-        # MultiPartParser (auto-activated with `enctype="multipart/form-data"`).
-        serializer = OnboardDescriptionsSerializer(data=request.data)
-        if not serializer.is_valid():
-            # 422 + re-rendu du formulaire avec les erreurs.
-            # On ne re-injecte pas le fichier `logo` dans `initial` (un
-            # input type=file ne peut pas etre pre-rempli en HTML), mais
-            # on re-injecte la description longue pour ne pas la perdre.
-            # / 422 + re-render with errors. We don't echo the file back
-            # (HTML file inputs cannot be pre-filled), but we keep the
-            # long description so the user doesn't lose their text.
-            return render(request, "onboard/steps/04_descriptions.html", {
-                "step": "descriptions", "wc": wc,
-                "errors": serializer.errors,
-                "initial": {
-                    "short_description": request.data.get("short_description", ""),
-                    "long_description": request.data.get("long_description", ""),
-                },
-            }, status=422)
-
-        data = serializer.validated_data
-
-        # Persistance dans le schema `meta`. On utilise `instance.save()`
-        # (pas `.update()`) pour declencher la generation des variations
-        # StdImage du logo. / Persist in the `meta` schema via
-        # `instance.save()` (NOT `.update()`) to trigger StdImage
-        # variations generation for the logo.
-        #
-        # NOTE 2026-05-16 : la step "Evenements" a ete masquee du parcours
-        # par defaut (decision mainteneur — wizard trop long). On passe
-        # directement `current_step=LAUNCH` et on enqueue la task de
-        # creation tenant ici (au lieu d'attendre le POST de la step
-        # events). Le code et les routes `events_*` restent en place pour
-        # un usage futur ; on peut revenir au flow d'origine en remettant
-        # `STEP_EVENTS` + `redirect("onboard-events")`.
-        # / NOTE 2026-05-16: the "Events" step is hidden from the default
-        # flow (wizard was too long). We jump straight to LAUNCH and
-        # enqueue tenant creation here (previously in `events` POST). The
-        # `events_*` routes are kept in code for future reuse.
-        with schema_context("meta"):
-            wc_db = WaitingConfiguration.objects.get(uuid=wc.uuid)
-            # short_description : obligatoire dans le serializer, toujours
-            # present dans validated_data. / short_description: required by
-            # the serializer, always present in validated_data.
-            wc_db.short_description = data["short_description"]
-            # long_description : optionnel. La cle existe dans validated_data
-            # quand le user a saisi quelque chose ; sinon CharField renvoie ""
-            # (allow_blank=True). On peut donc assigner sans condition.
-            # / long_description: optional. CharField returns "" when blank
-            # (allow_blank=True), so assigning unconditionally is safe.
-            wc_db.long_description = data.get("long_description", "") or ""
-            # `logo` est optionnel (allow_null=True dans le serializer).
-            # Si absent du POST, `validated_data` ne contient pas la cle.
-            # On ne touche au champ que si l'utilisateur a uploade.
-            # / `logo` is optional (allow_null=True). If absent from POST,
-            # `validated_data` won't have the key. Only assign when uploaded.
-            if "logo" in data and data["logo"] is not None:
-                wc_db.logo = data["logo"]
-            wc_db.current_step = WaitingConfiguration.STEP_LAUNCH
-            wc_db.save()
-
-        # Enqueue la task asynchrone qui cree le tenant final. On passe
-        # `wc_uuid` en str (Celery serialise mal les UUID en JSON par defaut).
-        # Idempotent : la task verifie `wc.tenant_id is None` au demarrage.
-        # / Enqueue the async task creating the final tenant. We pass
-        # `wc_uuid` as str. Idempotent: the task checks `wc.tenant_id is None`.
-        from onboard.tasks import create_tenant_from_draft
-
-        create_tenant_from_draft.delay(wc_uuid=str(wc.uuid))
-        return redirect("onboard-launch")
-
-    # ------------------------------------------------------------------
-    # Step 5 — Events drafts (Task 14).
-    # ------------------------------------------------------------------
-
-    @action(detail=False, methods=["GET", "POST"], url_path="events")
-    def events(self, request):
-        """
-        GET  `/onboard/events/` -> rend le formulaire des brouillons d'event
-        (liste deja saisie + sous-form HTMX pour ajouter un event).
-        POST `/onboard/events/` -> FINALISE la collecte : on passe la step
-        a "launch", on enqueue la task asynchrone `create_tenant_from_draft`,
-        et on redirige vers `onboard-launch`. Le contenu du POST n'est pas
-        relu (la liste est deja construite via `events_add` / `events_remove`).
-
-        Pre-requis : brouillon en session ET `email_confirmed=True`. Sinon
-        -> redirection silencieuse vers `onboard-identity` (l'utilisateur
-        ne doit pas pouvoir contourner la verification OTP).
-
-        Choix : pas d'event obligatoire. L'utilisateur peut tres bien lancer
-        son tenant sans event pre-renseigne (la liste reste vide). La step
-        sert juste a permettre la pre-saisie d'events qui seront recrees
-        par `create_tenant_from_draft`.
-
-        / GET `/onboard/events/` -> renders the event drafts form (existing
-        list + HTMX sub-form to add one).
-        POST `/onboard/events/` -> FINALIZE: advance step to "launch",
-        enqueue the async `create_tenant_from_draft` task, redirect to
-        `onboard-launch`. The POST body isn't read (the list is built via
-        `events_add` / `events_remove`).
-
-        Prerequisite: draft in session AND `email_confirmed=True`. Otherwise
-        -> silent redirect to `onboard-identity`.
-
-        Choice: no event is required. The user can launch with an empty list.
-        """
-        wc, redirect_response = _get_confirmed_wc_or_redirect(request)
-        if redirect_response is not None:
-            return redirect_response
-
-        if request.method == "GET":
-            # `events_draft` est un JSONField default=list. On force `or []`
-            # par defense (si la valeur a ete remise a None par une migration
-            # ou un override admin). / `events_draft` is a JSONField with
-            # default=list. We force `or []` defensively (in case it was
-            # nulled by a migration or admin override).
-            return render(request, "onboard/steps/05_events.html", {
-                "step": "events", "wc": wc,
-                "events": wc.events_draft or [],
-            })
-
-        # === POST -> finalisation ===
-        # Import local pour eviter la dependance circulaire au chargement
-        # de l'app onboard. / Local import to avoid circular import.
-        from onboard.tasks import create_tenant_from_draft
-
-        with schema_context("meta"):
-            WaitingConfiguration.objects.filter(uuid=wc.uuid).update(
+                latitude=data["place_latitude"],
+                longitude=data["place_longitude"],
                 current_step=WaitingConfiguration.STEP_LAUNCH,
             )
 
-        # Enqueue la task asynchrone qui cree le tenant final. On passe
-        # `wc_uuid` en str (Celery serialise mal les UUID en JSON par defaut).
-        # / Enqueue the async task creating the final tenant. We pass
-        # `wc_uuid` as str (Celery serializes UUIDs poorly by default).
+        # `wc_uuid` en str : Celery serialise mal les UUID en JSON. Un double envoi est
+        # sans risque : la tache pose un verrou et verifie que le lieu n'existe pas deja.
+        # / `wc_uuid` as str for Celery JSON. Double sends are safe: the task is idempotent.
         create_tenant_from_draft.delay(wc_uuid=str(wc.uuid))
-
         return redirect("onboard-launch")
 
-    @action(detail=False, methods=["POST"], url_path="events/add")
-    def events_add(self, request):
-        """
-        POST `/onboard/events/add/` -> ajoute un brouillon d'event dans
-        `wc.events_draft` (liste JSON). Renvoie le partial HTMX
-        `events_list.html` qui represente la liste mise a jour.
-
-        Champs attendus dans le POST : `name`, `datetime` (ISO datetime-local),
-        `description` (optionnel). Validation via `OnboardEventDraftSerializer`.
-
-        En cas d'erreur de validation : on re-rend `events_list.html` avec
-        la liste actuelle inchangee + les erreurs affichees dans
-        `aria-live="polite"`. Le sous-form (`event_row_form.html`) inclus
-        a part dans le template parent gere son propre re-rendu via une
-        autre cible HTMX, donc ici on garde la cible "liste" simple.
-
-        / POST `/onboard/events/add/` -> append an event draft to
-        `wc.events_draft` (JSON list). Returns the `events_list.html` HTMX
-        partial with the updated list.
-
-        Expected POST fields: `name`, `datetime`, `description` (optional).
-        Validation via `OnboardEventDraftSerializer`.
-        """
-        wc, error_response = _get_confirmed_wc_or_404(request)
-        if error_response is not None:
-            # Pas de session : 404. HTMX recevra une erreur visible cote
-            # client. / No session: 404. HTMX will show an error.
-            return error_response
-
-        # Import local pour eviter la dependance circulaire au chargement
-        # de l'app onboard. / Local import to avoid circular import.
-        from onboard.serializers import OnboardEventDraftSerializer
-
-        # Whitelist explicite des champs : `request.data.dict()` n'est pas
-        # portable selon le parser DRF (MultiValueDict vs dict). On ne lit
-        # que ce qu'on attend. `image` est gere a part car il s'agit d'un
-        # fichier uploade (present dans `request.FILES` cote Django, expose
-        # par `request.data` cote DRF via le MultiPartParser).
-        # / Explicit field whitelist: `request.data.dict()` isn't portable
-        # across DRF parsers. Read only what we expect. `image` is a file
-        # upload (DRF surfaces it through `request.data` via MultiPartParser).
-        payload = {
-            key: request.data.get(key, "")
-            for key in ("name", "datetime", "description")
-        }
-        # Image : on ne l'injecte que si presente (sinon le serializer
-        # recevrait une chaine vide "" qui ferait planter ImageField).
-        # / Image: only inject when present (otherwise ImageField would
-        # choke on an empty string "").
-        uploaded_image = request.data.get("image")
-        if uploaded_image:
-            payload["image"] = uploaded_image
-        serializer = OnboardEventDraftSerializer(data=payload)
-
-        if not serializer.is_valid():
-            # Erreurs : on re-rend la liste inchangee + erreurs dans le
-            # template (affichage aria-live). / Errors: re-render the
-            # unchanged list + errors in the template (aria-live region).
-            return render(request, "onboard/partials/events_list.html", {
-                "events": wc.events_draft or [],
-                "errors": serializer.errors,
-                "initial": payload,
-            })
-
-        data = serializer.validated_data
-
-        # === Persistance optionnelle de l'image via `default_storage` ===
-        # On stocke le fichier sous `onboard_drafts/<wc_uuid>/events/<uuid4>.<ext>`
-        # pour eviter les collisions et empecher l'utilisateur de deviner
-        # l'URL d'un fichier appartenant a un autre brouillon.
-        # On garde le chemin RELATIF (utilisable par `default_storage.url()`
-        # et compatible S3/etc. en prod) dans le JSONField `events_draft`.
-        # / Optional image persistence via `default_storage`. Path layout
-        # `onboard_drafts/<wc_uuid>/events/<uuid4>.<ext>` avoids collisions
-        # and prevents users from guessing other drafts' file URLs. The
-        # RELATIVE path (usable by `default_storage.url()` and S3-friendly)
-        # is stored in the `events_draft` JSONField.
-        image_path = None
-        image_file = data.get("image")
-        if image_file is not None:
-            import os
-            import uuid as uuid_module
-
-            from django.core.files.storage import default_storage
-
-            # Extraction de l'extension d'origine, lowercased.
-            # ImageField a deja valide qu'il s'agit d'une image et le
-            # serializer impose une whitelist (jpeg/png/webp), donc on
-            # peut faire confiance a l'extension (fallback `.bin` en defense).
-            # / Extract original extension, lowercased. ImageField validated
-            # the file is an image and the serializer enforces a whitelist,
-            # so the extension is trustworthy (`.bin` defensive fallback).
-            _, ext = os.path.splitext(image_file.name or "")
-            ext = (ext or ".bin").lower()
-            target_relpath = (
-                f"onboard_drafts/{wc.uuid}/events/"
-                f"{uuid_module.uuid4().hex}{ext}"
-            )
-            # `default_storage.save()` renvoie le path effectivement utilise
-            # (peut differer si collision improbable -> suffix auto).
-            # / `default_storage.save()` returns the actually-used path
-            # (may differ in case of unlikely collision -> auto-suffix).
-            image_path = default_storage.save(target_relpath, image_file)
-
-        # PIEGE JSONField : `DateTimeField` renvoie un `datetime` python.
-        # JSON ne sait pas serialiser un datetime tel quel — on stocke en
-        # ISO 8601 (string) via `.isoformat()`. Au reload, on peut reparser
-        # avec `datetime.fromisoformat()` si on veut le manipuler.
-        # / JSONField pitfall: `DateTimeField` returns a python `datetime`.
-        # JSON cannot serialize it as-is — store as ISO 8601 string via
-        # `.isoformat()`. Reparse with `datetime.fromisoformat()` if needed.
-        new_event = {
-            "name": data["name"],
-            "datetime": data["datetime"].isoformat(),
-            "description": data.get("description", ""),
-        }
-        # `image` n'apparait dans le dict que si l'utilisateur en a uploade
-        # une (cf. plan : pas de cle quand absente, pas de placeholder).
-        # / `image` only appears in the dict when uploaded (no placeholder
-        # key when absent, per the plan).
-        if image_path:
-            new_event["image"] = image_path
-
-        # Append + persist atomique. On recharge la liste depuis la DB pour
-        # eviter d'ecraser un ajout concurrent (peu probable mais propre).
-        # / Atomic append + persist. Reload the list from DB to avoid
-        # overwriting a concurrent add (unlikely but cleaner).
-        with schema_context("meta"):
-            wc_db = WaitingConfiguration.objects.get(uuid=wc.uuid)
-            current_list = wc_db.events_draft or []
-            updated_list = current_list + [new_event]
-            wc_db.events_draft = updated_list
-            wc_db.save(update_fields=["events_draft"])
-
-        return render(request, "onboard/partials/events_list.html", {
-            "events": updated_list,
-        })
-
-    @action(
-        detail=False, methods=["POST"],
-        url_path=r"events/(?P<idx>\d+)/remove",
-    )
-    def events_remove(self, request, idx=None):
-        """
-        POST `/onboard/events/<idx>/remove/` -> retire l'event a l'index
-        `idx` de `wc.events_draft`. Renvoie le partial HTMX
-        `events_list.html` avec la liste mise a jour.
-
-        Si `idx` est hors-bornes ou la liste vide -> renvoie la liste
-        actuelle (idempotent, pas d'erreur). / If `idx` is out of range or
-        the list is empty -> return the current list (idempotent, no error).
-
-        NOTE : on utilise `url_path` avec une regex DRF (`(?P<idx>\d+)`)
-        plutot que `path("<int:idx>", ...)` cote `urls.py`. C'est plus
-        consistant avec les autres actions du ViewSet qui exposent toutes
-        leur path via `url_path`. La regex DRF est bien supportee par
-        `as_view()`. / We use a DRF regex `url_path` instead of `<int:idx>`
-        in `urls.py` to stay consistent with other ViewSet actions whose
-        path is declared via `url_path`. DRF regex is supported by
-        `as_view()`.
-        """
-        wc, error_response = _get_confirmed_wc_or_404(request)
-        if error_response is not None:
-            return error_response
-
-        # Conversion explicite : `idx` arrive en str via le routeur DRF.
-        # / Explicit cast: `idx` comes as str from the DRF router.
-        try:
-            index = int(idx)
-        except (TypeError, ValueError):
-            # Si jamais la regex est contournee : on rend la liste inchangee.
-            # / If somehow the regex is bypassed: render unchanged list.
-            return render(request, "onboard/partials/events_list.html", {
-                "events": wc.events_draft or [],
-            })
-
-        with schema_context("meta"):
-            wc_db = WaitingConfiguration.objects.get(uuid=wc.uuid)
-            current_list = wc_db.events_draft or []
-            if 0 <= index < len(current_list):
-                # On capture le chemin image AVANT le pop pour pouvoir
-                # supprimer le fichier orphelin apres la persistance.
-                # / Capture the image path BEFORE popping so we can delete
-                # the orphan file after persisting the new list.
-                removed_event = current_list[index]
-                image_path = removed_event.get("image") if isinstance(
-                    removed_event, dict,
-                ) else None
-
-                # Pop par index : retire l'event a la position demandee.
-                # / Pop by index: remove the event at the given position.
-                updated_list = current_list[:index] + current_list[index + 1:]
-                wc_db.events_draft = updated_list
-                wc_db.save(update_fields=["events_draft"])
-
-                # Nettoyage du fichier image associe via `default_storage`
-                # (compatible S3/etc.). On reste defensif : la suppression
-                # ne doit pas faire echouer la requete si le fichier a
-                # deja disparu (cas reload manuel, purge concurrente).
-                # / Clean up the associated image file via `default_storage`
-                # (S3-friendly). Stay defensive: failing to delete must not
-                # break the request (file already gone, concurrent purge, ...).
-                if image_path:
-                    from django.core.files.storage import default_storage
-
-                    try:
-                        if default_storage.exists(image_path):
-                            default_storage.delete(image_path)
-                    except Exception as exc:  # pragma: no cover - defensive
-                        logger.warning(
-                            "events_remove: failed to delete image %s: %s",
-                            image_path, exc,
-                        )
-            else:
-                # Out of bounds : on renvoie la liste actuelle sans toucher
-                # a la DB. / Out of bounds: return current list, don't touch DB.
-                updated_list = current_list
-
-        return render(request, "onboard/partials/events_list.html", {
-            "events": updated_list,
-        })
-
     # ------------------------------------------------------------------
-    # Step 6 — Launch + status polling + retry (Task 15).
+    # Étape 4 — Launch + status polling + retry (Task 15).
     # ------------------------------------------------------------------
 
     @action(detail=False, methods=["GET", "POST"], url_path="launch")
@@ -2189,7 +1555,7 @@ class OnboardViewSet(viewsets.ViewSet):
         ne doit pas pouvoir contourner la verification OTP).
 
         Cette vue NE declenche PAS la task `create_tenant_from_draft` :
-        la step 5 (events finalize, POST `/onboard/events/`) l'a deja
+        l'etape « Votre lieu » (POST `/onboard/venue/`) l'a deja
         enqueuee. `launch` est purement un ecran d'attente / suivi.
 
         / GET `/onboard/launch/` -> renders the launch page.
@@ -2203,19 +1569,13 @@ class OnboardViewSet(viewsets.ViewSet):
         Prerequisite: draft in session AND `email_confirmed=True`.
         Otherwise -> silent redirect to `onboard-identity`.
 
-        This view does NOT enqueue `create_tenant_from_draft`: step 5
-        (events finalize, POST `/onboard/events/`) already did. `launch`
+        This view does NOT enqueue `create_tenant_from_draft`: the venue
+        step (POST `/onboard/venue/`) already did. `launch`
         is purely a status / waiting screen.
         """
         wc, redirect_response = _get_confirmed_wc_or_redirect(request)
         if redirect_response is not None:
             return redirect_response
-
-        # `events_draft` est un JSONField default=list. On force `or []` par
-        # defense (cas None apres migration ou override admin).
-        # / `events_draft` is a JSONField with default=list. Force `or []`
-        # defensively (None case after migration or admin override).
-        events_count = len(wc.events_draft or [])
 
         # Mod 4 (feedback mainteneur 2026-05-15) : chaque chargement de la
         # page launch (re-)enqueue la task de creation tenant tant qu'elle
@@ -2245,7 +1605,6 @@ class OnboardViewSet(viewsets.ViewSet):
         return render(request, "onboard/steps/06_launch.html", {
             "step": "launch",
             "wc": wc,
-            "events_count": events_count,
         })
 
     @action(detail=False, methods=["GET"], url_path="launch/status")

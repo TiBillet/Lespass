@@ -337,10 +337,10 @@ class WaitingConfiguration(models.Model):
     # Etapes du wizard. / Wizard steps.
     STEP_IDENTITY = "identity"
     STEP_VERIFY = "verify"
-    # STEP_VENUE : nouvelle étape « Votre lieu » (recherche Tiers-Lieux + nom +
-    # domaine), insérée après la vérification email.
-    # / STEP_VENUE: new "Your venue" step (Tiers-Lieux search + name + domain),
-    # inserted right after email verification.
+    # STEP_VENUE : nom, adresse web et adresse. Dernière étape de saisie du wizard.
+    # PLACE, DESCRIPTIONS et EVENTS ne sont plus écrites par le wizard : elles restent
+    # ici pour les brouillons qui les portent (cf. onboard/views.py, STEP_TO_URL_NAME).
+    # / STEP_VENUE: last input step. The other three are kept for existing drafts only.
     STEP_VENUE = "venue"
     STEP_PLACE = "place"
     STEP_DESCRIPTIONS = "descriptions"

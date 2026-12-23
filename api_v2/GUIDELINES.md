@@ -321,7 +321,7 @@ Format PropertyValue : `{"@type":"PropertyValue","name":"<clé>","value":<valeur
 | `INTEGRATION` | `VIDEO`, `WIDGET`, `NEWSLETTER` |
 | `LIEU` | `VERTICAL`, `HORIZONTAL` |
 | `FAQ`, `CARTE_FIGEE` | — |
-| `LISTE` | — (`source` = `SOUS_PAGES` ou `EVENEMENTS`) |
+| `LISTE` | — (`source` = `SOUS_PAGES`, `EVENEMENTS`, `COUPS_DE_MAIN`, `LIEUX_DU_RESEAU` ou `EVENEMENTS_DU_RESEAU`) |
 
 - **`INTEGRATION` en `WIDGET`** : contenu intégré libre. `embed_url` (rendu seulement si
   l'hôte est autorisé par le superadmin ROOT) + `hauteur_px`.

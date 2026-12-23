@@ -1,6 +1,7 @@
 import logging
 
-from django.db import transaction
+from django.db import connection, transaction
+from django.http import Http404
 from django_tenants.utils import tenant_context
 from rest_framework import status
 from rest_framework.permissions import AllowAny
@@ -8,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
+from Customers.models import Client
 from discovery.serializers import PinClaimSerializer
 
 logger = logging.getLogger(__name__)
@@ -25,11 +27,22 @@ class ClaimPinView(APIView):
     et reçoit l'URL du tenant + une clé API LaBoutik.
     Public route: a terminal sends a 6-digit PIN
     and receives the tenant URL + a LaBoutik API key.
+
+    Repond sur le schema public et sur la landing. Un lieu ordinaire rend 404.
+    / Answers on the public schema and the landing. An ordinary venue returns 404.
     """
     permission_classes = [AllowAny]
     throttle_classes = [DiscoveryClaimThrottle]
 
     def post(self, request):
+        # INDISPENSABLE : la limite de 10 essais par minute est comptee dans le cache, un
+        # compteur par lieu. Ouverte sur tous les lieux, elle laisserait essayer
+        # 10 codes PIN par minute SUR CHACUN, donc deviner un PIN bien plus vite.
+        # / REQUIRED: attempts are counted per venue. Open everywhere, the limit would
+        # be multiplied by the number of venues.
+        if connection.tenant.categorie not in (Client.ROOT, Client.LANDING):
+            raise Http404
+
         serializer = PinClaimSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 

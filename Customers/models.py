@@ -1,3 +1,5 @@
+import os
+
 from django.utils import timezone
 
 from django.db import connection, models
@@ -16,6 +18,13 @@ class Client(TenantMixin):
     on_trial = models.BooleanField(default=False)
 
     ARTISTE, SALLE_SPECTACLE, FESTIVAL, TOURNEUR, PRODUCTEUR, META, WAITING_CONFIG, ROOT = 'A', 'S', 'F', 'T', 'P', 'M', 'W', 'R'
+
+    # La landing est le lieu qui presente tout le reseau TiBillet. C'est un lieu comme
+    # les autres : cette categorie sert a la RECONNAITRE, jamais a l'exclure d'une liste.
+    # / The landing presents the whole network. It is an ordinary venue: this category
+    # identifies it, it never excludes it from a list.
+    LANDING = 'L'
+
     CATEGORIE_CHOICES = [
         (ARTISTE, _('Artist')),
         (SALLE_SPECTACLE, _("Scene")),
@@ -25,6 +34,7 @@ class Client(TenantMixin):
         (META, _('Event aggregator')),
         (WAITING_CONFIG, _('Waiting configuration')),
         (ROOT, _('Root public tenant')),
+        (LANDING, _("Landing du réseau")),
     ]
 
     categorie = models.CharField(max_length=3, choices=CATEGORIE_CHOICES, default=SALLE_SPECTACLE,
@@ -53,6 +63,30 @@ class Client(TenantMixin):
 
 class Domain(DomainMixin):
     pass
+
+
+def tenant_de_la_racine():
+    """
+    Rend le tenant qui possede le domaine racine de l'instance (variable DOMAIN du .env).
+    / Returns the tenant owning the instance root domain (DOMAIN in .env).
+
+    LOCALISATION : Customers/models.py
+
+    Ce tenant est le schema public, ou la landing quand elle a recu ce domaine.
+    On cherche par le DOMAINE et non par la categorie : une landing en preparation, sur
+    une adresse provisoire, ne porte pas encore la racine.
+    / Looked up by DOMAIN, not by category: a landing being prepared on a temporary
+    address does not own the root yet.
+
+    APPELEE PAR : onboard/views.py, `_redirect_to_root_if_tenant`.
+
+    :return: Client
+    :raises Domain.DoesNotExist: si l'installation n'a pas de domaine racine
+    """
+    domaine_racine = Domain.objects.select_related("tenant").get(
+        domain=os.environ["DOMAIN"]
+    )
+    return domaine_racine.tenant
 
 
 # Verrou de moteur (spec 15 §5.1) : les modules qui utilisent le moteur V2 (fedow_core).

@@ -5,6 +5,7 @@ from django.urls import reverse
 from django.db import connection
 from django.utils import timezone
 from BaseBillet.models import Event
+from Customers.models import Client
 
 # This file defines the sitemaps for the TiBillet application.
 # The sitemaps are accessible at:
@@ -175,7 +176,13 @@ class StaticViewSitemap(TenantSitemap):
         # et les lieux trouves par tags. Memes sources que FederationViewset.list
         # (BaseBillet/views.py) : sans aucun voisin, la page est vide.
         # / Same three sources as FederationViewset.list: no neighbour, empty page.
-        if config.module_federation:
+        #
+        # Sur la landing, cette page montre tout le reseau : elle est toujours remplie.
+        # / On the landing, this page shows the whole network: never empty.
+        est_la_landing = connection.tenant.categorie == Client.LANDING
+        if est_la_landing:
+            pages.append('federation-list')
+        elif config.module_federation:
             from seo.models import SEOCache
             from seo.services import get_tenant_uuids_with_event_tags
             from seo.views_common import get_seo_cache

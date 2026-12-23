@@ -2,8 +2,8 @@
 {% load i18n static %}
 
 {% comment %}
-  Base layout pour le wizard d'onboarding (6 etapes).
-  / Base layout for the onboarding wizard (6 steps).
+  Base layout pour le wizard d'onboarding (4 etapes).
+  / Base layout for the onboarding wizard (4 steps).
 
   LOCALISATION : onboard/templates/onboard/base_wizard.html
 
@@ -31,7 +31,7 @@
   /   without interrupting the current reading.
 {% endcomment %}
 
-{# Le wizard est un tunnel de conversion (formulaire en 7 etapes), pas du     #}
+{# Le wizard est un tunnel de conversion (formulaire en 4 etapes), pas du     #}
 {# contenu editorial : aucune valeur en resultat de recherche. Il etait       #}
 {# indexable ET servi avec le <title> par defaut "TiBillet" (les             #}
 {# `{% block page_title %}` des steps ne s'accrochaient a rien avant le fix  #}
@@ -39,7 +39,7 @@
 {# requete de marque. On le sort de l'index. `follow` et non `nofollow` :    #}
 {# les liens navbar/footer vers /lieux/, /evenements/ restent crawles.       #}
 {# Meme pattern que `seo/explorer.html`.                                     #}
-{# / The wizard is a conversion funnel (7-step form), not editorial content: #}
+{# / The wizard is a conversion funnel (4-step form), not editorial content: #}
 {# zero value in search results. It was indexable AND served with the        #}
 {# default "TiBillet" <title> (the steps' `{% block page_title %}` hooked    #}
 {# onto nothing before the `seo/base.html` fix), which ranked it above the   #}
@@ -55,12 +55,9 @@
 {% block page_description %}{% translate "Créez gratuitement votre espace TiBillet : billetterie, adhésions et caisse pour votre lieu culturel ou associatif." %}{% endblock %}
 
 {% block extra_head %}
-{# HTMX : utilise par les boutons resend (step 2), add/remove events (step 5), #}
-{# polling status (step 6), geocode (step 3). Charge ici car `seo/base.html` #}
-{# ne l'inclut pas par defaut (cf. Task 16). #}
-{# / HTMX: used by resend buttons (step 2), add/remove events (step 5), #}
-{# status polling (step 6), geocode (step 3). Loaded here because #}
-{# `seo/base.html` doesn't include it by default (cf. Task 16). #}
+{# HTMX : renvoi du code (etape 2) et suivi de la creation (etape 4). #}
+{# `seo/base.html` ne le charge pas. #}
+{# / HTMX: code resend (step 2) and creation status (step 4). Not in seo/base. #}
 <script src="{% static 'mvt_htmx/js/htmx.min.1.9.12.js' %}" defer></script>
 <link rel="stylesheet" href="{% static 'onboard/wizard.css' %}">
 {% endblock %}

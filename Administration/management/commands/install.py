@@ -123,6 +123,17 @@ class Command(BaseCommand):
         )
         domain_public.save()
 
+        # Adresse du guichet de connexion commun a tous les lieux (SSO). Le schema
+        # public la garde quand la landing prend le domaine racine.
+        # / Shared login desk address (SSO). The public schema keeps it once the
+        # landing takes over the root domain.
+        domaine_du_guichet, created = Domain.objects.get_or_create(
+            domain=f'auth.{os.getenv("DOMAIN")}',
+            tenant=tenant_public,
+            is_primary=False
+        )
+        domaine_du_guichet.save()
+
         ## Tenant META : tous les évènements de l'instance
 
         meta = os.getenv("META", 'agenda')

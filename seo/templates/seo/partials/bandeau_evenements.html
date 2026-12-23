@@ -1,0 +1,68 @@
+{% load i18n seo_tags %}
+{% comment %}
+    BANDEAU DEFILANT DES PROCHAINS EVENEMENTS DU RESEAU
+    / Scrolling marquee of the network's upcoming events
+
+    LOCALISATION : seo/templates/seo/partials/bandeau_evenements.html
+
+    Contexte : `evenements`, rendu par seo/services.py, evenements_du_bandeau().
+    / Context: `evenements`, from evenements_du_bandeau().
+
+    La liste est ecrite DEUX fois (copies « a » et « b ») : quand la premiere sort a gauche,
+    la seconde prend sa place et la boucle ne se voit pas. La copie « b » est cachee aux
+    lecteurs d'ecran et au clavier (aria-hidden + tabindex="-1").
+    / The list is written TWICE for a seamless loop; the copy is hidden from assistive tech.
+
+    Moins de 5 elements : la liste tient dans la largeur d'un ecran d'ordinateur. Elle ne
+    defile pas et n'est ecrite qu'une fois, sinon on verrait les doublons cote a cote.
+    / Fewer than 5 items fit the width: no scrolling and no copy.
+
+    Styles : seo/static/seo/bandeaux_reseau.css (pause au survol et au clavier, arret si
+    la personne a demande de reduire les animations).
+    Inclus par : seo/landing.html et pages/{V2,classic}/partials/bloc_liste.html, qui
+    portent chacun leur titre et leur lien « Voir tous ».
+    / Included by both pages, each with its own title and "see all" link.
+{% endcomment %}
+<div class="marquee-track marquee-track--events{% if evenements|length < 5 %} marquee-track--fixe{% endif %}"
+     role="group" data-testid="bandeau-evenements"
+     aria-label="{% translate 'Prochains évènements du réseau' %}">
+    {% for copy in "ab" %}
+    {% if copy == "a" or evenements|length >= 5 %}
+    <div class="marquee-content marquee-content--events"{% if copy == "b" %} aria-hidden="true" data-copie{% endif %}>
+        {% for event in evenements %}
+        <a href="{{ event.canonical_url|default:'#' }}"
+           class="event-marquee-card"
+           {% if copy == "b" %}tabindex="-1"{% endif %}
+           title="{{ event.name }}{% if event.tenant_name %} — {{ event.tenant_name }}{% endif %}"
+           data-testid="event-marquee-card-{{ forloop.counter }}">
+            {% if event.image_url %}
+            <div class="event-marquee-img-wrapper">
+                <img src="{{ event.image_url }}"
+                     alt="{{ event.name }}"
+                     class="event-marquee-img"
+                     loading="lazy">
+            </div>
+            {% else %}
+            <div class="event-marquee-img-wrapper event-marquee-img-placeholder" data-index="{{ forloop.counter0 }}">
+                <i class="bi bi-calendar-event" aria-hidden="true"></i>
+            </div>
+            {% endif %}
+            <div class="event-marquee-body">
+                <span class="event-marquee-name">{{ event.name }}</span>
+                <span class="event-marquee-date">
+                    <i class="bi bi-calendar3" aria-hidden="true"></i>
+                    {{ event.datetime|format_iso_date }}
+                </span>
+                {% if event.tenant_name %}
+                <span class="event-marquee-lieu">
+                    <i class="bi bi-geo-alt" aria-hidden="true"></i>
+                    {{ event.tenant_name }}
+                </span>
+                {% endif %}
+            </div>
+        </a>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endfor %}
+</div>

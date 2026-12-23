@@ -44,7 +44,7 @@ App Django pour l'appairage de terminaux LaBoutik avec un tenant Lespass via un 
 
 ### `POST /api/discovery/claim/`
 
-Route publique (pas d'authentification requise). Domaine racine uniquement (pas le sous-domaine tenant).
+Route publique (pas d'authentification requise). Répond sur le schéma public et sur la landing (`Client.LANDING`). Le domaine d'un lieu ordinaire répond 404 : la limite d'essais est comptée par lieu, et l'ouvrir partout la multiplierait.
 
 **Throttling** : 10 requêtes/minute par IP (protection brute-force).
 

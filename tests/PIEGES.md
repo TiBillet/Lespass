@@ -2963,7 +2963,7 @@ preserve les donnees. **En pratique** observe avec
 `SESSION_SAVE_EVERY_REQUEST=True` : la clef `onboard_wc_uuid` ecrite avant
 le login() peut etre perdue apres.
 
-**Symptome** : POST verify OK → `login(request, user)` → `redirect("onboard-place")`
+**Symptome** : POST verify OK → `login(request, user)` → `redirect("onboard-venue")`
 → `_get_or_none_wc()` retourne None → redirect identity → user revoit son
 formulaire 1 avec email pre-rempli mais prenom/nom vides (un user fraichement
 cree n'a pas first_name/last_name).

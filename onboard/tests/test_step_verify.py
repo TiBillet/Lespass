@@ -5,14 +5,14 @@ Tests de la step 2 — Verify OTP + resend (Task 11).
 LOCALISATION: onboard/tests/test_step_verify.py
 
 On verifie :
-  1. POST avec OTP correct -> 302/303 + brouillon a `current_step=place`
+  1. POST avec OTP correct -> 302/303 + brouillon a `current_step=venue`
      et `email_confirmed=True`.
   2. POST avec OTP errone -> 422 + `otp_attempts` incremente.
   3. POST quand `otp_attempts >= 5` -> 422 + reponse contient "locked".
   4. POST `/onboard/resend-otp/` -> 200 + mailer Celery appele une fois.
 
 / We verify:
-  1. POST with correct OTP -> 302/303 + draft is at `current_step=place`
+  1. POST with correct OTP -> 302/303 + draft is at `current_step=venue`
      and `email_confirmed=True`.
   2. POST with wrong OTP -> 422 + `otp_attempts` incremented.
   3. POST while `otp_attempts >= 5` -> 422 + "locked" in body.
@@ -122,19 +122,19 @@ def _create_wc_with_otp(client, otp_clair="123456", cleanup=None):
 # ---------------------------------------------------------------------------
 
 
-def test_verify_correct_otp_passes_to_place(cleanup_waiting_configs):
+def test_verify_correct_otp_passes_to_venue(cleanup_waiting_configs):
     """
     POST `/onboard/verify/` avec le bon OTP redirige (302/303) vers
-    `/onboard/place/`. Le brouillon est mis a jour :
+    `/onboard/venue/`. Le brouillon est mis a jour :
       - `email_confirmed=True`
-      - `current_step="place"`
+      - `current_step="venue"`
       - `otp_hash=""` (purge)
     Et l'utilisateur Django est LOGGUE (refacto 2026-05-15) :
       - `request.user.is_authenticated` apres la requete.
       - User TibilletUser cree avec `email_valid=True` + `is_active=True`.
 
     / POST `/onboard/verify/` with the correct OTP redirects (302/303) to
-    `/onboard/place/`. Updates draft fields AND logs the user in
+    `/onboard/venue/`. Updates draft fields AND logs the user in
     (2026-05-15 refactor): post-verify steps require `is_authenticated`.
     """
     from django.contrib.auth import get_user_model
@@ -171,14 +171,14 @@ def test_verify_correct_otp_passes_to_place(cleanup_waiting_configs):
     )
 
     # Login Django : la session client doit avoir le cookie auth.
-    # On verifie via une 2e requete : si on lance un GET sur /onboard/place/
+    # On verifie via une 2e requete : si on lance un GET sur /onboard/venue/
     # apres verify success, on doit etre authentifie (status != redirect identity).
-    # / Verify Django session has auth cookie: a follow-up GET to /onboard/place/
+    # / Verify Django session has auth cookie: a follow-up GET to /onboard/venue/
     # after verify success should be authenticated (no redirect to identity).
-    response_place = client.get("/onboard/place/")
-    assert response_place.status_code == 200, (
-        f"Apres verify success, GET /onboard/place/ doit etre 200 (user "
-        f"loggue), recu {response_place.status_code}. Si redirect identity, "
+    response_venue = client.get("/onboard/venue/")
+    assert response_venue.status_code == 200, (
+        f"Apres verify success, GET /onboard/venue/ doit etre 200 (user "
+        f"loggue), recu {response_venue.status_code}. Si redirect identity, "
         f"login post-verify a echoue."
     )
 

@@ -3621,6 +3621,9 @@ details.module + details.module { margin-top: var(--space-4); }
    / Centered CTA: shared minimum button width so two buttons match. A text
    list stays left-aligned inside a centered box. */
 .tb-page .tb-bloc--cta .tb-bloc__contenu { text-align: center; }
+/* Le socle limite la largeur du texte : ce bloc étroit est posé au milieu du cadre.
+   / The base caps the text width: this narrow block sits in the middle of the frame. */
+.tb-page .tb-bloc--cta .tb-bloc__texte { margin-inline: auto; }
 .tb-page .tb-bloc--cta .tb-bloc__boutons { justify-content: center; }
 .tb-page .tb-bloc--cta .tb-bloc__bouton { min-width: 14rem; }
 /* Un appel à l'action sans titre ni texte : les boutons sont seuls dans le
@@ -3641,6 +3644,11 @@ details.module + details.module { margin-top: var(--space-4); }
   max-width: 30rem;
   margin-top: var(--space-5);
 }
+
+/* Un tableau large d'un texte Markdown défile dans sa propre boîte : la page est en
+   `overflow-x: clip`, il serait coupé sans barre de défilement sur téléphone.
+   / Wide Markdown tables scroll in their own box; the page would clip them. */
+.tb-page .tb-markdown table { display: block; overflow-x: auto; }
 
 /* =================================================================
    MOBILE ÉTROIT — corrections de l'audit responsive (2026-09-25)
@@ -3743,6 +3751,21 @@ main.container .container { padding-inline: 0; max-width: none; }
     padding-inline-end: var(--space-3);
     font-size: var(--text-md);
   }
+}
+
+/* --- Bandeaux du réseau (bloc LISTE de la landing) -------------------
+   Le dessin vit dans seo/bandeaux_reseau.css, commun aux skins. Ce fichier lit deux
+   jetons de commun/css/marque.css, que le skin V2 ne charge pas : on les pose ici.
+   Les cartes ne se soulèvent pas au survol (règle du skin).
+   / Network marquees: shared stylesheet; V2 provides the two brand tokens it reads,
+   and its cards do not lift on hover. */
+.marquee-track {
+  --tb-marque: var(--loseyan);
+  --tb-marque-encre: var(--loseyan-text);
+}
+.event-marquee-card:hover {
+  transform: none;
+  box-shadow: none;
 }
 
 /* --- Cibles tactiles : 44px minimum sur écran tactile ---------------

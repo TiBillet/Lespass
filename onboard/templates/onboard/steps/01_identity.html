@@ -4,15 +4,15 @@
 {% comment %}
   LOCALISATION: onboard/templates/onboard/steps/01_identity.html
 
-  Step 1 du wizard d'onboarding : identite (nom, prenom, email, organisation,
-  DNS, CGU). Soumet a `onboard-identity` (POST). En cas d'erreur (422), la
+  Step 1 du wizard d'onboarding : identite (nom, prenom, email, CGU,
+  anti-spam). Soumet a `onboard-identity` (POST). En cas d'erreur (422), la
   vue rerend ce meme template avec :
     - errors : dict {field: [msg, ...]} renvoye par le serializer ;
     - initial : dict des valeurs saisies (pour les re-injecter dans les inputs) ;
     - invitation : `OnboardInvitation` ou None (bandeau d'invitation si non-null).
 
   / Step 1 of the onboarding wizard: identity (first/last name, email,
-  organisation, DNS, T&C). Submits to `onboard-identity` (POST). On error
+  T&C, anti-spam). Submits to `onboard-identity` (POST). On error
   (422), the view re-renders this same template with errors, initial values
   (to refill inputs), and the optional invitation banner.
 
@@ -32,7 +32,7 @@
 {# / Main title removed from content (maintainer feedback): already shown  #}
 {# by the left panel eyebrow ("CRÉER MON ESPACE").                        #}
 <header class="mb-4">
-    <p class="onboard-step-counter mb-1">{% translate "Étape 1 / 7" %}</p>
+    <p class="onboard-step-counter mb-1">{% translate "Étape 1 / 4" %}</p>
     <p class="text-muted mb-0">
         {% translate "Renseignez votre identité. Un code de vérification vous sera envoyé par email." %}
     </p>
@@ -121,8 +121,8 @@
         </div>
     </div>
 
-    {# Email + confirmation : deux champs distincts pour eviter une faute. #}
-    {# / Email + confirm: two distinct fields to prevent typos. #}
+    {# Une seule saisie : en cas de faute, le code n'arrive pas. #}
+    {# / Single input: with a typo, the code never arrives. #}
     <div>
         <label for="onboard-id-email" class="form-label">
             {% translate "Adresse email" %}
@@ -144,31 +144,6 @@
             {% translate "Un code de vérification y sera envoyé." %}
         </div>
     </div>
-
-    <div>
-        <label for="onboard-id-email-confirm" class="form-label">
-            {% translate "Confirmation de l'email" %}
-        </label>
-        <input id="onboard-id-email-confirm"
-               type="email"
-               name="email_confirm"
-               required
-               autocomplete="email"
-               class="form-control{% if errors.email_confirm %} is-invalid{% endif %}"
-               value="{{ initial.email|default:'' }}"
-               data-testid="onboard-identity-email-confirm">
-        {% if errors.email_confirm %}
-            <div class="invalid-feedback">
-                {% for msg in errors.email_confirm %}{{ msg }}{% endfor %}
-            </div>
-        {% endif %}
-    </div>
-
-    {# Le nom du lieu et le choix du domaine ont été déplacés à l'étape       #}
-    {# « Votre lieu » (STEP_VENUE), après la vérification email : ils y sont  #}
-    {# pré-remplis depuis le recensement Tiers-Lieux.                         #}
-    {# / Venue name and domain moved to the "Your venue" step (after email    #}
-    {# verification), where they are pre-filled from the Tiers-Lieux directory. #}
 
     {# CGU en switch Bootstrap 5 (feedback mainteneur 2026-05-15) :        #}
     {# `form-switch` rend la checkbox sous forme de toggle slider, plus    #}

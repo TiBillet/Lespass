@@ -1,14 +1,12 @@
 from django.conf import settings
 from django.conf.urls.static import static
-from django.contrib.sitemaps.views import sitemap
 from django.urls import path, include, re_path
+from django.views.generic import RedirectView
 
 from Administration.admin_tenant import staff_admin_site
 # on modifie la creation du token pour rajouter access_token dans la réponse pour Postman
 from ApiBillet.views import Webhook_stripe
-from BaseBillet.sitemap import EventSitemap, StaticViewSitemap
-from pages.sitemap import PageSitemap
-from booking.sitemap import PlanningSitemap, RessourceSitemap
+from TiBillet.views_sitemap import sitemap_du_lieu, sitemap_du_lieu_ou_index_du_reseau
 from reseaux_sociaux.views import RetourInstagramViewSet, RetourMobilizonViewSet
 
 urlpatterns = [
@@ -16,27 +14,13 @@ urlpatterns = [
     # re_path(r'^jet/dashboard/', include('jet.dashboard.urls', 'jet-dashboard')),  # Django JET dashboard URLS
     path('admin/', staff_admin_site.urls, name="staff_admin_site"),
 
-    # Sitemap
-    # Access the complete sitemap at: https://yourdomain.com/sitemap.xml
-    # Access specific sections:
-    # - Events sitemap: https://yourdomain.com/sitemap.xml?section=events
-    # - Products sitemap: https://yourdomain.com/sitemap.xml?section=products
-    # - Static pages sitemap: https://yourdomain.com/sitemap.xml?section=static
-    # 'products' (ProductSitemap) RETIRÉ (audit SEO 2026-07-05) : il listait
-    # /memberships/<uuid>/ — des FRAGMENTS HTMX purs (formulaire du tunnel,
-    # sans <html>/<head>) chargés dans #offcanvas-membership, pas des pages
-    # indexables. La vraie page indexable est /memberships/ (déjà dans
-    # StaticViewSitemap). / 'products' REMOVED: it listed /memberships/<uuid>/
-    # — pure HTMX fragments (tunnel form, no <html>/<head>), not indexable
-    # pages. The real indexable page is /memberships/ (already in
-    # StaticViewSitemap).
-    path('sitemap.xml', sitemap, {'sitemaps': {
-        'events': EventSitemap,
-        'static': StaticViewSitemap,
-        'pages': PageSitemap,
-        'ressources': RessourceSitemap,
-        'plannings': PlanningSitemap,
-    }, 'template_name': 'sitemaps/sitemap.xml'}, name='django.contrib.sitemaps.views.sitemap'),
+    # Sitemaps : le detail est dans TiBillet/views_sitemap.py.
+    # - /sitemap.xml : les pages du lieu, ou l'index du reseau sur la landing ;
+    # - /sitemap-root.xml : les pages de la landing, citees par cet index.
+    # / Sitemaps, see TiBillet/views_sitemap.py: venue pages, or the network index
+    # on the landing; /sitemap-root.xml holds the landing's own pages.
+    path('sitemap.xml', sitemap_du_lieu_ou_index_du_reseau, name='django.contrib.sitemaps.views.sitemap'),
+    path('sitemap-root.xml', sitemap_du_lieu, name='sitemap_root'),
 
     # ------------------------------------------------------------------
     # POURQUOI TOUS CES MOTIFS COMMENCENT PAR « ^ »
@@ -67,6 +51,13 @@ urlpatterns = [
 
     # New semantic API v2
     re_path(r'^api/v2/', include('api_v2.urls')),
+
+    # Appairage des appareils par code PIN. Seule la landing y repond : sur un lieu
+    # ordinaire, la vue rend 404 (discovery/views.py).
+    # AVANT `^api/`, qui attraperait cette adresse.
+    # / Device pairing by PIN. Only the landing answers; venues get a 404 from the
+    # view. BEFORE `^api/`, which would catch this address.
+    path('api/discovery/', include('discovery.urls')),
 
     re_path(r'^api/', include('ApiBillet.urls')),
 
@@ -138,6 +129,30 @@ urlpatterns = [
         RetourMobilizonViewSet.as_view({"get": "list"}),
     ),
 
+    # Anciennes adresses de l'explorer et de la recherche du reseau. La page
+    # /federation/ les remplace. `query_string=True` garde `?q=` et `?v=`, que
+    # seo/static/seo/explorer.js lit au chargement.
+    # Avant `pages.urls`, dont la route /<slug>/ attrape tout.
+    # / Former explorer and search addresses, query string kept for explorer.js.
+    path(
+        "explorer/",
+        RedirectView.as_view(url="/federation/", permanent=True, query_string=True),
+    ),
+    path(
+        "recherche/",
+        RedirectView.as_view(url="/federation/", permanent=True, query_string=True),
+    ),
+
+    # Anciennes adresses des fiches de fonctionnalites : /features/caisse/ mene a la
+    # page du CMS de meme slug, /caisse/. L'index /features/ est une page du CMS.
+    # / Former feature pages: /features/caisse/ leads to the CMS page /caisse/.
+    # The /features/ index is a CMS page.
+    path(
+        "features/<slug:slug>/",
+        RedirectView.as_view(
+            pattern_name="pages:page_publique", permanent=True, query_string=True
+        ),
+    ),
 
     path('', include('BaseBillet.urls')),
 

@@ -7,12 +7,12 @@
  * Roles :
  * 1. Auto-tab entre les 6 inputs OTP de l'etape 2 (si template "6 inputs"
  *    detecte ; sinon no-op, ce qui est le cas actuel avec un seul input OTP).
- * 2. Rotation auto du carrousel d'info a l'etape 6 (5s par card).
+ * 2. Rotation auto du carrousel d'info a l'etape 4 (5s par card).
  *
  * / Roles:
  * / 1. Auto-tab between the 6 OTP inputs of step 2 (only if a 6-input layout
  * /    is detected; otherwise no-op, which is the current case with a single OTP input).
- * / 2. Auto-rotate info carousel on step 6 (5s per card).
+ * / 2. Auto-rotate info carousel on step 4 (5s per card).
  *
  * FALC : pas de framework, pas de dependance, code lisible par n'importe quel
  * developpeur. Toute la logique tient dans une IIFE et expose rien au global.
@@ -140,12 +140,12 @@
     // name and domain are no longer on the identity step.
     window.tibilletSlugify = slugify;
 
-    // 3. Rotation du carrousel d'info (etape 6)
+    // 3. Rotation du carrousel d'info (etape 4)
     //    On garde une reference au `setInterval` et on le clear sur
     //    `beforeunload` pour ne pas laisser de timer fantome quand la page
     //    se ferme. Aussi : on respecte `prefers-reduced-motion` en stoppant
     //    la rotation pour les utilisateurs qui ont demande peu de motion.
-    //    / Info carousel rotation (step 6). Keep the `setInterval` ref to
+    //    / Info carousel rotation (step 4). Keep the `setInterval` ref to
     //    clear it on `beforeunload`, avoiding ghost timers on page close.
     //    Also respects `prefers-reduced-motion`.
     function setupCarousel() {
