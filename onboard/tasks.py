@@ -515,10 +515,11 @@ def create_tenant_from_draft(self, wc_uuid):
     # === 3ter. Transfert long_description + logo du wizard vers Configuration ===
     # Le wizard ne demande ni textes, ni logo, ni evenements : seuls des
     # brouillons plus anciens peuvent les porter.
-    # TODO : retirer ce bloc et le bloc 4 quand ces brouillons auront ete purges.
-    # / Only older drafts carry texts, logo or events. Remove once purged. La chaine BaseBillet `wc.create_tenant()` ne les copie PAS (elle
+    # La chaine BaseBillet `wc.create_tenant()` ne les copie PAS (elle
     # laisse `config.long_description` vide). On les transfere ici pour que
     # le tenant ait bien le contenu saisi par l'utilisateur.
+    # TODO : retirer ce bloc et le bloc 4 quand ces brouillons auront ete purges.
+    # / Only older drafts carry texts, logo or events. Remove once purged.
     #
     # Memes precautions que pour PostalAddress (cf. piege #23 : try/except
     # sans re-raise, le tenant existe deja et la suite de la task doit

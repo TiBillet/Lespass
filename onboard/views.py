@@ -883,28 +883,6 @@ class OnboardViewSet(viewsets.ViewSet):
         return _redirect_to_current_step(request, wc)
 
     # ------------------------------------------------------------------
-    # Helper interne pour les placeholders des steps 11-15.
-    # / Internal helper for placeholders of steps 11-15.
-    # ------------------------------------------------------------------
-
-    def _placeholder(self, request, step_name, todo_task):
-        """
-        Reponse HTML minimale pour une step pas encore implementee.
-        Utilise un `data-testid="onboard-step-<step>-placeholder"` pour
-        que les tests automatises distinguent un placeholder d'un vrai
-        rendu. / Minimal HTML response for not-yet-implemented steps.
-        Uses a `data-testid` so automated tests can tell apart a
-        placeholder from a real render.
-        """
-        html = (
-            f'<!doctype html><html><body>'
-            f'<h1 data-testid="onboard-step-{step_name}-placeholder">'
-            f'Step {step_name} &mdash; TODO {todo_task}'
-            f'</h1></body></html>'
-        )
-        return HttpResponse(html)
-
-    # ------------------------------------------------------------------
     # Step 1 — Identity (Task 10).
     # ------------------------------------------------------------------
 
