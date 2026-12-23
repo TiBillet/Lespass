@@ -34,7 +34,7 @@ Contribution de Joël (jojo27888), PR #546. / Contributed by Joël (jojo27888), 
 La partie « Faire entrer toute une réservation » explique la question posée avant de valider le groupe, avec une nouvelle capture.
 / The "Let a whole reservation in" part explains the question asked before validating the group, with a new screenshot.
 
-À faire quand la 1.2.1 est publiée : dans la note « Version 1.2 en test » de la même page, remplacer le lien et le nom de fichier de la 1.2.0-beta.1.
+La partie « Télécharger l'application de Scan » pointe vers la 1.2.1, publiée le 2026-12-23 (release `scan-v1.2.1`) : QR code, nom du fichier, consignes de mise à jour. La note « Version 1.2 en test » est retirée.
 
 ---
 
