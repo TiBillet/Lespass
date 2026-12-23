@@ -401,6 +401,10 @@ class Command(BaseCommand):
         # exercising the page tree in depth.
         self._seed_site_pages_codecommun()
 
+        # Le site de TiBillet dans la landing du réseau.
+        # / The TiBillet website, in the network landing.
+        self._seed_site_pages_tibillet()
+
         # Les trois seeds ci-dessus sont gardés par un try/except : un échec y
         # laisserait un site VIDE sans que le flush ne signale quoi que ce soit.
         # On vérifie donc le résultat.
@@ -513,6 +517,7 @@ class Command(BaseCommand):
             "lespass": "charger_site_lespass",
             "festival": "charger_site_faire_festival",
             "la-maison-des-communs": "charger_site_codecommun",
+            "landing": "charger_site_tibillet",
         }
 
         self.stdout.write("Sites web de demonstration :")
@@ -565,6 +570,22 @@ class Command(BaseCommand):
             self.stderr.write(self.style.WARNING(
                 f"Site documentaire 'la-maison-des-communs' non généré "
                 f"(non bloquant) : {erreur}"
+            ))
+
+    def _seed_site_pages_tibillet(self):
+        """
+        Construit le site de TiBillet dans le lieu `landing`, avec la commande
+        `charger_site_tibillet`. Gardé (try/except) comme les trois autres sites : en mode
+        light le lieu n'existe pas, et un échec des pages ne casse jamais les données de démo.
+        / Builds the TiBillet website in the `landing` venue. Guarded like the others.
+        """
+        from django.core.management import call_command
+
+        try:
+            call_command("charger_site_tibillet", schema="landing")
+        except Exception as erreur:
+            self.stderr.write(self.style.WARNING(
+                f"Site 'landing' non généré (non bloquant) : {erreur}"
             ))
 
 

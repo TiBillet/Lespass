@@ -33,7 +33,13 @@ Règles :
   port de la config ssh, ou 22. Vide : pas d'invite. Mal formé : avertissement.
 - L'annonce Discord dit « Lespass X est publiée » (et non « en ligne ») : la prod n'est mise à
   jour que la nuit, sur « ok ».
-- Seuls `ok`, `o`, `oui` programment. Entrée seule : rien. Sans terminal : pas d'invite.
+- Seuls `ok`, `o`, `oui` programment. Entrée seule, `n`, `non`, `no` : rien. Sans terminal :
+  pas d'invite.
+- (2026-12-22) Toute autre réponse est affichée telle que le script l'a lue, puis la question
+  est reposée.
+- (2026-12-22) Ce que le terminal a reçu pendant la construction est vidé avant la question.
+  Sinon ces restes se collent devant la réponse : l'écran montre « ok », le script lit « xok »
+  et ne programme rien.
 - L'annulation est dans le script envoyé par ssh, pas dans `update_nuit` : le serveur exécute
   le Makefile d'avant la mise à jour. Chaque tâche annulée est affichée.
 
@@ -54,3 +60,8 @@ Règles :
 
 ### Test 3 — refus
 1. Répondre Entrée : « Pas de mise en prod programmée. », rien côté serveur.
+
+### Test 4 — touches tapées pendant la construction
+1. Pendant la construction de l'image, taper quelques lettres et une flèche.
+2. À la question, répondre `ok` : la mise en prod est programmée.
+3. Répondre `okk` : « Reponse non comprise : okk. Taper ok ou n. », puis la question revient.

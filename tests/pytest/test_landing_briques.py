@@ -25,6 +25,7 @@ from django.urls import reverse
 from django_tenants.utils import tenant_context
 from fabriques_panier import identifiant_unique
 
+from BaseBillet.models import Event
 from Customers.models import Client
 from pages.models import Bloc, Page
 from seo.models import SEOCache
@@ -144,6 +145,24 @@ def test_un_evenement_prive_n_est_jamais_dans_le_bandeau():
 # ---------------------------------------------------------------------------
 # Le réseau d'un lieu ordinaire / An ordinary venue's network
 # ---------------------------------------------------------------------------
+def test_une_action_benevole_n_est_dans_aucun_bandeau(lieu_lespass):
+    """
+    Une action est un creneau de benevolat rattache a un evenement. L'agenda ne la montre
+    pas seule, les bandeaux non plus, meme pour une action du lieu courant.
+    / A volunteer action is never listed on its own, as in the agenda.
+    """
+    from seo.services import evenements_du_bandeau, evenements_du_reseau
+
+    action = _evenement("Tenir le bar", uuid_du_lieu=str(lieu_lespass.uuid))
+    action["categorie"] = Event.ACTION
+    concert = _evenement("Concert", uuid_du_lieu=str(lieu_lespass.uuid))
+
+    with _faux_cache([], [action, concert]):
+        with tenant_context(lieu_lespass):
+            assert [e["name"] for e in evenements_du_bandeau()] == ["Concert"]
+            assert [e["name"] for e in evenements_du_reseau()] == ["Concert"]
+
+
 @pytest.fixture
 def reseau_de_lespass(lieu_lespass):
     """

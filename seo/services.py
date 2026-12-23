@@ -300,7 +300,7 @@ def get_events_for_tenants(tenant_schemas):
             f"  WHERE lien.event_id = evenement.uuid "
             f'  ORDER BY galerie."order", galerie.id LIMIT 1'
             f")) AS img, "
-            f"evenement.postal_address_id, evenement.private "
+            f"evenement.postal_address_id, evenement.private, evenement.categorie "
             f'FROM "{schema_name}"."BaseBillet_event" evenement '
             f"WHERE evenement.published = true AND evenement.archived = false"
             f"  AND (evenement.datetime >= %s OR evenement.end_datetime >= %s)"
@@ -325,6 +325,7 @@ def get_events_for_tenants(tenant_schemas):
                     "img": row[7] or "",
                     "postal_address_id": row[8],
                     "private": bool(row[9]),
+                    "categorie": row[10],
                 }
             )
 
@@ -818,8 +819,12 @@ def evenements_du_bandeau(nombre_max=6):
     Rendu : seo/templates/seo/partials/bandeau_evenements.html
 
     :param nombre_max: nombre d'evenements voulu
+    Une action (creneau de benevolat rattache a un evenement) n'y est pas : l'agenda non
+    plus ne la montre pas seule. / Volunteer actions are left out, as in the agenda.
+
     :return: list[dict], deja triee par date dans le cache
     """
+    from BaseBillet.models import Event
     from seo.models import SEOCache
     from seo.views_common import get_seo_cache
 
@@ -831,6 +836,8 @@ def evenements_du_bandeau(nombre_max=6):
         # cache, mais il ne sort jamais de l'agenda de son lieu.
         # / Private events are in the cache but never leave their own venue's agenda.
         if evenement.get("private"):
+            continue
+        if evenement.get("categorie") == Event.ACTION:
             continue
         evenements.append(evenement)
 
@@ -946,7 +953,8 @@ def evenements_du_reseau(nombre_max=6):
     - tous les evenements du lieu courant ;
     - ceux des lieux qu'il a ajoutes, avec les tags affiches ou exclus de chacun ;
     - ailleurs, ceux qui portent un des tags suivis ;
-    - jamais l'evenement prive d'un autre lieu.
+    - jamais l'evenement prive d'un autre lieu ;
+    - jamais une action (creneau de benevolat rattache a un evenement).
     Un lieu qui a ajoute celui-ci a son reseau n'y impose pas ses evenements.
     / SAME RULES as the agenda. Incoming venues do not push their events here.
 
@@ -955,7 +963,7 @@ def evenements_du_reseau(nombre_max=6):
     if _le_tenant_montre_tout_tibillet():
         return evenements_du_bandeau(nombre_max=nombre_max)
 
-    from BaseBillet.models import FederatedPlace, FederationConfiguration
+    from BaseBillet.models import Event, FederatedPlace, FederationConfiguration
     from seo.models import SEOCache
     from seo.views_common import get_seo_cache
 
@@ -978,6 +986,9 @@ def evenements_du_reseau(nombre_max=6):
     donnees_du_cache = get_seo_cache(SEOCache.AGGREGATE_EVENTS) or {}
     evenements = []
     for evenement in donnees_du_cache.get("events", []):
+        if evenement.get("categorie") == Event.ACTION:
+            continue
+
         uuid_de_l_organisateur = evenement.get("tenant_id")
         if uuid_de_l_organisateur == uuid_du_lieu:
             evenements.append(evenement)

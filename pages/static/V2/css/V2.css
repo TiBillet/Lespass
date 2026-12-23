@@ -3621,6 +3621,9 @@ details.module + details.module { margin-top: var(--space-4); }
    / Centered CTA: shared minimum button width so two buttons match. A text
    list stays left-aligned inside a centered box. */
 .tb-page .tb-bloc--cta .tb-bloc__contenu { text-align: center; }
+/* Le socle limite la largeur du texte : ce bloc étroit est posé au milieu du cadre.
+   / The base caps the text width: this narrow block sits in the middle of the frame. */
+.tb-page .tb-bloc--cta .tb-bloc__texte { margin-inline: auto; }
 .tb-page .tb-bloc--cta .tb-bloc__boutons { justify-content: center; }
 .tb-page .tb-bloc--cta .tb-bloc__bouton { min-width: 14rem; }
 /* Un appel à l'action sans titre ni texte : les boutons sont seuls dans le
@@ -3641,6 +3644,11 @@ details.module + details.module { margin-top: var(--space-4); }
   max-width: 30rem;
   margin-top: var(--space-5);
 }
+
+/* Un tableau large d'un texte Markdown défile dans sa propre boîte : la page est en
+   `overflow-x: clip`, il serait coupé sans barre de défilement sur téléphone.
+   / Wide Markdown tables scroll in their own box; the page would clip them. */
+.tb-page .tb-markdown table { display: block; overflow-x: auto; }
 
 /* =================================================================
    MOBILE ÉTROIT — corrections de l'audit responsive (2026-09-25)

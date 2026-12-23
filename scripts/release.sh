@@ -356,19 +356,37 @@ if [[ -n "$machine_de_prod" && -t 0 ]]; then
   echo ""
   echo "Mise en prod : $machine_de_prod, port $port_affiche, dossier $dossier_de_prod."
   echo "Une mise a jour deja programmee sur ce serveur sera annulee et remplacee."
-  read -r -p "Programmer la mise en prod de $VERSION cette nuit (02:05) ? [ok/N] " reponse_du_mainteneur
-  case "${reponse_du_mainteneur,,}" in
-    ok|o|oui)
-      if ! lancer_sur_la_prod programmer; then
-        echo "La mise en prod n'est PAS programmee. A la main :" >&2
-        echo "  ssh ${options_du_port_ssh[*]} $machine_de_prod \"cd $dossier_de_prod && make update_nuit\"" >&2
-        code_de_sortie=1
-      fi
-      ;;
-    *)
-      echo "Pas de mise en prod programmee."
-      ;;
-  esac
+
+  # Le terminal garde tout ce qu'il recoit pendant la construction : touche, fleche, ou
+  # reponse automatique a un programme qui demande la couleur du fond. Sans ce vidage, ces
+  # restes se collent devant la reponse : l'ecran montre « ok », le script lit « xok ».
+  # / The terminal keeps whatever it receives during the build. Without this flush, it is
+  # glued before the answer: the screen shows "ok", the script reads "xok".
+  while IFS= read -r -s -t 0.2 -n 1 _; do :; done
+
+  # Entree seule vaut non. Une reponse inconnue est affichee, puis la question est reposee.
+  # / Enter alone means no. An unknown answer is shown, then the question is asked again.
+  while true; do
+    reponse_du_mainteneur=""
+    read -r -p "Programmer la mise en prod de $VERSION cette nuit (02:05) ? [ok/N] " reponse_du_mainteneur || true
+    case "${reponse_du_mainteneur,,}" in
+      ok|o|oui)
+        if ! lancer_sur_la_prod programmer; then
+          echo "La mise en prod n'est PAS programmee. A la main :" >&2
+          echo "  ssh ${options_du_port_ssh[*]} $machine_de_prod \"cd $dossier_de_prod && make update_nuit\"" >&2
+          code_de_sortie=1
+        fi
+        break
+        ;;
+      ""|n|non|no)
+        echo "Pas de mise en prod programmee."
+        break
+        ;;
+      *)
+        printf 'Reponse non comprise : %q. Taper ok ou n.\n' "$reponse_du_mainteneur"
+        ;;
+    esac
+  done
 fi
 
 exit "${code_de_sortie:-0}"
