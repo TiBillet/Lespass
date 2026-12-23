@@ -550,15 +550,18 @@ class Booking(models.Model):
     # whole capacity over its period.
     BLOCKED_BY_ADMIN = "BK"
 
+    # Ces libellés sont lus par l'admin (liste, filtre, export) ET par la personne,
+    # dans « Mes réservations ».
+    # / These labels are read by the admin AND by the person ("My bookings").
     STATUS_CHOICES = [
         (WAITING_PAYMENT, _("Waiting for payment")),
-        (ADMIN_CANCELED, _('Cancelled')),
-        (ADMIN_WAITING, _('Waiting for admin validation')),
-        (ADMIN_VALID, _('Confirmed by admin, waiting for payment')),
-        (PAID_BY_USER, _('Paid by user')),
+        (ADMIN_CANCELED, _("Annulé par un administrateur")),
+        (ADMIN_WAITING, _("À valider par un administrateur")),
+        (ADMIN_VALID, _("Validé, en attente de paiement")),
+        (PAID_BY_USER, _("Payé")),
         (NO_ADMIN_VALID, _('Confirmed by system')),
-        (FREERES, _('Email verification still pending')),
-        (FREERES_USERACTIV, _('Email verified')),
+        (FREERES, _("Offert, adresse mail à vérifier")),
+        (FREERES_USERACTIV, _("Offert")),
         (USER_CANCELED, _('Canceled by user')),
         (BLOCKED_BY_ADMIN, _('Ressource bloquée par un administrateur')),
     ]

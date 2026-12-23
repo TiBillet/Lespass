@@ -27,7 +27,7 @@ class BookingExportResource(resources.ModelResource):
     Branché sur BookingAdmin (Administration/admin/resources.py) via resource_classes.
     Les dates sont converties à l'heure du lieu par les méthodes de Booking
     (booking/models.py : date_display, start_time_display, end_time_display).
-    Le statut sort en libellé (« Payé par l'utilisateur »), pas en code (« PA »).
+    Le statut sort en libellé (« Payé »), pas en code (« PA »).
     / Wired on BookingAdmin. Dates in venue time, status as a label.
 
     FLUX : clic « Exporter » dans l'admin -> ExportMixin (django-import-export)

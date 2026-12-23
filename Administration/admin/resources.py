@@ -361,10 +361,18 @@ class BookingAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFi
         'booked_at',
         'user',
         'resource',
+        'creneau_reserve',
         'status',
         'duree_totale',
         'montant_paye',
     )
+
+    # Le jour et les heures du créneau, à l'heure du lieu. Un clic sur l'en-tête
+    # trie par début de créneau.
+    # / Slot day and times, in venue time. The header sorts by slot start.
+    @admin.display(description=_("Créneau"), ordering="start_datetime")
+    def creneau_reserve(self, obj):
+        return self._horaire_lisible(obj.start_datetime, obj.end_datetime)
 
     # Libellés français des deux colonnes calculées : les méthodes du modèle
     # (Booking.total_time, Booking.total_paid) n'en ont pas.

@@ -24,16 +24,11 @@
 ![L'étape « Votre lieu » : nom, adresse web et adresse sur la carte](images/2026-12-22-wizard-court/01-votre-lieu.jpg)
 ![La première étape, avec une seule saisie de l'e-mail](images/2026-12-22-wizard-court/02-identite.jpg)
 
----
+### Documentation
+La page « Créer un espace pour mon collectif » décrit le parcours en 4 étapes, avec deux nouvelles captures. L'adresse se choisit sur la carte et reste facultative ; le logo, les textes et les évènements s'ajoutent ensuite depuis l'administration.
+/ The "Create a space for my collective" page now describes the 4-step flow, with two new screenshots.
 
-## À faire au moment de la mise en production
-La page de doc décrit encore les 7 étapes, car la production les affiche. À la mise en ligne :
-- introduction : « en 7 étapes » devient « en 4 étapes » ;
-- étape 1 : retirer « Confirmation de l'email » et refaire la capture ;
-- étape 3 : retirer le recensement national, ajouter l'adresse facultative et le bouton **Créer mon espace** ;
-- supprimer les étapes 4, 5 et 6, puis renuméroter la création en « Étape 4 / 4 » ;
-- « La suite » : dire que le logo, les textes et les évènements s'ajoutent depuis l'administration ;
-- ajouter alors la section `### Documentation` dans ce fichier.
+---
 
 ## Comment tester (à la main)
 ### Test 1 : création sans adresse

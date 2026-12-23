@@ -2,7 +2,7 @@
 
 **Date :** 2026-12-22
 **Migration :** Oui : `Customers 0007_categorie_landing` (schéma public) et `pages 0006_sources_du_reseau` (tous les lieux). Des choix seulement, aucun changement de table. `manage.py migrate_schemas`
-**Documentation :** Aucune page mise à jour : la page de doc du bloc Liste reste à compléter avec les deux sources du réseau.
+**Documentation :** https://doc.tibillet.coop/docs/creation-de-site-web-leger
 
 ## Résumé / Summary
 **Quoi / What :** nouvelle catégorie de lieu « Landing du réseau », et le wizard de création d'un lieu suit le domaine racine, quel que soit le tenant qui le porte. Sur la landing, la page `/federation/` montre tout le réseau et `/sitemap.xml` reste l'index des sitemaps du réseau. Le bloc Liste du CMS a deux sources de plus, pour tous les lieux : les lieux du réseau, et les prochains évènements du réseau. Un lieu y montre lui-même et son réseau, la landing montre tout TiBillet. Le reste est interne, sans effet visible tant qu'aucun lieu n'est la landing. / New "network landing" venue category; the onboarding wizard follows the root domain, whichever tenant owns it. The landing's `/federation/` page shows the whole network and `/sitemap.xml` stays the network sitemap index. The CMS list block gets two more sources, for every venue: network venues and network next events. A venue shows itself and its network, the landing shows the whole of TiBillet. The rest is internal, with no visible change until a venue is the landing.
@@ -40,6 +40,10 @@
 ![Les deux mêmes blocs sur un lieu ordinaire : ses voisins, et un bandeau court qui reste fixe](images/2026-12-22-landing-lieu-ordinaire/02-briques-sur-un-lieu.jpg)
 ![Après la bascule en dev : la landing répond sur le domaine racine](images/2026-12-22-landing-lieu-ordinaire/03-landing-sur-la-racine.jpg)
 ![Après la bascule en dev : l'explorer est la page fédération de la landing](images/2026-12-22-landing-lieu-ordinaire/04-explorer-de-la-landing.jpg)
+
+### Documentation
+Dans « Site web personnalisé », la liste automatique peut aussi montrer les lieux de votre réseau et leurs prochains évènements.
+/ In the custom website page, the automatic list can also show your network's venues and their next events.
 
 ---
 

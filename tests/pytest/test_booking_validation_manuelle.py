@@ -1003,6 +1003,38 @@ def test_la_fiche_admin_d_une_demande_affiche_le_panneau_valider_refuser(
     assert 'data-testid="booking-action-refuse"' in contenu
 
 
+def test_la_liste_admin_affiche_le_jour_et_les_heures_du_creneau(
+    lieu_et_stripe, admin_client
+):
+    """
+    La liste des réservations montre le créneau demandé, à l'heure du lieu.
+    / The bookings list shows the requested slot, in venue time.
+    """
+    from django.urls import reverse
+
+    location = creer_ressource_a_validation_manuelle()
+    personne = creer_utilisateur()
+    _est_cree, demande, _checkout_url = demander_le_creneau(location, personne)
+
+    reponse = admin_client.get(
+        reverse("staff_admin:booking_booking_changelist"),
+        {"status__exact": demande.status, "o": "-4"},
+    )
+
+    contenu = reponse.content.decode()
+    assert reponse.status_code == 200
+    assert personne.email in contenu
+
+    # La cellule du créneau porte les heures de début et de fin, à l'heure du lieu.
+    # Le format de l'heure dépend de la langue active : on le lit comme la page.
+    # / The slot cell holds start and end times, in venue time.
+    from django.utils.formats import date_format
+
+    heure_de_debut = date_format(demande.start_datetime_local(), "TIME_FORMAT")
+    heure_de_fin = date_format(demande.end_datetime_local(), "TIME_FORMAT")
+    assert f"{heure_de_debut} → {heure_de_fin}" in contenu
+
+
 def test_la_fiche_admin_d_une_reservation_payee_n_a_pas_de_panneau(
     lieu_et_stripe, admin_client
 ):

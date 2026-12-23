@@ -211,9 +211,11 @@ def test_demande_validee_par_l_admin_puis_payee_sur_stripe(
     # / The account shows the paid booking, without a "Pay" button.
     page.goto("/my_account/my_bookings/")
     page.wait_for_load_state("networkidle")
-    expect(page.locator("body")).to_contain_text(
-        re.compile(r"Payé par l'utilisateur|Paid by user")
-    )
+    # Le statut est cherché en texte exact : « payé » peut apparaître ailleurs dans la page.
+    # / Exact text: "paid" may appear elsewhere on the page.
+    expect(
+        page.get_by_text(re.compile(r"^\s*(Payé|Paid)\s*$")).first
+    ).to_be_visible()
     expect(page.locator(f'[data-testid="booking-pay-{booking["pk"]}"]')).to_have_count(
         0
     )
