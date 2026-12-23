@@ -141,19 +141,9 @@ class OnboardReadyMailerTests(TestCase):
 
     def test_onboard_ready_mailer_sends_email_with_admin_link(self):
         """
-        La task envoie un email contenant le lien admin du tenant.
-        Depuis 2026-05-16, le mail embarque un magic-link
-        (`/emailconfirmation/<token>?next=<signed>/admin/`) au lieu d'un
-        lien direct vers `/admin/`. En cas d'echec de generation
-        (get_or_create_user qui plante en test), la task fallback sur le
-        lien direct `/admin/`. On accepte donc les deux dans l'assertion.
-
-        / The task sends an email containing the tenant's admin URL.
-        Since 2026-05-16, the mail embeds a magic-link
-        (`/emailconfirmation/<token>?next=<signed>/admin/`) instead of a
-        direct `/admin/` link. On magic-link generation failure
-        (get_or_create_user raising in test), the task falls back to the
-        direct `/admin/` link. We accept either in the assertion.
+        La task envoie un email avec un lien `/emailconfirmation/<token>` : il connecte
+        l'admin sur son nouveau lieu, sans mot de passe ni code.
+        / The task sends an email whose link logs the admin in on the new venue.
         """
         from onboard.tasks import onboard_ready_mailer
 
@@ -174,16 +164,10 @@ class OnboardReadyMailerTests(TestCase):
         domain = self.primary_domain.domain
         self.assertIn(domain, sent.body)
 
-        # Le mail contient SOIT le magic-link `/emailconfirmation/` (cas
-        # nominal), SOIT le lien direct `/admin/` (fallback en cas d'echec).
-        # Les deux sont des "liens admin valides" — le test accepte les deux.
-        # / The mail contains EITHER the magic-link OR the direct admin
-        # link (fallback). Both are valid admin entries.
-        self.assertTrue(
-            "/emailconfirmation/" in sent.body or "/admin/" in sent.body,
-            f"Body must contain an admin link (magic-link or direct). "
-            f"Body excerpt: {sent.body[:300]!r}",
-        )
+        # Le lien direct `/admin/` est le secours de la task quand le compte n'a pas pu
+        # etre prepare : le trouver ici veut dire que cette preparation a echoue.
+        # / The direct `/admin/` link is the fallback used when account setup failed.
+        self.assertIn("/emailconfirmation/", sent.body)
 
         # Le nom de l'organisation apparait dans le sujet.
         # / Organisation name appears in the subject.

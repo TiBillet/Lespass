@@ -185,7 +185,12 @@ def onboard_ready_mailer(wc_uuid):
 
         # `send_mail=False` : l'utilisateur est deja confirme via OTP.
         # / `send_mail=False`: already confirmed via OTP.
-        admin_user = get_or_create_user(destinataire, send_mail=False)
+        # `tenant_context` est INDISPENSABLE : get_or_create_user rattache le compte au
+        # lieu courant, et cette tache tourne sur public, qui n'est pas un vrai lieu.
+        # / `tenant_context` is REQUIRED: the account is linked to the current venue,
+        # and this task runs on public, which is not a real venue.
+        with tenant_context(tenant):
+            admin_user = get_or_create_user(destinataire, send_mail=False)
         if admin_user is not None:
             admin_url = forge_admin_magic_link(
                 admin_user, tenant, next_path="/admin/",

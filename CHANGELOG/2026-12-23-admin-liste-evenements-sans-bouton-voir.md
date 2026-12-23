@@ -25,10 +25,8 @@ La colonne « Event start » devient « Date » : le début, puis la fin sur la 
 
 ### Documentation
 
-La fiche de détail d'un évènement s'ouvre maintenant depuis la fiche de l'évènement, avec le bouton « Voir le détail » : le texte est corrigé dans « Gérer les réservations » et « Créer un nouvel évènement de A à Z ».
-/ The detail page now opens from the event form: both pages are corrected.
-
-À refaire après la mise en production : la capture de la liste des évènements dans « Créer un nouvel évènement de A à Z » (§1).
+La fiche de détail d'un évènement s'ouvre maintenant depuis la fiche de l'évènement, avec le bouton « Voir le détail » : le texte est corrigé dans « Gérer les réservations » et « Créer un nouvel évènement de A à Z », et la capture de la liste est refaite.
+/ The detail page now opens from the event form: both pages are corrected, and the list screenshot is new.
 
 ---
 
