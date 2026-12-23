@@ -17,6 +17,11 @@
 | `Administration/admin_tenant.py` | `EventAdmin.save_model`, `EventAdmin._duplicate_event` et `EventResource.before_save_instance` remplissent `created_by` |
 | `tests/pytest/test_admin_auteur_evenement.py` | Nouveau : création, modification, duplication, import |
 
+### Documentation
+
+Dans « Créer un nouvel évènement de A à Z », la description de « Créé par » dit maintenant quelle adresse s'affiche : celle de la personne qui a créé, dupliqué, importé ou proposé l'évènement.
+/ The "Créé par" description now says whose email is shown.
+
 ---
 
 ## Comment tester (a la main) / Manual test

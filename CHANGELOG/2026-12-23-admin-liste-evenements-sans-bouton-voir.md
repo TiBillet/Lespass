@@ -23,6 +23,13 @@ La colonne « Event start » devient « Date » : le début, puis la fin sur la 
 ### Captures / Screenshots
 ![La liste des évènements : colonne « Date » avec le début et la fin sur deux lignes, sans bouton « Voir ».](images/2026-12-23-admin-liste-evenements-sans-bouton-voir/01-liste.jpg)
 
+### Documentation
+
+La fiche de détail d'un évènement s'ouvre maintenant depuis la fiche de l'évènement, avec le bouton « Voir le détail » : le texte est corrigé dans « Gérer les réservations » et « Créer un nouvel évènement de A à Z ».
+/ The detail page now opens from the event form: both pages are corrected.
+
+À refaire après la mise en production : la capture de la liste des évènements dans « Créer un nouvel évènement de A à Z » (§1).
+
 ---
 
 ## Comment tester (a la main) / Manual test
