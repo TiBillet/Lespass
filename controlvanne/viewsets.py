@@ -1503,16 +1503,16 @@ class KioskViewSet(viewsets.ViewSet):
         if refus:
             return refus
 
-        # fut_actif et ses tags sont affichés sur chaque vignette :
+        # fut_actif et ses caractéristiques sont affichés sur chaque vignette :
         # on les charge en une fois pour éviter une requête par tireuse.
-        # / fut_actif and its tags are shown on each thumbnail: load them at once.
+        # / fut_actif and its characteristics are shown on each thumbnail: load them at once.
         # Toutes les tireuses : une tireuse en maintenance doit rester visible
         # pour être remise en service depuis cette page.
         # / All taps: a tap in maintenance stays visible to be put back in service.
         toutes_les_tireuses = (
             TireuseBec.objects.all()
             .select_related("fut_actif")
-            .prefetch_related("fut_actif__tag")
+            .prefetch_related("fut_actif__caracteristiques_du_fut")
             .order_by("nom_tireuse")
         )
 
@@ -1554,7 +1554,9 @@ class KioskViewSet(viewsets.ViewSet):
             return HttpResponseForbidden("Not authenticated for kiosk.")
 
         tireuse = get_object_or_404(
-            TireuseBec.objects.select_related("fut_actif").prefetch_related("fut_actif__tag"),
+            TireuseBec.objects.select_related("fut_actif").prefetch_related(
+                "fut_actif__caracteristiques_du_fut"
+            ),
             uuid=pk,
         )
         config = Configuration.get_solo()

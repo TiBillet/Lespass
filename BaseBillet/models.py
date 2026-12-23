@@ -1919,8 +1919,9 @@ class FutProductManager(models.Manager):
 class FutProduct(Product):
     """Proxy pour afficher uniquement les produits fut (tireuses) dans l'admin.
     Proxy to display only keg products in admin.
-    Les infos biere (brasseur, type, degre) vont dans long_description.
-    Beer info (brewer, type, ABV) goes in long_description.
+    La brasserie va dans short_description. Le type, le degre, etc. sont des
+    CaracteristiqueDuFut (controlvanne/models.py), affichees sur l'ecran de la tireuse.
+    Brewery goes in short_description. Type, ABV, etc. are CaracteristiqueDuFut rows.
     Meme table, zero migration."""
 
     objects = FutProductManager()

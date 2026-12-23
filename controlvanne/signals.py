@@ -41,7 +41,7 @@ def demander_rechargement_des_kiosks(tireuse):
 
     LOCALISATION : controlvanne/signals.py
 
-    POURQUOI : la fiche de la bière (nom, description, étiquette, tags, prix,
+    POURQUOI : la fiche de la bière (nom, description, étiquette, pastilles, prix,
     couleur d'accent) est rendue UNE FOIS par le serveur (kiosk_detail.html).
     Les messages WebSocket ne mettent à jour que l'état (carte posée, volume,
     solde). Quand le fût change, il faut donc recharger la page entière.
@@ -50,9 +50,9 @@ def demander_rechargement_des_kiosks(tireuse):
 
     Le message {"kiosk_reload": true} est lu par ecran_tireuse.js.
     Il part à la fin de la transaction (on_commit) : l'admin enregistre le fût,
-    ses tags et ses tarifs dans la même transaction, et la page rechargée doit
+    ses caractéristiques et ses tarifs dans la même transaction, et la page rechargée doit
     voir la version finale.
-    / Sent on commit so the reloaded page sees the final keg, tags and prices.
+    / Sent on commit so the reloaded page sees the final keg, chips and prices.
 
     :param tireuse: TireuseBec
     """
@@ -282,7 +282,7 @@ def tireusebec_post_save(sender, instance, created, **kwargs):
 
 def recharger_les_kiosks_du_fut(sender, instance, created, **kwargs):
     """
-    Un fût modifié (nom, couleur, description, étiquette, tags, tarifs) :
+    Un fût modifié (nom, couleur, description, étiquette, pastilles, tarifs) :
     les kiosks des tireuses qui le servent rechargent leur page.
     / A modified keg: kiosks of the taps serving it reload their page.
 

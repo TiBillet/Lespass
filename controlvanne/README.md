@@ -58,7 +58,7 @@ controlvanne/
     controlvanne/partial/etapes/*.html          Etapes : veille, service, fin, refus, rincage, maintenance, etalonnage, retirer
     controlvanne/partial/panneau_gerant.html    Panneau de controle d'une tireuse (admin du lieu)
     controlvanne/partial/tireuse_vignette.html  Vignette d'une tireuse (liste)
-    controlvanne/partial/biere_pastilles.html   Pastilles de la biere (tags du fut)
+    controlvanne/partial/biere_pastilles.html   Pastilles de la biere (CaracteristiqueDuFut)
     controlvanne/partial/tireuse_pied.html      Mention legale + signature
     admin/date_range_filter.html    Filtre plage de dates admin
 
