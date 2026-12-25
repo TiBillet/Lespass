@@ -103,9 +103,12 @@ class ExportToutSelectionnerParLesFiltresMixin:
 
 class FondParJourMixin:
     """
-    Donne le même fond aux lignes d'un même jour, dans une liste de l'admin.
-    Le fond change à chaque nouveau jour : coloré, neutre, coloré, neutre...
-    / Rows of the same day share a background, which flips on each new day.
+    Colore les lignes qui partagent leur jour avec une autre ligne, dans une liste de l'admin.
+    Une ligne seule dans sa journée n'est pas colorée ("seul").
+    Deux pastels ("pastel_1", "pastel_2") se relaient d'un groupe au suivant : deux
+    journées chargées qui se suivent restent distinctes.
+    / Colours rows sharing their day with another row; a lone row stays plain.
+    Two pastels take turns, so that consecutive busy days stay distinct.
 
     LOCALISATION : Administration/admin/mixins.py
 
@@ -133,17 +136,27 @@ class FondParJourMixin:
         if premier_champ_du_tri != self.champ_du_jour:
             return liste
 
-        jour_precedent = None
-        fond_du_jour = "neutre"
+        # 1. Ranger les lignes de la page par jour.
+        # / 1. Group the page's rows by day.
+        objets_par_jour = {}
         for objet in liste.result_list:
             # localtime, comme la colonne de date : le fond suit le jour AFFICHÉ,
             # pas le jour en UTC de la base.
             # / localtime, like the date column: the background follows the DISPLAYED day.
             jour_de_l_objet = timezone.localtime(getattr(objet, self.champ_du_jour)).date()
-            if jour_de_l_objet != jour_precedent:
-                fond_du_jour = "neutre" if fond_du_jour == "colore" else "colore"
-                jour_precedent = jour_de_l_objet
-            objet.fond_du_jour = fond_du_jour
+            objets_par_jour.setdefault(jour_de_l_objet, []).append(objet)
+
+        # 2. Colorer seulement les jours qui ont plusieurs lignes.
+        # / 2. Colour only the days holding several rows.
+        prochain_pastel = "pastel_1"
+        for objets_du_jour in objets_par_jour.values():
+            if len(objets_du_jour) == 1:
+                objets_du_jour[0].fond_du_jour = "seul"
+                continue
+
+            for objet in objets_du_jour:
+                objet.fond_du_jour = prochain_pastel
+            prochain_pastel = "pastel_2" if prochain_pastel == "pastel_1" else "pastel_1"
 
         return liste
 

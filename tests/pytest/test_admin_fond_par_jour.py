@@ -83,7 +83,26 @@ def test_les_evenements_du_meme_jour_ont_le_meme_fond(tenant, admin_client):
         reverse("staff_admin:BaseBillet_event_changelist"), {"q": prefixe}
     )
 
-    assert fonds_affiches(reponse) == ["colore", "colore", "neutre"]
+    assert fonds_affiches(reponse) == ["pastel_1", "pastel_1", "seul"]
+
+
+def test_deux_journees_chargees_qui_se_suivent_ont_deux_pastels(tenant, admin_client):
+    from BaseBillet.models import Event
+
+    prefixe = f"Fond {uuid4()}"
+    with tenant_context(tenant):
+        for jour in (5, 6):
+            for heure in (10, 20):
+                Event.objects.create(
+                    name=f"{prefixe} {jour} {heure}",
+                    datetime=a_l_heure_affichee(2035, 3, jour, heure),
+                )
+
+    reponse = admin_client.get(
+        reverse("staff_admin:BaseBillet_event_changelist"), {"q": prefixe}
+    )
+
+    assert fonds_affiches(reponse) == ["pastel_1", "pastel_1", "pastel_2", "pastel_2"]
 
 
 def test_pas_de_fond_par_jour_quand_la_liste_est_triee_par_nom(tenant, admin_client):
@@ -138,4 +157,4 @@ def test_les_reservations_sont_triees_par_creneau_avec_un_fond_par_jour(
         if reservation.resource_id == ressource.pk
     ]
     assert debuts_affiches == ["07 10", "05 14", "05 10"]
-    assert fonds_affiches(reponse) == ["colore", "neutre", "neutre"]
+    assert fonds_affiches(reponse) == ["seul", "pastel_1", "pastel_1"]

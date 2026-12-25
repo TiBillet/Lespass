@@ -1,27 +1,23 @@
 <!--
-FOND PAR JOUR D'UNE LISTE DE L'ADMIN
-/ One background per day in an admin list
+FOND DES LIGNES QUI PARTAGENT LEUR JOUR, DANS UNE LISTE DE L'ADMIN
+/ Background of rows sharing their day, in an admin list
 
 LOCALISATION : Administration/templates/admin/fond_par_jour/list_before.html
 
 Inclus par FondParJourMixin (Administration/admin/mixins.py, list_before_template).
-La colonne de date de chaque ligne porte data-fond-du-jour="colore" ou "neutre".
-Le fond change à chaque nouveau jour : les lignes du même jour forment un bloc.
-Sans cet attribut (liste triée autrement), les lignes gardent le fond d'Unfold.
+La colonne de date de chaque ligne porte data-fond-du-jour :
+- "pastel_1" ou "pastel_2" : plusieurs lignes ce jour-là, fond pastel ;
+- "seul" : une seule ligne ce jour-là, pas de fond (ni le gris alterné d'Unfold) ;
+- vide : la liste est triée autrement, le fond d'Unfold reste.
 La couleur n'est jamais seule à porter l'information : la date est écrite sur la ligne.
-/ The date column carries the attribute; the background flips on each new day.
-Without it (other sort), rows keep Unfold's background.
+/ The date column carries the attribute: pastel = shared day, "seul" = lone row, no
+background, empty = other sort, Unfold's background stays.
 -->
 <style>
-    #result_list tbody:has([data-fond-du-jour="colore"]) {
-        background-color: var(--color-primary-100);
-    }
+    #result_list tbody:has([data-fond-du-jour="pastel_1"]) { background-color: #f2faf6; }
+    #result_list tbody:has([data-fond-du-jour="pastel_2"]) { background-color: #f3f7fd; }
+    #result_list tbody:has([data-fond-du-jour="seul"]) { background-color: transparent; }
 
-    #result_list tbody:has([data-fond-du-jour="neutre"]) {
-        background-color: transparent;
-    }
-
-    .dark #result_list tbody:has([data-fond-du-jour="colore"]) {
-        background-color: var(--color-primary-950);
-    }
+    .dark #result_list tbody:has([data-fond-du-jour="pastel_1"]) { background-color: #16211b; }
+    .dark #result_list tbody:has([data-fond-du-jour="pastel_2"]) { background-color: #1a2029; }
 </style>
