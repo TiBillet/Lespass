@@ -3301,10 +3301,9 @@ class Event(models.Model):
         LOCALISATION : BaseBillet/models.py
 
         Appelee automatiquement par les ModelForm (admin Unfold : EventForm).
-        Les serializers DRF ne l'appellent PAS. Les API ont donc leur propre
+        Les serializers DRF ne l'appellent PAS. L'API v2 a donc sa propre
         verification, avec le meme message :
         - api_v2/serializers.py : EventCreateSerializer.validate
-        - ApiBillet/serializers.py : EventWriteSerializer.validate
         Une fin egale au debut est acceptee.
         """
         super().clean()

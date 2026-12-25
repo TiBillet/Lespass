@@ -4,10 +4,9 @@ Tests : un evenement ne peut pas finir avant d'avoir commence.
 
 LOCALISATION : tests/pytest/test_event_fin_avant_debut.py
 
-La regle est verifiee a trois endroits :
+La regle est verifiee a deux endroits :
 - Event.clean() (BaseBillet/models.py) -> utilise par l'admin (EventForm).
 - EventCreateSerializer.validate (api_v2/serializers.py) -> API v2.
-- EventWriteSerializer.validate (ApiBillet/serializers.py) -> API v1, creation et modification.
 
 Les tests appellent directement le modele, le formulaire et les serializers.
 Rien n'est enregistre en base.
@@ -170,69 +169,6 @@ def test_api_v2_accepte_une_fin_apres_le_debut(tenant):
                 "startDate": DEBUT_DE_L_EVENEMENT.isoformat(),
                 "endDate": FIN_APRES_LE_DEBUT.isoformat(),
             }
-        )
-        serializer_valide = serializer.is_valid()
-
-    assert serializer_valide, serializer.errors
-
-
-# --- API v1 : EventWriteSerializer ---
-
-
-def test_api_v1_creation_refuse_une_fin_avant_le_debut(tenant):
-    from ApiBillet.serializers import EventWriteSerializer
-
-    with tenant_context(tenant):
-        serializer = EventWriteSerializer(
-            data={
-                "name": "Test API v1 fin avant debut",
-                "startDate": DEBUT_DE_L_EVENEMENT.isoformat(),
-                "endDate": FIN_AVANT_LE_DEBUT.isoformat(),
-            }
-        )
-        serializer_valide = serializer.is_valid()
-
-    assert not serializer_valide
-    assert "endDate" in serializer.errors
-
-
-def test_api_v1_modification_partielle_compare_avec_le_debut_enregistre(tenant):
-    """
-    Modification partielle : seule la fin est envoyee. Le debut vient de l'evenement existant.
-    / Partial update: only the end is sent. The start comes from the existing event.
-    """
-    from ApiBillet.serializers import EventWriteSerializer
-    from BaseBillet.models import Event
-
-    with tenant_context(tenant):
-        evenement_existant = Event(
-            name="Test API v1 partiel", datetime=DEBUT_DE_L_EVENEMENT
-        )
-        serializer = EventWriteSerializer(
-            evenement_existant,
-            data={"endDate": FIN_AVANT_LE_DEBUT.isoformat()},
-            partial=True,
-        )
-        serializer_valide = serializer.is_valid()
-
-    assert not serializer_valide
-    assert "endDate" in serializer.errors
-
-
-def test_api_v1_modification_partielle_accepte_une_fin_apres_le_debut_enregistre(
-    tenant,
-):
-    from ApiBillet.serializers import EventWriteSerializer
-    from BaseBillet.models import Event
-
-    with tenant_context(tenant):
-        evenement_existant = Event(
-            name="Test API v1 partiel ok", datetime=DEBUT_DE_L_EVENEMENT
-        )
-        serializer = EventWriteSerializer(
-            evenement_existant,
-            data={"endDate": FIN_APRES_LE_DEBUT.isoformat()},
-            partial=True,
         )
         serializer_valide = serializer.is_valid()
 

@@ -1,5 +1,5 @@
 /* Hallmark · system: app Scan TiBillet · genre: utilitaire (terrain, nuit) · theme: studied-DNA (source: TECH_DOC/DESIGN/design-V2/da-tibillet v5.html)
- * paper: sable #f4ede0 (clair) / #141116 (sombre) · accent: letchi #fb4f7c (action) · display: Unbounded · text: Luciole
+ * paper: sable #f4ede0 · accent: letchi #fb4f7c (action) · display: Unbounded · text: Luciole
  * pre-emit critique: P5 H5 E4 S5 R4 V4
  */
 
@@ -19,7 +19,7 @@
    ORGANISATION DU FICHIER :
    1. Polices (fichiers locaux)
    2. Jetons : couleurs, textes, espaces, rayons, mouvements
-   3. Jetons du mode sombre
+   3. Mode clair seulement
    4. Base : page, titres, focus, texte cache
    5. Ecran : la coquille de chaque page
    6. Entete : lieu, evenement, etat du reseau
@@ -246,52 +246,19 @@
 
 
 /* ==========================================================================
-   3. JETONS DU MODE SOMBRE
-   / Dark mode tokens
+   3. MODE CLAIR SEULEMENT
+   / Light mode only
 
-   Le telephone choisit (reglage systeme). Les valeurs viennent de la
-   section 18 de la DA, mesurees sur le papier sombre #1f1a20.
-   Les aplats de marque ne changent pas : seuls les neutres et les textes
-   basculent sur leurs variantes claires.
-   / Follows the system setting. Brand flats stay the same.
+   L'app reste en clair, meme si le telephone est en mode sombre.
+   INDISPENSABLE pour la camera : elle est affichee DERRIERE la page. En mode
+   sombre, Chromium peint un fond opaque (#121212) derriere une page
+   transparente, et ce fond cache l'image de la camera.
+   « only » interdit aussi au navigateur d'assombrir la page de lui-meme.
+   / Required: in dark mode Chromium paints an opaque canvas that hides the camera.
    ========================================================================== */
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --couleur-fond-page: #141116;
-    --image-fond-page: url("../img/tibillet-volutes-fond-nuit.svg");  /* volutes a 0,06 */
-    --couleur-surface: #1f1a20;
-    --couleur-surface-creuse: #2a242b;
-    --couleur-fond-champ: #17141a;
-
-    --couleur-texte: #f4ede0;                    /* 14,7:1 sur #1f1a20 */
-    --couleur-texte-secondaire: #b3a2ae;         /* 7,1:1 */
-
-    --couleur-bordure-champ: #756371;            /* 3,1:1 */
-    --couleur-bordure-douce: #3a3138;
-
-    --couleur-focus: #f4ede0;
-
-    --couleur-secondaire-fond: transparent;
-    --couleur-secondaire-survol: #2a242b;
-    --couleur-secondaire-actif: #342c35;
-    --couleur-secondaire-bordure: #756371;
-
-    /* En sombre, un message garde le fond du bloc.
-       Le trait et le titre prennent la variante claire (7,1:1 environ).
-       / Dark messages: block background, light accent colour. */
-    --message-erreur-fond: #1f1a20;
-    --message-erreur-trait: #e68f8d;
-    --message-succes-fond: #1f1a20;
-    --message-succes-trait: #2dbf59;
-    --message-alerte-fond: #1f1a20;
-    --message-alerte-trait: #e9b322;             /* 8,9:1 */
-    --message-info-fond: #1f1a20;
-    --message-info-trait: #6daed7;
-
-    --reseau-hors-ligne-fond: #f4ede0;
-    --reseau-hors-ligne-texte: #17141a;
-  }
+:root {
+  color-scheme: only light;
 }
 
 
@@ -484,8 +451,8 @@ ol {
   width: 36px;
   height: 36px;
   border-radius: var(--rayon-pilule);
-  /* Pastille inversee : texte sur fond de texte. Reste visible en sombre.
-     / Inverted pill: stays visible in dark mode. */
+  /* Pastille inversee : texte sur fond de texte.
+     / Inverted pill. */
   background: var(--couleur-texte);
   color: var(--couleur-surface);
   font-family: var(--police-titre);
@@ -713,8 +680,8 @@ ol {
   background: var(--couleur-action-actif);
 }
 
-/* Secondaire : blanc (ou transparent en sombre), bordure visible a 3,5:1.
-   / Secondary: white (transparent in dark), 3.5:1 border. */
+/* Secondaire : blanc, bordure visible a 3,5:1.
+   / Secondary: white, 3.5:1 border. */
 .bouton--secondaire {
   background: var(--couleur-secondaire-fond);
   border-color: var(--couleur-secondaire-bordure);

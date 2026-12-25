@@ -25,9 +25,9 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
 from ApiBillet.permissions import TenantAdminApiPermission, TibilletUser, get_apikey_valid
-from ApiBillet.serializers import EventSerializer, EventWriteSerializer, PriceSerializer, ProductSerializer, \
+from ApiBillet.serializers import EventSerializer, PriceSerializer, ProductSerializer, \
     ConfigurationSerializer, TicketSerializer, \
-    OptionsSerializer, ProductCreateSerializer, EmailSerializer
+    OptionsSerializer, EmailSerializer
 from AuthBillet.models import HumanUser
 from AuthBillet.utils import get_or_create_user
 from BaseBillet.models import Event, Price, Product, Reservation, Configuration, Ticket, Paiement_stripe, \
@@ -153,6 +153,12 @@ class TarifBilletViewSet(DeprecatedV1Mixin, viewsets.ViewSet):
 
 
 class ProductViewSet(DeprecatedV1Mixin, viewsets.ViewSet):
+    """
+    Produits de l'API v1, en lecture seule. Pour écrire : /api/v2/products/.
+    / v1 products, read-only. To write: /api/v2/products/.
+
+    LOCALISATION : ApiBillet/views.py
+    """
 
     def retrieve(self, request, pk):
         product = get_object_or_404(Product, pk=pk)
@@ -166,22 +172,6 @@ class ProductViewSet(DeprecatedV1Mixin, viewsets.ViewSet):
             ),
             many=True, context={'request': request})
         return Response(serializer.data)
-
-    def create(self, request):
-        # Le sérializer de création prend des listes pour les options en M2M
-        serializer = ProductCreateSerializer(data=request.data)
-        if serializer.is_valid():
-            product = serializer.save()
-            if getattr(serializer, 'img_img', None):
-                product.img.save(serializer.img_name, serializer.img_img.fp)
-
-            # Le sérializer de création prend des listes pour les options en M2M
-            # On utilise le sérializer de liste pour le retour.
-            return Response(ProductSerializer(product).data, status=status.HTTP_201_CREATED)
-        for error in [serializer.errors[error][0] for error in serializer.errors]:
-            if error.code == "unique":
-                return Response(serializer.errors, status=status.HTTP_409_CONFLICT)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def get_permissions(self):
         return get_permission_Api_LR_Any_CU_Admin(self)
@@ -245,6 +235,12 @@ class EventsSlugViewSet(DeprecatedV1Mixin, viewsets.ViewSet):
 
 
 class EventsViewSet(DeprecatedV1Mixin, viewsets.ViewSet):
+    """
+    Évènements de l'API v1, en lecture seule. Pour écrire : /api/v2/events/.
+    / v1 events, read-only. To write: /api/v2/events/.
+
+    LOCALISATION : ApiBillet/views.py
+    """
     permission_classes = [permissions.AllowAny]
 
     def list(self, request):
@@ -318,59 +314,8 @@ class EventsViewSet(DeprecatedV1Mixin, viewsets.ViewSet):
         serializer = EventSerializer(event)
         return Response(serializer.data)
 
-    def create(self, request):
-        validator = EventWriteSerializer(data=request.data)
-        if validator.is_valid():
-            event = validator.save()
-            return Response(EventSerializer(event).data, status=status.HTTP_201_CREATED)
-        return Response(validator.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    def update(self, request, pk=None):
-        queryset = Event.objects.all().order_by('-datetime')
-        event = get_object_or_404(queryset, pk=pk)
-        partial = request.method.lower() == 'patch'
-        validator = EventWriteSerializer(event, data=request.data, partial=partial)
-        if validator.is_valid():
-            event = validator.save()
-            return Response(EventSerializer(event).data, status=status.HTTP_200_OK)
-        return Response(validator.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    def partial_update(self, request, pk=None):
-        return self.update(request, pk)
-
     def get_permissions(self):
         return get_permission_Api_LR_Any_CU_Admin(self)
-
-    """
-    def create(self, request):
-        serializer_create = EventCreateSerializer(data=request.data)
-        if serializer_create.is_valid():
-            # import ipdb; ipdb.set_trace()
-            event: Event = serializer_create.validated_data
-            serializer = EventSerializer(event)
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-        logger.error(f"EventsViewSet : {serializer_create.errors}")
-        return Response(serializer_create.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    def update(self, request, pk=None):
-        queryset = Event.objects.all().order_by('-datetime')
-        event = get_object_or_404(queryset, pk=pk)
-        serializer = EventSerializer(event, data=request.data, partial=True)
-        if serializer.is_valid(raise_exception=True):
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    def destroy(self, request, pk=None):
-        queryset = Event.objects.all().order_by('-datetime')
-        event = get_object_or_404(queryset, pk=pk)
-        event.delete()
-        return Response(('deleted'), status=status.HTTP_200_OK)
-
-    def get_permissions(self):
-        return get_permission_Api_LR_Any_CU_Admin(self)
-    """
 
 
 """

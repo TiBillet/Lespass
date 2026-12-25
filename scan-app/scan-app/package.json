@@ -1,7 +1,7 @@
 {
   "name": "coop.tibillet.scanqrcode",
   "displayName": "TiBillet Scan",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Application mobile de scan des billets TiBillet / TiBillet ticket scanning mobile app",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"

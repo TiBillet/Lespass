@@ -11,9 +11,9 @@ sauf pour les écarts listés et justifiés ici (section 12).
 
 | Fichier | Rôle |
 |---|---|
-| `scan-app/design/css/theme-tibillet.css` | Le thème complet : jetons, mode sombre, composants. |
+| `scan-app/design/css/theme-tibillet.css` | Le thème complet : jetons, composants. |
 | `scan-app/design/fonts/` | Luciole Regular et Bold, Unbounded variable, et leurs licences. |
-| `scan-app/design/img/` | Volutes (blanc, sable, nuit), logo blanc, 16 icônes SVG. |
+| `scan-app/design/img/` | Volutes (blanc, sable), logo blanc, 16 icônes SVG. |
 | `scan-app/design/maquettes/` | 10 écrans statiques + `index.html` qui les montre côte à côte. |
 | `scan-app/design/maquettes/revue.css` | Pour la revue seulement (faux flux caméra, grille d'index). Ne va pas dans l'app. |
 
@@ -56,7 +56,7 @@ Cinq principes en découlent. Ils passent avant tout effet visuel.
 | **CONSIGNE** (accepté avec une instruction) | Zanana `#e9b322`, plein écran | Encre `#17141a` | Triangle avec un point d'exclamation |
 | Action principale | Rose de la DA `#fb4f7c` | Encre | Bouton pilule |
 | Action qui efface (changer de lieu) | Rouge brique `#922220` | Blanc | Bouton pilule, libellé « Oui, … » |
-| Hors ligne (entête) | Encre pleine (papier en sombre) | Papier (encre en sombre) | Nuage barré + mot « Hors ligne » |
+| Hors ligne (entête) | Encre pleine | Papier | Nuage barré + mot « Hors ligne » |
 | En ligne (entête) | Fond vert pâle, trait `#155829` | `#155829` | Nuage coché + mot « En ligne » |
 | Neutre (blocs, listes) | Papier `#faf8f5` sur fond Sable `#f4ede0` | Encre | — |
 
@@ -123,25 +123,6 @@ Les petits libellés (« Titulaire », 15 px gras) sont en AA (4,5:1 dépassé).
 | Message alerte `#61490a` sur `#fbf2d9` | 7,63:1 | AAA |
 | Message info `#1f5172` sur `#e6f0f8` | 7,34:1 | AAA |
 | Blanc sur la carte Letchi `#ea3b69` (avec volutes) | 3,77:1 | AA texte large seulement : le texte de la carte fait 28 px |
-
-### Mode sombre (mesuré sur le papier sombre `#1f1a20`)
-
-| Couple | Ratio | Niveau |
-|---|---|---|
-| Texte `#f4ede0` | 14,70:1 | AAA |
-| Texte secondaire `#b3a2ae` | 7,09:1 | AAA |
-| Succès `#2dbf59` | 7,10:1 | AAA |
-| Erreur `#e68f8d` | 7,07:1 | AAA |
-| Alerte `#e9b322` | 8,91:1 | AAA |
-| Info `#6daed7` | 7,08:1 | AAA |
-| Texte sur champ `#17141a` | 15,66:1 | AAA |
-| Placeholder `#b3a2ae` sur champ | 7,55:1 | AAA |
-| Désactivé `#b3a2ae` sur `#2a242b` | 6,28:1 | AA (un bouton désactivé n'est pas soumis au seuil) |
-| Bordure de champ `#756371` sur le champ | 3,28:1 | non textuel, passe 3:1 |
-| Bouton principal `#fb4f7c` contre la surface sombre | 5,31:1 | non textuel, passe 3:1 |
-
-Les aplats du résultat de scan et le bouton principal ne changent pas en sombre (règle de la
-DA : les aplats de marque restent identiques). Leurs ratios sont donc ceux du mode clair.
 
 ---
 
@@ -216,7 +197,7 @@ Sur l'écran des événements et sur « Changer de lieu », la ligne 2 n'existe 
 ### Pastille réseau
 
 Toujours une icône et un mot. « En ligne » : fond vert pâle, trait vert foncé, nuage coché.
-« Hors ligne » : encre pleine (inversée en sombre), nuage barré. L'état hors ligne est le
+« Hors ligne » : encre pleine, nuage barré. L'état hors ligne est le
 plus voyant des deux, parce que c'est lui qui change le comportement de l'app.
 
 ### Boutons
@@ -235,7 +216,7 @@ Pilule, Luciole gras 19 px, jamais Unbounded. Un seul bouton principal par écra
 | `bouton-icone` | Rond, 48 px, une icône, toujours un `aria-label`. |
 | `groupe-boutons` | Deux boutons côte à côte, même hauteur. |
 
-États : survol, `:focus-visible` (contour 3 px encre, ou papier en sombre, à 2 px), actif
+États : survol, `:focus-visible` (contour 3 px encre, à 2 px), actif
 (descend de 1 px), `disabled` / `aria-disabled="true"` (lisible, gris chaud), chargement
 (`aria-busy="true"` : un anneau tourne devant le libellé ; le JS pose aussi `disabled`).
 
@@ -357,22 +338,15 @@ posée sur une pastille encre, lisible sur n'importe quelle image. En dessous,
 
 ---
 
-## 7. Mode sombre
+## 7. Mode clair seulement
 
-Le thème suit le réglage du téléphone (`prefers-color-scheme: dark`). Les valeurs viennent
-de la section 18 de la DA (« propositions calculées, à valider ») :
+L'app n'a pas de mode sombre. Elle reste en clair, même si le téléphone est en sombre.
+La caméra est affichée derrière la page : en mode sombre, Chromium peint un fond opaque
+`#121212` derrière une page transparente, et ce fond cache la caméra.
 
-- fond de page `#141116` avec les volutes brun-sable à 0,06 (`tibillet-volutes-fond-nuit.svg`,
-  copie du fichier sable avec l'opacité changée, comme le prévoit `README-volutes.md`) ;
-- blocs `#1f1a20`, texte sable `#f4ede0`, texte secondaire `#b3a2ae` ;
-- bordures de champ `#756371`, anneau de focus `#f4ede0` ;
-- messages : fond du bloc, trait et titre dans la variante claire de chaque couleur ;
-- boutons secondaires transparents avec bordure `#756371` ;
-- les aplats du résultat de scan, la carte Letchi et le bouton principal ne changent pas.
-
-Le choix manuel (« puis le choix de la personne », DA §18) n'est pas fait en V1.2 : un
-bouton de thème demanderait du JS et un réglage enregistré. À ajouter plus tard si les
-bénévoles le demandent.
+Trois réglages vont ensemble : le thème Android `Theme.AppCompat.Light.NoActionBar`
+(`config.xml`), la balise `<meta name="color-scheme" content="light">` de chaque page, et
+`color-scheme: only light` dans le thème CSS (section 3).
 
 ---
 
@@ -380,8 +354,7 @@ bénévoles le demandent.
 
 | Où | Fichier | Opacité | Fond derrière |
 |---|---|---|---|
-| Fond de page, mode clair | `tibillet-volutes-fond-sable.svg` | 0,04 (dans le fichier) | Sable `#f4ede0` |
-| Fond de page, mode sombre | `tibillet-volutes-fond-nuit.svg` | 0,06 (dans le fichier) | `#141116` |
+| Fond de page | `tibillet-volutes-fond-sable.svg` | 0,04 (dans le fichier) | Sable `#f4ede0` |
 | Carte de marque (accueil) | `tibillet-volutes-blanc.svg` | 0,04 (CSS) | Letchi `#ea3b69` |
 | Résultat de scan (vert, rouge, jaune) | `tibillet-volutes-blanc.svg` | 0,04 (CSS) | l'aplat |
 
@@ -455,8 +428,8 @@ portent cette CSP et s'affichent sans aucune violation.
 - Utiliser le placeholder comme libellé.
 - Ajouter une troisième police, mettre Unbounded dans un paragraphe ou un bouton.
 - Poser du texte blanc sur Zanana (1,9:1) ou en petit sur Letchi (3,8:1).
-- Mettre des volutes sur un bloc papier, ou monter le fond de page au-dessus de 0,04 (0,06
-  en sombre) : il devient du papier peint.
+- Mettre des volutes sur un bloc papier, ou monter le fond de page au-dessus de 0,04 :
+  il devient du papier peint.
 - Charger une police ou une image depuis Internet.
 - Écrire une couleur en dur hors du bloc de jetons : ajouter un jeton nommé.
 - Animer autre chose que l'opacité et la position, ou animer quand le système demande moins
@@ -477,7 +450,7 @@ portent cette CSP et s'affichent sans aucune violation.
 | Bouton secondaire avec bordure `#ded7cd` (DA) | Écart | 1,4:1, le bouton disparaît la nuit. Bordure des champs `#988264` (3,5:1) à la place. |
 | Boutons de 38 px de la DA | Écart | Terrain et gants : 56 px (principal) et 48 px (ligne). Police à 19 px, comme le bouton AAA de la DA. |
 | Nom barré pour un billet annulé ou non payé | Écarté | Rend le nom difficile à lire, alors que le portier doit le retrouver. Le badge dit déjà pourquoi. |
-| Bouton de thème clair/sombre | Reporté | Demande du JS et un réglage enregistré ; le réglage du système suffit pour la V1.2. |
+| Mode sombre | Retiré en 1.2.2 | Il cachait la caméra (section 7), et le mode clair suffit. |
 | `aspect-ratio`, `:has()`, `inset` | Évités | Pour rester compatible avec les WebView un peu anciennes (Sunmi). |
 
 ---
@@ -485,7 +458,7 @@ portent cette CSP et s'affichent sans aucune violation.
 ## 13. Ce qui n'a pas été vérifié
 
 - **Aucun essai sur un vrai téléphone ni sur un Sunmi.** Les maquettes ont été rendues par
-  Chromium (Playwright) à 360 × 780, en clair et en sombre. `gap` en flexbox n'existe qu'à
+  Chromium (Playwright) à 360 × 780. `gap` en flexbox n'existe qu'à
   partir de Chromium 84 : pour une WebView plus ancienne, l'app pose la classe
   `sans-gap-flex` sur `<html>` (`www/js/index.js`) et le thème espace les éléments avec des
   marges (`www/css/theme-tibillet.css`, section 19). `mask-image` est utilisé avec son
@@ -497,5 +470,5 @@ portent cette CSP et s'affichent sans aucune violation.
 - Le poids des volutes SVG en fond (26 Ko, avec métadonnées C2PA) sur un téléphone lent.
 - La transparence de la page au-dessus de la caméra avec le plugin QRScanner réel.
 - Les sons distincts (succès, refus, consigne) : hors du périmètre du thème.
-- Les valeurs du mode sombre et des couleurs de message sont des propositions calculées de
+- Les couleurs de message sont des propositions calculées de
   la DA, pas encore validées par le mainteneur.

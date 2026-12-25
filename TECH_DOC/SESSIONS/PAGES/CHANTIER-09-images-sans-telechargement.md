@@ -1,6 +1,6 @@
 # Chantier 09 — API v2 pages : les images s'envoient, le serveur ne télécharge plus rien
 
-**Statut :** codé le 2026-11-07 (non commité), spec relue par Fable
+**Statut :** commité le 2026-11-07 (`f11462bf0`), spec relue par Fable. Suite API v1 codée le 2026-12-25 (non commitée)
 **Date :** 2026-11-07
 **Hub :** [INDEX.md](./INDEX.md)
 **Origine :** bug « PATCH bloc avec `image` en JSON ignoré » (corrigé le 2026-11-07 :
@@ -344,3 +344,8 @@ mainteneur (d'autres agents utilisent la même base).
   le catalogue réel (8 types + affichages ; anciens types, champs disparus et `est_blog`
   retirés). Les 12 exemples JSON de la doc créés pour de vrai (transaction annulée) : OK.
   `evals/evals.json` du skill : l'éval n'attend plus d'images téléchargées par URL.
+- 2026-12-25 : suite pour l'API v1. Ce chantier ne couvrait que les pages de l'API v2 :
+  `get_img_from_url` (`ApiBillet/serializers.py`) téléchargeait encore une URL donnée par le
+  client, à l'écriture des évènements et des produits (signalé par la PR GitHub 550).
+  L'écriture v1 de ces deux ressources est supprimée, les lectures restent. Détail :
+  `CHANGELOG/2026-12-25-api-v1-ecriture-events-products-supprimee.md`.

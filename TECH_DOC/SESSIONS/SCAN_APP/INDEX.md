@@ -23,7 +23,7 @@ Point d'entrée pour tout agent qui travaille sur l'application de scan des bill
 |---|---|---|---|
 | — | Recherche lente (#517) : clé privée chargée une fois par requête, recherche après la frappe | Livré en 1.1.2 (2026-12-07) | `CHANGELOG/2026-12-07-scan-recherche-lente.md` |
 | 01 | V1.2 : sécurité, blocages, lisibilité, issues #534 #536 #537 #538 #539, hors ligne réparé | Commité (cc11bf06, branche `scan-app`, pas encore fusionnée dans PreProd ni main). pytest scan 113 verts, E2E `make e2e scan` 39 verts, testé dans Chrome via le banc. Pré-release `scan-v1.2.0-beta.1` publiée le 2026-12-08, à tester sur téléphone. Reste : fusion et déploiement du serveur, tests sur téléphone et Sunmi, traduction d'une chaîne de l'admin, puis passage en stable (release `scan-v1.2.0`, lien de `list_before.html`, QR et liens de la doc Docs) | [REVIEW-2026-12-08.md](REVIEW-2026-12-08.md), [SPEC-V1.2.md](SPEC-V1.2.md), CHANGELOG `2026-12-08-scan-*` |
-| 02 | D.A. de l'app (#532) : charte, thème `scan-app/design/css/theme-tibillet.css`, maquettes `scan-app/design/maquettes/` | Branchée dans l'app 1.2 (clair et sombre, repli Chromium < 84) | [DESIGN-V1.2.md](DESIGN-V1.2.md) |
+| 02 | D.A. de l'app (#532) : charte, thème `scan-app/design/css/theme-tibillet.css`, maquettes `scan-app/design/maquettes/` | Branchée dans l'app 1.2 (mode clair seulement depuis la 1.2.2, repli Chromium < 84) | [DESIGN-V1.2.md](DESIGN-V1.2.md) |
 
 ## Prochains chantiers (décidés, pas planifiés)
 

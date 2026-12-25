@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<widget id="coop.tibillet.scanqrcode" version="1.2.1" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+<widget id="coop.tibillet.scanqrcode" version="1.2.2" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
     <name>TiBillet Scan</name>
     <description>An app for scanning ticket in TiBillet</description>
     <author email="contact@codecommun.coop" href="https://codecommun.coop/">
@@ -23,11 +23,12 @@
     <preference name="scheme" value="http" />
     <preference name="hostname" value="localhost" />
 
-    <!-- Thème Android « DayNight » : la WebView suit le réglage clair / sombre du
-         téléphone, et prefers-color-scheme marche dans les pages (cible SDK 33 et plus).
-         Sans lui, l'app reste toujours en clair.
-         / DayNight theme so prefers-color-scheme follows the phone setting. -->
-    <preference name="AndroidPostSplashScreenTheme" value="@style/Theme.AppCompat.DayNight.NoActionBar" />
+    <!-- Thème Android clair : l'app reste en clair, même si le téléphone est en sombre.
+         NE PAS RETIRER : sans cette ligne, Cordova pose Theme.AppCompat.NoActionBar, qui
+         est un thème sombre. La WebView passerait en sombre et pourrait cacher la caméra
+         (voir www/css/theme-tibillet.css, section 3).
+         / Light theme on purpose: Cordova's default theme is dark. -->
+    <preference name="AndroidPostSplashScreenTheme" value="@style/Theme.AppCompat.Light.NoActionBar" />
     <preference name="GradlePluginGoogleServicesEnabled" value="false" />
     <preference name="SplashScreen" value="none" />
     <preference name="SplashScreenDelay" value="0" />
