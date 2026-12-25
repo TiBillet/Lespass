@@ -23,6 +23,13 @@
 ### Captures / Screenshots
 ![Liste des événements : un pastel par journée partagée](images/2026-12-23-admin-fond-par-jour/01-liste-evenements.jpg)
 
+### Documentation
+
+La page explique le nouveau tri par **Créneau** de la liste des réservations, comment revenir aux dernières réservations reçues, et le fond pastel des réservations du même jour.
+/ The page explains the new sort by slot, how to get back to the latest bookings, and the pastel background for same-day bookings.
+
+Reste à faire : refaire la capture de la liste des réservations.
+
 ---
 
 ## Comment tester (a la main) / Manual test
