@@ -56,7 +56,7 @@ from AuthBillet.utils import get_or_create_user, get_client_ip
 from fedow_core.exceptions import CarteIntrouvable
 from AuthBillet.views import activate
 from BaseBillet.models import Configuration, Ticket, Product, Event, Tag, Paiement_stripe, Membership, Reservation, \
-    FormbricksConfig, FormbricksForms, FederatedPlace, Carrousel, LigneArticle, \
+    FederatedPlace, Carrousel, LigneArticle, \
     Price, PaymentMethod, PostalAddress, SaleOrigin, ProductFormField, GhostConfig, BrevoConfig, \
     FederationConfiguration, MembershipProduct, DemandeDePaiement
 from BaseBillet.tasks import create_membership_invoice_pdf, send_membership_invoice_to_email, \

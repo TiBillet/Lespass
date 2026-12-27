@@ -839,20 +839,6 @@ class Configuration(SingletonModel):
     # NEW V2 END
     currency_code = models.CharField(max_length=3, default="EUR", verbose_name=_("Code devise"))
 
-    # Jeton secret placé dans l'adresse du webhook OFN (CoopCircuit) :
-    # api/webhooks/ofn/<jeton>/. OFN ne signe pas ses webhooks, c'est donc ce jeton
-    # qui prouve que l'appel vient bien du compte OFN du lieu.
-    # Vide = le webhook est désactivé pour ce lieu.
-    # / Secret token in the OFN webhook address. OFN does not sign its webhooks,
-    # so this token proves the call comes from the venue's OFN account.
-    # Empty = the webhook is off for this venue.
-    jeton_webhook_ofn = models.UUIDField(
-        null=True,
-        blank=True,
-        verbose_name=_("Jeton du webhook OFN"),
-        help_text=_("Vide = webhook OFN désactivé pour ce lieu."),
-    )
-
     # Texte par défaut du mail d'adhésion, pour tout le lieu.
     # Un produit d'adhésion peut avoir son propre texte (Product, même nom de champ).
     # Dans ce cas, c'est le texte du produit qui part, et celui-ci n'est pas envoyé.

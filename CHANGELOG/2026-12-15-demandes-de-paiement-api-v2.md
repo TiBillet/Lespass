@@ -1,7 +1,7 @@
 # Demandes de paiement par l'API v2 / Payment requests through API v2
 
 **Date :** 2026-12-15
-**Migration :** Oui — `BaseBillet/migrations/0258_demandes_de_paiement.py` (nouveau modèle `DemandeDePaiement`,
+**Migration :** Oui — `BaseBillet/migrations/0267_demandes_de_paiement.py` (nouveau modèle `DemandeDePaiement`,
 nouveau droit `ExternalApiKey.payment_request`). TENANT_APP :
 `docker exec lespass_django poetry run python manage.py migrate_schemas --executor=multiprocessing`
 
@@ -37,7 +37,7 @@ Conception détaillée : `CONCEPTION_DEV.md` (racine du dépôt).
 | `BaseBillet/models.py` | Modèle `DemandeDePaiement` (+ méthode `lien_de_paiement()` : lien de paiement QR), droit `ExternalApiKey.payment_request` |
 | `BaseBillet/services_vente.py` | Fonction partagée `creer_la_ligne_de_paiement_qrcode()` (sortie de `QrCodeScanPay.generate_qrcode`) |
 | `BaseBillet/views.py` | `QrCodeScanPay` : `generate_qrcode` appelle la fonction partagée ; `process_qrcode` et `valid_payment` refusent un autre compte que celui de la demande ; `_ecrire_la_vente_payee` passe la demande à `PaymentComplete` |
-| `BaseBillet/migrations/0258_demandes_de_paiement.py` | Migration du modèle et du droit |
+| `BaseBillet/migrations/0267_demandes_de_paiement.py` | Migration du modèle et du droit |
 | `BaseBillet/tasks.py` | Tâche `envoyer_la_demande_de_paiement` : compte du client, e-mail « Payer maintenant », `date_envoi` |
 | `ApiBillet/permissions.py` | `verify_api_key` : vérifie une clé donnée, que la clé vienne de l'en-tête ou de l'adresse |
 | `api_v2/permissions.py` | `CleApiDansLAdresse` : permission de l'adresse avec clé |
