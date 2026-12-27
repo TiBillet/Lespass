@@ -3259,7 +3259,7 @@ class Command(BaseCommand):
                                         return user
                                     # fallback: créer un user minimal via utilitaire
                                     try:
-                                        u = get_or_create_user(email=email)
+                                        u = get_or_create_user(email=email, send_mail=False)
                                         return u
                                     except Exception:
                                         return None
