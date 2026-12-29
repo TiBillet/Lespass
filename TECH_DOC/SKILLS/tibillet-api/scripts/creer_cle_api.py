@@ -25,11 +25,14 @@ import re
 import subprocess
 import sys
 
-# Permissions granulaires d'ExternalApiKey (cf. BaseBillet/models.py). `page` ouvre
-# les pages ET les blocs. / Granular ExternalApiKey permissions; `page` opens pages AND blocs.
+# Permissions granulaires d'ExternalApiKey (cf. BaseBillet/models.py). Chaque nom
+# est un champ booleen du modele : le script ecrit `<nom>=True`. `page` ouvre les
+# pages ET les blocs.
+# / Granular ExternalApiKey permissions. Each name is a boolean field of the model.
 PERMISSIONS_VALIDES = {
     "event", "product", "page", "membership",
     "reservation", "ticket", "wallet", "sale", "crowd", "volunteering",
+    "payment_request",
 }
 
 # Gabarit du code Django execute dans le conteneur. Les placeholders {..} sont
