@@ -81,7 +81,7 @@ def taches_demandees_pour(taches_demandees, nom_de_la_tache, reservation):
     "sorte_de_billet", [RESERVATION_GRATUITE, BILLET_PAYANT_A_ZERO_EURO]
 )
 def test_api_v2_reservation_gratuite_d_un_compte_non_active_est_validee(
-    lieu, api_client, auth_headers, sorte_de_billet
+    lieu, api_client, auth_headers, django_capture_on_commit_callbacks, sorte_de_billet
 ):
     """
     Par l'API v2, une réservation gratuite pour un email au compte non activé est
@@ -98,13 +98,16 @@ def test_api_v2_reservation_gratuite_d_un_compte_non_active_est_validee(
         evenement = creer_evenement_avec_tarif(prix="0.00")
     email = f"test+gratuite{identifiant_unique()}@mock.test"
 
-    reponse = creer_reservation_api(
-        api_client,
-        auth_headers,
-        str(evenement.evenement.uuid),
-        str(evenement.tarif.uuid),
-        email,
-    )
+    # Le webhook part après la validation en base : on exécute ces rappels.
+    # / The webhook is sent after the commit: run those callbacks.
+    with django_capture_on_commit_callbacks(execute=True):
+        reponse = creer_reservation_api(
+            api_client,
+            auth_headers,
+            str(evenement.evenement.uuid),
+            str(evenement.tarif.uuid),
+            email,
+        )
 
     assert reponse.status_code == 201, reponse.content[:300]
     compte = TibilletUser.objects.get(email=email)

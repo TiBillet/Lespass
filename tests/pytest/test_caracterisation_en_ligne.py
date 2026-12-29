@@ -365,12 +365,12 @@ def test_billets_directs_payes_statuts_et_taches(
     P1 : deux tarifs du même événement réservés sans panier, puis payés.
     Après le retour de Stripe : paiement validé (`V`), les deux lignes validées (`V`),
     réservation payée (`P`), trois billets actifs (`K`). Tâches demandées : l'envoi des
-    billets et le webhook de réservation tout de suite, puis l'envoi à l'ancien LaBoutik
-    une fois par ligne, après la validation en base.
+    billets tout de suite, puis, après la validation en base, l'envoi à l'ancien LaBoutik
+    une fois par ligne et le webhook de réservation.
     La réservation reste `P` : elle ne passe `V` que quand la tâche d'envoi des billets
     tourne, et elle est seulement demandée ici.
     / P1: two prices booked without cart, then paid. Payment and lines VALID, reservation
-    PAID, tickets NOT_SCANNED; mail + webhook tasks, then one LaBoutik sale per line.
+    PAID, tickets NOT_SCANNED. Mail task, then one LaBoutik sale per line and the webhook.
     """
     acheteur = creer_utilisateur()
     client = client_connecte(acheteur)
@@ -398,10 +398,10 @@ def test_billets_directs_payes_statuts_et_taches(
         "reservations": [Reservation.PAID],
         "billets": [Ticket.NOT_SCANNED, Ticket.NOT_SCANNED, Ticket.NOT_SCANNED],
         "taches": [
-            "webhook_reservation",
             "ticket_celery_mailer",
             "send_sale_to_laboutik",
             "send_sale_to_laboutik",
+            "webhook_reservation",
         ],
     }
     assert (
@@ -662,7 +662,7 @@ def test_paiement_reste_paye_puis_rejeu_repasse_les_avoirs_en_paye(
         "lignes": [LigneArticle.PAID, LigneArticle.VALID],
         "reservations": [Reservation.PAID],
         "billets": [Ticket.NOT_SCANNED],
-        "taches": ["webhook_reservation", "ticket_celery_mailer"],
+        "taches": ["ticket_celery_mailer", "webhook_reservation"],
     }
     assert (
         etat_metier(

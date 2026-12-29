@@ -20,7 +20,7 @@ Les numéros de ligne datent du 2026-10-20. Ils bougent : se fier d'abord au nom
 | D-POST | `/deconnexion/`, `/logout/` et `/admin/logout/` n'acceptent que le POST avec le jeton CSRF. Un GET reçoit une 405. (Spec AUTH §12, E2.) | **Fait** (commit `d3deb365`), 4 tests ajoutés, vus échouer par mutation. E2E et rendu V2 pas encore vérifiés (serveur arrêté) |
 | D-UX | « Se connecter » (navbar, footer) mène **directement** au guichet, sans passer par le panneau `#loginPanel`. Le panneau ne sert plus que lorsqu'une **action** demande d'être connecté (réserver, adhérer, panier, bénévolat). Il dit : « Pour vérifier que vous êtes un humain, connectez-vous pour réserver », puis un bouton mène au guichet | À faire, voir §4 |
 | D-SIMPLE | **Pas de formulaire email sur le lieu.** L'email et le code restent sur le guichet. On veut une UX plus agréable, pas plus de code ni de surface d'attaque | Tranché. L'idée du modal email sur le lieu (« D17 ») est abandonnée |
-| E1 | `on_commit` dans `reservation_paid` | **En attente**, voir §3.4 |
+| E1 | `on_commit` dans `reservation_paid` | **Fait pour le webhook** (2026-12-28, issue 555). Le mail des billets reste **en attente**, voir §3.4 |
 | RELECTURE-2 (2026-11-09) | Seconde relecture Fable (sécurité + UX). Faits : N-1 (plafond de codes faux par IP), I-1 (code hors journaux et Sentry), N-5, N-6, N-7, N-8, N-4, N-10, N-11, `/my_account/` → guichet. N-9 tombé (toast retiré). **N-3** en attente d'une vérification prod (lieux sans domaine principal). **N-2** fait : accord demandé à la première visite d'un lieu inconnu de `client_achat` (`/sso/continuer/`), décision du mainteneur. Toujours ouverts : I-2, I-3, I-4, M-1 à M-7, M-10, M-11 | Voir `CHANGELOG/2026-11-09-sso-relecture-fable-corrections.md` |
 | RELECTURE-3 (2026-11-11) | Troisième relecture Fable 5.2 (R-1 à R-9). **R-1 fait** : crowds réservé à `is_superuser or is_current_tenant_admin()`, `is_staff` banni de tout contrôle de droit (règle dans le skill djc). **N-1 retiré** : pas de plafond de codes faux par IP, il bloquait tout un wifi de festival (retour à la décision de CHANTIER-02). **R-2** (`/qr/link/` passe `email_valid=False` et coupe l'accès aux lieux) : prochain chantier, revoir `/qr/link/`. R-5 et R-9 acceptés tels quels. Ouverts : R-3 (`next` sans `/`), R-4 (robots et `nofollow` sur `/connexion/`), R-6 (domaine sur l'écran d'accord), R-8 (impasses : `/admin/` anonyme, wizard d'événement, 403 `/booking/`) | Voir `CHANGELOG/2026-11-11-crowds-droits-admin-is-staff.md` |
 | D-AVANT (2026-11-09, remplace D-TEXTE pour les boutons) | Anonyme : le bouton de réservation d'un événement et « Adhérer » d'une carte mènent **directement au guichet**, AVANT l'ouverture du formulaire (rien de saisi, rien de perdu), sans passer par `#loginPanel`. Retour : `?openbookingPanel=true` ou `/memberships/?open=<uuid>`. Le guichet prend l'habillage du skin du lieu | **Fait**, voir `CHANGELOG/2026-11-09-connexion-avant-le-formulaire.md` et `CHANGELOG/2026-11-09-guichet-habillage-du-lieu.md` |
@@ -142,7 +142,9 @@ Ce code ne sert plus qu'aux réservations `F` créées avant le chantier AUTH :
 
 ### 3.4 `reservation_paid` et `on_commit` (décision E1)
 
-`reservation_paid` tourne dans le **pre_save** de la réservation. `webhook_reservation.delay()` et `ticket_celery_mailer.delay()` partent hors `on_commit`.
+**Fait pour le webhook** (2026-12-28, issue 555). Il reste le mail des billets, `ticket_celery_mailer`.
+
+Constat d'origine : `reservation_paid` tourne dans le **pre_save** de la réservation. `webhook_reservation.delay()` et `ticket_celery_mailer.delay()` partent hors `on_commit`.
 
 - **API v2** (`with transaction.atomic()`) et **panier gratuit** (`atomic` SERIALIZABLE) : la réservation est encore dans le brouillon quand Celery la cherche.
   - `webhook_reservation` ne réessaie pas : `DoesNotExist`, et le **webhook est perdu**.
@@ -188,7 +190,7 @@ L'email et le code restent sur le guichet (D-SIMPLE). Le correctif I-4 (jeton `d
 
 1. **Petit et sans risque** : I-1, M-6, M-1, plus §3.1 et §3.2.
 2. **Guichet** : I-4 (jeton `demande`), puis D-UX (§4).
-3. **E1** (`on_commit`), sur feu vert.
+3. **E1** (`on_commit`) pour le mail des billets, sur feu vert.
 4. **I-3** (lien magique), en chantier à part.
 5. **I-2** (`__Host-`), avec la caisse, à un déploiement où une déconnexion générale ne gêne pas.
 6. Le reste des mineurs, au fil de l'eau.
