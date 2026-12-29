@@ -1,6 +1,6 @@
 # Demandes de paiement par l'API v2 / Payment requests through API v2
 
-**Date :** 2026-12-15
+**Date :** 2026-12-29
 **Migration :** Oui — `BaseBillet/migrations/0267_demandes_de_paiement.py` (nouveau modèle `DemandeDePaiement`,
 nouveau droit `ExternalApiKey.payment_request`). TENANT_APP :
 `docker exec lespass_django poetry run python manage.py migrate_schemas --executor=multiprocessing`
@@ -117,3 +117,148 @@ payer avec n'importe quel compte : rien ne change.
 
 ### Tests automatiques
 `make test ARGS="tests/pytest/test_api_v2_payment_requests.py tests/pytest/test_qrcode_demande_de_paiement.py"`
+
+---
+
+## Utiliser l'endpoint / Using the endpoint
+
+Pour tout outil qui peut envoyer un en-tête HTTP (Dolibarr, Paheko, un script…). OFN a son propre format : voir la
+section suivante.
+
+**1. Créer une clé API** avec le droit « Demandes de paiement » (admin du lieu, « Paramètres », onglet « Clés API »).
+La clé s'affiche une seule fois.
+
+**2. Envoyer la demande :**
+
+```bash
+curl -X POST https://<domaine du lieu>/api/v2/payment-requests/ \
+  -H "Authorization: Api-Key <clé>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "identifier": "FACT-2026-0042",
+    "description": "Votre commande chez Exemple",
+    "totalPaymentDue": {"price": "20.00", "priceCurrency": "EUR"},
+    "customer": {"email": "client@example.com"},
+    "sendEmail": false
+  }'
+```
+
+| Champ | Règle |
+|---|---|
+| `identifier` | Obligatoire, 50 caractères au plus. **Unique dans le lieu**, même entre deux outils : ajouter un préfixe par outil. |
+| `description` | Obligatoire, 255 caractères au plus. Repris dans l'e-mail. |
+| `totalPaymentDue.price` | Obligatoire, de 0.01 à 9999.99, deux décimales au plus. |
+| `totalPaymentDue.priceCurrency` | Obligatoire. La devise du lieu : Lespass ne convertit pas. |
+| `customer.email` | Obligatoire. Seul le compte qui a cet e-mail pourra payer. |
+| `sendEmail` | Facultatif, `false` par défaut. `true` : Lespass envoie aussi le lien au client par e-mail. |
+
+**3. Lire la réponse :**
+
+```json
+{
+  "@context": "https://schema.org",
+  "@type": "Invoice",
+  "identifier": "FACT-2026-0042",
+  "description": "Votre commande chez Exemple",
+  "totalPaymentDue": {"@type": "PriceSpecification", "price": "20.00", "priceCurrency": "EUR"},
+  "customer": {"@type": "Person", "email": "client@example.com"},
+  "paymentStatus": "PaymentDue",
+  "url": "https://<domaine du lieu>/qrcodescanpay/<uuid hex>/process_qrcode/"
+}
+```
+
+| Code | Signification |
+|---|---|
+| 201 | Demande créée. |
+| 200 | Référence déjà reçue. Rien n'est modifié ni renvoyé par e-mail, même si le montant a changé. |
+| 400 | Contenu invalide. La réponse indique les champs en erreur. |
+| 403 | Clé absente, fausse, sans le droit, ou utilisée depuis une autre IP que celle de la clé. |
+
+**4. Transmettre le lien `url` au client**, par une redirection ou un message, sauf si `sendEmail` vaut `true`. Le
+client se connecte et paie avec son portefeuille TiBillet.
+
+**5. Savoir si c'est payé :** Lespass ne prévient pas l'outil, et il n'y a pas encore de `GET`. En attendant, renvoyer
+la même demande : `paymentStatus` vaut `PaymentComplete` une fois le paiement fait.
+
+Contrat complet : `api_v2/openapi-schema.yaml`.
+
+---
+
+## Configurer le webhook OFN / OFN webhook setup
+
+À faire une fois par lieu, d'abord dans Lespass, puis dans OFN (CoopCircuit). Les libellés OFN sont ceux de
+l'interface en français.
+
+**Il faut :**
+- un compte administrateur du lieu dans Lespass ;
+- le compte OFN du propriétaire ou d'un gestionnaire de l'entreprise qui **coordonne** le cycle de vente. OFN ne lit
+  que les webhooks de ces comptes ;
+- la même devise des deux côtés (`EUR`) ;
+- un lieu dont le portefeuille est sur l'ancien Fedow : le paiement QR ne marche pas encore sur un lieu V2 (voir
+  Test 5) ;
+- une adresse Lespass publique : OFN refuse les adresses privées. En développement, passer par un tunnel.
+
+### Étape 1 — Lespass : créer la clé API
+1. Dans l'admin du lieu, ouvrir « Paramètres », puis l'onglet « Clés API », et ajouter une clé.
+2. Donner un nom (par exemple `CoopCircuit`) et cocher **seulement** « Demandes de paiement ». Laisser « Ip source »
+   vide, sauf si l'adresse IP du serveur OFN est connue et fixe.
+3. Enregistrer, puis **copier la clé tout de suite** : elle s'affiche une seule fois, dans un message.
+
+
+### Étape 2 — Préparer l'adresse du webhook
+Remplacer le domaine du lieu et la clé dans ce modèle. Garder le point qui est dans la clé, et le `/` final :
+
+```
+https://<domaine du lieu>/api/v2/payment-requests/<clé>/key/
+```
+
+Cette adresse contient la clé : elle est secrète. Ne pas la publier, et la flouter sur les captures.
+
+### Étape 3 — OFN : créer la méthode de paiement
+1. Dans l'administration OFN, ouvrir les méthodes de paiement de la boutique, puis « Nouvelle méthode de paiement ».
+2. Nom : exactement `TiBillet`, avec ces majuscules et sans espace. Avec un autre nom, Lespass ignore la commande.
+3. Fournisseur : « Espèces / chèques / virements / autres ». Actif : « Oui ». Afficher : « Visible par l'acheteur sur
+   la boutique ».
+4. Cocher la boutique qui l'utilise, enregistrer, puis vérifier que la méthode est proposée dans le cycle de vente.
+
+
+### Étape 4 — OFN : ajouter le webhook
+1. Avec le compte du coordinateur, ouvrir la page du compte, onglet « Paramètres développeurs ». Si l'onglet
+   n'apparaît pas, un administrateur de l'instance OFN doit cocher « Montrer la clé API pour cet utilisateur » sur
+   la fiche de ce compte.
+2. Dans le tableau « Webhook », trouver la ligne « Webhook de post sur une commande passée avec un solde dû ». Les
+   autres lignes ne servent pas à TiBillet.
+3. Coller l'adresse de l'étape 2 et cliquer sur « Créer ». OFN accepte une seule adresse par ligne : pour la
+   changer, supprimer l'ancienne d'abord.
+
+![texte](images/2026-12-29-demandes-de-paiement-api-v2/01-setup-webhook-ofn.png)
+
+
+### Étape 5 — Vérifier
+1. Dans OFN, cliquer sur « Tester le point de terminaison du webhook ». Lespass doit répondre **200** (visible dans
+   les logs du serveur). **Aucune demande n'est créée et aucun e-mail ne part, c'est normal :** le test d'OFN utilise
+   une méthode de paiement fictive, que Lespass ignore. Ce test vérifie seulement l'adresse et la clé.
+2. Passer une vraie commande dans un cycle de vente ouvert, avec la méthode « TiBillet ».
+3. Le client reçoit l'e-mail « <nom du lieu> : Demande de paiement », avec le numéro et le montant de la commande.
+   La suite est décrite dans le Test 5.
+4. Une fois le paiement reçu dans Lespass, **marquer la commande comme payée à la main dans OFN** : Lespass ne
+   prévient pas encore OFN.
+
+![texte](images/2026-12-29-demandes-de-paiement-api-v2/02-email-paiement.png)
+
+![texte](images/2026-12-29-demandes-de-paiement-api-v2/03-page-de-paiement.png)
+
+
+### En cas de problème
+| Ce qu'on voit | Cause probable |
+|---|---|
+| Réponse 403 | Clé mal copiée ou supprimée, case « Demandes de paiement » non cochée, ou « Ip source » différente de l'IP d'OFN |
+| Réponse 404 | Adresse mal recopiée : domaine du lieu, ou `/key/` à la fin |
+| Réponse 400 | Devise différente de celle du lieu, ou montant ou e-mail invalide. Le détail est dans les logs Lespass |
+| Réponse 200, mais pas d'e-mail | Méthode de paiement qui ne s'appelle pas exactement `TiBillet`, ou commande déjà reçue |
+| Réponse 201, mais pas d'e-mail | Celery arrêté, serveur d'e-mail en panne, ou adresse du client connue comme invalide |
+| Aucune requête reçue | Webhook posé sur un compte qui ne gère pas le coordinateur, mauvaise ligne de webhook, commande sans solde dû, ou adresse privée |
+
+OFN renvoie le webhook quand la réponse n'est pas 2xx. Lespass ne crée jamais deux demandes pour la même commande.
+
+**Si la clé fuit :** créer une nouvelle clé, remplacer l'adresse dans OFN, puis supprimer l'ancienne clé dans Lespass.
