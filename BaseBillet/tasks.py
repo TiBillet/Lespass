@@ -1868,6 +1868,40 @@ def ticket_celery_mailer(reservation_uuid: str):
             raise Exception
 
 
+def envoyer_au_webhook(webhook, donnees, en_tetes=None):
+    """
+    Envoie un évènement à un webhook et garde la réponse. Un envoi raté le désactive.
+    / Sends an event to a webhook and keeps the response. A failed call turns it off.
+
+    LOCALISATION : BaseBillet/tasks.py
+    Appelée par webhook_reservation et webhook_membership.
+    """
+    logger.info(f"envoyer_au_webhook : {webhook.url}")
+    with requests.Session() as session:
+        if webhook.url.lower().startswith("https://"):
+            # Une adhésion contient des données personnelles. Sans son connecteur http, la
+            # session lève une erreur au lieu de suivre une redirection vers http, où ces
+            # données pourraient passer en clair.
+            # / Without its http adapter, the session never sends personal data in clear.
+            del session.adapters["http://"]
+        try:
+            response = session.post(webhook.url, data=donnees, headers=en_tetes, timeout=2,
+                                    verify=bool(not settings.DEBUG))
+            envoi_reussi = response.ok
+            reponse_recue = f"status code {response.status_code} - {response.content}"
+        except Exception as erreur:
+            envoi_reussi = False
+            reponse_recue = f"{erreur}"
+
+    # update() et non save() : save() recréerait un webhook supprimé pendant l'envoi.
+    # / update(), not save(): save() would bring back a webhook deleted meanwhile.
+    webhook_en_base = Webhook.objects.filter(pk=webhook.pk)
+    webhook_en_base.update(last_response=f"{timezone.now()} - {reponse_recue}")
+    if not envoi_reussi:
+        logger.error(f"envoyer_au_webhook ERROR : {webhook.url} {reponse_recue}")
+        webhook_en_base.update(active=False)
+
+
 @app.task
 def webhook_reservation(reservation_pk):
     logger.info(f"webhook_reservation : {reservation_pk}")
@@ -1882,18 +1916,7 @@ def webhook_reservation(reservation_pk):
         }
 
         for webhook in webhooks:
-            logger.info(f"webhook_reservation : {webhook.url}")
-            try:
-                response = requests.request("POST", webhook.url, data=json, timeout=2, verify=bool(not settings.DEBUG))
-                webhook.last_response = f"{timezone.now()} - status code {response.status_code} - {response.content}"
-                if not response.ok:
-                    logger.error(f"webhook_reservation ERROR : {reservation_pk} {timezone.now()} {response.content}")
-                    webhook.active = False
-            except Exception as e:
-                logger.error(f"webhook_reservation ERROR : {reservation_pk} {timezone.now()} {e}")
-                webhook.last_response = f"{timezone.now()} - {e}"
-                webhook.active = False
-            webhook.save()
+            envoyer_au_webhook(webhook, json)
 
 
 @app.task
@@ -1906,21 +1929,7 @@ def webhook_membership(membership_pk):
         data_sended = json.dumps(MembershipSerializer(membership).data, cls=DjangoJSONEncoder)
 
         for webhook in webhooks:
-            logger.info(f"webhook_membership : {webhook.url}")
-            try:
-                response = requests.request("POST", webhook.url, data=data_sended, timeout=2,
-                                            headers={"Content-type": "application/json"},
-                                            verify=bool(not settings.DEBUG))
-                logger.debug(f"webhook_membership response : {response.content}")
-                webhook.last_response = f"{timezone.now()} - status code {response.status_code} - {response.content}"
-                if not response.ok:
-                    logger.error(f"webhook_membership ERROR : {membership_pk} {timezone.now()} {response.content}")
-                    webhook.active = False
-            except Exception as e:
-                logger.error(f"webhook_membership ERROR : {membership_pk} {timezone.now()} {e}")
-                webhook.last_response = f"{timezone.now()} - {e}"
-                webhook.active = False
-            webhook.save()
+            envoyer_au_webhook(webhook, data_sended, en_tetes={"Content-type": "application/json"})
 
 
 @app.task

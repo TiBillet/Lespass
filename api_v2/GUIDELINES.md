@@ -478,3 +478,22 @@ Bénévolat — tasks, plannings, needs, sign-ups (spec `TECH_DOC/SESSIONS/TODO/
 - Not in the API (light version, D24): repeating needs (admin only), sign-up filters by email or date, writing memberships or closing calendar.
 
 Tests: `tests/pytest/test_benevolat_api.py`.
+
+Webhooks: list, create, delete (`SubscribeAction`)
+- For automation tools (n8n…) that create their webhook when a trigger is turned on and delete it when it is turned off. Code: `api_v2/views_webhooks.py`, `api_v2/serializers_webhooks.py`. Sending: `envoyer_au_webhook` in `BaseBillet/tasks.py`.
+- Permission: `ExternalApiKey.webhook` ("Webhooks"), basename `webhook`. It lists and deletes every webhook of the venue. To **create** one, the key also needs the right on the data being sent (`membership` or `reservation`): a membership webhook sends personal data.
+- Deleting a key does not delete its webhooks: delete them in the admin.
+- Mapping: `identifier` = numeric id, `object` = the event (`membership` or `reservation`, same word as the `object` field of the webhook sent), `target` = the called URL, `additionalProperty`: `active`.
+- `GET /api/v2/webhooks/`: every webhook of the venue, those created in the admin included. Not paginated.
+- `POST /api/v2/webhooks/` `{"object", "target"}`: **201**, active at once. Same event and same URL as an existing webhook: **200**, turned back on, no duplicate. `target`: https with a domain name, not an IP address, and 200 characters at most. The admin has the same rule. When `DEBUG` is on, any URL is accepted.
+- `DELETE /api/v2/webhooks/{id}/`: 204. No PATCH: delete, then create again.
+- An https URL never leads to an http one, even through a redirect: personal data could travel in clear.
+- `last_response` (what the called server answered) is never exposed: admin only.
+
+Tests: `tests/pytest/test_webhooks_api.py`.
+
+Checking a key: `GET /api/user/keytest/` (`AuthBillet/views.py`, outside `/api/v2/`)
+- No specific right needed: 200 for any valid key of the venue, 403 for an unknown one, 404 for one deleted in the admin. On the other routes, an unknown key and a missing right both give 403.
+- `{"organisation": venue name, "auth": {basename: bool}, "ip_request", "ip_valid"}`. `ip_valid` is false when the key is restricted to another IP: the other routes then refuse it.
+
+Tests: `tests/pytest/test_cle_api_keytest.py`.

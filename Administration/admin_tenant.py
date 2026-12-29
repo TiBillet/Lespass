@@ -264,6 +264,7 @@ class ExternalApiKeyAdmin(HelpDisplayMixin, ModelAdmin):
         'page',
         'comptabilite',
         'volunteering',
+        'webhook',
     ]
 
     fields = [
@@ -285,6 +286,9 @@ class ExternalApiKeyAdmin(HelpDisplayMixin, ModelAdmin):
         # Droit API du bénévolat (tâches, plannings, besoins, inscriptions)
         # / Volunteering API right
         ('volunteering',),
+        # Droit API des webhooks (lister, créer, supprimer)
+        # / Webhooks API right (list, create, delete)
+        ('webhook',),
         # Recharge cadeau : asset TNF que cette cle peut crediter via l'API v2
         # / Gift refill: TNF asset this key may top-up via API v2
         'gift_asset',
@@ -508,6 +512,16 @@ class WebhookAdmin(ModelAdmin):
                 f"{webhook.last_response}",
             )
             return redirect(request.META["HTTP_REFERER"])
+
+        except Webhook.DoesNotExist:
+            # En mode test, n8n supprime son webhook dès qu'il a reçu l'évènement. La fiche
+            # n'existe plus : on revient à la liste.
+            # / In test mode, n8n deletes its webhook at once: back to the list.
+            messages.info(
+                request,
+                _("Ce webhook a été supprimé pendant l'envoi. C'est normal avec n8n en mode test."),
+            )
+            return redirect(reverse("staff_admin:BaseBillet_webhook_changelist"))
 
         except Exception as e:
             messages.error(
