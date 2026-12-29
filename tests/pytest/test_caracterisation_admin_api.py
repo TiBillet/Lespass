@@ -424,12 +424,13 @@ def test_billets_vendus_dans_l_admin_offert_au_prix_part_offerte_totale(
     de vente validée (`V`), de quantité 2. Le billet offert est écrit comme un offert de
     la caisse (décision D32) : au prix du tarif (1500 centimes l'unité), avec une part
     offerte égale à son total (3000) ; son net vendu vaut 0.
-    Tâche : l'envoi des billets par mail, seulement. Une vente faite dans l'admin n'est
-    pas envoyée à l'ancienne caisse LaBoutik (décision du mainteneur, D-2b).
+    Tâches : l'envoi des billets par mail, puis le webhook « Réservation confirmée ». Une
+    vente faite dans l'admin n'est pas envoyée à l'ancienne caisse LaBoutik (décision du
+    mainteneur, D-2b).
     / P16/T12: 2 tickets of a 15 € price sold as "Offered" in the admin: reservation and
     line VALID, tickets NOT_SCANNED. Written like a register gift (D32): unit price 1500,
-    offered part = total (3000), net 0. Only the tickets mail; nothing sent to the legacy
-    LaBoutik.
+    offered part = total (3000), net 0. The tickets mail, then the booking webhook. Nothing
+    sent to the legacy LaBoutik.
     """
     concert = creer_evenement_avec_tarif(prix="15.00")
     email_de_l_acheteur = f"test+caracterisation{identifiant_unique()}@mock.test"
@@ -457,7 +458,7 @@ def test_billets_vendus_dans_l_admin_offert_au_prix_part_offerte_totale(
     etat_attendu = {
         "reservations": [Reservation.VALID],
         "billets": [Ticket.NOT_SCANNED, Ticket.NOT_SCANNED],
-        "taches": ["ticket_celery_mailer"],
+        "taches": ["ticket_celery_mailer", "webhook_reservation"],
     }
     assert (
         etat_metier(reservations=[reservation], taches_demandees=taches_de_l_admin)

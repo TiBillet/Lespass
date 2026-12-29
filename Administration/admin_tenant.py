@@ -5846,10 +5846,15 @@ class ReservationAddAdmin(ModelForm):
         encaisser_vente(vente_de_l_admin)
 
         # Une vente faite dans l'admin n'est pas envoyée à l'ancienne caisse LaBoutik.
-        # Seul le mail des billets part.
+        # Seuls partent le mail des billets et le webhook « Réservation confirmée ».
         # / A sale made in the admin is not sent to the legacy LaBoutik register.
-        #   Only the tickets mail is sent.
+        #   Only the tickets mail and the booking webhook are sent.
         ticket_celery_mailer.delay(reservation.pk)
+
+        # La réservation est créée déjà validée : elle ne passe pas par `reservation_paid`,
+        # qui demande le webhook. Avant le COMMIT, le worker Celery ne la trouverait pas.
+        # / Created already valid, the booking never goes through `reservation_paid`.
+        db_transaction.on_commit(lambda: webhook_reservation.delay(reservation.pk))
 
         return reservation
 
