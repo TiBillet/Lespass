@@ -365,12 +365,12 @@ def test_billets_directs_payes_statuts_et_taches(
     P1 : deux tarifs du même événement réservés sans panier, puis payés.
     Après le retour de Stripe : paiement validé (`V`), les deux lignes validées (`V`),
     réservation payée (`P`), trois billets actifs (`K`). Tâches demandées : l'envoi des
-    billets et le webhook de réservation tout de suite, puis l'envoi à l'ancien LaBoutik
-    une fois par ligne, après la validation en base.
+    billets tout de suite, puis, après la validation en base, l'envoi à l'ancien LaBoutik
+    une fois par ligne et le webhook de réservation.
     La réservation reste `P` : elle ne passe `V` que quand la tâche d'envoi des billets
     tourne, et elle est seulement demandée ici.
     / P1: two prices booked without cart, then paid. Payment and lines VALID, reservation
-    PAID, tickets NOT_SCANNED; mail + webhook tasks, then one LaBoutik sale per line.
+    PAID, tickets NOT_SCANNED. Mail task, then one LaBoutik sale per line and the webhook.
     """
     acheteur = creer_utilisateur()
     client = client_connecte(acheteur)
@@ -398,10 +398,10 @@ def test_billets_directs_payes_statuts_et_taches(
         "reservations": [Reservation.PAID],
         "billets": [Ticket.NOT_SCANNED, Ticket.NOT_SCANNED, Ticket.NOT_SCANNED],
         "taches": [
-            "webhook_reservation",
             "ticket_celery_mailer",
             "send_sale_to_laboutik",
             "send_sale_to_laboutik",
+            "webhook_reservation",
         ],
     }
     assert (
@@ -662,7 +662,7 @@ def test_paiement_reste_paye_puis_rejeu_repasse_les_avoirs_en_paye(
         "lignes": [LigneArticle.PAID, LigneArticle.VALID],
         "reservations": [Reservation.PAID],
         "billets": [Ticket.NOT_SCANNED],
-        "taches": ["webhook_reservation", "ticket_celery_mailer"],
+        "taches": ["ticket_celery_mailer", "webhook_reservation"],
     }
     assert (
         etat_metier(
@@ -993,10 +993,9 @@ def test_renouvellement_abonnement_iteration_et_statut_auto(
     Un nouveau paiement (source « facture ») et une nouvelle ligne sont créés, puis validés
     (`V`). L'adhésion reste « abonnement automatique » (`AUTO`), avec une échéance ; son
     compteur d'échéances passe de 1 à 2 ; la dernière facture connue devient la nouvelle.
-    Tâches : comme une adhésion en ligne (webhook, facture, récompense, LaBoutik), mais
-    avec DEUX webhooks d'adhésion.
+    Tâches : comme une adhésion en ligne (webhook, facture, récompense, LaBoutik).
     / P15: renewal invoice paid. New payment and line VALID, membership AUTO, iteration
-    1 -> 2, last invoice updated; online-membership tasks, with TWO membership webhooks.
+    1 -> 2, last invoice updated, same tasks as an online membership.
     """
     acheteur = creer_utilisateur()
     adhesion = creer_adhesion(prix="15.00", recurrente=True)
@@ -1067,15 +1066,12 @@ def test_renouvellement_abonnement_iteration_et_statut_auto(
         "lignes": [LigneArticle.VALID],
         "adhesion": Membership.AUTO,
         "adhesion_a_une_echeance": True,
-        # Deux webhooks d'adhésion : l'adhésion a déjà une échéance, et elle est
-        # enregistrée deux fois (mise à jour après paiement, puis nouvelle échéance).
-        # Chaque enregistrement d'une adhésion avec échéance en demande un.
+        # Un seul webhook d'adhésion : l'adhésion est enregistrée deux fois (mise à jour
+        # après paiement, puis nouvelle échéance), mais son échéance ne change qu'une fois.
         # Toutes les tâches partent après la validation en base (issue #117), dans
-        # l'ordre où elles sont enregistrées : les deux webhooks passent avant la facture.
-        # / Two membership webhooks: saved twice while it already has a deadline.
-        # Every task goes on commit (#117), in registration order: webhooks first.
+        # l'ordre où elles sont enregistrées : le webhook passe avant la facture.
+        # / One membership webhook: saved twice, but the deadline changes once.
         "taches": [
-            "webhook_membership",
             "webhook_membership",
             "send_membership_invoice_to_email",
             "refill_from_lespass_to_user_wallet_from_price_solded",

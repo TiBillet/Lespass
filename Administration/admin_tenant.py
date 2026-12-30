@@ -166,7 +166,7 @@ from BaseBillet.models import Configuration, Product, Price, Paiement_stripe, Me
     LigneArticle, PaymentMethod, Reservation, ExternalApiKey, GhostConfig, Event, Ticket, PriceSold, SaleOrigin, \
     FederatedPlace, PostalAddress, Carrousel, BrevoConfig, ScanApp, MembershipProduct, FederationConfiguration, ProductSold
 from BaseBillet.tasks import webhook_reservation, \
-    webhook_membership, create_ticket_pdf, ticket_celery_mailer, send_ticket_cancellation_user, \
+    appeler_un_webhook, create_ticket_pdf, ticket_celery_mailer, send_ticket_cancellation_user, \
     send_reservation_cancellation_user, forge_connexion_url, send_sale_to_laboutik
 from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.reprise_des_ventes import REFERENCE_D_UN_AVOIR_REPRIS
@@ -264,6 +264,7 @@ class ExternalApiKeyAdmin(HelpDisplayMixin, ModelAdmin):
         'page',
         'comptabilite',
         'volunteering',
+        'webhook',
     ]
 
     fields = [
@@ -285,6 +286,9 @@ class ExternalApiKeyAdmin(HelpDisplayMixin, ModelAdmin):
         # Droit API du bénévolat (tâches, plannings, besoins, inscriptions)
         # / Volunteering API right
         ('volunteering',),
+        # Droit API des webhooks (lister, créer, supprimer)
+        # / Webhooks API right (list, create, delete)
+        ('webhook',),
         # Recharge cadeau : asset TNF que cette cle peut crediter via l'API v2
         # / Gift refill: TNF asset this key may top-up via API v2
         'gift_asset',
@@ -494,13 +498,13 @@ class WebhookAdmin(ModelAdmin):
         try:
             if webhook.event == Webhook.MEMBERSHIP_V:
                 # On va chercher le membership le plus récent
-                membership = Membership.objects.filter(contribution_value__isnull=False).first()
-                webhook_membership(membership.pk)
+                membership = Membership.objects.filter(contribution_value__isnull=False).latest("date_added")
+                appeler_un_webhook(webhook, membership.pk)
                 webhook.refresh_from_db()
             elif webhook.event == Webhook.RESERVATION_V:
-                # On va chercher le membership le plus récent
-                reservation = Reservation.objects.filter(status=Reservation.VALID).first()
-                webhook_reservation(reservation.pk)
+                # On va chercher la réservation enregistrée en dernier
+                reservation = Reservation.objects.filter(status=Reservation.VALID).latest("datetime")
+                appeler_un_webhook(webhook, reservation.pk)
                 webhook.refresh_from_db()
 
             messages.info(
@@ -508,12 +512,31 @@ class WebhookAdmin(ModelAdmin):
                 f"{webhook.last_response}",
             )
             return redirect(request.META["HTTP_REFERER"])
+        except (Membership.DoesNotExist, Reservation.DoesNotExist):
+            # Un lieu neuf n'a encore ni adhésion ni réservation.
+            # / A new venue has no membership and no booking yet.
+            messages.warning(
+                request,
+                _("Rien à envoyer : il faut d'abord une adhésion ou une réservation valide, selon l'évènement du webhook."),
+            )
+            return redirect(request.META["HTTP_REFERER"])
+
+        except Webhook.DoesNotExist:
+            # En mode test, n8n supprime son webhook dès qu'il a reçu l'évènement. La fiche
+            # n'existe plus : on revient à la liste.
+            # / In test mode, n8n deletes its webhook at once: back to the list.
+            messages.info(
+                request,
+                _("Ce webhook a été supprimé pendant l'envoi. C'est normal avec n8n en mode test."),
+            )
+            return redirect(reverse("staff_admin:BaseBillet_webhook_changelist"))
 
         except Exception as e:
             messages.error(
                 request,
                 f"{e}",
             )
+            return redirect(request.META["HTTP_REFERER"])
 
     def has_custom_actions_detail_permission(self, request, object_id):
         return TenantAdminPermissionWithRequest(request)
@@ -5846,10 +5869,15 @@ class ReservationAddAdmin(ModelForm):
         encaisser_vente(vente_de_l_admin)
 
         # Une vente faite dans l'admin n'est pas envoyée à l'ancienne caisse LaBoutik.
-        # Seul le mail des billets part.
+        # Seuls partent le mail des billets et le webhook « Réservation confirmée ».
         # / A sale made in the admin is not sent to the legacy LaBoutik register.
-        #   Only the tickets mail is sent.
+        #   Only the tickets mail and the booking webhook are sent.
         ticket_celery_mailer.delay(reservation.pk)
+
+        # La réservation est créée déjà validée : elle ne passe pas par `reservation_paid`,
+        # qui demande le webhook. Avant le COMMIT, le worker Celery ne la trouverait pas.
+        # / Created already valid, the booking never goes through `reservation_paid`.
+        db_transaction.on_commit(lambda: webhook_reservation.delay(reservation.pk))
 
         return reservation
 

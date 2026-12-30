@@ -20,7 +20,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from AuthBillet.models import TibilletUser
 from AuthBillet.serializers import MeSerializer, CreateUserValidator
 from AuthBillet.utils import get_or_create_user, sender_mail_connect, get_client_ip
-from BaseBillet.models import ExternalApiKey
+from BaseBillet.models import Configuration, ExternalApiKey
 from TiBillet import settings
 
 User = get_user_model()
@@ -104,10 +104,18 @@ class create_api_key(APIView):
 
 
 class test_api_key(APIView):
-    '''
-    exemple :
-    curl -H "Authorization: Api-Key HzwiP9dA.dz8Qic6P6MamtTv9yd8KGTUaxoGNH0tn" -X GET https://demo.betabillet.tech/user/keytest/
-    '''
+    """
+    GET /api/user/keytest/ : la clé API est-elle valide, pour quel lieu, avec quels droits ?
+    / Is the API key valid, for which venue, with which rights?
+
+    LOCALISATION : AuthBillet/views.py
+
+    Aucun droit particulier n'est demandé. Un outil externe (n8n, par exemple) appelle
+    cette route quand on enregistre la clé.
+    / No specific right needed. Called by an external tool when a key is saved.
+
+    curl -H "Authorization: Api-Key <clé>" https://<lieu>/api/user/keytest/
+    """
     permission_classes = [HasAPIKey]
 
     def get(self, request):
@@ -117,9 +125,12 @@ class test_api_key(APIView):
         ip = get_client_ip(request)
 
         data = {
+            "organisation": Configuration.get_solo().organisation,
             "auth": tenant_apikey.api_permissions(),
             "ip_request": ip,
-            "ip_valid": ip == tenant_apikey.ip
+            # Une clé sans adresse IP marche depuis partout (get_apikey_valid).
+            # / A key without an IP address works from anywhere.
+            "ip_valid": not tenant_apikey.ip or ip == tenant_apikey.ip,
         }
 
         return Response(
