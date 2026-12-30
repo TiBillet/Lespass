@@ -10,6 +10,7 @@ Couvre :
    plusieurs evenements (ex "Reservation gratuite") : chaque evenement a alors sa
    propre option, et la reservation est creee sur le BON evenement.
 3. save() materialise le ProductSold + PriceSold au besoin.
+4. save() demande le webhook "Reservation confirmee", une fois, apres le COMMIT.
 
 On verifie aussi le montant de la ligne comptable (LigneArticle) :
 - tarif gratuit (FREERES + Offert) -> amount = 0
@@ -26,6 +27,13 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 from django_tenants.utils import tenant_context
+
+from fabriques_panier import (
+    creer_evenement_avec_tarif,
+    identifiant_unique,
+    noms_des_taches,
+    taches_celery_enregistrees,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -406,6 +414,34 @@ def test_admin_reservation_add_moyen_paiement_obligatoire(tenant):
         # Form invalide -> rien de créé à nettoyer (pas de réservation/ligne).
         # / Invalid form -> nothing created to clean up.
         price.hard_delete()
+
+
+def test_admin_reservation_add_demande_un_seul_webhook_apres_le_commit(
+    tenant, django_capture_on_commit_callbacks
+):
+    """
+    La reservation est creee deja validee : c'est save() qui demande le webhook. Il part
+    apres le COMMIT : avant, le worker Celery ne trouverait pas la reservation.
+    / save() requests the webhook itself, once per booking and only after COMMIT.
+    """
+    from Administration.admin_tenant import ReservationAddAdmin
+    from BaseBillet.models import PaymentMethod, Product
+
+    with tenant_context(tenant), taches_celery_enregistrees() as taches_demandees:
+        atelier = creer_evenement_avec_tarif(categorie=Product.FREERES)
+        form = ReservationAddAdmin(data={
+            "email": f"test+webhook{identifiant_unique()}@mock.test",
+            "price": f"{atelier.evenement.uuid}:{atelier.tarif.uuid}",
+            "payment_method": PaymentMethod.FREE,
+            "quantity": 2,
+        })
+        assert form.is_valid(), form.errors
+
+        with django_capture_on_commit_callbacks(execute=True):
+            reservation = form.save()
+            assert "webhook_reservation" not in noms_des_taches(taches_demandees)
+
+    assert taches_demandees.count(("webhook_reservation", (reservation.pk,))) == 1
 
 
 def test_admin_reservation_add_champs_email_et_tarif():
