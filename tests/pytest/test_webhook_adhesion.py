@@ -6,7 +6,7 @@ LOCALISATION : tests/pytest/test_webhook_adhesion.py
 """
 
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.urls import reverse
@@ -14,7 +14,8 @@ from django.utils import timezone
 from django_tenants.utils import tenant_context
 
 from BaseBillet.models import Membership, Reservation, Webhook
-from fabriques_panier import taches_celery_enregistrees
+from fabriques_panier import creer_adhesion, creer_utilisateur, taches_celery_enregistrees
+from QrcodeCashless.services import terminer_la_liaison_de_la_carte
 from test_admin_adhesion_formulaire_invalide import _LecteurDesChampsDuFormulaire
 
 pytestmark = pytest.mark.django_db
@@ -32,13 +33,55 @@ def test_changer_l_echeance_envoie_un_seul_webhook(
     tenant, django_capture_on_commit_callbacks, jours
 ):
     with tenant_context(tenant), taches_celery_enregistrees() as taches_demandees:
-        adhesion = Membership.objects.create(deadline=timezone.now())
+        adhesion = Membership.objects.create(deadline=timezone.now() + timedelta(days=60))
 
         with django_capture_on_commit_callbacks(execute=True):
             adhesion.deadline += timedelta(days=jours)
             adhesion.save()
 
     assert taches_demandees == [("webhook_membership", (adhesion.pk,))]
+
+
+def test_relier_une_carte_anonyme_a_un_compte_envoie_un_webhook(
+    tenant, django_capture_on_commit_callbacks
+):
+    # Une adhésion prise en caisse avec une carte anonyme n'a pas encore de nom.
+    # / A membership taken at the register with an anonymous card has no name yet.
+    with tenant_context(tenant), taches_celery_enregistrees() as taches_demandees:
+        adhesion = Membership.objects.create(
+            card_number="AB12CD34", deadline=timezone.now() + timedelta(days=60)
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            terminer_la_liaison_de_la_carte(
+                MagicMock(), creer_utilisateur(), {"number_printed": "AB12CD34"}
+            )
+
+    assert taches_demandees == [("webhook_membership", (adhesion.pk,))]
+
+
+def test_afficher_une_adhesion_expiree_n_envoie_aucun_webhook(
+    tenant, admin_client, django_capture_on_commit_callbacks
+):
+    # Issue 256 : une ancienne adhésion n'a pas d'échéance en base. Sa fiche la calcule et
+    # l'enregistre.
+    # / An old membership has no deadline yet: its page computes and saves it.
+    with tenant_context(tenant):
+        adhesion = Membership.objects.create(
+            price=creer_adhesion().tarif,
+            last_contribution=timezone.now() - timedelta(days=800),
+        )
+
+    with taches_celery_enregistrees() as taches_demandees:
+        with django_capture_on_commit_callbacks(execute=True):
+            admin_client.get(
+                reverse("staff_admin:BaseBillet_membership_change", args=[adhesion.pk])
+            )
+
+    with tenant_context(tenant):
+        adhesion.refresh_from_db()
+    assert adhesion.deadline < timezone.now()
+    assert taches_demandees == []
 
 
 def test_corriger_un_nom_dans_l_admin_n_envoie_aucun_webhook(
