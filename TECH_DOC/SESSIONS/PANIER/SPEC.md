@@ -760,7 +760,7 @@ tarif unique en `type="hidden"`), `booking/views/resource.html` + `booking/parti
 - Non vérifiable ici : LaBoutik V1 accepte-t-elle une vente de billet à 0 € en « offert » ?
   `webhook_reservation` et `ticket_celery_mailer` (dans `reservation_paid`) partent avant la
   validation en base quand le panier gratuit est matérialisé (préexistant, même classe que
-  C31).
+  C31). **Corrigé pour le webhook (2026-12-28)**, issue 555.
 - Menu : l'`aria-label` pluriel « Cart (n items) » n'a pas de traduction française (classic,
   V2 et Faire Festival), et son nombre restait figé après un ajout HTMX (seule la pastille
   est remplacée). **Corrigé (2026-09-22)** : `aria-label="Panier"` +

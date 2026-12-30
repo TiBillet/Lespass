@@ -41,6 +41,7 @@ from stdimage.validators import MinSizeValidator
 from stripe import InvalidRequestError
 
 import AuthBillet.models
+from Administration.utils import valider_l_adresse_d_un_webhook
 from AuthBillet.models import HumanUser, RsaKey
 from Customers.models import Client
 from PaiementStripe.utils import partial_refund_payment
@@ -6663,6 +6664,14 @@ class ExternalApiKey(models.Model):
     # / Volunteering: one right for the four /api/v2/volunteer-* routes.
     volunteering = models.BooleanField(default=False, verbose_name=_("Bénévolat"))
 
+    # Webhooks : les lister, les créer et les supprimer (/api/v2/webhooks/).
+    # / Webhooks: list, create and delete them.
+    webhook = models.BooleanField(
+        default=False,
+        verbose_name=_("Webhooks"),
+        help_text=_("Ce droit permet de voir et de supprimer tous les webhooks du lieu. Pour en créer un, la clé doit aussi avoir le droit sur les données envoyées : adhésions ou réservations. Supprimer la clé ne supprime pas ses webhooks."),
+    )
+
     # Asset cadeau (TNF) que cette cle peut recharger via /api/v2/wallet-refills/.
     # La presence de cet asset sert a la fois d'interrupteur du droit "walletrefill"
     # et de restriction : la cle ne peut recharger QUE cet asset.
@@ -6713,6 +6722,7 @@ class ExternalApiKey(models.Model):
             "volunteerplanning": self.volunteering,
             "volunteerneed": self.volunteering,
             "volunteersignup": self.volunteering,
+            "webhook": self.webhook,
             # Recharge cadeau : autorisee seulement si un asset cadeau est defini
             # / Gift refill: allowed only if a gift asset is set
             "walletrefill": bool(self.gift_asset_id),
@@ -6729,6 +6739,7 @@ class ExternalApiKey(models.Model):
 class Webhook(models.Model):
     active = models.BooleanField(default=False, verbose_name=_("Actif"))
     url = models.URLField(
+        validators=[valider_l_adresse_d_un_webhook],
         help_text=_(
             "Astuce Dev' : pour tester un webhook, lancez un petit serveur HTTP qui affiche le contenu de la requete : https://gist.github.com/mdonkers/63e115cc0c79b4f6b8b3a6b797e485c7"
         ), verbose_name=_("URL de destination"))

@@ -4,7 +4,7 @@ description: >
   Créer, éditer et peupler des ressources TiBillet/Lespass via l'API v2 REST
   sémantique (schema.org/JSON-LD) : pages & blocs (sites web), events, products,
   memberships, reservations, crowds, wallet-refills, adresses postales, plannings de
-  bénévoles (tâches, besoins, inscriptions). Utilise ce
+  bénévoles (tâches, besoins, inscriptions), webhooks. Utilise ce
   skill dès qu'il faut fabriquer un site par blocs, créer un événement/produit/adhésion,
   peupler ou seeder un tenant, importer du contenu, scripter des créations, ou obtenir
   une clé API de test. Déclenche aussi quand l'utilisateur mentionne « l'API v2 »,
@@ -20,7 +20,7 @@ L'API v2 est une API REST **sémantique** (vocabulaire schema.org, corps JSON-LD
 authentifiée par clé, multi-tenant. Elle couvre : **pages & blocs** (constructeur de
 site), **events**, **products/prices**, **memberships**, **reservations**, **sales**,
 **crowds/initiatives**, **wallet-refills**, **postal-addresses**, **bénévolat**
-(tâches, plannings, besoins, inscriptions).
+(tâches, plannings, besoins, inscriptions), **webhooks**.
 
 Ce skill donne l'**auth, le modèle mental, les réflexes et les pièges**. Il ne recopie
 PAS la liste des champs : celle-ci vit dans les sources de vérité ci-dessous, qui
@@ -50,8 +50,11 @@ l'API — ne devine pas.**
 - **Permissions granulaires** : une `ExternalApiKey` ouvre des domaines précis —
   `event` (+ `postaladdress`), `product` (+ `price`), `page` (= pages **ET** blocs),
   `membership`, `reservation`, `ticket`, `wallet`, `sale`, `crowd`, `volunteering`
-  (= tâches, plannings, besoins **ET** inscriptions de bénévoles), et `walletrefill`
+  (= tâches, plannings, besoins **ET** inscriptions de bénévoles), `webhook` (à compléter
+  par `membership` ou `reservation` pour créer un webhook), et `walletrefill`
   (si un `gift_asset` est défini). Une requête hors permission renvoie **403**.
+- **Tester une clé** : `GET /api/user/keytest/` répond 200 à toute clé valide, avec le nom
+  du lieu et ses droits, 403 à une clé inconnue, 404 à une clé supprimée dans l'admin.
 - **Obtenir une clé de test** : `scripts/creer_cle_api.py` (voir la fin de ce fichier).
 
 ## 2. Le modèle mental sémantique (schema.org)
@@ -242,7 +245,7 @@ python TECH_DOC/SKILLS/tibillet-api/scripts/creer_cle_api.py \
 Le script crée une `ExternalApiKey` sur le tenant et imprime la clé en clair (elle
 n'est visible qu'à la création). Options : `--tenant`, `--perms` (liste séparée par
 virgules parmi event, product, page, membership, reservation, ticket, wallet, sale,
-crowd, volunteering), `--name`, `--container` (défaut `lespass_django`). Voir `--help`.
+crowd, volunteering, webhook), `--name`, `--container` (défaut `lespass_django`). Voir `--help`.
 
 ⚠️ **Helper de DEV uniquement** : il passe par `docker exec` et **supprime d'abord toute
 clé existante portant le même nom**. Ne le lance pas contre une base de production.

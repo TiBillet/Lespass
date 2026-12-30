@@ -12,7 +12,7 @@ from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Max
 
-from BaseBillet.models import Event, PostalAddress, Tag, OptionGenerale, LigneArticle, Price, PriceSold, Product, ProductFormField, Reservation, Membership, PRIX_VENDU_MAXIMUM
+from BaseBillet.models import Configuration, Event, PostalAddress, Tag, OptionGenerale, LigneArticle, Price, PriceSold, Product, ProductFormField, Reservation, Membership, PRIX_VENDU_MAXIMUM
 from BaseBillet.models_vente import Vente
 from booking.models import Resource
 from BaseBillet.services_vente import (
@@ -2210,15 +2210,18 @@ class ReservationSchemaSerializer(serializers.Serializer):
         # Build reserved tickets list (grouped by price)
         tickets = instance.tickets.all()
         grouped: Dict[str, int] = {}
+        noms_des_tarifs: Dict[str, str] = {}
         for ticket in tickets:
             price_uuid = str(getattr(ticket.pricesold.price, "uuid", "")) if ticket.pricesold else ""
             grouped[price_uuid] = grouped.get(price_uuid, 0) + 1
+            noms_des_tarifs[price_uuid] = getattr(ticket.pricesold.price, "name", "") if ticket.pricesold else ""
 
         reserved_ticket = []
         for price_uuid, qty in grouped.items():
             reserved_ticket.append({
                 "@type": "Ticket",
                 "identifier": price_uuid,
+                "name": noms_des_tarifs[price_uuid],
                 "ticketQuantity": qty,
             })
 
@@ -2254,6 +2257,10 @@ class ReservationSchemaSerializer(serializers.Serializer):
                 "value": instance.custom_form,
             })
 
+        # La date de l'évènement, à l'heure du lieu. / The event date, in venue local time.
+        fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
+        date_de_l_evenement = instance.event.datetime.astimezone(fuseau_du_lieu)
+
         return {
             "@context": "https://schema.org",
             "@type": "Reservation",
@@ -2262,6 +2269,7 @@ class ReservationSchemaSerializer(serializers.Serializer):
                 "@type": "Event",
                 "identifier": str(instance.event.uuid),
                 "name": instance.event.name,
+                "startDate": date_de_l_evenement.isoformat(),
             },
             "underName": {
                 "@type": "Person",
