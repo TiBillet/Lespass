@@ -1557,7 +1557,11 @@ def test_un_evenement_avec_un_produit_gratuit_et_un_payant_active_tous_les_bille
 @pytest.mark.parametrize("produit_cree_en_premier", ["payant", "reservation_gratuite"])
 @pytest.mark.parametrize("tarif_du_billet", ["prix_fixe", "prix_libre"])
 def test_un_evenement_avec_un_produit_gratuit_et_un_payant_n_envoie_rien_avant_le_paiement(
-    lieu, parcours, produit_cree_en_premier, tarif_du_billet
+    lieu,
+    parcours,
+    produit_cree_en_premier,
+    tarif_du_billet,
+    django_capture_on_commit_callbacks,
 ):
     """
     Même événement, un produit « réservation gratuite » et un produit payant, acheteur qui
@@ -1570,9 +1574,12 @@ def test_un_evenement_avec_un_produit_gratuit_et_un_payant_n_envoie_rien_avant_l
 
     acheteur = creer_utilisateur()
     client = client_connecte(acheteur)
-    evenement = reserver_un_billet_gratuit_et_un_payant(
-        parcours, client, acheteur, produit_cree_en_premier, tarif_du_billet
-    )
+    # Un webhook partirait après la validation en base : on exécute ces rappels.
+    # / A webhook would be sent after the commit: run those callbacks.
+    with django_capture_on_commit_callbacks(execute=True):
+        evenement = reserver_un_billet_gratuit_et_un_payant(
+            parcours, client, acheteur, produit_cree_en_premier, tarif_du_billet
+        )
 
     reservation = reservation_de(acheteur, evenement)
     assert not reservation.tickets.filter(status=Ticket.NOT_SCANNED).exists()
@@ -1585,7 +1592,11 @@ def test_un_evenement_avec_un_produit_gratuit_et_un_payant_n_envoie_rien_avant_l
 @pytest.mark.parametrize("produit_cree_en_premier", ["payant", "reservation_gratuite"])
 @pytest.mark.parametrize("tarif_du_billet", ["prix_fixe", "prix_libre"])
 def test_un_evenement_avec_un_produit_gratuit_et_un_payant_n_envoie_rien_si_le_paiement_echoue(
-    lieu, parcours, produit_cree_en_premier, tarif_du_billet
+    lieu,
+    parcours,
+    produit_cree_en_premier,
+    tarif_du_billet,
+    django_capture_on_commit_callbacks,
 ):
     """
     Même événement, un produit « réservation gratuite » et un produit payant, acheteur revenu
@@ -1600,15 +1611,19 @@ def test_un_evenement_avec_un_produit_gratuit_et_un_payant_n_envoie_rien_si_le_p
 
     acheteur = creer_utilisateur()
     client = client_connecte(acheteur)
-    evenement = reserver_un_billet_gratuit_et_un_payant(
-        parcours, client, acheteur, produit_cree_en_premier, tarif_du_billet
-    )
+    # Un webhook partirait après la validation en base : on exécute ces rappels.
+    # / A webhook would be sent after the commit: run those callbacks.
+    with django_capture_on_commit_callbacks(execute=True):
+        evenement = reserver_un_billet_gratuit_et_un_payant(
+            parcours, client, acheteur, produit_cree_en_premier, tarif_du_billet
+        )
     reservation = reservation_de(acheteur, evenement)
     lieu.stripe.session.payment_status = "unpaid"
     lieu.stripe.session.status = "open"
     lieu.stripe.session.expires_at = time.time() + 3600
 
-    revenir_de_stripe(client, paiement_des_lignes(reservation=reservation))
+    with django_capture_on_commit_callbacks(execute=True):
+        revenir_de_stripe(client, paiement_des_lignes(reservation=reservation))
 
     reservation.refresh_from_db()
     assert reservation.status in (Reservation.CREATED, Reservation.UNPAID)
@@ -1985,7 +2000,7 @@ def reserver_deux_reservations_gratuites(parcours, client, acheteur):
 
 @pytest.mark.parametrize("parcours", LES_DEUX_PARCOURS)
 def test_deux_reservations_gratuites_dans_une_commande_n_envoient_les_billets_qu_une_fois(
-    lieu, parcours
+    lieu, parcours, django_capture_on_commit_callbacks
 ):
     """
     Deux produits « réservation gratuite », une place de chaque dans la même commande : les
@@ -1997,7 +2012,10 @@ def test_deux_reservations_gratuites_dans_une_commande_n_envoient_les_billets_qu
 
     acheteur = creer_utilisateur()
     client = client_connecte(acheteur)
-    evenement = reserver_deux_reservations_gratuites(parcours, client, acheteur)
+    # Le webhook part après la validation en base : on exécute ces rappels.
+    # / The webhook is sent after the commit: run those callbacks.
+    with django_capture_on_commit_callbacks(execute=True):
+        evenement = reserver_deux_reservations_gratuites(parcours, client, acheteur)
 
     reservation = reservation_de(acheteur, evenement)
     statuts_des_billets = [billet.status for billet in reservation.tickets.all()]

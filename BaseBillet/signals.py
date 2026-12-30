@@ -258,7 +258,12 @@ def reservation_paid(old_instance: Reservation, new_instance: Reservation):
     logger.info(f"    START SIGNAL RESERVATION reservation_paid {old_instance.status} to {new_instance.status}")
 
     logger.info(f"        Check webhook send")
-    webhook_reservation.delay(new_instance.pk)
+    # L'API v2 et le panier créent la réservation dans une transaction. Le worker Celery a
+    # sa propre connexion à la base : avant le COMMIT, il ne trouve pas la réservation
+    # (DoesNotExist) et le webhook est perdu.
+    # / The Celery worker cannot see the booking before COMMIT: the webhook would be lost.
+    reservation_pk_a_notifier = new_instance.pk
+    transaction.on_commit(lambda: webhook_reservation.delay(reservation_pk_a_notifier))
 
     logger.info(f"        On active les tickets")
     if new_instance.tickets:

@@ -819,15 +819,15 @@ class ReservationViewSet(viewsets.ViewSet):
         # ReservationCreateSerializer.create). Si l'encaissement échoue, rien n'est écrit
         # et l'erreur remonte (500, Sentry) : un nouvel envoi de la caisse ne crée pas une
         # seconde réservation. Les tâches lancées en `on_commit` (mail de connexion, envoi
-        # à LaBoutik) ne partent qu'après la validation.
-        # Les tâches lancées sans `on_commit` par `reservation_paid` (BaseBillet/signals.py :
-        # `webhook_reservation`, `ticket_celery_mailer`, quand une réservation gratuite
-        # passe FREERES_USERACTIV) partent tout de suite : après un échec, elles ne
-        # trouvent pas la réservation retirée et leur erreur part dans Sentry.
+        # à LaBoutik, webhook de la réservation) ne partent qu'après la validation.
+        # Le mail des billets (`ticket_celery_mailer`), lancé sans `on_commit` par
+        # `reservation_paid` (BaseBillet/signals.py) quand une réservation gratuite passe
+        # FREERES_USERACTIV, part tout de suite : après un échec, il ne trouve pas la
+        # réservation retirée et son erreur part dans Sentry.
         # / One transaction for the whole creation: if the settlement fails, nothing is
-        # written and the error is raised (500, Sentry). Tasks sent without `on_commit` by
-        # `reservation_paid` leave at once: after a failure they miss the withdrawn
-        # reservation and their error goes to Sentry.
+        # written and the error is raised (500, Sentry). The ticket mail, sent without
+        # `on_commit` by `reservation_paid`, leaves at once: after a failure it misses the
+        # withdrawn reservation and its error goes to Sentry.
         with transaction.atomic():
             reservation = input_serializer.save()
 
