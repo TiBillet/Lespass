@@ -331,12 +331,12 @@ def test_adhesion_creee_dans_l_admin_passe_par_trigger_a(
     vente est créée, puis passe « payée » : `trigger_A` la valide (`V`).
     Tâches : toutes partent après la validation en base (issue #117), dans l'ordre où
     elles sont enregistrées : le mail de connexion de l'adhérente (son adresse n'est pas
-    encore confirmée), un webhook d'adhésion, la facture par mail, la récompense
-    monnaie, l'envoi à l'ancien LaBoutik, puis le second webhook d'adhésion.
+    encore confirmée), le webhook d'adhésion, la facture par mail, la récompense
+    monnaie, puis l'envoi à l'ancien LaBoutik.
     L'ancien LaBoutik reçoit la vente en espèces (`CA`), 2000 centimes.
     / P16: the admin adds a 20 € cash membership. It stays ADMIN with a deadline; its sale
     line goes PAID then VALID through trigger_A. Every task goes on commit (#117), in
-    registration order: login mail, webhook, invoice mail, reward, LaBoutik sale, webhook.
+    registration order: login mail, webhook, invoice mail, reward, LaBoutik sale.
     """
     adhesion = creer_adhesion(prix="20.00")
     adherente = creer_utilisateur()
@@ -362,23 +362,18 @@ def test_adhesion_creee_dans_l_admin_passe_par_trigger_a(
     etat_attendu = {
         "adhesion": Membership.ADMIN,
         "adhesion_a_une_echeance": True,
-        # Deux webhooks d'adhésion : l'échéance est posée par `trigger_A`, qui enregistre
-        # l'adhésion (premier webhook), puis la création de l'adhésion finit, avec son
-        # échéance (second webhook). Chaque enregistrement d'une adhésion avec échéance
-        # en demande un.
+        # Un seul webhook d'adhésion : `trigger_A` pose l'échéance pendant la création de
+        # l'adhésion, et l'échéance ne change qu'une fois.
         # Toutes les tâches partent après la validation en base (issue #117), dans
-        # l'ordre où elles sont enregistrées : le premier webhook (demandé par
-        # l'enregistrement de l'échéance) passe donc avant la facture.
-        # / Two membership webhooks: trigger_A saves the membership with its deadline,
-        # then the creation save finishes with the deadline set. Every task goes on
-        # commit (#117), in registration order: the first webhook precedes the invoice.
+        # l'ordre où elles sont enregistrées : le webhook (demandé par l'enregistrement
+        # de l'échéance) passe donc avant la facture.
+        # / One membership webhook: the deadline changes once, in trigger_A.
         "taches": [
             "connexion_celery_mailer",
             "webhook_membership",
             "send_membership_invoice_to_email",
             "refill_from_lespass_to_user_wallet_from_price_solded",
             "send_sale_to_laboutik",
-            "webhook_membership",
         ],
     }
     assert (
@@ -395,8 +390,7 @@ def test_adhesion_creee_dans_l_admin_passe_par_trigger_a(
         taches_de_l_admin, "refill_from_lespass_to_user_wallet_from_price_solded"
     ) == [(ligne_de_l_adhesion.pk,)]
     assert arguments_des_taches(taches_de_l_admin, "webhook_membership") == [
-        (adhesion_creee.pk,),
-        (adhesion_creee.pk,),
+        (adhesion_creee.pk,)
     ]
 
     assert charges_utiles_envoyees_a_laboutik(taches_de_l_admin) == [

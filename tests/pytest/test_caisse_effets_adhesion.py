@@ -572,16 +572,11 @@ def test_adhesion_caisse_renouvelee_echeance_posee_une_fois(
     renouvelle en espèces (adhésion annuelle).
     Résultat : l'adhésion existante est renouvelée (pas de seconde adhésion) ; son
     échéance est posée une fois, par les effets communs, et prolongée d'un an ; une
-    facture et une récompense sont demandées.
-    Deux webhooks d'adhésion sortants partent, comme au renouvellement en ligne :
-    l'adhésion est enregistrée deux fois (mise à jour, puis échéance), et chaque
-    enregistrement d'une adhésion qui a une échéance demande un webhook
-    (BaseBillet/signals.py, `create_lignearticle_if_membership_created_on_admin`). Ce
-    doublon est le bug n°2 de TECH_DOC/SESSIONS/TODO/BUGS-constats-chantier-05.md, à
-    corriger pour tous les canaux à la fois ; ce test le fige.
+    facture, une récompense et un webhook d'adhésion sont demandés. L'adhésion est
+    enregistrée deux fois (mise à jour, puis échéance), mais son échéance ne change
+    qu'une fois.
     / Renewal at the register: the existing membership is renewed, its deadline set once
-    and extended by a year, one invoice and one reward requested. Two outgoing membership
-    webhooks, as online renewal: bug #2 of the chantier 05 TODO, frozen here.
+    and extended by a year, one invoice, one reward and one membership webhook requested.
     """
     adherente = creer_utilisateur(prenom="Ada", nom="Lovelace")
     adhesion = creer_adhesion(prix="20.00")
@@ -624,11 +619,8 @@ def test_adhesion_caisse_renouvelee_echeance_posee_une_fois(
     assert arguments_des_taches(lieu.taches_demandees, TACHE_DE_LA_RECOMPENSE) == [
         (ligne_du_renouvellement.pk,)
     ]
-    # Doublon figé : bug n°2 du TODO du chantier 05.
-    # / Frozen duplicate: bug #2 of the chantier 05 TODO.
     assert arguments_des_taches(lieu.taches_demandees, TACHE_DU_WEBHOOK_D_ADHESION) == [
-        (adhesion_en_cours.pk,),
-        (adhesion_en_cours.pk,),
+        (adhesion_en_cours.pk,)
     ]
 
 

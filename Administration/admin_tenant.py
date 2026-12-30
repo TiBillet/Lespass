@@ -494,12 +494,12 @@ class WebhookAdmin(ModelAdmin):
         try:
             if webhook.event == Webhook.MEMBERSHIP_V:
                 # On va chercher le membership le plus récent
-                membership = Membership.objects.filter(contribution_value__isnull=False).first()
+                membership = Membership.objects.filter(contribution_value__isnull=False).latest("date_added")
                 webhook_membership(membership.pk)
                 webhook.refresh_from_db()
             elif webhook.event == Webhook.RESERVATION_V:
-                # On va chercher le membership le plus récent
-                reservation = Reservation.objects.filter(status=Reservation.VALID).first()
+                # On va chercher la réservation enregistrée en dernier
+                reservation = Reservation.objects.filter(status=Reservation.VALID).latest("datetime")
                 webhook_reservation(reservation.pk)
                 webhook.refresh_from_db()
 
@@ -508,12 +508,21 @@ class WebhookAdmin(ModelAdmin):
                 f"{webhook.last_response}",
             )
             return redirect(request.META["HTTP_REFERER"])
+        except (Membership.DoesNotExist, Reservation.DoesNotExist):
+            # Un lieu neuf n'a encore ni adhésion ni réservation.
+            # / A new venue has no membership and no booking yet.
+            messages.warning(
+                request,
+                _("Rien à envoyer : il faut d'abord une adhésion ou une réservation valide, selon l'évènement du webhook."),
+            )
+            return redirect(request.META["HTTP_REFERER"])
 
         except Exception as e:
             messages.error(
                 request,
                 f"{e}",
             )
+            return redirect(request.META["HTTP_REFERER"])
 
     def has_custom_actions_detail_permission(self, request, object_id):
         return TenantAdminPermissionWithRequest(request)
