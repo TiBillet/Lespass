@@ -35,6 +35,7 @@ endroits. **Un nouveau piege s'ajoute en fin de fichier ET dans ce sommaire, sou
 - [Serializers et vues](#serializers-et-vues)
 - [Piege 62 : `stock.save()` apres `ajuster_inventaire()` ecrase la quantite](#piege-62--stocksave-apres-stockserviceajuster_inventaire-ecrase-la-quantite)
 - [Le cache d'un SingletonModel et un champ neuf](#le-cache-dun-singletonmodel-et-un-champ-neuf--ce-qui-se-passe-vraiment)
+- [Webhooks : tester un envoi HTTP](#webhooks--tester-un-envoi-http-2026-12-28)
 
 #### Stripe, panier, remboursements
 - [Mock Stripe](#mock-stripe)
@@ -4109,6 +4110,22 @@ En dev, `lespass.tibillet.localhost:8080` est un hôte accepté, mais ce n'est p
 un `Domain` (domaine envoyé au guichet, domaine écrit dans un ticket), toujours
 `request.tenant.domain_url`. `get_host()` sert seulement à contrôler une adresse de retour
 (`url_has_allowed_host_and_scheme`).
+
+### Webhooks : tester un envoi HTTP (2026-12-28)
+
+**17.1 — Une fausse réponse incomplète fait croire qu'une redirection n'est pas suivie.**
+Quand on remplace `requests.adapters.HTTPAdapter.send`, `requests` suit les redirections
+comme en vrai. Il lit alors `reponse.request` et `reponse.url`. S'ils manquent, il lève une
+erreur, que `appeler_un_webhook` attrape comme un appel raté : le test voit un seul appel et
+passe, même sans protection. Parade : remplir ces deux champs (`reponse_http`,
+`tests/pytest/test_webhooks_api.py`) et vérifier aussi qu'une redirection permise est suivie.
+
+**17.2 — Une tâche Celery qui se relance (`self.retry`) ne se teste pas en l'appelant directement.**
+`ma_tache(...)` et `ma_tache.apply(..., throw=True)` s'arrêtent au premier essai, avec
+l'exception `Retry`. `ma_tache.apply(...)` fait tous les essais sur place, mais sans attendre
+et sans montrer les erreurs. Parade : `ma_tache.apply(...).get()`, qui lève les erreurs, et un
+test à part pour les attentes, où `retry` est remplacé
+(`test_l_attente_avant_chaque_nouvel_essai`, `tests/pytest/test_webhooks_api.py`).
 
 *Ce document est un commun numerique. Prenez-en soin !*
 *This document is a digital common. Take care of it!*

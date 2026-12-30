@@ -21,6 +21,7 @@ from .views_benevolat import (
     VolunteerSignupViewSet,
     VolunteerTaskViewSet,
 )
+from .views_webhooks import WebhookViewSet
 
 router = DefaultRouter()
 # basename must be 'event' to align with ExternalApiKey.api_permissions()
@@ -52,6 +53,9 @@ router.register(r"volunteer-tasks", VolunteerTaskViewSet, basename="volunteertas
 router.register(r"volunteer-plannings", VolunteerPlanningViewSet, basename="volunteerplanning")
 router.register(r"volunteer-needs", VolunteerNeedViewSet, basename="volunteerneed")
 router.register(r"volunteer-signups", VolunteerSignupViewSet, basename="volunteersignup")
+# Webhooks : basename ouvert par ExternalApiKey.webhook.
+# / Webhooks: basename opened by ExternalApiKey.webhook.
+router.register(r"webhooks", WebhookViewSet, basename="webhook")
 urlpatterns = [
     path("", include(router.urls)),
 ]

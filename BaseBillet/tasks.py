@@ -1,5 +1,6 @@
 # import base64
 import datetime
+import hmac
 import json
 import logging
 import os
@@ -1868,59 +1869,129 @@ def ticket_celery_mailer(reservation_uuid: str):
             raise Exception
 
 
+# Les attentes avant chaque nouvel essai d'un webhook : 1, 5, puis 30 minutes.
+# Chacune DOIT rester sous le visibility_timeout de Redis (1 h, settings.py) : au-delà,
+# Redis croit la tâche perdue, la redonne, et l'envoi part plusieurs fois.
+# / Waits before each new webhook attempt. Each MUST stay below the Redis visibility_timeout.
+SECONDES_AVANT_CHAQUE_NOUVEL_ESSAI_D_UN_WEBHOOK = [60, 5 * 60, 30 * 60]
+
+
+def donnees_pour_un_webhook(webhook, objet_pk):
+    """
+    Ce que reçoit un webhook : toute la réservation, ou toute l'adhésion.
+    / What a webhook receives: the whole booking, or the whole membership.
+
+    LOCALISATION : BaseBillet/tasks.py
+
+    :param objet_pk: la clé de la réservation ou de l'adhésion, selon `webhook.event`
+    """
+    if webhook.event == Webhook.MEMBERSHIP_V:
+        return MembershipSerializer(Membership.objects.get(pk=objet_pk)).data
+
+    # Import local : ce module est chargé par les signaux de BaseBillet, avant que
+    # l'API v2 soit prête (cycle d'imports).
+    # / Local import: this module loads with BaseBillet's signals (import cycle).
+    from api_v2.serializers import ReservationSchemaSerializer
+
+    reservation = Reservation.objects.get(pk=objet_pk)
+    # Quatre champs propres au webhook, puis la réservation comme dans l'API v2.
+    # `object` : l'évènement, comme pour une adhésion. `state` : le statut exact.
+    # / Four webhook fields, then the booking as given by API v2.
+    return {
+        "object": "reservation",
+        "uuid": f"{reservation.uuid}",
+        "state": f"{reservation.status}",
+        "datetime": f"{reservation.datetime}",
+        **ReservationSchemaSerializer(reservation).data,
+    }
+
+
+def appeler_un_webhook(webhook, objet_pk):
+    """
+    Appelle un webhook une seule fois, en JSON signé, et garde sa réponse.
+    / Calls a webhook once, with signed JSON, and keeps its response.
+
+    LOCALISATION : BaseBillet/tasks.py
+    Appelée par envoyer_au_webhook, et par le bouton « Test » de l'admin
+    (Administration/admin_tenant.py).
+
+    :param objet_pk: la clé de la réservation ou de l'adhésion, selon `webhook.event`
+    :return: True si le serveur appelé a répondu sans erreur
+    """
+    logger.info(f"appeler_un_webhook : {webhook.url}")
+    corps = json.dumps(donnees_pour_un_webhook(webhook, objet_pk), cls=DjangoJSONEncoder).encode()
+    # Le serveur appelé refait ce calcul sur le corps reçu. S'il trouve la même signature,
+    # l'envoi vient bien de TiBillet et n'a pas été modifié.
+    # / The called server computes it again: same signature, so TiBillet sent this body.
+    signature = hmac.new(webhook.secret_de_signature().encode(), corps, "sha256").hexdigest()
+    en_tetes = {"Content-type": "application/json", "X-TiBillet-Signature": f"sha256={signature}"}
+    with requests.Session() as session:
+        if webhook.url.lower().startswith("https://"):
+            # L'envoi contient des données personnelles. Sans son connecteur http, la
+            # session lève une erreur au lieu de suivre une redirection vers http, où ces
+            # données pourraient passer en clair.
+            # / Without its http adapter, the session never sends personal data in clear.
+            del session.adapters["http://"]
+        try:
+            response = session.post(webhook.url, data=corps, headers=en_tetes, timeout=2,
+                                    verify=bool(not settings.DEBUG))
+            appel_reussi = response.ok
+            reponse_recue = f"status code {response.status_code} - {response.content}"
+        except Exception as erreur:
+            appel_reussi = False
+            reponse_recue = f"{erreur}"
+
+    if not appel_reussi:
+        logger.warning(f"appeler_un_webhook : {webhook.url} {reponse_recue}")
+    # update() et non save() : save() recréerait un webhook supprimé pendant l'envoi.
+    # / update(), not save(): save() would bring back a webhook deleted meanwhile.
+    Webhook.objects.filter(pk=webhook.pk).update(last_response=f"{timezone.now()} - {reponse_recue}")
+    return appel_reussi
+
+
+@app.task(bind=True, max_retries=len(SECONDES_AVANT_CHAQUE_NOUVEL_ESSAI_D_UN_WEBHOOK))
+def envoyer_au_webhook(self, webhook_pk, objet_pk):
+    """
+    Envoie une réservation ou une adhésion à un webhook. Un envoi raté est réessayé plus
+    tard. Si le dernier essai rate aussi, le webhook est désactivé.
+    / Sends a booking or a membership to a webhook. A failed call is retried later. If the
+    last attempt fails too, the webhook is turned off.
+
+    LOCALISATION : BaseBillet/tasks.py
+    Demandée par webhook_reservation et webhook_membership, une tâche par webhook.
+
+    Chaque essai relit la réservation ou l'adhésion : le serveur appelé ne reçoit jamais
+    une ancienne version. / Each attempt reads the data again: never an outdated version.
+    """
+    webhook = Webhook.objects.filter(pk=webhook_pk, active=True).first()
+    if webhook is None:
+        # Supprimé ou désactivé depuis l'essai précédent. / Deleted or turned off meanwhile.
+        return
+
+    if appeler_un_webhook(webhook, objet_pk):
+        return
+
+    nouveaux_essais_deja_faits = self.request.retries
+    if nouveaux_essais_deja_faits == self.max_retries:
+        logger.error(f"envoyer_au_webhook : {webhook.url} désactivé, tous les essais ont raté")
+        Webhook.objects.filter(pk=webhook_pk).update(active=False)
+        return
+
+    raise self.retry(countdown=SECONDES_AVANT_CHAQUE_NOUVEL_ESSAI_D_UN_WEBHOOK[nouveaux_essais_deja_faits])
+
+
 @app.task
 def webhook_reservation(reservation_pk):
     logger.info(f"webhook_reservation : {reservation_pk}")
-    webhooks = Webhook.objects.filter(event=Webhook.RESERVATION_V, active=True)
-    if webhooks.exists():
-        reservation = Reservation.objects.get(pk=reservation_pk)
-        json = {
-            "object": "reservation",
-            "uuid": f"{reservation.uuid}",
-            "state": f"{reservation.status}",
-            "datetime": f"{reservation.datetime}",
-        }
-
-        for webhook in webhooks:
-            logger.info(f"webhook_reservation : {webhook.url}")
-            try:
-                response = requests.request("POST", webhook.url, data=json, timeout=2, verify=bool(not settings.DEBUG))
-                webhook.last_response = f"{timezone.now()} - status code {response.status_code} - {response.content}"
-                if not response.ok:
-                    logger.error(f"webhook_reservation ERROR : {reservation_pk} {timezone.now()} {response.content}")
-                    webhook.active = False
-            except Exception as e:
-                logger.error(f"webhook_reservation ERROR : {reservation_pk} {timezone.now()} {e}")
-                webhook.last_response = f"{timezone.now()} - {e}"
-                webhook.active = False
-            webhook.save()
+    for webhook in Webhook.objects.filter(event=Webhook.RESERVATION_V, active=True):
+        envoyer_au_webhook.delay(webhook.pk, reservation_pk)
 
 
 @app.task
 def webhook_membership(membership_pk):
     logger.info(f"webhook_membership : {membership_pk}")
-    # On lance tous les webhook ou juste un seul ?
-    webhooks = Webhook.objects.filter(event=Webhook.MEMBERSHIP_V, active=True)
-    if webhooks.exists():
-        membership = Membership.objects.get(pk=membership_pk)
-        data_sended = json.dumps(MembershipSerializer(membership).data, cls=DjangoJSONEncoder)
-
-        for webhook in webhooks:
-            logger.info(f"webhook_membership : {webhook.url}")
-            try:
-                response = requests.request("POST", webhook.url, data=data_sended, timeout=2,
-                                            headers={"Content-type": "application/json"},
-                                            verify=bool(not settings.DEBUG))
-                logger.debug(f"webhook_membership response : {response.content}")
-                webhook.last_response = f"{timezone.now()} - status code {response.status_code} - {response.content}"
-                if not response.ok:
-                    logger.error(f"webhook_membership ERROR : {membership_pk} {timezone.now()} {response.content}")
-                    webhook.active = False
-            except Exception as e:
-                logger.error(f"webhook_membership ERROR : {membership_pk} {timezone.now()} {e}")
-                webhook.last_response = f"{timezone.now()} - {e}"
-                webhook.active = False
-            webhook.save()
+    for webhook in Webhook.objects.filter(event=Webhook.MEMBERSHIP_V, active=True):
+        envoyer_au_webhook.delay(webhook.pk, membership_pk)
 
 
 @app.task
