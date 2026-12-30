@@ -498,18 +498,26 @@ class WebhookAdmin(ModelAdmin):
         try:
             if webhook.event == Webhook.MEMBERSHIP_V:
                 # On va chercher le membership le plus récent
-                membership = Membership.objects.filter(contribution_value__isnull=False).first()
+                membership = Membership.objects.filter(contribution_value__isnull=False).latest("date_added")
                 webhook_membership(membership.pk)
                 webhook.refresh_from_db()
             elif webhook.event == Webhook.RESERVATION_V:
-                # On va chercher le membership le plus récent
-                reservation = Reservation.objects.filter(status=Reservation.VALID).first()
+                # On va chercher la réservation enregistrée en dernier
+                reservation = Reservation.objects.filter(status=Reservation.VALID).latest("datetime")
                 webhook_reservation(reservation.pk)
                 webhook.refresh_from_db()
 
             messages.info(
                 request,
                 f"{webhook.last_response}",
+            )
+            return redirect(request.META["HTTP_REFERER"])
+        except (Membership.DoesNotExist, Reservation.DoesNotExist):
+            # Un lieu neuf n'a encore ni adhésion ni réservation.
+            # / A new venue has no membership and no booking yet.
+            messages.warning(
+                request,
+                _("Rien à envoyer : il faut d'abord une adhésion ou une réservation valide, selon l'évènement du webhook."),
             )
             return redirect(request.META["HTTP_REFERER"])
 
@@ -528,6 +536,7 @@ class WebhookAdmin(ModelAdmin):
                 request,
                 f"{e}",
             )
+            return redirect(request.META["HTTP_REFERER"])
 
     def has_custom_actions_detail_permission(self, request, object_id):
         return TenantAdminPermissionWithRequest(request)
@@ -5860,10 +5869,15 @@ class ReservationAddAdmin(ModelForm):
         encaisser_vente(vente_de_l_admin)
 
         # Une vente faite dans l'admin n'est pas envoyée à l'ancienne caisse LaBoutik.
-        # Seul le mail des billets part.
+        # Seuls partent le mail des billets et le webhook « Réservation confirmée ».
         # / A sale made in the admin is not sent to the legacy LaBoutik register.
-        #   Only the tickets mail is sent.
+        #   Only the tickets mail and the booking webhook are sent.
         ticket_celery_mailer.delay(reservation.pk)
+
+        # La réservation est créée déjà validée : elle ne passe pas par `reservation_paid`,
+        # qui demande le webhook. Avant le COMMIT, le worker Celery ne la trouverait pas.
+        # / Created already valid, the booking never goes through `reservation_paid`.
+        db_transaction.on_commit(lambda: webhook_reservation.delay(reservation.pk))
 
         return reservation
 

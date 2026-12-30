@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 
 import requests
 from django.conf import settings
@@ -258,7 +259,12 @@ def reservation_paid(old_instance: Reservation, new_instance: Reservation):
     logger.info(f"    START SIGNAL RESERVATION reservation_paid {old_instance.status} to {new_instance.status}")
 
     logger.info(f"        Check webhook send")
-    webhook_reservation.delay(new_instance.pk)
+    # L'API v2 et le panier créent la réservation dans une transaction. Le worker Celery a
+    # sa propre connexion à la base : avant le COMMIT, il ne trouve pas la réservation
+    # (DoesNotExist) et le webhook est perdu.
+    # / The Celery worker cannot see the booking before COMMIT: the webhook would be lost.
+    reservation_pk_a_notifier = new_instance.pk
+    transaction.on_commit(lambda: webhook_reservation.delay(reservation_pk_a_notifier))
 
     logger.info(f"        On active les tickets")
     if new_instance.tickets:
@@ -616,9 +622,35 @@ for _proxy_product in PROXYS_PRODUCT:
     post_save.connect(trigger_product_update, sender=_proxy_product)
 
 
+@receiver(pre_save, sender=Membership)
+def garder_l_ancienne_echeance(sender, instance: Membership, **kwargs):
+    """
+    Garde l'échéance encore en base : le receveur `post_save` la compare à la nouvelle.
+    / Keeps the deadline still in the database: the post_save receiver compares it.
+
+    LOCALISATION : BaseBillet/signals.py
+    """
+    instance._ancienne_echeance = (
+        Membership.objects.filter(pk=instance.pk).values_list("deadline", flat=True).first()
+    )
+
+
 @receiver(post_save, sender=Membership)
 def create_lignearticle_if_membership_created_on_admin(sender, instance: Membership, created, **kwargs):
     membership: Membership = instance
+
+    # L'échéance change à la confirmation et au renouvellement, sauf dans la même période
+    # civile ou scolaire. On compare à la minute près : la fiche de l'admin enregistre
+    # l'échéance sans ses secondes.
+    # À comparer AVANT la vente de l'admin : la vente pose l'échéance et enregistre
+    # l'adhésion une seconde fois. Après elle, un second webhook partirait.
+    # / To the minute: the admin page drops the seconds. Compare BEFORE the admin sale.
+    ancienne_echeance = membership._ancienne_echeance
+    l_echeance_a_change = membership.deadline and (
+        not ancienne_echeance
+        or abs(membership.deadline - ancienne_echeance) >= timedelta(minutes=1)
+    )
+
     # Pour une nouvelle adhésion réalisée sur l'admin et non offerte, une vente est enregitrée.
     if created and membership.status == Membership.ADMIN:
         logger.info(f"create_lignearticle_if_membership_created_on_admin {uuid_court(instance.pk)} {created}")
@@ -664,8 +696,8 @@ def create_lignearticle_if_membership_created_on_admin(sender, instance: Members
             )
         encaisser_vente(vente_de_l_admin)
 
-    # On envoi un webhook. Si deadline, ça veut dire que l'adhésion est valide
-    if membership.deadline:
+    # On envoie un webhook si l'échéance a changé : adhésion confirmée ou renouvelée
+    if l_echeance_a_change:
         # on_commit est INDISPENSABLE : le worker Celery a sa propre connexion à la
         # base et ne voit pas l'adhésion avant le COMMIT (DoesNotExist). Les vues
         # changeform de l'admin sont atomic, et MembershipAddForm.save() est appelé
