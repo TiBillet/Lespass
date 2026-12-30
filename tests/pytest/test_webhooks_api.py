@@ -5,8 +5,8 @@ Tests de l'API v2 des webhooks : lister, créer, supprimer. Et de leur envoi.
 LOCALISATION : tests/pytest/test_webhooks_api.py
 
 Code testé / Tested code : api_v2/views_webhooks.py, api_v2/serializers_webhooks.py,
-BaseBillet/models.py (ExternalApiKey.webhook), BaseBillet/tasks.py (envoyer_au_webhook),
-Administration/utils.py (valider_l_adresse_d_un_webhook)
+BaseBillet/models.py (ExternalApiKey.webhook, Webhook), BaseBillet/tasks.py
+(envoyer_au_webhook), Administration/utils.py (valider_l_adresse_d_un_webhook)
 
 Un outil d'automatisation (n8n, par exemple) crée son webhook quand on active son
 déclencheur et le supprime quand on l'arrête. Aucun test n'appelle une vraie adresse.
@@ -15,6 +15,7 @@ déclencheur et le supprime quand on l'arrête. Aucun test n'appelle une vraie a
 Lancer / Run : make test ARGS="tests/pytest/test_webhooks_api.py"
 """
 
+import hmac
 import io
 import json
 from datetime import timedelta
@@ -26,7 +27,7 @@ import requests
 from celery.exceptions import Retry
 from django.urls import reverse
 from django.utils import timezone
-from django_tenants.utils import tenant_context
+from django_tenants.utils import schema_context, tenant_context
 
 from api_v2.serializers_webhooks import MOT_DE_L_EVENEMENT
 from BaseBillet.models import Membership, Reservation, Webhook
@@ -95,7 +96,12 @@ def test_creer_un_webhook(lieu, mot, evenement_du_modele):
         "object": mot,
         "target": ADRESSE,
         "additionalProperty": [
-            {"@type": "PropertyValue", "name": "active", "value": True}
+            {"@type": "PropertyValue", "name": "active", "value": True},
+            {
+                "@type": "PropertyValue",
+                "name": "secret",
+                "value": webhook.secret_de_signature(),
+            },
         ],
     }
 
@@ -112,6 +118,16 @@ def test_lister_donne_tous_les_webhooks_du_lieu(lieu):
     assert second["identifier"] == str(webhook_inactif.pk)
     assert second["object"] == "reservation"
     assert second["additionalProperty"][0]["value"] is False
+
+
+def test_la_liste_ne_donne_pas_les_secrets(lieu):
+    # Sinon une clé sans accès aux adhésions pourrait imiter un envoi.
+    # / Otherwise a key without membership access could forge a call.
+    webhook = creer_un_webhook()
+
+    reponse = lieu.api.get(ROUTE)
+
+    assert webhook.secret_de_signature() not in reponse.content.decode()
 
 
 def test_supprimer_un_webhook(lieu):
@@ -149,6 +165,20 @@ def test_redemander_le_meme_webhook_le_garde_unique_et_actif(lieu, deja_actif):
     assert reponse.json()["identifier"] == str(webhook.pk)
     assert reponse.json()["additionalProperty"][0]["value"] is True
     assert Webhook.objects.get().active is True
+
+
+def test_redemander_le_meme_webhook_redonne_son_secret(lieu):
+    # Un outil qui a perdu le secret peut le redemander. / A tool can ask for it again.
+    webhook = creer_un_webhook()
+
+    reponse = demander_un_webhook(lieu.api, "membership")
+
+    secret = {
+        "@type": "PropertyValue",
+        "name": "secret",
+        "value": webhook.secret_de_signature(),
+    }
+    assert secret in reponse.json()["additionalProperty"]
 
 
 def test_un_doublon_inactif_reste_inactif(lieu):
@@ -589,3 +619,51 @@ def test_une_redirection_vers_https_est_suivie(lieu, reseau, ancienne_adresse):
     assert json.loads(reseau.call_args.args[0].body)["last_name"] == "TestWebhookApi"
     webhook.refresh_from_db()
     assert webhook.active is True
+
+
+# ---------------------------------------------------------------------------
+# La signature : Webhook.secret_de_signature, BaseBillet/models.py / The signature
+# ---------------------------------------------------------------------------
+
+
+def test_le_secret_donne_par_l_api_verifie_la_signature_d_un_envoi(lieu, reseau):
+    webhook_cree = demander_un_webhook(lieu.api, "membership").json()
+    secret = webhook_cree["additionalProperty"][1]["value"]
+
+    webhook_membership(creer_une_adhesion().pk)
+
+    # Le calcul que fait le serveur appelé, sur le corps qu'il reçoit.
+    # / What the called server computes, on the body it receives.
+    requete = reseau.call_args.args[0]
+    signature = hmac.new(secret.encode(), requete.body, "sha256").hexdigest()
+    assert requete.headers["X-TiBillet-Signature"] == f"sha256={signature}"
+
+
+def test_chaque_webhook_de_chaque_lieu_a_son_secret(lieu):
+    webhook = creer_un_webhook()
+    autre_webhook = creer_un_webhook()
+    secret = webhook.secret_de_signature()
+
+    assert autre_webhook.secret_de_signature() != secret
+    # Dans un autre lieu, un webhook peut avoir le même numéro.
+    # / In another venue, a webhook can have the same number.
+    with schema_context("un_autre_lieu"):
+        assert webhook.secret_de_signature() != secret
+
+
+def test_la_fiche_du_webhook_dans_l_admin_montre_son_secret(lieu, admin_client):
+    webhook = creer_un_webhook()
+    fiche = reverse("staff_admin:BaseBillet_webhook_change", args=[webhook.pk])
+
+    page = admin_client.get(fiche).content.decode()
+
+    assert webhook.secret_de_signature() in page
+
+
+def test_la_page_d_ajout_dans_l_admin_ne_montre_pas_de_secret(lieu, admin_client):
+    # Un secret affiché avant l'enregistrement serait faux : il dépend du numéro.
+    # / A secret shown before saving would be wrong: it depends on the number.
+    reponse = admin_client.get(reverse("staff_admin:BaseBillet_webhook_add"))
+
+    assert reponse.status_code == 200
+    assert Webhook().secret_de_signature() not in reponse.content.decode()

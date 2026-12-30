@@ -491,6 +491,7 @@ Webhooks: list, create, delete (`SubscribeAction`)
 - `last_response` (what the called server answered) is never exposed: admin only.
 - What is sent, as JSON: a membership in the v1 format (`MembershipSerializer`). A booking: `object`, `uuid`, `state` (the TiBillet status), `datetime`, then everything `GET /api/v2/reservations/{uuid}/` gives, so the receiver has nothing else to ask for.
 - A failed call (error, redirect to http, no answer within 2 seconds) is tried again 3 times, with up-to-date data: after 1 minute, 5 minutes later, then 30 minutes later. After 4 failed attempts, the webhook is turned off. The same event can arrive several times: receivers should answer at once, and use `uuid` to update the same record instead of adding one.
+- Each call is signed: `X-TiBillet-Signature: sha256=<HMAC-SHA256 of the raw body, in hexadecimal>`. The secret (`Webhook.secret_de_signature`) is computed, not stored. It is given when the webhook is created (`additionalProperty`: `secret`, with a 201 or a 200) and on its admin page, never in the list. To change it, delete the webhook and create it again.
 
 Tests: `tests/pytest/test_webhooks_api.py`.
 

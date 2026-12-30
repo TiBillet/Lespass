@@ -1,5 +1,6 @@
 # import base64
 import datetime
+import hmac
 import json
 import logging
 import os
@@ -1907,8 +1908,8 @@ def donnees_pour_un_webhook(webhook, objet_pk):
 
 def appeler_un_webhook(webhook, objet_pk):
     """
-    Appelle un webhook une seule fois, en JSON, et garde sa réponse.
-    / Calls a webhook once, with JSON, and keeps its response.
+    Appelle un webhook une seule fois, en JSON signé, et garde sa réponse.
+    / Calls a webhook once, with signed JSON, and keeps its response.
 
     LOCALISATION : BaseBillet/tasks.py
     Appelée par envoyer_au_webhook, et par le bouton « Test » de l'admin
@@ -1918,7 +1919,12 @@ def appeler_un_webhook(webhook, objet_pk):
     :return: True si le serveur appelé a répondu sans erreur
     """
     logger.info(f"appeler_un_webhook : {webhook.url}")
-    donnees = donnees_pour_un_webhook(webhook, objet_pk)
+    corps = json.dumps(donnees_pour_un_webhook(webhook, objet_pk), cls=DjangoJSONEncoder).encode()
+    # Le serveur appelé refait ce calcul sur le corps reçu. S'il trouve la même signature,
+    # l'envoi vient bien de TiBillet et n'a pas été modifié.
+    # / The called server computes it again: same signature, so TiBillet sent this body.
+    signature = hmac.new(webhook.secret_de_signature().encode(), corps, "sha256").hexdigest()
+    en_tetes = {"Content-type": "application/json", "X-TiBillet-Signature": f"sha256={signature}"}
     with requests.Session() as session:
         if webhook.url.lower().startswith("https://"):
             # L'envoi contient des données personnelles. Sans son connecteur http, la
@@ -1927,8 +1933,7 @@ def appeler_un_webhook(webhook, objet_pk):
             # / Without its http adapter, the session never sends personal data in clear.
             del session.adapters["http://"]
         try:
-            response = session.post(webhook.url, data=json.dumps(donnees, cls=DjangoJSONEncoder),
-                                    headers={"Content-type": "application/json"}, timeout=2,
+            response = session.post(webhook.url, data=corps, headers=en_tetes, timeout=2,
                                     verify=bool(not settings.DEBUG))
             appel_reussi = response.ok
             reponse_recue = f"status code {response.status_code} - {response.content}"

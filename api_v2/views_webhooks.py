@@ -26,6 +26,7 @@ from .permissions import SemanticApiKeyPermission
 from .serializers_webhooks import (
     EVENEMENT_DU_MOT,
     WebhookEntreeSerializer,
+    webhook_avec_son_secret_en_schema,
     webhook_en_schema,
 )
 
@@ -52,7 +53,9 @@ class WebhookViewSet(viewsets.ViewSet):
     def create(self, request):
         """
         Crée un webhook, actif tout de suite (201). S'il existe déjà, le réactive (200).
+        La réponse donne aussi le secret qui signe ses envois.
         / Creates a webhook, active at once (201). If it exists, turns it back on (200).
+        The response also gives the secret that signs its calls.
         """
         entree = WebhookEntreeSerializer(data=request.data)
         entree.is_valid(raise_exception=True)
@@ -81,11 +84,14 @@ class WebhookViewSet(viewsets.ViewSet):
         )
         if webhook is None:
             webhook = Webhook.objects.create(event=evenement, url=adresse, active=True)
-            return Response(webhook_en_schema(webhook), status=status.HTTP_201_CREATED)
+            return Response(
+                webhook_avec_son_secret_en_schema(webhook),
+                status=status.HTTP_201_CREATED,
+            )
 
         webhook.active = True
         webhook.save(update_fields=["active"])
-        return Response(webhook_en_schema(webhook))
+        return Response(webhook_avec_son_secret_en_schema(webhook))
 
     def destroy(self, request, pk=None):
         """

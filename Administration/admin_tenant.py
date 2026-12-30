@@ -469,11 +469,12 @@ class WebhookAdmin(ModelAdmin):
     compressed_fields = True
     warn_unsaved_form = True
 
-    readonly_fields = ['last_response', ]
+    readonly_fields = ['secret_affiche', 'last_response', ]
     fields = [
         "url",
         "event",
         "active",
+        "secret_affiche",
         "last_response",
     ]
 
@@ -485,6 +486,18 @@ class WebhookAdmin(ModelAdmin):
     ]
 
     actions_detail = ["test_webhook"]
+
+    @display(description=_("Secret de signature"))
+    def secret_affiche(self, webhook):
+        """
+        Le secret qui signe les envois, affiché sur la fiche du webhook.
+        / The secret signing the calls, shown on the webhook's page.
+        """
+        # Sur la page d'ajout, le webhook n'a pas encore de numéro, donc pas de secret.
+        # / On the add page, the webhook has no number yet, hence no secret.
+        if webhook.pk is None:
+            return "-"
+        return webhook.secret_de_signature()
 
     @action(
         description=_("Test"),

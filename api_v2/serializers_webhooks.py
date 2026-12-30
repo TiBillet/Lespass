@@ -45,6 +45,20 @@ def webhook_en_schema(webhook):
     }
 
 
+def webhook_avec_son_secret_en_schema(webhook):
+    """
+    Le webhook, avec le secret qui signe ses envois : la réponse à sa création.
+    La liste ne donne pas ce secret : une clé qui a seulement le droit « webhook » n'a pas
+    accès aux données envoyées, elle ne doit pas non plus pouvoir imiter un envoi.
+    / The webhook with its signing secret: the creation response. The list leaves it out: a
+    key with only the "webhook" right must not be able to forge a call.
+    """
+    schema = webhook_en_schema(webhook)
+    secret = propriete("secret", webhook.secret_de_signature())
+    schema["additionalProperty"].append(secret)
+    return schema
+
+
 class WebhookEntreeSerializer(serializers.Serializer):
     """
     Création d'un webhook : l'évènement à suivre et l'adresse à appeler.

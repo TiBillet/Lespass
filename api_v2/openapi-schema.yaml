@@ -2561,6 +2561,11 @@ paths:
         http, ou n'arrive pas en 2 secondes. TiBillet réessaie 3 fois : 1 minute après, puis
         5 minutes plus tard, puis 30 minutes plus tard. Après 4 essais ratés, il désactive le
         webhook. Le même envoi peut donc arriver plusieurs fois.
+
+        Chaque envoi est signé. L'en-tête `X-TiBillet-Signature` contient `sha256=` puis le
+        HMAC-SHA256 du corps, en hexadécimal. La clé de ce calcul est le `secret` donné dans
+        la réponse. Pour vérifier un envoi, refaire le calcul sur le corps tel qu'il arrive,
+        avant de lire le JSON.
       tags: [Webhooks]
       security:
         - ApiKeyAuth: []
@@ -3975,7 +3980,8 @@ components:
       type: object
       description: |
         schema.org/SubscribeAction. additionalProperty : active (false quand TiBillet a
-        désactivé le webhook après 4 essais ratés, ou quand il est décoché dans l'admin).
+        désactivé le webhook après 4 essais ratés, ou quand il est décoché dans l'admin) et,
+        seulement dans la réponse de createWebhook, secret (il sert à vérifier les envois).
       properties:
         '@context': {type: string}
         '@type': {type: string, example: SubscribeAction}

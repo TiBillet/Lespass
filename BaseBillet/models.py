@@ -29,6 +29,7 @@ from django.db.transaction import atomic
 from django.dispatch import receiver
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from django.utils.html import format_html
 from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _, activate
@@ -6753,6 +6754,27 @@ class Webhook(models.Model):
     event = models.CharField(max_length=2, choices=EVENT_CHOICES, default=RESERVATION_V,
                              verbose_name=_("Event"))
     last_response = models.TextField(null=True, blank=True, verbose_name=_("Dernière réponse"))
+
+    def secret_de_signature(self):
+        """
+        Le secret qui signe les envois de ce webhook. Le serveur appelé le connaît aussi :
+        il vérifie ainsi que l'envoi vient de TiBillet.
+        / The secret signing this webhook's calls. The called server knows it too, and so
+        checks that the call comes from TiBillet.
+
+        LOCALISATION : BaseBillet/models.py
+        Utilisé par appeler_un_webhook (BaseBillet/tasks.py), par l'API à la création du
+        webhook (api_v2/serializers_webhooks.py) et par sa fiche dans l'admin.
+
+        Il est calculé avec SECRET_KEY, donc rien n'est gardé en base. Le nom du lieu en fait
+        partie, car les webhooks de deux lieux peuvent avoir le même numéro.
+        / Computed from SECRET_KEY, so nothing is stored. Two venues can share a number.
+        """
+        return salted_hmac(
+            "BaseBillet.Webhook",
+            f"{connection.schema_name}-{self.pk}",
+            algorithm="sha256",
+        ).hexdigest()
 
 ### Fédérations
 
