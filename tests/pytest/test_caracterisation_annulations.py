@@ -750,7 +750,7 @@ def test_annulation_adhesion_un_seul_avoir_sur_le_dernier_paiement(
     avoir (`N`, quantité −1) est créé : pour le DERNIER paiement, la période en cours
     (décision D30, annexe T7). L'achat et le premier renouvellement ne sont pas touchés.
     Aucun appel à Stripe.
-    Tâches : le webhook d'adhésion après la validation en base, seulement. L'avoir, fait
+    Aucune tâche : l'échéance ne change pas, donc pas de webhook d'adhésion. L'avoir, fait
     dans l'admin, ne part pas à l'ancien LaBoutik (décision du mainteneur, 2026-10-02,
     fiche D-4a).
     / P7: a membership paid 3 times is cancelled with credit notes: ADMIN_CANCELED, ONE
@@ -776,9 +776,7 @@ def test_annulation_adhesion_un_seul_avoir_sur_le_dernier_paiement(
     etat_attendu = {
         "adhesion": Membership.ADMIN_CANCELED,
         "adhesion_a_une_echeance": True,
-        "taches": [
-            "webhook_membership",
-        ],
+        "taches": [],
     }
     assert (
         etat_metier(
@@ -816,9 +814,9 @@ def test_avoirs_admin_et_annulation_adhesion_n_appellent_pas_stripe(
     Stripe n'est JAMAIS appelé pour rembourser : l'avoir est seulement comptable. Chaque
     ligne payée reçoit un avoir (`N`) ; les deux paiements Stripe restent validés (`V`) ;
     la réservation reste payée, son billet actif ; l'adhésion passe `AC`.
-    Tâches : le webhook d'adhésion seulement. Les avoirs, faits dans l'admin, ne partent
-    pas à l'ancien LaBoutik (décision du mainteneur, 2026-10-02, fiche D-4a : seules ces
-    tâches ont changé). Le reste ne change pas pendant tout le chantier.
+    Aucune tâche : l'échéance ne change pas, donc pas de webhook d'adhésion. Les avoirs,
+    faits dans l'admin, ne partent pas à l'ancien LaBoutik (décision du mainteneur,
+    2026-10-02, fiche D-4a). Le reste ne change pas pendant tout le chantier.
     / P7/P8 (D27): admin credit note on a Stripe ticket line and membership cancellation
     with credit notes never call Stripe refund, and are not sent to legacy LaBoutik.
     """
@@ -869,9 +867,7 @@ def test_avoirs_admin_et_annulation_adhesion_n_appellent_pas_stripe(
         "lignes": [LigneArticle.CREDIT_NOTE, LigneArticle.VALID],
         "adhesion": Membership.ADMIN_CANCELED,
         "adhesion_a_une_echeance": True,
-        "taches": [
-            "webhook_membership",
-        ],
+        "taches": [],
     }
     assert (
         etat_metier(

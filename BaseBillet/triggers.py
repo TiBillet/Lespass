@@ -169,7 +169,7 @@ def appliquer_les_effets_d_une_adhesion_payee(adhesion: Membership):
     :param adhesion: Membership payée
     """
     # L'échéance est calculée depuis la dernière cotisation et le type d'abonnement du tarif.
-    # Son enregistrement demande le webhook d'adhésion (signal post_save de Membership).
+    # Son changement demande le webhook d'adhésion (signal post_save de Membership).
     # / The deadline comes from the last contribution and the price's subscription type.
     echeance = adhesion.set_deadline()
     logger.info(f"        Adhésion payée {adhesion.uuid} : échéance {echeance}")
