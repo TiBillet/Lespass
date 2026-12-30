@@ -332,7 +332,7 @@ def test_un_webhook_cree_par_l_api_recoit_les_adhesions_en_json(lieu, reseau):
     assert corps_envoye["last_name"] == "TestWebhookApi"
 
 
-def test_un_webhook_cree_par_l_api_recoit_les_reservations_en_formulaire(lieu, reseau):
+def test_un_webhook_cree_par_l_api_recoit_toute_la_reservation_en_json(lieu, reseau):
     demander_un_webhook(lieu.api, "reservation")
     reservation = Reservation.objects.create(
         user_commande=creer_utilisateur(), event=creer_evenement_avec_tarif().evenement
@@ -343,9 +343,17 @@ def test_un_webhook_cree_par_l_api_recoit_les_reservations_en_formulaire(lieu, r
     assert adresses_appelees(reseau) == [ADRESSE]
     requete = reseau.call_args.args[0]
     assert requete.method == "POST"
-    assert requete.headers["Content-Type"] == "application/x-www-form-urlencoded"
-    assert "object=reservation" in requete.body
-    assert f"uuid={reservation.pk}" in requete.body
+    assert requete.headers["Content-Type"] == "application/json"
+    # Quatre champs propres au webhook, puis la même réservation que dans l'API.
+    # / Four webhook fields, then the same booking as in the API.
+    reservation_dans_l_api = lieu.api.get(f"/api/v2/reservations/{reservation.pk}/")
+    assert json.loads(requete.body) == {
+        "object": "reservation",
+        "uuid": str(reservation.pk),
+        "state": reservation.status,
+        "datetime": str(reservation.datetime),
+        **reservation_dans_l_api.json(),
+    }
 
 
 def test_l_envoi_verifie_le_certificat_et_limite_l_attente(lieu, reseau, settings):

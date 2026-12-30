@@ -60,8 +60,8 @@ class WebhookViewSet(viewsets.ViewSet):
         evenement = EVENEMENT_DU_MOT[mot_de_l_evenement]
         adresse = entree.validated_data["target"]
 
-        # Le webhook envoie des données du lieu : pour une adhésion, le nom, l'e-mail et le
-        # téléphone de la personne. La clé doit donc aussi avoir le droit sur ces données.
+        # Le webhook envoie des données du lieu, dont le nom et l'e-mail de la personne.
+        # La clé doit donc aussi avoir le droit sur ces données.
         # / The webhook sends venue data: the key also needs the right on that data.
         cle = get_apikey_valid(self)
         if not cle.api_permissions()[mot_de_l_evenement]:

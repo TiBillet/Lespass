@@ -17,8 +17,9 @@ is valid and its sale lines really exist.
 """
 
 import uuid as uuidlib
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.utils import timezone
@@ -193,6 +194,36 @@ def test_reservation_payee_renvoie_le_montant_paye_en_euros(atelier):
     assert reservation["totalPrice"] == "20.00"
     assert reservation["priceCurrency"] == "EUR"
     assert reservation["reservationStatus"] == "https://schema.org/ReservationConfirmed"
+
+
+def test_date_de_l_evenement_et_nom_du_tarif(atelier, monkeypatch):
+    """
+    La réservation donne aussi la date de l'événement, à l'heure du lieu, et le nom du
+    tarif : celui qui la reçoit n'a pas à les redemander.
+    / The booking also gives the event date, in venue local time, and the price name.
+    """
+    uuid_de_la_reservation = _vendre_en_especes(atelier, nombre_de_places=2)
+
+    # Un lieu à La Réunion, à +04:00 toute l'année. / A venue at +04:00 all year round.
+    monkeypatch.setattr(
+        "BaseBillet.models.Configuration.get_tzinfo",
+        lambda configuration: ZoneInfo("Indian/Reunion"),
+    )
+    reservation = _trouver_dans_la_liste(
+        _lire_la_liste_de_l_atelier(atelier), uuid_de_la_reservation
+    )
+
+    date_de_l_evenement = reservation["reservationFor"]["startDate"]
+    assert date_de_l_evenement.endswith("+04:00")
+    assert datetime.fromisoformat(date_de_l_evenement) == atelier["evenement"].datetime
+    assert reservation["reservedTicket"] == [
+        {
+            "@type": "Ticket",
+            "identifier": str(atelier["tarif"].uuid),
+            "name": atelier["tarif"].name,
+            "ticketQuantity": 2,
+        }
+    ]
 
 
 def test_prenom_et_nom_viennent_du_compte_qui_reserve(atelier):

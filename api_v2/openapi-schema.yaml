@@ -2553,10 +2553,11 @@ paths:
         `membership` ou `reservation`. Même évènement et même adresse qu'un webhook
         existant : il est réactivé et renvoyé (200), sans doublon.
 
-        À chaque évènement, TiBillet envoie un POST à l'adresse. `membership` : l'adhésion en
-        JSON, avec les données de la personne. `reservation` : un formulaire (`object`, `uuid`,
-        `state`, `datetime`). Réponse en erreur (4xx, 5xx), redirection vers une adresse en
-        http, ou pas de réponse en 2 secondes : TiBillet désactive le webhook.
+        À chaque évènement, TiBillet envoie un POST en JSON à l'adresse, avec les données de la
+        personne. `membership` : l'adhésion. `reservation` : `object`, `uuid`, `state` (le
+        statut dans TiBillet) et `datetime`, puis les champs du schéma `Reservation`. Réponse
+        en erreur (4xx, 5xx), redirection vers une adresse en http, ou pas de réponse en
+        2 secondes : TiBillet désactive le webhook.
       tags: [Webhooks]
       security:
         - ApiKeyAuth: []
@@ -3293,6 +3294,10 @@ components:
               format: uuid
             name:
               type: string
+            startDate:
+              type: string
+              format: date-time
+              description: Event date, in venue local time
         underName:
           type: object
           properties:
@@ -3328,6 +3333,9 @@ components:
               identifier:
                 type: string
                 format: uuid
+              name:
+                type: string
+                description: Price name
               ticketQuantity:
                 type: integer
         totalPrice:

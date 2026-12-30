@@ -481,7 +481,7 @@ Tests: `tests/pytest/test_benevolat_api.py`.
 
 Webhooks: list, create, delete (`SubscribeAction`)
 - For automation tools (n8n…) that create their webhook when a trigger is turned on and delete it when it is turned off. Code: `api_v2/views_webhooks.py`, `api_v2/serializers_webhooks.py`. Sending: `envoyer_au_webhook` in `BaseBillet/tasks.py`.
-- Permission: `ExternalApiKey.webhook` ("Webhooks"), basename `webhook`. It lists and deletes every webhook of the venue. To **create** one, the key also needs the right on the data being sent (`membership` or `reservation`): a membership webhook sends personal data.
+- Permission: `ExternalApiKey.webhook` ("Webhooks"), basename `webhook`. It lists and deletes every webhook of the venue. To **create** one, the key also needs the right on the data being sent (`membership` or `reservation`): a webhook sends personal data.
 - Deleting a key does not delete its webhooks: delete them in the admin.
 - Mapping: `identifier` = numeric id, `object` = the event (`membership` or `reservation`, same word as the `object` field of the webhook sent), `target` = the called URL, `additionalProperty`: `active`.
 - `GET /api/v2/webhooks/`: every webhook of the venue, those created in the admin included. Not paginated.
@@ -489,6 +489,7 @@ Webhooks: list, create, delete (`SubscribeAction`)
 - `DELETE /api/v2/webhooks/{id}/`: 204. No PATCH: delete, then create again.
 - An https URL never leads to an http one, even through a redirect: personal data could travel in clear.
 - `last_response` (what the called server answered) is never exposed: admin only.
+- What is sent, as JSON: a membership in the v1 format (`MembershipSerializer`). A booking: `object`, `uuid`, `state` (the TiBillet status), `datetime`, then everything `GET /api/v2/reservations/{uuid}/` gives, so the receiver has nothing else to ask for.
 
 Tests: `tests/pytest/test_webhooks_api.py`.
 

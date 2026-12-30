@@ -1868,10 +1868,10 @@ def ticket_celery_mailer(reservation_uuid: str):
             raise Exception
 
 
-def envoyer_au_webhook(webhook, donnees, en_tetes=None):
+def envoyer_au_webhook(webhook, donnees):
     """
-    Envoie un évènement à un webhook et garde la réponse. Un envoi raté le désactive.
-    / Sends an event to a webhook and keeps the response. A failed call turns it off.
+    Envoie un évènement en JSON à un webhook et garde la réponse. Un envoi raté le désactive.
+    / Sends an event as JSON to a webhook, keeps the response. A failed call turns it off.
 
     LOCALISATION : BaseBillet/tasks.py
     Appelée par webhook_reservation et webhook_membership.
@@ -1879,13 +1879,14 @@ def envoyer_au_webhook(webhook, donnees, en_tetes=None):
     logger.info(f"envoyer_au_webhook : {webhook.url}")
     with requests.Session() as session:
         if webhook.url.lower().startswith("https://"):
-            # Une adhésion contient des données personnelles. Sans son connecteur http, la
+            # L'envoi contient des données personnelles. Sans son connecteur http, la
             # session lève une erreur au lieu de suivre une redirection vers http, où ces
             # données pourraient passer en clair.
             # / Without its http adapter, the session never sends personal data in clear.
             del session.adapters["http://"]
         try:
-            response = session.post(webhook.url, data=donnees, headers=en_tetes, timeout=2,
+            response = session.post(webhook.url, data=json.dumps(donnees, cls=DjangoJSONEncoder),
+                                    headers={"Content-type": "application/json"}, timeout=2,
                                     verify=bool(not settings.DEBUG))
             envoi_reussi = response.ok
             reponse_recue = f"status code {response.status_code} - {response.content}"
@@ -1907,16 +1908,25 @@ def webhook_reservation(reservation_pk):
     logger.info(f"webhook_reservation : {reservation_pk}")
     webhooks = Webhook.objects.filter(event=Webhook.RESERVATION_V, active=True)
     if webhooks.exists():
+        # Import local : ce module est chargé par les signaux de BaseBillet, avant que
+        # l'API v2 soit prête (cycle d'imports).
+        # / Local import: this module loads with BaseBillet's signals (import cycle).
+        from api_v2.serializers import ReservationSchemaSerializer
+
         reservation = Reservation.objects.get(pk=reservation_pk)
-        json = {
+        # Quatre champs propres au webhook, puis la réservation comme dans l'API v2.
+        # `object` : l'évènement, comme pour une adhésion. `state` : le statut exact.
+        # / Four webhook fields, then the booking as given by API v2.
+        donnees = {
             "object": "reservation",
             "uuid": f"{reservation.uuid}",
             "state": f"{reservation.status}",
             "datetime": f"{reservation.datetime}",
+            **ReservationSchemaSerializer(reservation).data,
         }
 
         for webhook in webhooks:
-            envoyer_au_webhook(webhook, json)
+            envoyer_au_webhook(webhook, donnees)
 
 
 @app.task
@@ -1926,10 +1936,10 @@ def webhook_membership(membership_pk):
     webhooks = Webhook.objects.filter(event=Webhook.MEMBERSHIP_V, active=True)
     if webhooks.exists():
         membership = Membership.objects.get(pk=membership_pk)
-        data_sended = json.dumps(MembershipSerializer(membership).data, cls=DjangoJSONEncoder)
+        donnees = MembershipSerializer(membership).data
 
         for webhook in webhooks:
-            envoyer_au_webhook(webhook, data_sended, en_tetes={"Content-type": "application/json"})
+            envoyer_au_webhook(webhook, donnees)
 
 
 @app.task
