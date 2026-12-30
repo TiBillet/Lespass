@@ -2525,6 +2525,104 @@ paths:
         - ApiKeyAuth: []
       responses:
         "204": {description: Deleted}
+  # --- Webhooks (droit de clé `webhook`) ---
+  /api/v2/webhooks/:
+    get:
+      operationId: listWebhooks
+      summary: "Webhooks : ceux du lieu (SubscribeAction), créés par l'API ou dans l'admin"
+      tags: [Webhooks]
+      security:
+        - ApiKeyAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: '#/components/schemas/Webhook'}
+        "403": {description: "Clé sans le droit `webhook`"}
+    post:
+      operationId: createWebhook
+      summary: "Webhooks : créer un webhook, actif tout de suite"
+      description: |
+        La clé doit avoir le droit `webhook` ET le droit sur les données envoyées :
+        `membership` ou `reservation`. Même évènement et même adresse qu'un webhook
+        existant : il est réactivé et renvoyé (200), sans doublon.
+
+        À chaque évènement, TiBillet envoie un POST à l'adresse. `membership` : l'adhésion en
+        JSON, avec les données de la personne. `reservation` : un formulaire (`object`, `uuid`,
+        `state`, `datetime`). Réponse en erreur (4xx, 5xx), redirection vers une adresse en
+        http, ou pas de réponse en 2 secondes : TiBillet désactive le webhook.
+      tags: [Webhooks]
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WebhookInput'}
+            example: {object: membership, target: "https://n8n.example.org/webhook/abc"}
+      responses:
+        "200":
+          description: "Ce webhook existait déjà : il est actif"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Webhook'}
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Webhook'}
+        "400": {description: "Évènement inconnu, ou adresse invalide (https, 200 caractères au plus)"}
+        "403": {description: "Clé sans le droit `webhook`, ou sans le droit sur les données envoyées"}
+  /api/v2/webhooks/{id}/:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: integer}}
+    delete:
+      operationId: deleteWebhook
+      summary: "Webhooks : supprimer un webhook"
+      tags: [Webhooks]
+      security:
+        - ApiKeyAuth: []
+      responses:
+        "204": {description: Deleted}
+        "403": {description: "Clé sans le droit `webhook`"}
+        "404": {description: "Introuvable"}
+  # --- Test d'une clé (hors /api/v2/, aucun droit demandé) ---
+  /api/user/keytest/:
+    get:
+      operationId: testApiKey
+      summary: "Tester une clé : est-elle valide, pour quel lieu, avec quels droits ?"
+      description: |
+        Aucun droit particulier demandé : 200 pour toute clé valide du lieu. Permet de
+        distinguer une clé inconnue (403 ici) d'un droit manquant (403 sur les autres routes).
+      tags: [ApiKey]
+      security:
+        - ApiKeyAuth: []
+      responses:
+        "200":
+          description: Clé valide
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organisation: {type: string, description: "Nom du lieu", example: Lespass}
+                  auth:
+                    type: object
+                    description: "Les droits de la clé, par ressource"
+                    additionalProperties: {type: boolean}
+                    example: {event: true, membership: false, webhook: true}
+                  ip_request: {type: string, description: "Adresse IP de l'appel"}
+                  ip_valid:
+                    type: boolean
+                    description: "false : la clé est réservée à une autre adresse IP, les autres routes la refusent"
+        "403": {description: "Clé absente ou inconnue"}
+        "404": {description: "Clé supprimée dans l'admin"}
 components:
   securitySchemes:
     ApiKeyAuth:
@@ -3861,3 +3959,31 @@ components:
             email: {type: string, format: email}
             givenName: {type: string, maxLength: 200}
             familyName: {type: string, maxLength: 200}
+    # --- Webhooks ---
+    Webhook:
+      type: object
+      description: |
+        schema.org/SubscribeAction. additionalProperty : active (false quand TiBillet a
+        désactivé le webhook après un envoi raté, ou quand il est décoché dans l'admin).
+      properties:
+        '@context': {type: string}
+        '@type': {type: string, example: SubscribeAction}
+        identifier: {type: string, example: "12"}
+        object: {type: string, enum: [membership, reservation]}
+        target: {type: string, format: uri}
+        additionalProperty:
+          type: array
+          items: {$ref: '#/components/schemas/PropertyValue'}
+    WebhookInput:
+      type: object
+      required: [object, target]
+      properties:
+        object:
+          type: string
+          enum: [membership, reservation]
+          description: "L'évènement à suivre : adhésion confirmée ou réservation confirmée"
+        target:
+          type: string
+          format: uri
+          maxLength: 200
+          description: "L'adresse à appeler, en https, avec un nom de domaine (pas une adresse IP)"

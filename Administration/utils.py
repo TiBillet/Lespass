@@ -4,7 +4,10 @@ import re
 from typing import Optional
 from urllib.parse import unquote, urlparse
 import nh3
+from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.utils.html import escape, urlize
+from django.utils.translation import gettext_lazy as _
 
 # "div" : l'éditeur de l'admin (Trix) écrit chaque bloc de texte dans un <div>.
 # Sans lui, nh3 retire les blocs et le texte perd ses paragraphes. Un <div> sans
@@ -88,6 +91,31 @@ def url_a_schema_dangereux(valeur):
         return False
     compact = "".join(c for c in valeur if not c.isspace() and ord(c) >= 0x20).lower()
     return compact.startswith(("javascript:", "data:", "vbscript:"))
+
+
+# L'adresse d'un webhook : https, un nom de domaine, puis un port et un chemin s'il y en a.
+# La fin du nom (.fr, .coop) commence par une lettre : une adresse IP ne passe pas.
+# / A webhook URL: https, a domain name, then a port and a path if any. The end of the
+# name starts with a letter, so an IP address does not match.
+ADRESSE_HTTPS_AVEC_NOM_DE_DOMAINE = re.compile(
+    r"^https://([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:[0-9]+)?([/?#]|$)", re.IGNORECASE
+)
+
+
+def valider_l_adresse_d_un_webhook(adresse):
+    """
+    Refuse une adresse sans https, ou avec une adresse IP à la place du nom de domaine.
+    Le même contrôle sert à l'admin (Webhook.url) et à l'API v2 (WebhookEntreeSerializer).
+    En développement (DEBUG), rien n'est refusé : l'outil essayé tourne sur la même machine.
+    / Refuses an URL without https, or with an IP address. Shared by the admin and API v2.
+    Nothing is refused in development (DEBUG).
+    """
+    if settings.DEBUG:
+        return
+    if not ADRESSE_HTTPS_AVEC_NOM_DE_DOMAINE.match(adresse):
+        raise ValidationError(
+            _("L'adresse doit commencer par https:// et contenir un nom de domaine, pas une adresse IP.")
+        )
 
 
 def clean_text(text: str) -> str:

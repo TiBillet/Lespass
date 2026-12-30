@@ -26,6 +26,8 @@ K='Api-Key xxxx.yyyy'; H='lespass.tibillet.localhost'
 | **Pages** | `GET/POST /api/v2/pages/`, `GET/PATCH/DELETE .../{uuid ou slug}/`, `POST .../{uuid ou slug}/blocs/`, `PATCH/DELETE /api/v2/blocs/{uuid}/`, `POST /api/v2/blocs/{uuid}/images/` | `page` |
 | **Catalogue blocs** | `GET /api/v2/pages/block-types/` | `page` |
 | Bénévolat | `GET/POST /api/v2/volunteer-tasks/`, `…/volunteer-plannings/` (uuid ou slug), `…/volunteer-needs/`, `…/volunteer-signups/` ; `GET/PATCH/DELETE …/{uuid}/` (pas de PATCH d'inscription) | `volunteering` |
+| Webhooks | `GET/POST /api/v2/webhooks/`, `DELETE .../{id}/` | `webhook` (+ `membership` ou `reservation` pour créer) |
+| Tester une clé | `GET /api/user/keytest/` | aucune |
 
 ---
 
@@ -183,6 +185,11 @@ champs). Repères :
   `gift_asset` défini ; recharge UNIQUEMENT cet asset.
 - **Bénévolat** : section « Bénévolat » de `api_v2/GUIDELINES.md` et chemins
   `/api/v2/volunteer-*` de l'OpenAPI. Ordre : tâche → planning → besoins → inscriptions.
+- **Webhooks** : `POST /api/v2/webhooks/` avec
+  `{"object": "membership", "target": "https://…"}` (ou `"reservation"`), adresse en https
+  obligatoire, avec un nom de domaine et pas une adresse IP.
+  Rejouer renvoie 200, sans doublon, et réactive un webhook désactivé après un
+  envoi raté.
 
 ---
 

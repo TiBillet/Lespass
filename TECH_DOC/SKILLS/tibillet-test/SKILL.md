@@ -248,6 +248,9 @@ bilingues FR/EN, FALC.
 - `Reservation.objects.create(status=VALID)` ne déclenche **pas** les signaux.
 - `_, _created = get_or_create()` : `_` comme variable locale **casse `gettext`**.
 
+**Fausse réponse HTTP** (`requests`, webhooks) : lui donner `request` et `url`. Sinon une
+redirection n'est pas suivie, et le test passe sans rien vérifier (`tests/PIEGES.md`, 17.1).
+
 **Ne JAMAIS** utiliser `transaction=True` / `TransactionTestCase` : sans base de test, le
 teardown **flushe la vraie base de dev**.
 
