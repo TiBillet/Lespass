@@ -70,12 +70,12 @@ def test_le_bouton_test_envoie_l_adhesion_la_plus_recente(tenant, admin_client):
         adhesion_la_plus_recente = Membership.objects.create(contribution_value=1)
         webhook = Webhook.objects.create(event=Webhook.MEMBERSHIP_V, active=True)
 
-    with patch("Administration.admin_tenant.webhook_membership") as envoi_du_webhook:
+    with patch("Administration.admin_tenant.appeler_un_webhook") as appel_du_webhook:
         admin_client.get(
             reverse(BOUTON_TEST, args=[webhook.pk]), HTTP_REFERER="/admin/"
         )
 
-    envoi_du_webhook.assert_called_once_with(adhesion_la_plus_recente.pk)
+    appel_du_webhook.assert_called_once_with(webhook, adhesion_la_plus_recente.pk)
 
 
 @pytest.mark.parametrize("evenement", [Webhook.MEMBERSHIP_V, Webhook.RESERVATION_V])

@@ -70,7 +70,7 @@ class WebhookViewSet(viewsets.ViewSet):
             )
             raise PermissionDenied(message % {"droit": mot_de_l_evenement})
 
-        # TiBillet désactive un webhook au premier envoi raté : le redemander le réactive.
+        # TiBillet désactive un webhook après 4 essais ratés : le redemander le réactive.
         # L'admin accepte les doublons : on prend d'abord celui qui est actif, sinon chaque
         # évènement partirait deux fois.
         # / Asking for the same webhook again turns it back on, the active one first.

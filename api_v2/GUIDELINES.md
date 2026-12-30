@@ -490,6 +490,7 @@ Webhooks: list, create, delete (`SubscribeAction`)
 - An https URL never leads to an http one, even through a redirect: personal data could travel in clear.
 - `last_response` (what the called server answered) is never exposed: admin only.
 - What is sent, as JSON: a membership in the v1 format (`MembershipSerializer`). A booking: `object`, `uuid`, `state` (the TiBillet status), `datetime`, then everything `GET /api/v2/reservations/{uuid}/` gives, so the receiver has nothing else to ask for.
+- A failed call (error, redirect to http, no answer within 2 seconds) is tried again 3 times, with up-to-date data: after 1 minute, 5 minutes later, then 30 minutes later. After 4 failed attempts, the webhook is turned off. The same event can arrive several times: receivers should answer at once, and use `uuid` to update the same record instead of adding one.
 
 Tests: `tests/pytest/test_webhooks_api.py`.
 

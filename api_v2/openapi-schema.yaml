@@ -2555,9 +2555,12 @@ paths:
 
         À chaque évènement, TiBillet envoie un POST en JSON à l'adresse, avec les données de la
         personne. `membership` : l'adhésion. `reservation` : `object`, `uuid`, `state` (le
-        statut dans TiBillet) et `datetime`, puis les champs du schéma `Reservation`. Réponse
-        en erreur (4xx, 5xx), redirection vers une adresse en http, ou pas de réponse en
-        2 secondes : TiBillet désactive le webhook.
+        statut dans TiBillet) et `datetime`, puis les champs du schéma `Reservation`.
+
+        Un envoi est raté si la réponse est en erreur (4xx, 5xx), redirige vers une adresse en
+        http, ou n'arrive pas en 2 secondes. TiBillet réessaie 3 fois : 1 minute après, puis
+        5 minutes plus tard, puis 30 minutes plus tard. Après 4 essais ratés, il désactive le
+        webhook. Le même envoi peut donc arriver plusieurs fois.
       tags: [Webhooks]
       security:
         - ApiKeyAuth: []
@@ -3972,7 +3975,7 @@ components:
       type: object
       description: |
         schema.org/SubscribeAction. additionalProperty : active (false quand TiBillet a
-        désactivé le webhook après un envoi raté, ou quand il est décoché dans l'admin).
+        désactivé le webhook après 4 essais ratés, ou quand il est décoché dans l'admin).
       properties:
         '@context': {type: string}
         '@type': {type: string, example: SubscribeAction}

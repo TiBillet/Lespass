@@ -188,8 +188,8 @@ champs). Repères :
 - **Webhooks** : `POST /api/v2/webhooks/` avec
   `{"object": "membership", "target": "https://…"}` (ou `"reservation"`), adresse en https
   obligatoire, avec un nom de domaine et pas une adresse IP.
-  Rejouer renvoie 200, sans doublon, et réactive un webhook désactivé après un
-  envoi raté.
+  Rejouer renvoie 200, sans doublon, et réactive un webhook désactivé après
+  4 essais ratés.
 
 ---
 

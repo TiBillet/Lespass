@@ -23,13 +23,19 @@ from unittest.mock import patch
 
 import pytest
 import requests
+from celery.exceptions import Retry
 from django.urls import reverse
 from django.utils import timezone
 from django_tenants.utils import tenant_context
 
 from api_v2.serializers_webhooks import MOT_DE_L_EVENEMENT
 from BaseBillet.models import Membership, Reservation, Webhook
-from BaseBillet.tasks import webhook_membership, webhook_reservation
+from BaseBillet.tasks import (
+    SECONDES_AVANT_CHAQUE_NOUVEL_ESSAI_D_UN_WEBHOOK,
+    envoyer_au_webhook,
+    webhook_membership,
+    webhook_reservation,
+)
 from fabriques_cle_api import client_avec_une_cle_api
 from fabriques_panier import creer_evenement_avec_tarif, creer_utilisateur
 
@@ -133,8 +139,8 @@ def test_chaque_evenement_du_modele_a_un_mot_dans_l_api():
 
 @pytest.mark.parametrize("deja_actif", [True, False])
 def test_redemander_le_meme_webhook_le_garde_unique_et_actif(lieu, deja_actif):
-    # Inactif : TiBillet l'a désactivé après un envoi raté.
-    # / Inactive: TiBillet turned it off after a failed call.
+    # Inactif : TiBillet l'a désactivé après des envois ratés.
+    # / Inactive: TiBillet turned it off after failed calls.
     webhook = creer_un_webhook(active=deja_actif)
 
     reponse = demander_un_webhook(lieu.api, "membership")
@@ -298,9 +304,18 @@ def reseau():
     """
     Remplace la dernière étape de `requests` : aucune requête ne sort, mais `requests` suit
     les redirections comme en vrai. Par défaut, le serveur appelé répond 200.
+    Celery fait chaque envoi sur place, et les nouveaux essais sans attendre.
     / Replaces the last step of `requests`, which still follows redirects by itself.
+    Celery makes each call on the spot, and the new attempts without waiting.
     """
-    with patch("requests.adapters.HTTPAdapter.send") as envoi_http:
+
+    def envoyer_sur_place(*arguments):
+        envoyer_au_webhook.apply(arguments).get()
+
+    with (
+        patch("requests.adapters.HTTPAdapter.send") as envoi_http,
+        patch.object(envoyer_au_webhook, "delay", envoyer_sur_place),
+    ):
         envoi_http.side_effect = lambda requete, **options: reponse_http(requete)
         yield envoi_http
 
@@ -366,7 +381,77 @@ def test_l_envoi_verifie_le_certificat_et_limite_l_attente(lieu, reseau, setting
     assert reseau.call_args.kwargs["timeout"] == 2
 
 
-def test_un_envoi_rate_desactive_le_webhook_et_garde_la_reponse(lieu, reseau):
+def test_un_envoi_rate_est_reessaye_sans_desactiver_le_webhook(lieu, reseau):
+    # Le serveur redémarre : il répond mal une fois, puis normalement.
+    # / The server restarts: one bad answer, then a good one.
+    webhook = creer_un_webhook()
+    statuts = iter([503, 200])
+    reseau.side_effect = lambda requete, **options: reponse_http(
+        requete, statut=next(statuts)
+    )
+
+    webhook_membership(creer_une_adhesion().pk)
+
+    assert adresses_appelees(reseau) == [ADRESSE, ADRESSE]
+    webhook.refresh_from_db()
+    assert webhook.active is True
+
+
+def test_un_nouvel_essai_envoie_l_adhesion_a_jour(lieu, reseau):
+    creer_un_webhook()
+    adhesion = creer_une_adhesion()
+
+    def corriger_le_nom_puis_echouer(requete, **options):
+        Membership.objects.filter(pk=adhesion.pk).update(last_name="Lovelace")
+        return reponse_http(requete, statut=503)
+
+    reseau.side_effect = corriger_le_nom_puis_echouer
+
+    webhook_membership(adhesion.pk)
+
+    premier_envoi = json.loads(reseau.call_args_list[0].args[0].body)
+    deuxieme_envoi = json.loads(reseau.call_args_list[1].args[0].body)
+    assert premier_envoi["last_name"] == "TestWebhookApi"
+    assert deuxieme_envoi["last_name"] == "Lovelace"
+
+
+def test_un_webhook_decoche_entre_deux_essais_n_est_plus_appele(lieu, reseau):
+    creer_un_webhook()
+
+    def decocher_actif_puis_echouer(requete, **options):
+        Webhook.objects.update(active=False)
+        return reponse_http(requete, statut=503)
+
+    reseau.side_effect = decocher_actif_puis_echouer
+
+    webhook_membership(creer_une_adhesion().pk)
+
+    assert adresses_appelees(reseau) == [ADRESSE]
+
+
+@pytest.mark.parametrize(
+    "nouveaux_essais_deja_faits, secondes_d_attente", [(0, 60), (1, 300), (2, 1800)]
+)
+def test_l_attente_avant_chaque_nouvel_essai(
+    lieu, reseau, nouveaux_essais_deja_faits, secondes_d_attente
+):
+    envoi = (creer_un_webhook().pk, creer_une_adhesion().pk)
+    reseau.side_effect = lambda requete, **options: reponse_http(requete, statut=503)
+
+    with patch.object(envoyer_au_webhook, "retry", side_effect=Retry) as nouvel_essai:
+        envoyer_au_webhook.apply(envoi, retries=nouveaux_essais_deja_faits)
+
+    nouvel_essai.assert_called_once_with(countdown=secondes_d_attente)
+
+
+def test_les_attentes_restent_sous_la_limite_de_redis(settings):
+    # Au-delà, Redis redonne la tâche, et l'envoi part plusieurs fois.
+    # / Beyond it, Redis delivers the task again, and the call is made several times.
+    limite_de_redis = settings.CELERY_BROKER_TRANSPORT_OPTIONS["visibility_timeout"]
+    assert max(SECONDES_AVANT_CHAQUE_NOUVEL_ESSAI_D_UN_WEBHOOK) < limite_de_redis
+
+
+def test_quatre_essais_rates_desactivent_le_webhook_et_gardent_la_reponse(lieu, reseau):
     webhook = creer_un_webhook()
     reseau.side_effect = lambda requete, **options: reponse_http(
         requete, statut=500, contenu=b"panne"
@@ -374,6 +459,7 @@ def test_un_envoi_rate_desactive_le_webhook_et_garde_la_reponse(lieu, reseau):
 
     webhook_membership(creer_une_adhesion().pk)
 
+    assert adresses_appelees(reseau) == [ADRESSE] * 4
     webhook.refresh_from_db()
     assert webhook.active is False
     assert "500" in webhook.last_response
@@ -428,16 +514,36 @@ def test_un_webhook_supprime_pendant_l_envoi_ne_revient_pas(
     assert not Webhook.objects.exists()
 
 
+def cliquer_sur_le_bouton_test(admin_client, webhook):
+    """Le bouton « Test » de la fiche du webhook. / The webhook page's "Test" button."""
+    adresse_du_bouton = reverse(
+        "staff_admin:BaseBillet_webhook_test_webhook", args=[webhook.pk]
+    )
+    return admin_client.get(adresse_du_bouton, HTTP_REFERER="/admin/")
+
+
+@pytest.mark.parametrize("actif", [True, False])
+def test_le_bouton_test_appelle_une_fois_ce_webhook_sans_le_desactiver(
+    lieu, reseau, admin_client, actif
+):
+    creer_un_webhook(adresse="https://un-autre.example.org/abc")
+    webhook_a_tester = creer_un_webhook(active=actif)
+    creer_une_adhesion()
+    reseau.side_effect = lambda requete, **options: reponse_http(requete, statut=500)
+
+    cliquer_sur_le_bouton_test(admin_client, webhook_a_tester)
+
+    assert adresses_appelees(reseau) == [ADRESSE]
+    webhook_a_tester.refresh_from_db()
+    assert webhook_a_tester.active is actif
+
+
 def test_le_bouton_test_de_l_admin_marche_si_le_webhook_est_supprime_pendant_l_envoi(
     reseau, webhook_supprime_pendant_l_envoi, admin_client
 ):
     creer_une_adhesion()
-    bouton_test = reverse(
-        "staff_admin:BaseBillet_webhook_test_webhook",
-        args=[webhook_supprime_pendant_l_envoi.pk],
-    )
 
-    reponse = admin_client.get(bouton_test)
+    reponse = cliquer_sur_le_bouton_test(admin_client, webhook_supprime_pendant_l_envoi)
 
     assert adresses_appelees(reseau) == [ADRESSE]
     assert reponse.status_code == 302
@@ -455,7 +561,7 @@ def test_une_adresse_https_ne_mene_jamais_a_une_adresse_http(lieu, reseau, adres
 
     webhook_membership(creer_une_adhesion().pk)
 
-    assert adresses_appelees(reseau) == [ADRESSE]
+    assert set(adresses_appelees(reseau)) == {ADRESSE}
     webhook.refresh_from_db()
     assert webhook.active is False
 

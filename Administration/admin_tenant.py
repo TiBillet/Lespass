@@ -166,7 +166,7 @@ from BaseBillet.models import Configuration, Product, Price, Paiement_stripe, Me
     LigneArticle, PaymentMethod, Reservation, ExternalApiKey, GhostConfig, Event, Ticket, PriceSold, SaleOrigin, \
     FederatedPlace, PostalAddress, Carrousel, BrevoConfig, ScanApp, MembershipProduct, FederationConfiguration, ProductSold
 from BaseBillet.tasks import webhook_reservation, \
-    webhook_membership, create_ticket_pdf, ticket_celery_mailer, send_ticket_cancellation_user, \
+    appeler_un_webhook, create_ticket_pdf, ticket_celery_mailer, send_ticket_cancellation_user, \
     send_reservation_cancellation_user, forge_connexion_url, send_sale_to_laboutik
 from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.reprise_des_ventes import REFERENCE_D_UN_AVOIR_REPRIS
@@ -499,12 +499,12 @@ class WebhookAdmin(ModelAdmin):
             if webhook.event == Webhook.MEMBERSHIP_V:
                 # On va chercher le membership le plus récent
                 membership = Membership.objects.filter(contribution_value__isnull=False).latest("date_added")
-                webhook_membership(membership.pk)
+                appeler_un_webhook(webhook, membership.pk)
                 webhook.refresh_from_db()
             elif webhook.event == Webhook.RESERVATION_V:
                 # On va chercher la réservation enregistrée en dernier
                 reservation = Reservation.objects.filter(status=Reservation.VALID).latest("datetime")
-                webhook_reservation(reservation.pk)
+                appeler_un_webhook(webhook, reservation.pk)
                 webhook.refresh_from_db()
 
             messages.info(
