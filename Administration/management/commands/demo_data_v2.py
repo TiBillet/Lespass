@@ -851,7 +851,7 @@ class Command(BaseCommand):
                 # 2. L'imprimante mock, creee par create_test_pos_data.
                 # / 2. The mock printer, created by create_test_pos_data.
                 imprimante_mock = Printer.objects.filter(
-                    printer_type=Printer.MOCK,
+                    name='Console (mock)',
                     active=True,
                 ).first()
                 if imprimante_mock is None:

@@ -50,8 +50,8 @@ de vente, le mode édition (et bientôt OFFRIR) ; celui d'une **carte client** p
 payer avec son solde (avec, en plus, une session de terminal connectée).
 
 - **Carte primaire** : `tag_id_cm` est dans les chaînes de requête de la navigation de
-  la caisse : 8 liens dans les gabarits (`cotton/header.html`, `views/tables.html`,
-  `partial/hx_choose_pv.html`, `partial/_hdr_retour_zone.html`…), 4 fichiers JS, 5 vues
+  la caisse : 8 liens dans les gabarits (`cotton/header.html`,
+  `partial/_hdr_retour_zone.html`…), 4 fichiers JS, 5 vues
   qui le lisent en `GET`. Cinq liens sont des `href` ou des `hx-push-url` : le tag
   s'affiche dans la **barre d'adresse** et reste dans l'**historique du navigateur**.
 - **Carte client** : « Check carte → Recharger »
@@ -68,7 +68,7 @@ Relevé au moment où les autres fuites du tag (écrans, admin, logs) ont été 
 | Où | Ce qui passe dans l'URL |
 |---|---|
 | `laboutik/templates/cotton/header.html` (l.21, 87, 137, 167, 184) | `?tag_id_cm=` : `href`, `onclick` `window.location`, `hx-get` |
-| `laboutik/templates/laboutik/views/tables.html` (2), `partial/hx_choose_pv.html` (1), `partial/_hdr_retour_zone.html` (1) | `?tag_id_cm=` |
+| `laboutik/templates/laboutik/partial/_hdr_retour_zone.html` (1) | `?tag_id_cm=` |
 | `laboutik/static/js/articles.js:285` | `URLSearchParams({uuid_pv, tag_id_cm})` |
 | `laboutik/views.py:3626` | `?tag_id_cm=` construit côté serveur (redirection) |
 | `laboutik/templates/laboutik/partial/hx_card_recharge.html` (7 `hx-get`) | `?tag_id=` de la **carte client** |

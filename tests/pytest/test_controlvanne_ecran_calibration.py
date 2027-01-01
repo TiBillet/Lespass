@@ -5,7 +5,7 @@ Tests de l'écran kiosk (couleur d'accent, états vides, rechargement).
 LOCALISATION : tests/pytest/test_controlvanne_ecran_calibration.py
 
 Couvre les corrections des lots 3 et 4 de l'audit du 2026-09-26 :
-- rendu du kiosk : couleur d'accent du fût, écran « Aucun fût branché » ;
+- rendu du kiosk : couleur d'accent du fût, écran « Aucun article sur cette tireuse » ;
 - palette des couleurs de fût : exactement la palette « Létireuz » ;
 - FutProductForm : couleur hors format refusée ;
 - rechargement des kiosks quand le fût change.
@@ -133,7 +133,7 @@ class TestRenduKiosk:
         assert "--tireuse-accent-ink" not in html
 
     def test_06_veille_sans_fut_affiche_aucun_fut(self):
-        """Sans fût actif : écran « Aucun fût branché », pas d'invitation à badger."""
+        """Sans fût actif : écran « Aucun article sur cette tireuse », pas d'invitation à badger."""
         tireuse = _tireuse_fictive(avec_fut=False)
         html = render_to_string(
             "controlvanne/kiosk_detail.html",
@@ -406,6 +406,15 @@ class TestCaracteristiquesDansLAdmin:
             valeur = champ.value()
             if valeur not in (None, False) and champ.name != "img":
                 donnees[champ.html_name] = valeur
+        # La catégorie est obligatoire, et la boucle ci-dessus saute un prix d'achat
+        # à 0 (en Python, 0 vaut False).
+        # / The category is required; the loop above skips a 0 purchase price.
+        with tenant_context(tenant):
+            from BaseBillet.models import CategorieProduct
+
+            categorie = CategorieProduct.objects.create(name="Catégorie tireuse test")
+        donnees["categorie_pos"] = str(categorie.pk)
+        donnees["prix_achat"] = "0"
         for formset_admin in reponse.context["inline_admin_formsets"]:
             for champ in formset_admin.formset.management_form:
                 donnees[champ.html_name] = champ.value() or 0
@@ -420,6 +429,11 @@ class TestCaracteristiquesDansLAdmin:
         canal = _CanalFictif()
         with mock.patch("controlvanne.groupes_ws.get_channel_layer", return_value=canal):
             reponse = admin_client.post(url_de_la_fiche, donnees)
+        # Base de dev partagée, sans rollback : on retire la catégorie du test, même
+        # si la fiche est refusée.
+        # / Shared dev DB, no rollback: remove the test category in every case.
+        with tenant_context(tenant):
+            categorie.delete()
         if reponse.status_code != 302:
             pytest.fail(str(reponse.context["errors"]))
 

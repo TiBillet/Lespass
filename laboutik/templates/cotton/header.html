@@ -18,7 +18,7 @@
     <!-- link = first sales point of the primary card -->
     <div class="header-img"
          data-nav-spinner
-         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&type_app={{ type_app }}'">
+         onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ card.pvs_list.0.uuid }}&type_app={{ type_app|urlencode }}'">
       <img class="pointer" alt="TiBillet" src="{% static 'images/logo.svg' %}" />
     </div>
     {% if retour_pv %}
@@ -84,7 +84,7 @@
               class="hdr-nav-btn{% if not id_table %} is-missing{% endif %}"
               data-id-table="{{ id_table }}"
               data-dest="tables"
-              onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app }}'"
+              onclick="window.location = '{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app|urlencode }}'"
               data-nav-spinner
               data-testid="header-tables">
         <span class="material-symbols-outlined" aria-hidden="true">chair</span>

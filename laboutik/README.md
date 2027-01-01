@@ -338,8 +338,7 @@ laboutik/
 │   └── laboutik/
 │       ├── base.html                # Layout HTML (HTMX, FontAwesome, NFC, state JSON)
 │       ├── views/
-│       │   ├── common_user_interface.html  # Interface POS principale
-│       │   └── tables.html                # Selection de table
+│       │   └── common_user_interface.html  # Interface POS principale
 │       └── partial/                 # Fragments HTMX
 │           ├── hx_display_type_payment.html  # Choix paiement (normal/recharge/adhesion)
 │           ├── hx_confirm_payment.html       # Confirmation paiement

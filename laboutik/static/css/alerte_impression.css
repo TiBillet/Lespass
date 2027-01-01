@@ -1,0 +1,42 @@
+/* --- Alertes d'impression (partial/hx_alerte_impression.html) ---
+   Au-dessus de tout, sous l'en-tete : en bas, elle cacherait le bouton VALIDER.
+   Charge sur toutes les caisses, restaurant ou non (common_user_interface.html).
+   / Printing alerts: above everything, below the header, never over VALIDER. */
+#alerte-impression {
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  left: 16px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.alerte-impression {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-ctrl);
+  background-color: var(--warn);
+  color: var(--warn-ink);
+  font-weight: 700;
+  pointer-events: auto;
+}
+
+.alerte-impression-texte {
+  flex: 1;
+  min-width: 0;
+}
+
+.alerte-impression-fermer {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  border: none;
+  background: none;
+  color: var(--warn-ink);
+  cursor: pointer;
+}

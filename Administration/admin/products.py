@@ -28,7 +28,6 @@ from unfold.contrib.forms.widgets import WysiwygWidget
 from unfold.decorators import action, display
 from unfold.forms import PaginationInlineFormSet
 from unfold.widgets import (
-    UnfoldAdminSelect2Widget,
     UnfoldAdminSelectWidget,
     UnfoldAdminTextInputWidget,
     UnfoldAdminColorInputWidget,
@@ -41,7 +40,6 @@ from Administration.admin.openbadge import BadgesDuProduitInline, inlines_avec_l
 from Administration.admin.mixins import HelpDisplayMixin
 from Administration.admin.site import staff_admin_site, sanitize_textfields
 from inventaire.models import UniteStock
-from laboutik.models import ImprimanteDeCategorie
 from Administration.admin.stock_fiche_produit import (
     CLE_REGLES_FORMULAIRE_PRINCIPAL,
     REGLES_CONDITIONNELLES_SECTION_STOCK,
@@ -1205,7 +1203,7 @@ class ProductAdminCustomForm(ModelForm):
             (Product.FREERES, _("Free booking")),
             (Product.ADHESION, _("Subscription or membership")),
             (Product.RESOURCE, _("Ressource")),
-            (Product.FUT, _("Un fut")),
+            (Product.FUT, _("Article pour tireuse connectée")),
         ],
         widget=UnfoldAdminSelectWidget(),  # attrs={"placeholder": "Entrez l'adresse email"}
         label=_("Product type"),
@@ -2364,6 +2362,73 @@ class ResourceProductAdmin(ProductAdmin):
 
 # FROM V2 : TO ADD WHEN POS AND LABOUTIK
 #
+def _ecrire_les_aides_categorie_tva_et_prix_d_achat(formulaire):
+    """
+    Écrit les textes d'aide communs à un article de caisse et à un article pour
+    tireuse connectée : catégorie, TVA, prix d'achat.
+    / Writes the help texts shared by POS items and connected-tap items.
+
+    LOCALISATION : Administration/admin/products.py
+    Appelée par POSProductForm.__init__ et FutProductForm.__init__.
+
+    Écrites ici et pas dans le modèle : changer un help_text du modèle créerait une
+    migration. Un champ n'existe que si le fieldset de l'admin le demande.
+    / Written here, not in the model, to avoid a migration.
+    """
+    if "categorie_pos" in formulaire.fields:
+        formulaire.fields["categorie_pos"].help_text = _(
+            "Range l'article dans la caisse et dans les rapports de vente. Si vous "
+            "tenez une comptabilité, la catégorie donne aussi son compte comptable "
+            "à l'article."
+        )
+
+    if "tva" in formulaire.fields:
+        formulaire.fields["tva"].help_text = _(
+            "TVA appliquée à la vente de cet article. Vide : l'article prend la TVA de "
+            "sa catégorie quand vous enregistrez. Si la catégorie n'en a pas : TVA par "
+            "défaut du lieu. Pour changer d'un coup la TVA de tous les articles d'une "
+            "catégorie : bouton « Synchroniser la TVA » sur la fiche de la catégorie."
+        )
+
+    if "prix_achat" in formulaire.fields:
+        formulaire.fields["prix_achat"].help_text = _(
+            "Prix auquel vous achetez cet article, en centimes, par unité de "
+            "vente (kg, litre, pièce). Il sert à calculer le bénéfice. "
+            "0 = inconnu. Le prix de vente se règle plus bas, dans les tarifs."
+        )
+
+
+def _prendre_la_tva_de_la_categorie_si_vide(request, article):
+    """
+    Un article sans TVA prend celle de sa catégorie. Une TVA déjà choisie n'est jamais
+    remplacée. À appeler AVANT l'enregistrement de l'article.
+    / An item without VAT takes its category's. A chosen VAT is never replaced.
+    Call BEFORE saving the item.
+
+    LOCALISATION : Administration/admin/products.py
+    Appelée par POSProductAdmin.save_model et FutProductAdmin.save_model.
+    Hors des classes admin : Unfold enveloppe les méthodes d'un ModelAdmin.
+
+    La vente ne lit jamais la TVA de la catégorie (taux_de_tva_du_produit,
+    laboutik/plan_comptable.py) : il faut donc l'écrire sur l'article.
+    / A sale never reads the category's VAT, so it must be written on the item.
+    """
+    if article.tva is not None:
+        return
+    if article.categorie_pos is None or article.categorie_pos.tva is None:
+        return
+
+    article.tva = article.categorie_pos.tva
+    messages.info(
+        request,
+        _("TVA de %(taux)s %% reprise de la catégorie « %(categorie)s ».")
+        % {
+            "taux": article.tva.tva_rate,
+            "categorie": article.categorie_pos.name,
+        },
+    )
+
+
 class POSProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
     """Formulaire produit pour les articles de caisse.
     Product form for POS items.
@@ -2437,28 +2502,7 @@ class POSProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        # Aide du champ TVA : la vente prend la TVA de l'ARTICLE, sinon celle du
-        # lieu ; jamais celle de la categorie (LigneArticle._compute_default_vat).
-        # Le bouton « Synchroniser la TVA » de la categorie la copie sur ses articles.
-        # / VAT help text: a sale uses the item's VAT, else the venue's; never the
-        #   category's. The category's "Synchronize VAT" button copies it.
-        self.fields["tva"].help_text = _(
-            "TVA appliquée à la vente de cet article. Vide : TVA par défaut du lieu "
-            "(pas celle de la catégorie). Pour donner à tous les articles la TVA de "
-            "leur catégorie : bouton « Synchroniser la TVA » de la catégorie."
-        )
-
-        # Aide du prix d'achat : il sert à calculer le bénéfice, ce n'est pas le
-        # prix de vente. Écrite ici et pas dans le modèle : changer le help_text
-        # du modèle créerait une migration.
-        # Le champ n'existe que si le fieldset de l'admin le demande.
-        # / Purchase price help: used to compute the profit, not the sale price.
-        if "prix_achat" in self.fields:
-            self.fields["prix_achat"].help_text = _(
-                "Prix auquel vous achetez cet article, en centimes, par unité de "
-                "vente (kg, litre, pièce). Il sert à calculer le bénéfice. "
-                "0 = inconnu. Le prix de vente se règle plus bas, dans les tarifs."
-            )
+        _ecrire_les_aides_categorie_tva_et_prix_d_achat(self)
 
         # « Rembourse la consigne » : seuls les articles de caisse ordinaires (méthode
         # « Vente ») peuvent être une consigne remboursée. INDISPENSABLE : le queryset
@@ -2739,8 +2783,10 @@ class POSProductAdmin(ProductAdmin):
         return champs_lecture_seule
 
     def save_model(self, request, obj, form, change):
-        # 1. Enregistre le produit  2. Applique la section Stock
-        # / 1. Save the product  2. Apply the Stock section
+        # 1. TVA vide : celle de la catégorie  2. Enregistre le produit
+        # 3. Applique la section Stock
+        # / 1. Empty VAT: the category's  2. Save  3. Apply the Stock section
+        _prendre_la_tva_de_la_categorie_si_vide(request, obj)
         super().save_model(request, obj, form, change)
         enregistrer_section_stock(request, obj, form.cleaned_data)
 
@@ -2927,7 +2973,7 @@ class FutProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
                 _("Image affichée sur l'écran de la tireuse et en caisse."),
             ),
             "couleur_fond_pos": (
-                _("Couleur principale lié au fût"),
+                _("Couleur principale de l'article"),
                 _("Couleur principale sur l'écran kiosk de la tireuse."),
             ),
         }
@@ -2935,6 +2981,23 @@ class FutProductForm(ChampsStockFicheProduitMixin, ProductAdminCustomForm):
             if nom_du_champ in self.fields:
                 self.fields[nom_du_champ].label = libelle
                 self.fields[nom_du_champ].help_text = aide
+
+        _ecrire_les_aides_categorie_tva_et_prix_d_achat(self)
+
+        # La catégorie est obligatoire sur un article pour tireuse connectée.
+        # Son compte comptable ne l'est pas : un lieu peut ne pas tenir de
+        # comptabilité.
+        # / The category is required here; its accounting code is not.
+        if "categorie_pos" in self.fields:
+            self.fields["categorie_pos"].required = True
+            # Un article de tireuse n'est pas vendu en caisse : l'aide commune
+            # parle de la caisse, elle est donc remplacée ici.
+            # / Tap items are not sold at the POS: replace the shared help text.
+            self.fields["categorie_pos"].help_text = _(
+                "Range l'article dans les rapports de vente. Si vous tenez une "
+                "comptabilité, la catégorie donne aussi son compte comptable à "
+                "l'article."
+            )
 
         instance = kwargs.get("instance")
 
@@ -3238,6 +3301,18 @@ class FutProductAdmin(ProductAdmin):
             },
         ),
         (
+            # Les mêmes champs que la fiche d'un article de caisse (POSProductAdmin)
+            # / Same fields as the POS item page
+            _("Catégorie et TVA"),
+            {
+                "fields": (
+                    "categorie_pos",
+                    "tva",
+                    "prix_achat",
+                ),
+            },
+        ),
+        (
             _("Publication"),
             {
                 "fields": (
@@ -3251,13 +3326,19 @@ class FutProductAdmin(ProductAdmin):
     list_display = (
         "name",
         fut_brasserie,
+        "categorie_pos",
         display_stock_fut,
         "publish",
     )
 
     # ArchiveFilter cache les fûts archivés, sauf si on les demande dans le filtre.
     # / ArchiveFilter hides archived kegs unless the filter asks for them.
-    list_filter = ["publish", EtatStockFilter, ArchiveFilter]
+    list_filter = [
+        "publish",
+        ("categorie_pos", RelatedDropdownFilter),
+        EtatStockFilter,
+        ArchiveFilter,
+    ]
     search_fields = ["name"]
 
     def get_fieldsets(self, request, obj=None):
@@ -3274,17 +3355,19 @@ class FutProductAdmin(ProductAdmin):
         return champs_lecture_seule
 
     def save_model(self, request, obj, form, change):
-        # 1. Enregistre le fût  2. Applique la section Stock
-        # / 1. Save the keg  2. Apply the Stock section
+        # 1. TVA vide : celle de la catégorie  2. Enregistre le fût
+        # 3. Applique la section Stock
+        # / 1. Empty VAT: the category's  2. Save  3. Apply the Stock section
+        _prendre_la_tva_de_la_categorie_si_vide(request, obj)
         super().save_model(request, obj, form, change)
         enregistrer_section_stock(request, obj, form.cleaned_data)
 
     def get_queryset(self, request):
         # Uniquement les produits de type FUT.
-        # select_related : la colonne Stock ne fait pas une requête par ligne.
-        # / Only keg products. select_related avoids N+1.
+        # select_related : les colonnes Stock et Catégorie ne font pas une requête
+        # par ligne. / Only keg products. select_related avoids N+1.
         qs = super().get_queryset(request)
-        return qs.select_related("stock_inventaire")
+        return qs.select_related("stock_inventaire", "categorie_pos")
 
 
 # ---------------------------------------------------------------------------
@@ -3341,6 +3424,24 @@ class CategorieProductForm(forms.ModelForm):
         widget=IconPickerWidget(),
     )
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        # Aides écrites ici et pas dans le modèle : pas de migration.
+        # / Help texts written here, not in the model: no migration.
+        self.fields["tva"].help_text = _(
+            "Un raccourci pour remplir la TVA des articles. Un article enregistré "
+            "sans TVA prend celle-ci. Un article qui a déjà une TVA garde la sienne. "
+            "Modifier ce taux ne change pas les articles déjà créés : enregistrez la "
+            "catégorie, puis utilisez le bouton « Synchroniser la TVA » qui s'affiche "
+            "sous ce champ."
+        )
+        if "compte_comptable" in self.fields:
+            self.fields["compte_comptable"].help_text = _(
+                "Facultatif. Utile seulement si vous exportez votre comptabilité (FEC, "
+                "CSV). Il s'applique à tous les articles de la catégorie."
+            )
+
     def clean_couleur_fond(self):
         """Le fond est écrit dans le CSS de la caisse : #rrggbb ou vide.
         / The background is written into the POS CSS: #rrggbb or empty."""
@@ -3380,57 +3481,25 @@ def _articles_dont_la_tva_va_changer(categorie):
     )
 
 
-class ImprimanteDeCategorieInline(TabularInline):
+@display(description=_("Appliquer aux articles"))
+def bouton_synchroniser_la_tva(categorie):
     """
-    Les imprimantes de preparation de la categorie, une par point de vente.
-    / The category's preparation printers, one per point of sale.
+    Le bouton « Synchroniser la TVA », affiché sous le champ TVA de la catégorie.
+    / The "Synchronize VAT" button, shown under the category's VAT field.
 
     LOCALISATION : Administration/admin/products.py
+    Champ en lecture seule de CategorieProductAdmin (catégorie existante avec une TVA).
 
-    Mode restaurant : quand une table commande un article de cette categorie depuis
-    un point de vente qui a une ligne ici, l'article part en preparation et son ticket
-    sort sur l'imprimante choisie. Sans ligne pour ce point de vente, l'article ne part
-    pas en preparation.
-    La contrainte d'unicite (categorie, point de vente) du modele refuse deux lignes
-    pour le meme point de vente.
-
-    Lu par / Read by : laboutik/services_table.py, laboutik/printing/tasks.py
+    Le jeton CSRF n'est pas disponible ici (pas de request). htmx envoie les champs du
+    formulaire qui entoure le bouton, dont csrfmiddlewaretoken : Django l'accepte.
+    / No request here: the CSRF token comes from the enclosing form.
     """
-
-    model = ImprimanteDeCategorie
-    fk_name = "categorie"
-    extra = 0
-    fields = ("point_de_vente", "printer")
-
-    verbose_name = _("Imprimante de préparation (mode restaurant)")
-    verbose_name_plural = _("Imprimantes de préparation (mode restaurant)")
-
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        """
-        Point de vente et imprimante : listes deroulantes avec recherche (Select2).
-        / Point of sale and printer: searchable dropdowns (Select2).
-
-        Toutes les options sont dans la page : la recherche filtre dans le
-        navigateur, sans appel au serveur. Un lieu a peu de points de vente et
-        d'imprimantes, la page reste legere.
-        / All options are in the page: the search filters in the browser.
-        """
-        champs_avec_recherche = ("point_de_vente", "printer")
-        if db_field.name in champs_avec_recherche:
-            kwargs["widget"] = UnfoldAdminSelect2Widget
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
-
-    def has_view_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_add_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_change_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
-
-    def has_delete_permission(self, request, obj=None):
-        return TenantAdminPermissionWithRequest(request)
+    return mark_safe(
+        render_to_string(
+            "admin/categorie_product/synchroniser_tva_bouton.html",
+            {"original": categorie},
+        )
+    )
 
 
 @admin.register(CategorieProduct, site=staff_admin_site)
@@ -3440,22 +3509,20 @@ class CategorieProductAdmin(ModelAdmin):
     LOCALISATION : Administration/admin/products.py
 
     Bouton « Synchroniser la TVA » (fiche d'une categorie qui a une TVA) :
-    1. le bouton (gabarit categorie_product/synchroniser_tva_bouton.html) charge
+    1. le bouton, sous le champ TVA (bouton_synchroniser_la_tva), charge
        en HTMX la confirmation (confirmer_synchronisation_tva) ;
     2. « Confirmer » envoie un POST (synchroniser_tva) : tous les articles de la
        categorie prennent sa TVA, puis la page se recharge avec un message.
     / "Synchronize VAT" button: HTMX confirmation, then a POST updates all items.
 
-    Inline « Imprimantes de préparation » : pour chaque point de vente, l'imprimante
-    qui recoit les tickets de preparation de cette categorie (ImprimanteDeCategorieInline).
-    / Inline: the preparation printer of this category, per point of sale.
+    L'imprimante qui recoit les commandes de cette categorie se choisit sur la fiche de
+    l'imprimante (Administration/admin/laboutik.py:ImprimanteDeCategorieInline).
+    / The printer receiving this category's orders is set on the printer's page.
     """
 
     compressed_fields = True
     warn_unsaved_form = True
     form = CategorieProductForm
-    inlines = [ImprimanteDeCategorieInline]
-    change_form_before_template = "admin/categorie_product/synchroniser_tva_bouton.html"
 
     list_display = ("name", "icon", "tva", "poid_liste", "cashless")
     search_fields = ["name"]
@@ -3490,6 +3557,27 @@ class CategorieProductAdmin(ModelAdmin):
         ),
     )
     autocomplete_fields = ["compte_comptable"]
+
+    def get_readonly_fields(self, request, obj=None):
+        # Le bouton n'a de sens que pour une catégorie enregistrée qui a une TVA.
+        # / The button only makes sense for a saved category with a VAT.
+        champs_lecture_seule = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.tva is not None:
+            champs_lecture_seule.append(bouton_synchroniser_la_tva)
+        return champs_lecture_seule
+
+    def get_fieldsets(self, request, obj=None):
+        # Glisse le bouton juste après le champ TVA (même condition que
+        # get_readonly_fields). / Puts the button right after the VAT field.
+        if obj is None or obj.tva is None:
+            return self.fieldsets
+        champs_principaux = []
+        for nom_du_champ in self.fieldsets[0][1]["fields"]:
+            champs_principaux.append(nom_du_champ)
+            if nom_du_champ == "tva":
+                champs_principaux.append(bouton_synchroniser_la_tva)
+        premier_bloc = (self.fieldsets[0][0], {"fields": tuple(champs_principaux)})
+        return (premier_bloc,) + self.fieldsets[1:]
 
     def get_urls(self):
         urls = super().get_urls()

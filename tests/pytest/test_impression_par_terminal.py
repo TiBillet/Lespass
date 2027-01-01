@@ -29,6 +29,8 @@ from discovery.models import PairingDevice
 from laboutik.models import Printer, Terminal
 from laboutik.views import imprimante_du_terminal
 
+pytestmark = pytest.mark.impression
+
 
 @pytest.fixture
 def tenant_lespass():
@@ -206,7 +208,7 @@ def test_l_appairage_remplit_le_terminal_qui_l_attendait(tenant_lespass):
 
         # L'appareil tape le code.
         # / The device types the PIN.
-        api_key, tireuse_uuid = _remplir_le_terminal(appairage)
+        api_key, tireuse_uuid = _remplir_le_terminal(appairage, user_agent="")
 
         assert api_key
         assert tireuse_uuid is None  # ce n'est pas une tireuse / not a tap
@@ -240,7 +242,7 @@ def test_revoquer_un_terminal_coupe_ses_deux_acces(tenant_lespass):
             terminal_role=TibilletUser.ROLE_LABOUTIK,
         )
         appairage = fabriquer_le_code_pin_d_appairage(terminal)
-        _remplir_le_terminal(appairage)
+        _remplir_le_terminal(appairage, user_agent="")
 
         terminal.refresh_from_db()
         assert terminal.term_user.is_active is True

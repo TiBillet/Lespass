@@ -136,6 +136,7 @@ from laboutik.models import (
     CartePrimaire,
     LaboutikConfiguration,
     PointDeVente,
+    Printer,
     ResponsableCaisse,
     carte_primaire_la_plus_ancienne_du_lieu,
     responsable_de_la_carte,
@@ -153,6 +154,7 @@ from laboutik.services_table import (
     TableDefinitive,
     articles_panier_de_l_addition,
     cloturer_l_addition,
+    enregistrer_l_envoi_en_preparation,
     envois_a_reimprimer_de_la_table,
     l_addition_a_change_depuis_sa_lecture,
     l_envoi_demande_une_preparation,
@@ -213,6 +215,7 @@ from laboutik.affichage_des_ventes import (
     reglements_nets_de_la_vente,
     reglements_pour_l_affichage,
 )
+from laboutik.printing.base import identifiant_de_l_ecran
 from laboutik.printing.formatters import formatter_ticket_cloture, formatter_ticket_x
 from laboutik.historique_admin import (
     AJOUT,
@@ -483,16 +486,30 @@ def _construire_state(point_de_vente=None, responsable=None, user=None):
     # opens its WebSocket once, at startup (Cordova `deviceready`), and that screen is the
     # first page it shows. Without it, no channel would ever be opened.
     #
-    # Vide quand il n'y a rien a imprimer : navigateur d'un gestionnaire (pas un terminal),
-    # terminal sans imprimante, ou imprimante desactivee.
-    # / Empty when there is nothing to print.
-    printer_de_ce_terminal = imprimante_du_terminal(user)
+    # C'est l'imprimante INTEGREE a cette tablette (Printer.host), pas celle ou sortent ses
+    # tickets (Terminal.printer). La tablette imprime donc aussi pour les autres caisses.
+    # Vide : navigateur d'un gestionnaire, tablette sans imprimante integree, ou
+    # imprimante desactivee.
+    # / The printer BUILT INTO this tablet, not the one its own tickets go to.
+    printer_integree = imprimante_integree_au_terminal(user)
     state["printer"] = {
         # Le PK de Printer s'appelle `uuid`, pas `id`.
         # / Printer's primary key is named `uuid`, not `id`.
-        "uuid": str(printer_de_ce_terminal.uuid),
-        "name": printer_de_ce_terminal.name,
-    } if printer_de_ce_terminal else None
+        "uuid": str(printer_integree.uuid),
+        "name": printer_integree.name,
+    } if printer_integree else None
+
+    # Cette tablette doit-elle porter des tickets vers des imprimantes du reseau local ?
+    # Oui si c'est un terminal, et si le lieu a au moins une imprimante de ce type : un
+    # ticket de commande peut sortir sur une imprimante qui n'est pas celle du terminal.
+    # Lu par / Read by : laboutik/static/js/impressionReseauLocal.js
+    # / Must this tablet carry tickets to local network printers?
+    state["imprime_sur_le_reseau_local"] = (
+        uuid_du_terminal(user) is not None
+        and Printer.objects.filter(
+            active=True, printer_type__in=Printer.TYPES_DU_RESEAU_LOCAL
+        ).exists()
+    )
 
     return state
 
@@ -4969,6 +4986,7 @@ class CaisseViewSet(viewsets.ViewSet):
         if printer_de_ce_terminal:
             try:
                 ticket_z_data = _ticket_z_avec_sa_trace(cloture, operateur)
+                ticket_z_data.update(demandeur_du_ticket(request))
                 imprimer_async.delay(
                     str(printer_de_ce_terminal.pk),
                     ticket_z_data,
@@ -5062,6 +5080,7 @@ class CaisseViewSet(viewsets.ViewSet):
         operateur = _operateur_de_la_caisse(request)
         try:
             ticket_z_data = _ticket_z_avec_sa_trace(cloture, operateur)
+            ticket_z_data.update(demandeur_du_ticket(request))
             imprimer_async.delay(
                 str(printer_de_ce_terminal.pk),
                 ticket_z_data,
@@ -5171,6 +5190,7 @@ class CaisseViewSet(viewsets.ViewSet):
             datetime_ouverture, dj_timezone.now(), mode=MODE_SERVICE
         ).rapport_x()
         ticket_data = formatter_ticket_x(rapport_du_service, datetime_ouverture)
+        ticket_data.update(demandeur_du_ticket(request))
 
         # La demande d'impression part au broker (Celery). Un broker en panne ne doit
         # pas donner une erreur 500 : l'erreur est journalisée et la caisse le dit.
@@ -10304,7 +10324,65 @@ def imprimante_du_terminal(user):
     return printer
 
 
-def imprimer_billet(ticket, reservation, event, printer):
+def imprimante_integree_au_terminal(user):
+    """
+    Renvoie l'imprimante ACTIVE integree a la tablette qui fait la demande, ou None.
+    / Returns the ACTIVE printer built into the requesting tablet, or None.
+
+    LOCALISATION : laboutik/views.py
+
+    A ne pas confondre avec imprimante_du_terminal() : celle-la dit ou sortent les tickets
+    de ce terminal, et ce peut etre l'imprimante d'un autre appareil.
+    / Not to be confused with imprimante_du_terminal(): where this terminal's tickets go.
+
+    :param user: request.user. Un humain ou un anonyme n'est pas un terminal : None.
+    :return: laboutik.Printer, ou None
+    """
+    terminal = getattr(user, "terminal", None)
+    if terminal is None:
+        return None
+    return Printer.objects.filter(host=terminal, active=True).first()
+
+
+def uuid_du_terminal(user):
+    """
+    L'identifiant du terminal qui fait la demande (str), ou None.
+    / The requesting terminal's identifier (str), or None.
+
+    LOCALISATION : laboutik/views.py
+
+    Il part avec chaque ticket (`demandeur_du_ticket`) : une imprimante du reseau local
+    est jointe par CETTE tablette (laboutik/printing/reseau_local.py).
+
+    :param user: request.user. Un humain ou un anonyme n'est pas un terminal : None.
+    """
+    terminal = getattr(user, "terminal", None)
+    if terminal is None:
+        return None
+    return str(terminal.pk)
+
+
+def demandeur_du_ticket(request):
+    """
+    Qui demande ce ticket. A joindre a CHAQUE demande d'impression.
+    / Who asks for this ticket. To be joined to EVERY print request.
+
+    LOCALISATION : laboutik/views.py
+
+    - `terminal_uuid` : la tablette, qui envoie le ticket a une imprimante du reseau local.
+      None depuis un navigateur ordinaire.
+    - `ecran` : l'ecran a prevenir si le ticket ne sort pas, tablette ou navigateur
+      (laboutik/printing/alertes.py).
+
+    :return: dict a deux cles, `terminal_uuid` et `ecran`
+    """
+    return {
+        "terminal_uuid": uuid_du_terminal(request.user),
+        "ecran": identifiant_de_l_ecran(request.session),
+    }
+
+
+def imprimer_billet(ticket, reservation, event, printer, demandeur):
     """
     Lance l'impression asynchrone d'un billet via Celery.
     Si aucune imprimante n'est fournie, on log sans erreur.
@@ -10317,6 +10395,7 @@ def imprimer_billet(ticket, reservation, event, printer):
     :param reservation: BaseBillet.Reservation
     :param event: BaseBillet.Event
     :param printer: laboutik.Printer, resolue par imprimante_du_terminal(). Peut etre None.
+    :param demandeur: demandeur_du_ticket(request)
     """
     if printer is None:
         logger.info(
@@ -10329,6 +10408,7 @@ def imprimer_billet(ticket, reservation, event, printer):
     from laboutik.printing.tasks import imprimer_async
 
     ticket_data = formatter_ticket_billet(ticket, reservation, event)
+    ticket_data.update(demandeur)
 
     imprimer_async.delay(
         str(printer.pk),
@@ -10537,6 +10617,7 @@ def _creer_billets_depuis_panier(request, articles_panier, lignes_articles=None)
                 imprimer_billet(
                     ticket, reservation, event_locked,
                     imprimante_du_terminal(request.user),
+                    demandeur=demandeur_du_ticket(request),
                 )
 
             # Rattacher la LigneArticle a la reservation
@@ -12531,6 +12612,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     imprimer_billet(
                         ticket_obj, reservation, reservation.event,
                         printer_de_ce_terminal,
+                        demandeur=demandeur_du_ticket(request),
                     )
 
         # Libelle du moyen pour l'ecran de succes / Method label for the success screen
@@ -12815,6 +12897,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         imprimer_billet(
                             ticket_obj, reservation, reservation.event,
                             printer_de_ce_terminal,
+                            demandeur=demandeur_du_ticket(request),
                         )
 
             # Calculer la monnaie à rendre (en euros)
@@ -17264,6 +17347,7 @@ class PaiementViewSet(viewsets.ViewSet):
             transactions_locales,
             transactions_ancien_fedow,
         )
+        recu_data.update(demandeur_du_ticket(request))
         imprimer_async.delay(
             str(printer_de_ce_terminal.pk),
             recu_data,
@@ -17358,6 +17442,7 @@ class PaiementViewSet(viewsets.ViewSet):
         operateur = _operateur_de_la_caisse(request)
 
         ticket_data = formatter_ticket_vente(vente, operateur)
+        ticket_data.update(demandeur_du_ticket(request))
 
         # Les metadonnees d'impression pour la tracabilite (LNE exigence 9). Le
         # champ `uuid_transaction` du journal recoit l'uuid de la VENTE : les
@@ -19185,9 +19270,15 @@ class CommandeViewSet(viewsets.ViewSet):
             # / Printing starts after commit. robust=True: a broker failure is logged
             # and the response stays a success, never a 500 after the commit.
             if l_envoi_part_en_preparation:
+                enregistrer_l_envoi_en_preparation(
+                    uuid_de_l_envoi, _operateur_de_la_caisse(request)
+                )
                 nom_du_schema = connection.schema_name
+                demandeur = demandeur_du_ticket(request)
                 db_transaction.on_commit(
-                    lambda: imprimer_commande.delay(uuid_de_l_envoi, nom_du_schema),
+                    lambda: imprimer_commande.delay(
+                        uuid_de_l_envoi, nom_du_schema, **demandeur
+                    ),
                     robust=True,
                 )
 
@@ -19256,7 +19347,11 @@ class CommandeViewSet(viewsets.ViewSet):
         nom_du_schema = connection.schema_name
         try:
             for uuid_de_l_envoi in envois_a_reimprimer:
-                imprimer_commande.delay(str(uuid_de_l_envoi), nom_du_schema)
+                imprimer_commande.delay(
+                    str(uuid_de_l_envoi),
+                    nom_du_schema,
+                    **demandeur_du_ticket(request),
+                )
         except Exception:
             logger.exception(
                 f"[{nom_du_schema}] Échec de la demande de réimpression "

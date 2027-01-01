@@ -23,6 +23,8 @@ CONTEXTE LU (fourni par CaisseViewSet.point_de_vente, laboutik/views.py) :
 FLUX :
 1. Clic sur une table -> lien ?id_table=<uuid> -> rechargement complet
    -> views/common_user_interface.html (« Commande table X »).
+   Le lien garde type_app : sans lui, base.html ne charge pas cordova.js et le
+   lecteur NFC ne demarre pas. / The link keeps type_app, or NFC never starts.
 2. Clic sur « Nouvelle table » (pied de la grille) -> affiche la modale #add-table.
    -> Valider -> POST du formulaire #form-nouvelle-table vers
    CaisseViewSet.ajouter_table (laboutik/views.py) : la Table est creee en base,
@@ -36,7 +38,7 @@ FLUX :
 
 ATTRIBUT COTTON :
 - avec_bouton_continuer ("oui" par defaut) : "non" cache « Continuer sans table »,
-  utile quand il n'y a pas d'ecran de vente dessous (views/tables.html).
+  utile quand il n'y a pas d'ecran de vente dessous.
   Dans ce cas, le pied ne propose plus que « Nouvelle table ».
 
 ACCROCHES JS A NE PAS RENOMMER :
@@ -118,7 +120,7 @@ ACCROCHES JS A NE PAS RENOMMER :
         {% for table in onglet.tables %}
           <li>
             <a class="table-tile{% if table.statut == 'L' %} table-statut--libre{% elif table.statut == 'O' %} table-statut--occupee{% elif table.statut == 'S' %} table-statut--servie{% endif %}"
-               href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&id_table={{ table.id }}"
+               href="{% url 'laboutik-caisse-point_de_vente' %}?uuid_pv={{ pv.id }}&type_app={{ type_app|urlencode }}&id_table={{ table.id }}"
                data-nav-spinner
                data-testid="resto-table-tile-{{ table.id }}">
               <span class="table-tile-name">{{ table.name }}</span>

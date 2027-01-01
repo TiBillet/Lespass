@@ -28,6 +28,7 @@ from Administration.admin.filtres import ArchivedFilter, ArchiveFilter
 from unfold.admin import TabularInline
 from unfold.contrib.filters.admin import RelatedDropdownFilter
 from unfold.decorators import display, action
+from unfold.widgets import UnfoldAdminSelect2Widget
 
 from Administration.admin.products import ICON_POS, IconPickerWidget
 from Administration.admin.site import staff_admin_site
@@ -46,6 +47,7 @@ from laboutik.carte_primaire_ancien_fedow import (
     retirer_la_carte_primaire_de_l_ancien_fedow,
 )
 from laboutik.models import (
+    ImprimanteDeCategorie,
     LaboutikConfiguration,
     Printer,
     Terminal,
@@ -77,6 +79,41 @@ from unfold.widgets import (
 logger = logging.getLogger(__name__)
 
 
+class LaboutikConfigurationForm(forms.ModelForm):
+    """
+    Reglages de la caisse, avec la saisie des identifiants Sunmi Cloud.
+    / POS settings, with the Sunmi Cloud credentials input.
+
+    LOCALISATION : Administration/admin/laboutik.py
+
+    Les identifiants sont chiffres en base. On les saisit dans deux champs a part, jamais
+    pre-remplis : la page ne montre ni la valeur, ni sa version chiffree. Un champ laisse
+    vide garde la valeur enregistree.
+    / Credentials are encrypted at rest and typed in two never-prefilled fields.
+    """
+    nouvel_app_id_sunmi = forms.CharField(
+        required=False,
+        max_length=60,
+        label=_("Nouvel App ID"),
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off"}),
+        help_text=_("Laissez vide pour garder l'identifiant enregistré."),
+    )
+    nouvelle_app_key_sunmi = forms.CharField(
+        required=False,
+        max_length=60,
+        label=_("Nouvelle App Key"),
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off"}),
+        help_text=_("Laissez vide pour garder la clé enregistrée."),
+    )
+
+    class Meta:
+        model = LaboutikConfiguration
+        # Ces deux champs ne doivent jamais etre ecrits par le formulaire : ils le
+        # seraient en clair. Seul save_model les ecrit, chiffres.
+        # / Never written by the form (it would be plain text), only by save_model.
+        exclude = ("sunmi_app_id", "sunmi_app_key")
+
+
 @admin.register(LaboutikConfiguration, site=staff_admin_site)
 class LaboutikConfigurationAdmin(SingletonAdmin):
     """Admin singleton pour la configuration globale de l'interface caisse.
@@ -91,7 +128,26 @@ class LaboutikConfigurationAdmin(SingletonAdmin):
 
     # Le compteur de tickets est en lecture seule pour eviter une remise a zero accidentelle.
     # / Receipt counter is read-only to prevent accidental reset.
-    readonly_fields = ('compteur_tickets',)
+    readonly_fields = ('compteur_tickets', 'identifiants_sunmi_enregistres')
+    form = LaboutikConfigurationForm
+
+    @display(description=_("Identifiants enregistrés"), boolean=True)
+    def identifiants_sunmi_enregistres(self, configuration):
+        """Les deux identifiants sont-ils enregistres ? / Are both credentials stored?"""
+        return bool(configuration.sunmi_app_id and configuration.sunmi_app_key)
+
+    def save_model(self, request, obj, form, change):
+        """
+        Chiffre les identifiants Sunmi Cloud saisis, puis enregistre.
+        / Encrypts the typed Sunmi Cloud credentials, then saves.
+        """
+        nouvel_app_id = form.cleaned_data.get("nouvel_app_id_sunmi")
+        if nouvel_app_id:
+            obj.set_sunmi_app_id(nouvel_app_id)
+        nouvelle_app_key = form.cleaned_data.get("nouvelle_app_key_sunmi")
+        if nouvelle_app_key:
+            obj.set_sunmi_app_key(nouvelle_app_key)
+        super().save_model(request, obj, form, change)
 
     fieldsets = (
         (_('Interface caisse / POS interface'), {
@@ -125,13 +181,11 @@ class LaboutikConfigurationAdmin(SingletonAdmin):
         }),
         (_('Sunmi Cloud'), {
             'fields': (
-                'sunmi_app_id',
-                'sunmi_app_key',
+                'identifiants_sunmi_enregistres',
+                'nouvel_app_id_sunmi',
+                'nouvelle_app_key_sunmi',
             ),
-            'description': _(
-                "Identifiants Sunmi Cloud (stockes chiffres). "
-                "/ Sunmi Cloud credentials (stored encrypted)."
-            ),
+            'description': _("Identifiants Sunmi Cloud. Ils sont chiffrés à l'enregistrement."),
         }),
         (_('Ticket de vente / Sale receipt'), {
             'fields': (
@@ -302,9 +356,15 @@ class PointDeVenteForm(forms.ModelForm):
                 Product.RECHARGE_CADEAU,
                 Product.RECHARGE_TEMPS,
             ],
-            categorie_article__in=[
-                Product.FUT,
-            ]
+        )
+
+        # Les articles pour tireuses connectées non plus : ils se vendent à la tireuse.
+        # INDISPENSABLE : un .exclude() à part. Deux conditions dans un même .exclude()
+        # n'écartent que les produits qui remplissent les DEUX.
+        # / Connected-tap items are not offered either. Keep a separate .exclude():
+        #   two conditions in one call only drop products matching BOTH.
+        self.fields["products"].queryset = self.fields["products"].queryset.exclude(
+            categorie_article=Product.FUT,
         )
 
 
@@ -371,13 +431,191 @@ class PointDeVenteAdmin(ModelAdmin):
         return TenantAdminPermissionWithRequest(request)
 
 
+def prevenir_des_papiers_a_verifier(request):
+    """
+    Affiche un avertissement par imprimante dont la largeur de papier est une supposition.
+    / Shows one warning per printer whose paper width is a guess.
+
+    LOCALISATION : Administration/admin/laboutik.py
+    Hors des classes admin : Unfold enveloppe les methodes d'un ModelAdmin.
+
+    Ces imprimantes naissent a l'appairage d'une tablette (laboutik/printing/appairage.py).
+    L'avertissement s'affiche sur la liste des terminaux, ou le gestionnaire vient de lire
+    son code PIN, et sur la liste des imprimantes. Il disparait quand la fiche de
+    l'imprimante est enregistree.
+    """
+    # Une action de liste est un POST suivi d'une redirection : on n'ecrit qu'au GET, sinon
+    # le message sortirait deux fois. / GET only, or the message would show twice.
+    if request.method != "GET":
+        return
+    for printer in Printer.objects.filter(papier_a_verifier=True):
+        messages.warning(
+            request,
+            format_html(
+                _(
+                    "« {} » a été créée toute seule, avec un papier de {}. "
+                    "Est-ce la bonne largeur ? <a href=\"{}\"><u>Vérifier</u></a>"
+                ),
+                printer.name,
+                printer.get_dots_per_line_display(),
+                reverse("staff_admin:laboutik_printer_change", args=[printer.pk]),
+            ),
+        )
+
+
+class ImprimanteDeCategorieForm(forms.ModelForm):
+    """
+    Une ligne « categorie + point de vente » de la fiche d'une imprimante.
+    / One "category + point of sale" row of a printer's page.
+    LOCALISATION : Administration/admin/laboutik.py
+    """
+
+    class Meta:
+        model = ImprimanteDeCategorie
+        fields = ["categorie", "point_de_vente"]
+
+    def clean(self):
+        """
+        Une categorie ne sort que sur une imprimante par point de vente. L'autre imprimante
+        peut etre sur une autre fiche : le message donne son nom.
+        / One printer per category and point of sale; the message names the other printer.
+        """
+        donnees = super().clean()
+        deja_prise = (
+            ImprimanteDeCategorie.objects.filter(
+                categorie=donnees.get("categorie"),
+                point_de_vente=donnees.get("point_de_vente"),
+            )
+            .exclude(pk=self.instance.pk)
+            .exclude(printer=self.instance.printer_id)
+            .select_related("printer")
+            .first()
+        )
+        if deja_prise is not None:
+            self.add_error(
+                "categorie",
+                _(
+                    "Les commandes de cette catégorie, pour ce point de vente, sortent déjà "
+                    "sur « %(imprimante)s ». Retirez-les d'abord de cette imprimante."
+                )
+                % {"imprimante": deja_prise.printer.name},
+            )
+        return donnees
+
+
+class ImprimanteDeCategorieInline(TabularInline):
+    """
+    Les commandes a preparer qui sortent sur cette imprimante.
+    / The preparation orders printed on this printer.
+
+    LOCALISATION : Administration/admin/laboutik.py
+
+    Mode restaurant : quand une table commande un article de cette categorie depuis ce
+    point de vente, quel que soit le terminal, l'article part en preparation et son ticket
+    sort ici. Une categorie sans imprimante pour un point de vente ne part pas en
+    preparation.
+
+    Lu par / Read by : laboutik/services_table.py, laboutik/printing/tasks.py
+    """
+
+    model = ImprimanteDeCategorie
+    form = ImprimanteDeCategorieForm
+    fk_name = "printer"
+    extra = 0
+    fields = ("categorie", "point_de_vente")
+
+    verbose_name = _("Commandes à préparer (mode restaurant)")
+    verbose_name_plural = _("Commandes à préparer (mode restaurant)")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        """
+        Listes deroulantes avec recherche (Select2). Toutes les options sont dans la page :
+        la recherche filtre dans le navigateur, sans appel au serveur.
+        / Searchable dropdowns; every option is in the page.
+        """
+        if db_field.name in ("categorie", "point_de_vente"):
+            kwargs["widget"] = UnfoldAdminSelect2Widget
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def has_view_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_add_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_change_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return TenantAdminPermissionWithRequest(request)
+
+
+class PrinterForm(forms.ModelForm):
+    """
+    Formulaire d'une imprimante. / Printer form.
+    LOCALISATION : Administration/admin/laboutik.py
+    """
+
+    class Meta:
+        model = Printer
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Seule une caisse en service peut porter une imprimante.
+        # / Only an active POS terminal may host a printer.
+        self.fields["host"].queryset = Terminal.objects.filter(
+            archived=False, terminal_role=TibilletUser.ROLE_LABOUTIK
+        ).order_by("name")
+
+    def clean(self):
+        donnees = super().clean()
+        type_d_imprimante = donnees.get("printer_type")
+
+        est_sur_le_reseau_local = type_d_imprimante in Printer.TYPES_DU_RESEAU_LOCAL
+        if est_sur_le_reseau_local and not donnees.get("ip_address"):
+            self.add_error(
+                "ip_address",
+                _("Une imprimante du réseau local a besoin de son adresse IP."),
+            )
+
+        # Le champ de la tablette est cache pour les autres types : on le vide, sinon une
+        # ancienne valeur invisible resterait enregistree.
+        # / Hidden for the other types: cleared, so no stale value survives.
+        if type_d_imprimante != Printer.SUNMI_INNER:
+            donnees["host"] = None
+        elif not donnees.get("host") and "host" not in self.errors:
+            self.add_error(
+                "host", _("Choisissez la tablette qui porte cette imprimante.")
+            )
+        return donnees
+
+
 @admin.register(Printer, site=staff_admin_site)
 class PrinterAdmin(ModelAdmin):
-    """Admin pour les imprimantes thermiques (Sunmi Cloud / Inner / LAN).
-    Admin for thermal printers (Sunmi Cloud / Inner / LAN).
+    """Admin pour les imprimantes thermiques (Sunmi Cloud, intégrée, réseau local).
+    Admin for thermal printers (Sunmi Cloud, built-in, local network).
+
+    Deux reglages, a deux endroits :
+    - les commandes a preparer se reglent ICI (ImprimanteDeCategorieInline) ;
+    - les tickets des clients se reglent sur la fiche de chaque terminal (Terminal.printer).
+      Cette fiche les montre en lecture seule.
+    / Orders are set HERE; customer tickets are set on each terminal's page.
+
     LOCALISATION : Administration/admin/laboutik.py"""
     compressed_fields = True
     warn_unsaved_form = True
+
+    form = PrinterForm
+    inlines = [ImprimanteDeCategorieInline]
+    readonly_fields = ('terminaux_qui_impriment',)
+    # Le formulaire ne montre que le reglage utile au type choisi.
+    # / The form only shows the setting the chosen type needs.
+    conditional_fields = {
+        "sunmi_serial_number": "printer_type == 'SC'",
+        "ip_address": "printer_type == 'LN' || printer_type == 'EP'",
+        "host": "printer_type == 'SI'",
+    }
 
     list_display = (
         'name', 'printer_type', 'dots_per_line', 'sunmi_serial_number',
@@ -387,7 +625,17 @@ class PrinterAdmin(ModelAdmin):
     search_fields = ['name', 'sunmi_serial_number']
     ordering = ('name',)
 
-    @admin.display(description=_("Terminaux"))
+    def changelist_view(self, request, extra_context=None):
+        prevenir_des_papiers_a_verifier(request)
+        return super().changelist_view(request, extra_context=extra_context)
+
+    def save_model(self, request, obj, form, change):
+        # Le gestionnaire a vu la largeur du papier et enregistre : elle est verifiee.
+        # / The manager saw the paper width and saved: it is checked.
+        obj.papier_a_verifier = False
+        super().save_model(request, obj, form, change)
+
+    @admin.display(description=_("Tickets des clients de"))
     def terminaux_qui_impriment(self, printer):
         """
         Les terminaux qui sortent leurs tickets sur cette imprimante.
@@ -427,7 +675,16 @@ class PrinterAdmin(ModelAdmin):
         for printer in queryset:
             resultat = imprimer_ticket_de_test(printer)
 
-            if resultat["ok"]:
+            # Reseau local : c'est une tablette qui imprime. Le serveur ne sait pas si le
+            # ticket est sorti : on dit donc quelle tablette regarder.
+            # / Local network: a tablet prints, so name the tablet to look at.
+            nom_de_la_caisse = resultat.get("confie_a")
+            if resultat["ok"] and nom_de_la_caisse:
+                self.message_user(request, _(
+                    "%(nom)s : ticket de test confié à la caisse « %(caisse)s ». "
+                    "Elle doit être allumée, avec l'application ouverte."
+                ) % {"nom": printer.name, "caisse": nom_de_la_caisse}, level=messages.INFO)
+            elif resultat["ok"]:
                 self.message_user(request, _(
                     "%(nom)s : ticket de test envoyé."
                 ) % {"nom": printer.name}, level=messages.SUCCESS)
@@ -444,24 +701,13 @@ class PrinterAdmin(ModelAdmin):
             'fields': (
                 'name',
                 'printer_type',
-                'dots_per_line',
-                'active',
-            ),
-        }),
-        (_('Sunmi Cloud'), {
-            'fields': (
-                'sunmi_serial_number',
-            ),
-            'description': _(
-                "Serial number required for Sunmi Cloud printers only."
-            ),
-        }),
-        (_('Sunmi LAN'), {
-            'fields': (
+                'host',
                 'ip_address',
-            ),
-            'description': _(
-                "IP address required for LAN printers only (same subnet)."
+                'sunmi_serial_number',
+                'dots_per_line',
+                'copies_des_commandes',
+                'active',
+                'terminaux_qui_impriment',
             ),
         }),
     )
@@ -739,6 +985,10 @@ class TerminalAdmin(ModelAdmin):
     # cle d'API et la revocation. On le montre, on ne le touche pas.
     # / The device's account is READ-ONLY: it is set by pairing, never chosen by hand.
     readonly_fields = ('compte_de_l_appareil',)
+
+    def changelist_view(self, request, extra_context=None):
+        prevenir_des_papiers_a_verifier(request)
+        return super().changelist_view(request, extra_context=extra_context)
 
     @admin.display(description=_("Compte de l'appareil"))
     def compte_de_l_appareil(self, terminal):

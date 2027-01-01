@@ -44,6 +44,7 @@ from laboutik.models import (
     ResponsableCaisse,
     CompteComptable,
     PointDeVente,
+    ImprimanteDeCategorie,
     Printer,
     Terminal,
 )
@@ -148,6 +149,37 @@ def _creer_le_compte_de_demo(email, prenom, nom):
         },
     )
     return compte_de_demo
+
+
+def creer_les_imprimantes_de_preparation(point_de_vente):
+    """
+    Branche les commandes du restaurant de demo sur deux imprimantes Mock.
+    / Wires the demo restaurant's orders to two Mock printers.
+
+    Une commande sort en texte dans la console Celery : les plats sur « Cuisine (mock) »,
+    les boissons et les snacks sur « Comptoir bar (mock) ».
+    get_or_create : relancer la commande garde les reglages faits dans l'admin.
+    / get_or_create: re-running keeps the settings made in the admin.
+
+    :param point_de_vente: le point de vente « Restaurant »
+    :return: la ligne a afficher (str)
+    """
+    categories_par_imprimante = {
+        "Cuisine (mock)": ["Restauration"],
+        "Comptoir bar (mock)": ["Alcools", "Softs", "Boissons chaudes", "Snacks"],
+    }
+    for nom_de_l_imprimante, noms_des_categories in categories_par_imprimante.items():
+        imprimante, _creee = Printer.objects.get_or_create(
+            name=nom_de_l_imprimante,
+            defaults={"printer_type": Printer.MOCK, "dots_per_line": 576},
+        )
+        for categorie in CategorieProduct.objects.filter(name__in=noms_des_categories):
+            ImprimanteDeCategorie.objects.get_or_create(
+                categorie=categorie,
+                point_de_vente=point_de_vente,
+                defaults={"printer": imprimante},
+            )
+    return "  Commandes du restaurant : Cuisine (mock) et Comptoir bar (mock)"
 
 
 class Command(BaseCommand):
@@ -1080,6 +1112,8 @@ class Command(BaseCommand):
                     "poid_liste": 1,
                 },
             )
+
+            self.stdout.write(creer_les_imprimantes_de_preparation(pdv_restaurant))
 
             # --- Points de vente retires de la demo ---
             # La demo garde quatre points de vente : Bar, Restaurant, Accueil

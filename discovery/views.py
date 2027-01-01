@@ -76,7 +76,9 @@ class ClaimPinView(APIView):
         tireuse_uuid = None
         try:
             with tenant_context(tenant_for_this_device):
-                api_key_string, tireuse_uuid = _remplir_le_terminal(pairing_device)
+                api_key_string, tireuse_uuid = _remplir_le_terminal(
+                    pairing_device, request.headers.get("User-Agent", "")
+                )
 
         except Exception as error:
             logger.error(
@@ -109,7 +111,7 @@ class ClaimPinView(APIView):
         return Response(response_data, status=status.HTTP_200_OK)
 
 
-def _remplir_le_terminal(pairing_device):
+def _remplir_le_terminal(pairing_device, user_agent):
     """
     Pose sur le terminal le compte et la cle qui lui manquaient pour travailler.
     / Fills the terminal in with the account and key it was missing.
@@ -136,13 +138,19 @@ def _remplir_le_terminal(pairing_device):
     Tout se fait dans une transaction : si la cle echoue, le compte ne doit pas rester
     orphelin.
 
+    Une caisse sur tablette Sunmi recoit aussi son imprimante integree
+    (laboutik/printing/appairage.py).
+    / A POS on a Sunmi tablet also gets its built-in printer.
+
     :param pairing_device: le code PIN en cours de reclamation
+    :param user_agent: l'en-tete User-Agent de l'appareil, qui contient son modele
     :return: (la cle d'API, l'identifiant de la tireuse ou None) — renvoyes a l'appareil
     :raises ValueError: si le code ne designe aucun terminal, si le terminal a ete supprime,
                         s'il est deja appaire, ou si son role est inconnu
     """
     from AuthBillet.models import TermUser, TibilletUser
     from laboutik.models import Terminal
+    from laboutik.printing.appairage import creer_l_imprimante_integree
 
     if not pairing_device.cible_uuid:
         raise ValueError(
@@ -203,6 +211,9 @@ def _remplir_le_terminal(pairing_device):
 
         terminal.term_user = term_user
         terminal.save(update_fields=["term_user"])
+
+        if role == TibilletUser.ROLE_LABOUTIK:
+            creer_l_imprimante_integree(terminal, user_agent)
 
     # Une tireuse doit recevoir son identifiant : son Raspberry Pi le stocke dans son .env
     # et s'en sert a chaque appel.

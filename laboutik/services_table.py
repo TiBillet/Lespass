@@ -49,8 +49,9 @@ Appele par / Called by : laboutik/views.py (point_de_vente, ajouter_a_la_table,
 moyens_paiement, _executer_paiement, _ouvrir_la_vente_de_caisse...).
 """
 
-from django.db import transaction
-from django.db.models import Exists, OuterRef, Sum
+from django.db import connection, transaction
+from django.db.models import Exists, Max, OuterRef, Sum
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from BaseBillet.models import LigneArticle, Product, SaleOrigin
@@ -62,7 +63,7 @@ from laboutik.validation_des_lignes import (
     prevenir_les_caisses_du_stock_libere,
     quantite_de_stock_d_une_ligne,
 )
-from laboutik.models import ImprimanteDeCategorie, Table
+from laboutik.models import EnvoiEnPreparation, ImprimanteDeCategorie, Table
 
 # Methodes de caisse des recharges : elles demandent la carte du client.
 # / Top-up methods: they need the customer's card.
@@ -560,6 +561,56 @@ def l_envoi_demande_une_preparation(uuid_de_l_envoi):
         LigneArticle.objects.filter(uuid_transaction=uuid_de_l_envoi)
         .filter(_imprimante_de_preparation_prevue())
         .exists()
+    )
+
+
+def enregistrer_l_envoi_en_preparation(uuid_de_l_envoi, operateur):
+    """
+    Donne a un envoi son numero du jour, et note qui l'a pris.
+    / Gives a send its daily number, and records who took it.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Le jour de service change a l'heure de fermeture du lieu + 2 h, comme la cloture
+    automatique (comptabilite/tasks.py) : une commande de 1 h du matin garde la suite des
+    numeros de la soiree.
+
+    A appeler DANS une transaction : le verrou du lieu tient jusqu'a sa fin. Sans lui,
+    deux caisses qui envoient en meme temps prendraient le meme numero.
+    / Call INSIDE a transaction: the venue lock lasts until it ends.
+
+    Appele par / Called by : views.py:CommandeViewSet._ajouter_le_panier_et_envoyer
+
+    :param uuid_de_l_envoi: `uuid_transaction` des lignes de l'envoi
+    :param operateur: TibilletUser, ou None
+    :return: `EnvoiEnPreparation`
+    """
+    # Import ici : comptabilite/tasks.py importe des modules de laboutik.
+    # / Imported here: comptabilite/tasks.py imports laboutik modules.
+    from BaseBillet.models import Configuration
+    from comptabilite.tasks import _seuil_courant_du_filet
+
+    configuration = Configuration.get_solo()
+    fuseau_du_lieu = configuration.get_tzinfo()
+    debut_du_service = _seuil_courant_du_filet(
+        timezone.now().astimezone(fuseau_du_lieu), configuration.heure_de_fermeture
+    )
+    jour_de_service = debut_du_service.astimezone(fuseau_du_lieu).date()
+
+    with connection.cursor() as curseur:
+        curseur.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))",
+            [f"envoi-en-preparation-{connection.schema_name}"],
+        )
+    plus_grand_numero = EnvoiEnPreparation.objects.filter(
+        jour_de_service=jour_de_service
+    ).aggregate(Max("numero_du_jour"))["numero_du_jour__max"]
+
+    return EnvoiEnPreparation.objects.create(
+        uuid_de_l_envoi=uuid_de_l_envoi,
+        jour_de_service=jour_de_service,
+        numero_du_jour=(plus_grand_numero or 0) + 1,
+        operateur=operateur,
     )
 
 

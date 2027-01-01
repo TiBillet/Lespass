@@ -710,6 +710,31 @@ class Configuration(SingletonModel):
                                     verbose_name=_("Users have to give a first and last name at registration."))
     allow_concurrent_bookings = models.BooleanField(default=True, verbose_name=_("Allow concurrent bookings"),
                                                     help_text=_("Events need start and end dates to be comparable."))
+
+    # La fiche événement de l'admin montre ce qui est déjà prévu pendant la saisie des
+    # dates. Lu par EventAdmin (Administration/admin_tenant.py). Décoché : l'avertissement
+    # après l'enregistrement reste.
+    # / The event admin page shows what is already planned while typing the dates.
+    verifier_creneau_en_direct = models.BooleanField(
+        default=True,
+        verbose_name=_("Vérifier le créneau pendant la saisie d'un événement"),
+        help_text=_(
+            "Dans l'admin, la fiche d'un événement montre ce qui est déjà prévu "
+            "dès que la date est saisie."
+        ),
+    )
+    # Lu par ressources_a_verifier (Administration/verification_creneau.py), pendant la
+    # saisie et à l'enregistrement. Ignoré quand le module réservation est éteint.
+    # / Watched resources, while typing and when saving. Ignored when booking is off.
+    ressources_a_surveiller = models.ManyToManyField(
+        "booking.Resource",
+        blank=True,
+        related_name="+",
+        verbose_name=_("Ressources à surveiller"),
+        help_text=_(
+            "Leurs réservations sont signalées quand un événement tombe sur le même créneau."
+        ),
+    )
     """
     ######### MODULES GROUPWARE #########
     """

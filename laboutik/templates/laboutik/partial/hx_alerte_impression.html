@@ -1,12 +1,12 @@
 {% load i18n %}
 {% comment %}
-ALERTE : UN TICKET DE COMMANDE N'EST PAS SORTI
-/ Alert: an order ticket did not print
+ALERTE : UN TICKET N'EST PAS SORTI
+/ Alert: a ticket did not print
 
 LOCALISATION : laboutik/templates/laboutik/partial/hx_alerte_impression.html
-STYLE : laboutik/static/css/restaurant_interface.css
-ENVOYE PAR : printing/tasks.py:_alerter_les_caisses, par WebSocket, apres le dernier
-essai d'impression. Swap hors bande dans #alerte-impression
+STYLE : laboutik/static/css/alerte_impression.css
+ENVOYE PAR : printing/alertes.py, par WebSocket, apres le dernier essai d'impression.
+Seule la caisse qui a demande le ticket la recoit. Swap hors bande dans #alerte-impression
 (views/common_user_interface.html). Un ecran sans cette zone ignore le message.
 
 CONTEXTE :

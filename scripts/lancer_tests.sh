@@ -146,30 +146,37 @@ if [ "$#" -eq 0 ]; then
     fi
 fi
 
-# 4 bis. Familles E2E (make e2e-visible adhesion qrcode) : FAMILLES contient les noms tapes,
-# avec des tirets. Les marqueurs pytest portent des soulignes (pytest.ini). Plusieurs
-# familles se cumulent : « adhesion or qrcode ». --strict-markers : un marqueur inconnu
-# arrete la collecte au lieu d'etre ignore en silence.
-# / 4 bis. E2E families: FAMILLES holds the typed names (dashes), pytest markers use
+# 4 bis. Familles (make e2e-visible adhesion qrcode, make test impression) : FAMILLES
+# contient les noms tapes, avec des tirets. Les marqueurs pytest portent des soulignes
+# (pytest.ini). Plusieurs familles se cumulent : « adhesion or qrcode ». --strict-markers :
+# un marqueur inconnu arrete la collecte au lieu d'etre ignore en silence.
+# / 4 bis. Families: FAMILLES holds the typed names (dashes), pytest markers use
 # underscores. Several families add up. --strict-markers: an unknown marker stops collection.
 if [ "$SUITE" = "e2e" ] || [ "$SUITE" = "e2e-visible" ]; then
     set -- --strict-markers "$@"
-    if [ -n "${FAMILLES:-}" ]; then
-        expression_des_familles=""
-        for famille in $FAMILLES; do
-            marqueur="${famille//-/_}"
-            if [ -z "$expression_des_familles" ]; then
-                expression_des_familles="$marqueur"
-            else
-                expression_des_familles="$expression_des_familles or $marqueur"
-            fi
-        done
-        set -- "$@" -m "$expression_des_familles"
-        echo "Familles : $FAMILLES" >&2
+fi
+if [ -n "${FAMILLES:-}" ]; then
+    if [ "$SUITE" = "couverture" ]; then
+        echo "Les familles ($FAMILLES) vont avec make test, make e2e ou make e2e-visible." >&2
+        exit 2
     fi
-elif [ -n "${FAMILLES:-}" ]; then
-    echo "Les familles ($FAMILLES) ne servent qu'aux E2E : make e2e ou make e2e-visible." >&2
-    exit 2
+    expression_des_familles=""
+    for famille in $FAMILLES; do
+        marqueur="${famille//-/_}"
+        if [ -z "$expression_des_familles" ]; then
+            expression_des_familles="$marqueur"
+        else
+            expression_des_familles="$expression_des_familles or $marqueur"
+        fi
+    done
+    set -- "$@" -m "$expression_des_familles"
+    echo "Familles : $FAMILLES" >&2
+
+    # Une famille pytest affiche son journal en direct : scenarios, tickets, alertes.
+    # / A pytest family shows its log live: scenarios, tickets, alerts.
+    if [ "$SUITE" = "python" ]; then
+        set -- "$@" -o log_cli=true -o log_cli_level=INFO -o "log_cli_format=%(message)s"
+    fi
 fi
 
 # En supervision, -v nomme chaque test et -s laisse passer le journal en direct.

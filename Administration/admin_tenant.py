@@ -19,6 +19,17 @@ from Administration.admin.mixins import ExportCsvLisibleParExcelMixin, ExportTou
 from Administration.utils import clean_html, normaliser_html_editeur, texte_brut_vers_html
 
 from Administration.admin.site import staff_admin_site, sanitize_textfields
+from Administration.verification_creneau import (
+    PRECISION_A_PARTIR_DE,
+    PRECISION_CRENEAU,
+    PRECISION_JOUR,
+    chercher_les_occupations,
+    horaire_lisible,
+    lire_la_fenetre,
+    nom_de_la_personne,
+    ressources_a_verifier,
+)
+from booking.models import Resource
 
 # IMPORT A EFFET DE BORD — NE PAS SUPPRIMER, MEME S'IL PARAIT INUTILISE.
 # Importer ces modules EXECUTE leurs decorateurs @admin.register(...), qui enregistrent
@@ -590,6 +601,10 @@ class ConfigurationAdmin(SingletonAdmin):
                 'language',
                 'jauge_max',
                 'allow_concurrent_bookings',
+                'verifier_creneau_en_direct',
+                # Retiré par get_fieldsets() quand le module réservation est éteint.
+                # / Removed by get_fieldsets() when the booking module is off.
+                'ressources_a_surveiller',
                 'currency_code',
             ),
         }),
@@ -633,6 +648,11 @@ class ConfigurationAdmin(SingletonAdmin):
     # / The field is in no fieldset, so this autocomplete applied to nothing.
     # autocomplete_fields = ['federated_with', ]
 
+    # La recherche se fait dans ResourceAdmin.search_fields
+    # (Administration/admin/resources.py).
+    # / Searched through ResourceAdmin.search_fields.
+    autocomplete_fields = ["ressources_a_surveiller"]
+
     formfield_overrides = {
         models.TextField: {
             "widget": WysiwygWidget,
@@ -671,7 +691,44 @@ class ConfigurationAdmin(SingletonAdmin):
                 widget=UnfoldAdminSelectWidget(),
             )
 
-        return super().formfield_for_dbfield(db_field, request, **kwargs)
+        champ_du_formulaire = super().formfield_for_dbfield(db_field, request, **kwargs)
+
+        # Ici on choisit des ressources, on n'en crée pas : sans ces quatre droits,
+        # Unfold n'affiche pas le menu « ⋮ » à côté du champ.
+        # / Resources are only picked here: this hides Unfold's "⋮" menu.
+        if db_field.name == "ressources_a_surveiller":
+            champ_du_formulaire.widget.can_add_related = False
+            champ_du_formulaire.widget.can_change_related = False
+            champ_du_formulaire.widget.can_delete_related = False
+            champ_du_formulaire.widget.can_view_related = False
+
+        return champ_du_formulaire
+
+    def get_fieldsets(self, request, obj=None):
+        """
+        Les onglets de la configuration. « Ressources à surveiller » n'a pas de sens
+        sans le module réservation : on le retire.
+        / "Ressources à surveiller" is removed when the booking module is off.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        onglets = super().get_fieldsets(request, obj)
+        if Configuration.get_solo().module_booking:
+            return onglets
+
+        # On reconstruit la liste : `fieldsets` est un attribut de la classe, il ne
+        # doit pas être modifié en place.
+        # / Rebuild the list: `fieldsets` is a class attribute, never mutate it.
+        onglets_sans_les_ressources = []
+        for titre_de_l_onglet, options_de_l_onglet in onglets:
+            champs_de_l_onglet = []
+            for nom_du_champ in options_de_l_onglet["fields"]:
+                if nom_du_champ != "ressources_a_surveiller":
+                    champs_de_l_onglet.append(nom_du_champ)
+            options_filtrees = dict(options_de_l_onglet)
+            options_filtrees["fields"] = tuple(champs_de_l_onglet)
+            onglets_sans_les_ressources.append((titre_de_l_onglet, options_filtrees))
+        return onglets_sans_les_ressources
 
     def get_urls(self):
         urls = super().get_urls()
@@ -4535,6 +4592,48 @@ class IsProposalFilter(admin.SimpleListFilter):
         return queryset
 
 
+def _evenement_a_afficher(evenement):
+    """
+    Ce que le gabarit partials/verification_creneau.html affiche d'un événement.
+    / What the partial template shows of an event.
+
+    LOCALISATION : Administration/admin_tenant.py
+    """
+    return {
+        "nom": evenement.name,
+        "url": reverse("staff_admin:BaseBillet_event_change", args=[evenement.pk]),
+        "horaire": horaire_lisible(evenement.datetime, evenement.end_datetime),
+    }
+
+
+def _titre_de_la_verification(fenetre, la_fenetre_est_occupee):
+    """
+    La phrase qui dit ce qui a été regardé, et si quelque chose est déjà prévu.
+    / The sentence telling what was checked, and whether something is planned.
+
+    LOCALISATION : Administration/admin_tenant.py
+    """
+    if fenetre.precision == PRECISION_JOUR:
+        if la_fenetre_est_occupee:
+            return _("Déjà prévu ce jour-là")
+        return _("Rien d'autre de prévu ce jour-là")
+
+    if fenetre.precision == PRECISION_A_PARTIR_DE:
+        heure = date_format(fenetre.debut, "TIME_FORMAT")
+        if la_fenetre_est_occupee:
+            return _("Déjà prévu ce jour-là à partir de %(heure)s") % {"heure": heure}
+        return _("Rien d'autre de prévu ce jour-là à partir de %(heure)s") % {"heure": heure}
+
+    if fenetre.precision == PRECISION_CRENEAU:
+        if la_fenetre_est_occupee:
+            return _("Ce créneau est déjà occupé")
+        return _("Rien d'autre de prévu sur ce créneau")
+
+    if la_fenetre_est_occupee:
+        return _("Déjà prévu sur cette période")
+    return _("Rien d'autre de prévu sur cette période")
+
+
 @admin.register(Event, site=staff_admin_site)
 class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, ImportExportModelAdmin):
     # Les événements qui commencent le même jour ont le même fond dans la liste.
@@ -4574,6 +4673,10 @@ class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, Im
                 # 'categorie',
                 'datetime',
                 'end_datetime',
+                # Ce qui est déjà prévu à ces dates. Retiré par get_fieldsets() quand
+                # la case est décochée dans la configuration.
+                # / What is already planned. Removed by get_fieldsets() when turned off.
+                'display_verification_du_creneau',
                 'show_time',
                 'img',
                 'carrousel',
@@ -4638,6 +4741,7 @@ class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, Im
     list_editable = ['published', 'statut_communication', ]
     readonly_fields = (
         'display_valid_tickets_count',
+        'display_verification_du_creneau',
         # Affiche en lecture seule sur la fiche event (bas du bloc Publier).
         # / Read-only on the event change form (bottom of the Publish block).
         'display_created_by',
@@ -4817,8 +4921,9 @@ class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, Im
         LOCALISATION : Administration/admin_tenant.py
 
         Trois avertissements possibles :
-        1. La ressource bloquée a déjà des réservations sur le créneau.
-        2. La ressource bloquée est déjà bloquée par un autre événement.
+        1. Une ressource (bloquée par l'événement, ou surveillée par la configuration)
+           a déjà des réservations sur le créneau.
+        2. Une de ces ressources est déjà bloquée par un autre événement.
         3. D'autres événements ont lieu sur le même créneau (hors ceux du point 2).
 
         Les réservations sont lues avec le filtre du moteur de réservation
@@ -4835,83 +4940,50 @@ class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, Im
         / An event without an end date is an instant: it overlaps another event
         if it starts during it, or at the same time.
         """
-        from django.db.models.functions import Coalesce
-        from booking.booking_engine import Interval, get_existing_bookings_for_resource
-
         debut = evenement.datetime
         fin = evenement.end_datetime or evenement.datetime
 
-        # 1 et 2. La ressource bloquée est-elle libre ?
-        # EventForm.clean impose une date de fin quand une ressource est bloquée.
-        # / 1 and 2. Is the blocked resource free? EventForm.clean requires an end date.
-        evenements_qui_bloquent_deja_la_ressource = []
-        ressource = evenement.ressource_bloquee
-        if ressource and evenement.end_datetime:
-            reservations_sur_le_creneau = get_existing_bookings_for_resource(
-                ressource, window=Interval(start=debut, end=fin),
-            ).select_related('user').order_by('start_datetime')
+        # Sans date de fin, les ressources ne sont pas vérifiées : EventForm.clean impose
+        # une date de fin quand une ressource est bloquée.
+        # / Resources are only checked with an end date (EventForm.clean requires it).
+        ressources = []
+        if evenement.end_datetime:
+            ressources = ressources_a_verifier(evenement.ressource_bloquee)
 
-            personnes_qui_ont_reserve = []
-            for reservation in reservations_sur_le_creneau:
-                # Le nom saisi à la réservation d'abord, sinon celui du compte, sinon l'e-mail.
-                # / The name typed when booking first, else the account's, else the email.
-                prenom = reservation.first_name or reservation.user.first_name or ""
-                nom = reservation.last_name or reservation.user.last_name or ""
-                prenom_et_nom = f"{prenom} {nom}".strip()
-                personnes_qui_ont_reserve.append(prenom_et_nom or reservation.user.email)
+        occupations = chercher_les_occupations(
+            debut, fin, ressources, evenement_pk=evenement.pk, parent_pk=evenement.parent_id,
+        )
 
-            if personnes_qui_ont_reserve:
+        # 1 et 2. Les ressources déjà prises. / 1 and 2. Resources already taken.
+        for occupation in occupations.ressources:
+            if occupation.reservations:
+                personnes_qui_ont_reserve = []
+                for reservation in occupation.reservations:
+                    personnes_qui_ont_reserve.append(nom_de_la_personne(reservation))
                 messages.warning(request, _(
                     "La ressource « %(ressource)s » est déjà réservée sur ce créneau par : %(personnes)s."
-                ) % {'ressource': ressource.name, 'personnes': ", ".join(personnes_qui_ont_reserve)})
+                ) % {
+                    'ressource': occupation.ressource.name,
+                    'personnes': ", ".join(personnes_qui_ont_reserve),
+                })
 
-            evenements_qui_bloquent_deja_la_ressource = list(
-                Event.objects.filter(
-                    ressource_bloquee=ressource,
-                    archived=False,
-                    end_datetime__isnull=False,
-                    datetime__lt=fin,
-                    end_datetime__gt=debut,
-                ).exclude(pk=evenement.pk).order_by('datetime')
-            )
-            if evenements_qui_bloquent_deja_la_ressource:
+            if occupation.evenements:
                 liens_des_evenements = []
-                for autre_evenement in evenements_qui_bloquent_deja_la_ressource:
+                for autre_evenement in occupation.evenements:
                     liens_des_evenements.append(self._lien_et_horaire_de_l_evenement(autre_evenement))
                 # Chaque lien est déjà échappé par format_html : la jointure reste sûre.
                 # / Each link is already escaped by format_html: joining them stays safe.
                 messages.warning(request, format_html(
                     _("La ressource « {ressource} » est déjà bloquée sur ce créneau par : {evenements}."),
-                    ressource=ressource.name,
+                    ressource=occupation.ressource.name,
                     evenements=mark_safe(", ".join(liens_des_evenements)),
                 ))
 
         # 3. D'autres événements ont-ils lieu sur le même créneau ?
         # / 3. Do other events take place in the same time slot?
-        autres_evenements_sur_le_creneau = (
-            Event.objects.annotate(fin_ou_debut=Coalesce('end_datetime', 'datetime'))
-            .filter(archived=False)
-            .filter(Q(datetime__lt=fin, fin_ou_debut__gt=debut) | Q(datetime=debut))
-            .exclude(pk=evenement.pk)
-            .exclude(parent_id=evenement.pk)
-            # Les actions bénévoles des autres événements ne sont pas des événements
-            # à part : elles noieraient l'avertissement. / Volunteer actions are not
-            # standalone events: they would drown the warning.
-            .exclude(categorie=Event.ACTION)
-            .order_by('datetime')
-        )
-        if evenement.parent_id:
-            autres_evenements_sur_le_creneau = (
-                autres_evenements_sur_le_creneau
-                .exclude(pk=evenement.parent_id)
-                .exclude(parent_id=evenement.parent_id)
-            )
-
         liens_des_evenements = []
-        for autre_evenement in autres_evenements_sur_le_creneau:
-            deja_signale_pour_la_ressource = autre_evenement in evenements_qui_bloquent_deja_la_ressource
-            if not deja_signale_pour_la_ressource:
-                liens_des_evenements.append(self._lien_et_horaire_de_l_evenement(autre_evenement))
+        for autre_evenement in occupations.autres_evenements:
+            liens_des_evenements.append(self._lien_et_horaire_de_l_evenement(autre_evenement))
         if liens_des_evenements:
             # Chaque lien est déjà échappé par format_html : la jointure reste sûre.
             # / Each link is already escaped by format_html: joining them stays safe.
@@ -4932,33 +5004,121 @@ class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, Im
         « déjà bloquée » et « d'autres événements ».
         / Used by _avertir_si_le_creneau_est_deja_occupe() for both warnings.
         """
-        url_de_la_fiche = reverse(
-            f"{self.admin_site.name}:BaseBillet_event_change", args=[evenement.pk],
-        )
-
-        # Les dates en base sont en UTC : localtime les passe au fuseau du lieu.
-        # / Dates are stored in UTC: localtime converts them to the venue's time zone.
-        debut_local = timezone.localtime(evenement.datetime)
-        jour_de_la_semaine_abrege = date_format(debut_local, "D").capitalize()
-        horaire = f"{jour_de_la_semaine_abrege} {date_format(debut_local, 'DATETIME_FORMAT')}"
-
-        if evenement.end_datetime:
-            fin_locale = timezone.localtime(evenement.end_datetime)
-            # Même jour : l'heure de fin suffit. Sinon : la date de fin en entier.
-            # / Same day: the end time is enough. Otherwise: the full end date.
-            fin_le_meme_jour = fin_locale.date() == debut_local.date()
-            if fin_le_meme_jour:
-                horaire = f"{horaire} → {date_format(fin_locale, 'TIME_FORMAT')}"
-            else:
-                horaire = f"{horaire} → {date_format(fin_locale, 'DATETIME_FORMAT')}"
-
         return format_html(
             '<a href="{}" style="text-decoration: underline;" '
             'data-testid="event-warning-creneau-link">« {} »</a> ({})',
-            url_de_la_fiche,
+            reverse(f"{self.admin_site.name}:BaseBillet_event_change", args=[evenement.pk]),
             evenement.name,
-            horaire,
+            horaire_lisible(evenement.datetime, evenement.end_datetime),
         )
+
+    def get_urls(self):
+        # AVANT les adresses de Django : la dernière, « <object_id>/ », attrape tout.
+        # / BEFORE Django's own URLs: the last one, "<object_id>/", catches everything.
+        adresses_en_plus = [
+            path(
+                "verifier-creneau/",
+                self.admin_site.admin_view(self.verifier_le_creneau),
+                name="event-verifier-creneau",
+            ),
+        ]
+        return adresses_en_plus + super().get_urls()
+
+    @display(description=_("Déjà prévu"))
+    def display_verification_du_creneau(self, instance: Event):
+        """
+        La zone, sous les dates, que HTMX remplit pendant la saisie.
+        / The zone below the dates, filled by HTMX while typing.
+
+        LOCALISATION : Administration/admin_tenant.py
+        """
+        return render_to_string("admin/event/zone_verification_creneau.html", {
+            "url_de_verification": reverse(f"{self.admin_site.name}:event-verifier-creneau"),
+            # Vide à la création : l'événement n'a pas encore d'identifiant.
+            # / Empty on creation: the event has no id yet.
+            "evenement_pk": instance.pk or "",
+        })
+
+    def verifier_le_creneau(self, request):
+        """
+        Réponse HTMX : ce qui est déjà prévu sur le créneau en cours de saisie.
+        / HTMX response: what is already planned in the time slot being typed.
+
+        LOCALISATION : Administration/admin_tenant.py
+
+        FLUX :
+        1. zone_verification_creneau.html envoie en GET les champs de la fiche.
+        2. lire_la_fenetre() en tire l'intervalle à regarder : journée, suite de la
+           journée, période ou créneau exact.
+        3. chercher_les_occupations() cherche les événements et les ressources prises.
+        4. partials/verification_creneau.html affiche le résultat.
+        N'enregistre rien et ne bloque rien.
+        / Read-only: saves nothing, blocks nothing.
+        """
+        gabarit = "admin/event/partials/verification_creneau.html"
+        fenetre = lire_la_fenetre(
+            date_debut=request.GET.get("datetime_0", ""),
+            heure_debut=request.GET.get("datetime_1", ""),
+            date_fin=request.GET.get("end_datetime_0", ""),
+            heure_fin=request.GET.get("end_datetime_1", ""),
+            fuseau=Configuration.get_solo().get_tzinfo(),
+        )
+        if fenetre is None:
+            return HttpResponse("")
+        if fenetre.fin_avant_le_debut:
+            return render(request, gabarit, {"fin_avant_le_debut": True})
+
+        ressource_choisie = None
+        pk_de_la_ressource_choisie = request.GET.get("ressource_bloquee")
+        if pk_de_la_ressource_choisie:
+            ressource_choisie = Resource.objects.filter(pk=pk_de_la_ressource_choisie).first()
+
+        # Le parent est lu en base : la fiche ne l'affiche pas. À la création,
+        # l'événement n'existe pas encore : il n'a pas de parent.
+        # / The parent is read from the database: the form does not show it.
+        pk_de_l_evenement = request.GET.get("evenement") or None
+        pk_du_parent = None
+        if pk_de_l_evenement:
+            pk_du_parent = (
+                Event.objects.filter(pk=pk_de_l_evenement).values_list("parent_id", flat=True).first()
+            )
+
+        occupations = chercher_les_occupations(
+            fenetre.debut,
+            fenetre.fin,
+            ressources_a_verifier(ressource_choisie),
+            evenement_pk=pk_de_l_evenement,
+            parent_pk=pk_du_parent,
+        )
+
+        evenements_a_afficher = []
+        for evenement in occupations.autres_evenements:
+            evenements_a_afficher.append(_evenement_a_afficher(evenement))
+
+        ressources_a_afficher = []
+        for occupation in occupations.ressources:
+            reservations_a_afficher = []
+            for reservation in occupation.reservations:
+                reservations_a_afficher.append({
+                    "personne": nom_de_la_personne(reservation),
+                    "url": reverse("staff_admin:booking_booking_change", args=[reservation.pk]),
+                    "horaire": horaire_lisible(reservation.start_datetime, reservation.end_datetime),
+                })
+            blocages_a_afficher = []
+            for evenement in occupation.evenements:
+                blocages_a_afficher.append(_evenement_a_afficher(evenement))
+            ressources_a_afficher.append({
+                "nom": occupation.ressource.name,
+                "reservations": reservations_a_afficher,
+                "evenements": blocages_a_afficher,
+            })
+
+        la_fenetre_est_occupee = bool(evenements_a_afficher or ressources_a_afficher)
+        return render(request, gabarit, {
+            "titre": _titre_de_la_verification(fenetre, la_fenetre_est_occupee),
+            "evenements": evenements_a_afficher,
+            "ressources": ressources_a_afficher,
+        })
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
@@ -5160,6 +5320,7 @@ class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, Im
         sens : on le retire de la fiche.
         - Sans le module réservation : « Ressource bloquée » (bloc « Interne »).
         - Sans le module bénévolat : « Afficher une invitation au planning bénévole ».
+        - Sans la vérification en direct (configuration) : la zone « Déjà prévu ».
         / Fields tied to a module that is off are removed from the form.
 
         LOCALISATION : Administration/admin_tenant.py
@@ -5172,6 +5333,8 @@ class EventAdmin(FondParJourMixin, ExportCsvLisibleParExcelMixin, ModelAdmin, Im
             champs_a_retirer.append("ressource_bloquee")
         if not config.module_benevolat:
             champs_a_retirer.append("afficher_invitation_benevolat")
+        if not config.verifier_creneau_en_direct:
+            champs_a_retirer.append("display_verification_du_creneau")
         if not champs_a_retirer:
             return fieldsets_de_la_fiche
 

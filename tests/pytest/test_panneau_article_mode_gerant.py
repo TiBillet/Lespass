@@ -219,6 +219,7 @@ def test_sans_mode_gerant_l_ecran_restaurant_n_a_pas_le_mode_edition(lieu):
     assert "mode_edition.js" not in contenu
     assert 'data-testid="caisse-articles-modifies"' in contenu
     assert 'data-testid="resto-alerte-impression"' in contenu
+    assert "css/alerte_impression.css" in contenu
 
 
 def test_le_service_direct_n_a_ni_grille_des_tables_ni_css_restaurant(lieu):
@@ -238,6 +239,7 @@ def test_le_service_direct_n_a_ni_grille_des_tables_ni_css_restaurant(lieu):
     assert 'data-testid="resto-tables-screen"' not in contenu
     assert "css/restaurant_interface.css" not in contenu
     assert 'data-testid="resto-alerte-impression"' in contenu
+    assert "css/alerte_impression.css" in contenu
 
 
 def test_en_mode_gerant_la_caisse_propose_le_mode_edition(lieu):

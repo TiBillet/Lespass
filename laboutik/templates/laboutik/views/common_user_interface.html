@@ -66,9 +66,8 @@
 #    son bouton « Ajouter a la table » (cotton/addition_footer.html).
 # 4. restaurant_interface.css ajoute le defilement du ticket et la grille des tables.
 #
-# TODO : partial/win_bottom_left.html et win_bottom_right.html ne sont plus inclus.
-# Ils portent les touches par moyen de paiement, Check carte, CB / Especes et Table.
-# Ces touches sont cachees en attendant la suite du mode resto. L'addition d'une
+# TODO : partial/win_bottom_right.html n'est plus inclus. Il porte les touches par
+# moyen de paiement, cachees en attendant la suite du mode resto. L'addition d'une
 # table s'encaisse avec le bouton de son bandeau (partial/_addition_de_table.html).
 # / One sales screen for direct service and restaurant: only pv.est_un_restaurant
 # / changes the table grid and its CSS. Everything else is shared.
@@ -138,10 +137,9 @@ Structure en 3 colonnes sur desktop :
         <c-addition />
       </div>
     </main>
-    {# Alertes d'impression recues par WebSocket (laboutik/printing/tasks.py,     #}
-    {# _alerter_les_caisses) : zone a part, pour ne pas ecraser un paiement en   #}
-    {# cours dans #messages. Presente dans les deux modes : toutes les caisses   #}
-    {# du lieu recoivent l'alerte.                                               #}
+    {# Alertes d'impression recues par WebSocket (laboutik/printing/alertes.py) :  #}
+    {# zone a part, pour ne pas ecraser un paiement en cours dans #messages.     #}
+    {# Presente et stylee dans les deux modes (css/alerte_impression.css).       #}
     {# / Printing alerts from WebSocket: own area, on every POS screen.          #}
     <div id="alerte-impression" aria-live="assertive" data-testid="resto-alerte-impression"></div>
     <div id="article-panel"></div>
@@ -245,6 +243,7 @@ Contient un message d'erreur et un bouton de retour pour fermer l'overlay.
   {# / End of the neutral wrapper. The websocket now lives on base.html body. #}
 {% endblock content %}
 {% block css %}
+  <link rel="stylesheet" href="{% static 'css/alerte_impression.css' %}" />
   {# Mode restaurant : defilement du ticket et grille des tables.          #}
   {# Pas en service direct, pour ne pas changer sa mise en page.           #}
   {# / Restaurant mode only: ticket scrolling and table grid.              #}

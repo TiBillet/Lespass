@@ -337,7 +337,9 @@ class MockBackend(PrinterBackend):
         # 3. Calculer la largeur en caracteres
         # En police standard ESC/POS : 1 caractere ASCII = 12 dots
         # / Calculate character width (standard ESC/POS: 1 ASCII char = 12 dots)
-        largeur_caracteres = max(20, printer.dots_per_line // 12)
+        # Le cadre prend 4 caracteres, en plus de la largeur du papier.
+        # / The frame takes 4 characters on top of the paper width.
+        largeur_caracteres = max(20, printer.dots_per_line // 12) + 4
 
         # 4. Encadrer dans un cadre ASCII
         # / Wrap in ASCII frame

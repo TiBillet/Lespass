@@ -62,11 +62,13 @@ from BaseBillet.models_vente import Reglement, Vente
 from BaseBillet.services_vente import ajouter_reglement
 from inventaire.models import Stock
 from laboutik.models import (
+    EnvoiEnPreparation,
     ImprimanteDeCategorie,
     PointDeVente,
     Printer,
     Table,
 )
+from laboutik.printing.base import identifiant_de_l_ecran  # noqa: E402
 from laboutik.printing.tasks import imprimer_commande
 from laboutik.services_table import (
     AdditionDejaReglee,
@@ -677,9 +679,42 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertEqual(reponse.status_code, 200)
         ligne = LigneArticle.objects.get(vente__table=self.table)
         tache_d_impression.delay.assert_called_once_with(
-            str(ligne.uuid_transaction), self.tenant.schema_name
+            str(ligne.uuid_transaction), self.tenant.schema_name,
+            terminal_uuid=None,
+            ecran=identifiant_de_l_ecran(self.client_http.session),
         )
         self.assertIn("manageReset();", reponse.content.decode())
+
+    def test_le_ticket_de_commande_sort_en_deux_copies_numerotees(self):
+        """
+        L'imprimante est reglee sur deux copies : deux tickets, avec le numero du jour et
+        la personne qui a pris la commande. Une reimpression garde le meme numero.
+        / Two copies: two tickets, with the daily number and who took the order.
+        A reprint keeps the same number.
+        """
+        self._brancher_la_cuisine()
+        self.imprimante.copies_des_commandes = 2
+        self.imprimante.save()
+        with mock.patch("laboutik.views.imprimer_commande"):
+            self._ajouter_a_la_table([(self.burger, self.prix_du_burger, 1)])
+        ligne = LigneArticle.objects.get(vente__table=self.table)
+        envoi = EnvoiEnPreparation.objects.get(pk=ligne.uuid_transaction)
+        envoi.operateur.first_name = "Camille"
+        envoi.operateur.save()
+
+        with mock.patch(
+            "laboutik.printing.imprimer", return_value={"ok": True}
+        ) as impression:
+            for _impression_puis_reimpression in range(2):
+                imprimer_commande.run(
+                    str(ligne.uuid_transaction), self.tenant.schema_name
+                )
+
+        self.assertEqual(impression.call_count, 4)
+        for appel in impression.call_args_list:
+            ticket = appel.args[1]
+            self.assertIn(str(envoi.numero_du_jour), ticket["header"]["numero"])
+            self.assertIn("Camille", ticket["footer"][0])
 
     # ------------------------------------------------------------------ #
     #  Un 2e appui n'ajoute pas deux fois
@@ -1221,7 +1256,9 @@ class TestRestoAdditionTable(FastTenantTestCase):
         self.assertEqual(reponse.status_code, 200)
         self.assertNotIn("manageReset();", reponse.content.decode())
         tache_d_impression.delay.assert_called_once_with(
-            str(uuid_de_l_envoi), self.tenant.schema_name
+            str(uuid_de_l_envoi), self.tenant.schema_name,
+            terminal_uuid=None,
+            ecran=identifiant_de_l_ecran(self.client_http.session),
         )
 
     def test_reimprimer_avec_un_broker_injoignable_affiche_un_message(self):
@@ -1294,9 +1331,10 @@ class TestRestoAdditionTable(FastTenantTestCase):
         arguments_du_nouvel_essai = nouvel_essai.call_args.kwargs["args"]
         self.assertEqual(arguments_du_nouvel_essai[2], [str(self.imprimante.pk)])
 
-    def test_le_dernier_echec_d_impression_alerte_les_caisses(self):
+    def test_le_dernier_echec_d_impression_alerte_la_caisse_qui_a_commande(self):
         """
-        Essais epuises : alerte WebSocket, avec la table et l'imprimante.
+        Essais epuises : alerte WebSocket a la seule caisse qui a commande, avec la
+        table et l'imprimante. Sans ecran (cle d'API) : personne a prevenir.
         / Tries exhausted: WebSocket alert, with the table and the printer.
         """
         uuid_de_l_envoi = self._uuid_d_un_envoi_en_preparation()
@@ -1311,13 +1349,20 @@ class TestRestoAdditionTable(FastTenantTestCase):
                 "retry",
                 side_effect=imprimer_commande.MaxRetriesExceededError(),
             ),
-            mock.patch("wsocket.broadcast.broadcast_html") as alerte,
+            mock.patch("laboutik.printing.alertes.broadcast_html") as alerte,
         ):
             imprimer_commande.run(str(uuid_de_l_envoi), self.tenant.schema_name)
+            alerte.assert_not_called()
+            imprimer_commande.run(
+                str(uuid_de_l_envoi),
+                self.tenant.schema_name,
+                ecran="ecran-de-la-salle",
+            )
 
         arguments = alerte.call_args.kwargs
         self.assertEqual(
-            arguments["group_name"], f"laboutik-jauges-{self.tenant.schema_name}"
+            arguments["group_name"],
+            f"laboutik-ecran-{self.tenant.schema_name}-ecran-de-la-salle",
         )
         self.assertEqual(arguments["context"]["nom_de_la_table"], self.table.name)
         self.assertIn(self.imprimante.name, arguments["context"]["noms_des_imprimantes"])
@@ -1343,7 +1388,7 @@ class TestRestoAdditionTable(FastTenantTestCase):
         with (
             mock.patch("laboutik.printing.imprimer", return_value={"ok": True}),
             mock.patch.object(imprimer_commande, "retry") as nouvel_essai,
-            mock.patch("wsocket.broadcast.broadcast_html") as alerte,
+            mock.patch("laboutik.printing.alertes.broadcast_html") as alerte,
         ):
             imprimer_commande.run(str(uuid_de_l_envoi), self.tenant.schema_name)
 

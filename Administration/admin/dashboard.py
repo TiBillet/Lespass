@@ -510,6 +510,34 @@ def _construire_sections_modules(request):
         )
 
 
+    # Les articles pour tireuses connectées : avec les articles de caisse si la caisse
+    # est active, sinon dans le module Tireuses. Jamais dans les deux : une page
+    # n'appartient qu'à une section, sinon le rail surligne deux modules.
+    # / Connected-tap items: next to POS items when the POS is on, otherwise in the
+    # Taps module. Never in both: one page, one section.
+    page_des_articles_pour_tireuses = {
+        "title": _("Articles pour tireuses connectées"),
+        "icon": "sports_bar",
+        "link": _safe_rev("staff_admin:BaseBillet_futproduct_changelist"),
+        "permission": admin_permission,
+    }
+    page_des_categories_de_produits = {
+        "title": _("Product categories"),
+        "icon": "category",
+        "link": _safe_rev("staff_admin:BaseBillet_categorieproduct_changelist"),
+        "permission": admin_permission,
+    }
+    articles_pour_tireuses_dans_la_caisse = []
+    articles_pour_tireuses_dans_les_tireuses = []
+    if configuration.module_tireuse:
+        if configuration.module_caisse:
+            articles_pour_tireuses_dans_la_caisse = [page_des_articles_pour_tireuses]
+        else:
+            articles_pour_tireuses_dans_les_tireuses = [
+                page_des_categories_de_produits,
+                page_des_articles_pour_tireuses,
+            ]
+
     # --- module_caisse : Caisse LaBoutik (lieu v2 seulement) ---
     # --- module_caisse: POS LaBoutik (v2 venue only) ---
     if configuration.module_caisse and not moteur_legacy:
@@ -523,14 +551,7 @@ def _construire_sections_modules(request):
                 "separator": True,
                 "collapsible": True,
                 "items": [
-                    {
-                        "title": _("Product categories"),
-                        "icon": "category",
-                        "link": _safe_rev(
-                            "staff_admin:BaseBillet_categorieproduct_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
+                    page_des_categories_de_produits,
                     {
                         "title": _("POS products"),
                         "icon": "point_of_sale",
@@ -539,6 +560,7 @@ def _construire_sections_modules(request):
                         ),
                         "permission": admin_permission,
                     },
+                    *articles_pour_tireuses_dans_la_caisse,
                     {
                         "title": _("Points of sale"),
                         "icon": "store",
@@ -821,14 +843,7 @@ def _construire_sections_modules(request):
                         ),
                         "permission": admin_permission,
                     },
-                    {
-                        "title": _("Keg products"),
-                        "icon": "sports_bar",
-                        "link": _safe_rev(
-                            "staff_admin:BaseBillet_futproduct_changelist"
-                        ),
-                        "permission": admin_permission,
-                    },
+                    *articles_pour_tireuses_dans_les_tireuses,
                     # UN seul historique des tirages. « Sessions » (toutes les
                     # sessions RFID) et « Historique cartes » affichaient le meme
                     # modele avec d'autres colonnes : ils sont retires du menu.
@@ -1572,7 +1587,7 @@ DESCRIPTION_DES_PAGES = {
     "inventaire.mouvementstock": _("Ce qui est entré et sorti."),
     # --- Tireuses connectees ---
     "controlvanne.tireusebec": _("Vos becs et ce qu'ils servent."),
-    "BaseBillet.futproduct": _("Ce qui est en fût."),
+    "BaseBillet.futproduct": _("Ce que vous vendez à la tireuse."),
     "controlvanne.rfidsession": _("Les sessions de tirage."),
     "controlvanne.historiquetireuse": _("Ce qui a coulé, par bec et par carte."),
     "controlvanne.historiquecarte": _("Ce que chaque carte a consommé."),
@@ -1649,7 +1664,7 @@ CATEGORIE_DES_PAGES = {
     "inventaire.mouvementstock": "analyser",
     # --- Tireuses connectees ---
     "controlvanne.tireusebec": "gerer",
-    "BaseBillet.futproduct": "configurer",
+    "BaseBillet.futproduct": "gerer",
     "controlvanne.rfidsession": "analyser",
     "controlvanne.historiquetireuse": "analyser",
     "controlvanne.historiquecarte": "analyser",

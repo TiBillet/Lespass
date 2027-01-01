@@ -775,6 +775,11 @@ class ResourceAdmin(ModelAdmin):
     # list_display = ['name', 'get_product_name', 'get_product_tags', 'capacity', 'weekly_opening', 'calendar']
     list_display = ['name', 'capacity', 'weekly_opening', 'calendar']
 
+    # INDISPENSABLE : ConfigurationAdmin.autocomplete_fields cherche les ressources
+    # par ici. Sans search_fields, Django refuse de démarrer (admin.E040).
+    # / REQUIRED by ConfigurationAdmin.autocomplete_fields (admin.E040 otherwise).
+    search_fields = ['name']
+
     form = ResourceAddAdmin
 
     autocomplete_fields = [

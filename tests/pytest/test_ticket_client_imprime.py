@@ -73,6 +73,7 @@ from decimal import Decimal  # noqa: E402
 from unittest import mock  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
 
+import pytest  # noqa: E402
 from django.db import connection  # noqa: E402
 from django.utils import timezone  # noqa: E402
 from django_tenants.test.cases import FastTenantTestCase  # noqa: E402
@@ -114,6 +115,8 @@ from laboutik.printing.formatters import formatter_ticket_vente  # noqa: E402
 from laboutik.printing.mock import _decode_escpos_to_text  # noqa: E402
 from laboutik.printing.sunmi_inner import ticket_data_to_json_commands  # noqa: E402
 from laboutik.printing.tasks import imprimer_async  # noqa: E402
+
+pytestmark = pytest.mark.impression
 
 NOM_MONNAIE_CADEAU = "Cadeau ticket"
 NOM_MONNAIE_LOCALE = "Monnaie locale ticket"

@@ -380,13 +380,17 @@ class SunmiInnerBackend(PrinterBackend):
 
     def can_print(self, printer):
         """
-        L'imprimante Inner est toujours joignable si elle est active.
-        La tablette Sunmi heberge a la fois le navigateur et l'imprimante.
-        / The Inner printer is always reachable if active.
-        The Sunmi tablet hosts both the browser and the printer.
+        L'imprimante doit etre active, et la tablette qui la porte doit etre connue : sans
+        elle, personne n'ecoute le canal et le ticket se perdrait sans erreur.
+        / The printer must be active and its host tablet known, or nobody would listen.
         """
         if not printer.active:
             return (False, "Imprimante desactivee.")
+        if printer.host_id is None:
+            return (
+                False,
+                "Choisissez la tablette qui porte cette imprimante, sur sa fiche.",
+            )
         return (True, None)
 
     def print_ticket(self, printer, ticket_data):

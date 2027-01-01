@@ -19,7 +19,7 @@
 Aucune mise à jour de l'application Android : seules des commandes `text` et `qrCode`, déjà lues par `manageSunmiPrint.js`.
 / No Android app update needed.
 
-Suite (passer la Sunmi interne en ESC/POS brut, une seule traduction) : `TECH_DOC/SESSIONS/TODO/IMPRESSION-sunmi-interne-escpos-brut.md`.
+Passer la Sunmi interne en ESC/POS brut a été écarté : voir `TECH_DOC/SESSIONS/IMPRESSION/CHANTIER-07-imprimantes-partagees-et-reseau-local.md`.
 
 ---
 

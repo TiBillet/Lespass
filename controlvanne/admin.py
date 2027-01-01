@@ -192,7 +192,7 @@ class TireuseBecAdmin(ModelAdmin):
     # le Raspberry Pi de CETTE tireuse. On le lit donc en ouvrant la tireuse.
     # / The PIN is NOT in the list view: it only matters when installing THIS tap's Pi.
     # Le prix au litre n'est plus dans la liste : il se règle sur le fût
-    # (Admin → Fûts → tarif « Prix au litre »).
+    # (Admin → Articles pour tireuses connectées → tarif « Prix au litre »).
     # / Price per liter is no longer in the list: it is set on the keg.
     list_display = (
         "nom_tireuse",

@@ -16,6 +16,7 @@
     "plugins": {
       "cordova-plugin-connectivity": {},
       "cordova-plugin-sunmi-printer": {},
+      "cordova-plugin-imprimante-reseau": {},
       "cordova-plugin-nfc-reader": {},
       "cordova-plugin-device": {},
       "cordova-plugin-networkinterface": {},
@@ -36,6 +37,7 @@
     "cordova-plugin-file": "^8.1.3",
     "cordova-plugin-networkinterface": "^2.2.0",
     "cordova-plugin-nfc-reader": "file:../cordova_local_plugins/cordova-plugin-nfc-reader",
-    "cordova-plugin-sunmi-printer": "file:../cordova_local_plugins/cordova-plugin-sunmi-printer"
+    "cordova-plugin-sunmi-printer": "file:../cordova_local_plugins/cordova-plugin-sunmi-printer",
+    "cordova-plugin-imprimante-reseau": "file:../cordova_local_plugins/cordova-plugin-imprimante-reseau"
   }
 }

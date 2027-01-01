@@ -9,13 +9,17 @@
 # goals, so they are declared as no-op targets and passed to the script.
 FAMILLES_E2E := $(shell sed -n 's/^ *\([a-z_]*\): famille E2E.*/\1/p' pytest.ini | tr '_' '-')
 FAMILLES_DEMANDEES := $(filter $(FAMILLES_E2E),$(MAKECMDGOALS))
+# Familles pytest (make test impression) : meme principe, description « famille pytest — … ».
+# / pytest families (make test impression): same principle.
+FAMILLES_PYTEST := $(shell sed -n 's/^ *\([a-z_]*\): famille pytest.*/\1/p' pytest.ini | tr '_' '-')
+FAMILLES_PYTEST_DEMANDEES := $(filter $(FAMILLES_PYTEST),$(MAKECMDGOALS))
 CIBLES := help test e2e e2e-visible coverage release check-release env update update_nuit check secours secours-stop restore turbo-on turbo-off \
 	bench bench-preparer bench-recharger bench-rendre bench-arreter
 
 # Un mot inconnu arrete tout AVANT de lancer quoi que ce soit : sinon une faute de frappe
 # (make e2e-visible adhesio) lancerait d'abord toute la suite.
 # / An unknown word stops everything BEFORE running: a typo would otherwise run the whole suite.
-MOTS_INCONNUS := $(filter-out $(CIBLES) $(FAMILLES_E2E),$(MAKECMDGOALS))
+MOTS_INCONNUS := $(filter-out $(CIBLES) $(FAMILLES_E2E) $(FAMILLES_PYTEST),$(MAKECMDGOALS))
 ifneq ($(MOTS_INCONNUS),)
 $(error Inconnu : $(MOTS_INCONNUS). Les familles sont listees par « make help »)
 endif
@@ -24,8 +28,13 @@ ifeq ($(filter e2e e2e-visible,$(MAKECMDGOALS)),)
 $(error Une famille va avec make e2e ou make e2e-visible : make e2e-visible $(FAMILLES_DEMANDEES))
 endif
 endif
+ifneq ($(FAMILLES_PYTEST_DEMANDEES),)
+ifeq ($(filter test,$(MAKECMDGOALS)),)
+$(error Cette famille va avec make test : make test $(FAMILLES_PYTEST_DEMANDEES))
+endif
+endif
 
-.PHONY: $(CIBLES) $(FAMILLES_E2E)
+.PHONY: $(CIBLES) $(FAMILLES_E2E) $(FAMILLES_PYTEST)
 
 LANCER := bash scripts/lancer_tests.sh
 
@@ -59,6 +68,12 @@ help:
 			printf "    %-22s %s\n" "$$(echo "$$nom" | tr '_' '-')" "$$description"; \
 		done
 	@echo ""
+	@echo "  Familles pytest (avec make test), journal affiche en direct :"
+	@sed -n 's/^ *\([a-z_]*\): famille pytest — \(.*\)/\1|\2/p' pytest.ini \
+		| while IFS='|' read -r nom description; do \
+			printf "    %-22s %s\n" "$$(echo "$$nom" | tr '_' '-')" "$$description"; \
+		done
+	@echo ""
 	@echo "  Famille : make e2e-visible adhesion"
 	@echo "            make e2e-visible adhesion qrcode       (les deux familles)"
 	@echo "  Cibler :  make test ARGS=\"tests/pytest/test_stripe_refund.py -k panier\""
@@ -69,7 +84,7 @@ help:
 	@echo "  les tests concernes ECHOUENT."
 
 test:
-	@$(LANCER) python $(ARGS)
+	@FAMILLES="$(FAMILLES_PYTEST_DEMANDEES)" $(LANCER) python $(ARGS)
 
 e2e:
 	@FAMILLES="$(FAMILLES_DEMANDEES)" $(LANCER) e2e $(ARGS)

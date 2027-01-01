@@ -6,8 +6,9 @@ BOUTON « SYNCHRONISER LA TVA » — FICHE D'UNE CATÉGORIE DE CAISSE
 
 LOCALISATION : Administration/templates/admin/categorie_product/synchroniser_tva_bouton.html
 
-Affiché AVANT le formulaire (CategorieProductAdmin.change_form_before_template),
-seulement pour une catégorie existante qui a une TVA.
+Affiché DANS le formulaire, sous le champ TVA (bouton_synchroniser_la_tva,
+Administration/admin/products.py), seulement pour une catégorie existante qui a une TVA.
+Le jeton CSRF du POST vient du formulaire qui entoure ce bouton.
 
 FLUX :
 1. Clic → hx-get .../synchroniser-tva/confirmer/ → la confirmation remplit
@@ -17,8 +18,7 @@ FLUX :
 / Click loads the confirmation; "Confirm" posts, then the page reloads.
 -->
 {% if original and original.tva %}
-<div style="padding:1rem 1rem 0 1rem"
-     hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+<div>
     <button type="button"
             data-testid="categorie-synchroniser-tva"
             hx-get="{% url 'staff_admin:BaseBillet_categorieproduct_synchroniser_tva_confirmer' original.pk %}"

@@ -40,6 +40,10 @@
       <script src="http://localhost/cordova.js"></script>
       <script src="{% static 'js/manageSunmiPrint.js' %}"></script>
     {% endif %}
+    <!-- Sur TOUS les appareils : un appareil qui ne sait pas imprimer sur le reseau local doit
+         recevoir le ticket pour signaler l'echec. Sinon le ticket est perdu sans alerte.
+         / On ALL devices: one that cannot print must still report the failure. -->
+    <script src="{% static 'js/impressionReseauLocal.js' %}"></script>
     <!-- https://github.com/MikeMcl/big.js/tree/main -->
     <script src="{% static 'js/big.js' %}"></script>
     <script src="{% static 'js/socket.io.min.js' %}"></script>

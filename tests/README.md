@@ -147,6 +147,19 @@ make e2e caisse                      # aussi en headless
   la prennent tout de suite.
 - Un mot inconnu (`make e2e-visible adhesio`) arrête `make` avant de lancer quoi que ce soit.
 
+### Familles pytest : `make test impression`
+
+Une famille pytest se lance avec `make test`. Son journal s'affiche en direct.
+
+```bash
+make test impression    # tous les tickets et les commandes, de la vente au papier
+```
+
+- Chaque scénario s'annonce (« ▶ SCÉNARIO 7 — Burger en cuisine, bière au bar »), puis les
+  tickets sortent en texte, encadrés, avec le nom de l'imprimante (imprimante Mock).
+- Nouvelle famille : un marqueur dans `pytest.ini`, dont la description commence par
+  « famille pytest — », et `pytestmark = pytest.mark.<famille>` en tête des fichiers.
+
 ### Suivre les E2E des yeux : `make e2e-visible`
 
 Les tests tournent toujours dans le conteneur, mais pilotent une fenêtre Chromium

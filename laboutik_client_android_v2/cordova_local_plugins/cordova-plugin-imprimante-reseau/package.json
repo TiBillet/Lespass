@@ -1,0 +1,13 @@
+{
+  "name": "cordova-plugin-imprimante-reseau",
+  "version": "1.0.0",
+  "description": "Envoie des octets à une imprimante du réseau local",
+  "cordova": {
+    "id": "cordova-plugin-imprimante-reseau",
+    "platforms": [
+      "android"
+    ]
+  },
+  "author": "TiBillet",
+  "license": "AGPL-3.0"
+}

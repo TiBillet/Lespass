@@ -72,6 +72,8 @@ CHAMPS_ATTENDUS = [
     "language",
     "jauge_max",
     "allow_concurrent_bookings",
+    "verifier_creneau_en_direct",
+    "ressources_a_surveiller",
     "currency_code",
     # Personnalisation
     "event_menu_name",

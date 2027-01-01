@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin id="cordova-plugin-imprimante-reseau" version="1.0.0"
+  xmlns="http://apache.org/cordova/ns/plugins/1.0"
+  xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <name>ImprimanteReseauPlugin</name>
+  <description>Envoie des octets à une imprimante du réseau local</description>
+
+  <js-module src="www/imprimanteReseauPlugin.js" name="ImprimanteReseauPlugin">
+    <clobbers target="ImprimanteReseauPlugin" />
+  </js-module>
+
+  <platform name="android">
+    <config-file target="AndroidManifest.xml" parent="/*">
+      <uses-permission android:name="android.permission.INTERNET" />
+    </config-file>
+
+    <source-file src="src/android/ImprimanteReseauPlugin.kt"
+      target-dir="app/src/main/kotlin/coop/tibillet/imprimantereseau" />
+
+    <config-file target="config.xml" parent="/*">
+      <preference name="GradlePluginKotlinEnabled" value="true" />
+      <preference name="GradlePluginKotlinCodeStyle" value="official" />
+    </config-file>
+
+    <config-file target="res/xml/config.xml" parent="/*">
+      <feature name="ImprimanteReseauPlugin">
+        <param name="android-package" value="coop.tibillet.imprimantereseau.ImprimanteReseauPlugin" />
+      </feature>
+    </config-file>
+  </platform>
+</plugin>

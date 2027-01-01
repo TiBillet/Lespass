@@ -29,6 +29,7 @@ import django
 django.setup()
 
 from decimal import Decimal
+from html import unescape
 
 from django.db import connection
 from django_tenants.test.cases import FastTenantTestCase
@@ -314,6 +315,85 @@ class TestRestoTouchesEtTables(FastTenantTestCase):
         debut_du_panneau = html.index(f'id="tables-panneau-{id_du_panneau}"')
         fin_du_panneau = html.index("</ul>", debut_du_panneau)
         return html[debut_du_panneau:fin_du_panneau]
+
+    def _lien_de_la_table(self, html, table):
+        """
+        L'adresse (href) de la touche d'une table dans la grille.
+        / The href of one table key in the grid.
+        """
+        position_de_la_touche = html.index(f'data-testid="resto-table-tile-{table.uuid}"')
+        debut_de_la_balise = html.rindex("<a ", 0, position_de_la_touche)
+        balise_du_lien = html[debut_de_la_balise:position_de_la_touche]
+        return balise_du_lien.split('href="', 1)[1].split('"', 1)[0]
+
+    def test_le_lien_d_une_table_garde_le_type_d_application(self):
+        """
+        L'application Android ouvre la grille avec type_app=cordova. Le lien de la
+        table doit le garder : sans lui, base.html ne charge pas cordova.js et le
+        lecteur NFC ne demarre pas (Check carte, paiement cashless).
+        / The table link must keep type_app, or the NFC reader never starts.
+        """
+        table = Table.objects.create(name="Table NFC")
+
+        reponse_de_la_grille = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.point_de_vente.uuid), "type_app": "cordova"},
+        )
+        lien_de_la_table = self._lien_de_la_table(
+            reponse_de_la_grille.content.decode(), table
+        )
+        reponse_de_la_table = self.client_http.get(lien_de_la_table)
+
+        self.assertEqual(reponse_de_la_table.context["type_app"], "cordova")
+        self.assertIn(
+            'src="http://localhost/cordova.js"', reponse_de_la_table.content.decode()
+        )
+        self.assertIn("Table NFC", reponse_de_la_table.content.decode())
+
+    def test_le_lien_d_une_table_encode_le_type_d_application(self):
+        """
+        type_app vient de l'URL : n'importe qui peut y ecrire. Ses caracteres
+        speciaux sont encodes, il ne peut ni sortir du lien ni ajouter un parametre.
+        / type_app is user input: it must stay a single, encoded parameter.
+        """
+        table = Table.objects.create(name="Table encodage")
+
+        reponse_de_la_grille = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.point_de_vente.uuid), "type_app": "x'\"&id_table=1"},
+        )
+        lien_de_la_table = self._lien_de_la_table(
+            reponse_de_la_grille.content.decode(), table
+        )
+
+        self.assertIn("type_app=x%27%22%26id_table%3D1&", lien_de_la_table)
+
+    def test_l_en_tete_encode_le_type_d_application_dans_ses_onclick(self):
+        """
+        Le logo et le bouton « Tables » ecrivent type_app dans un onclick.
+        Le navigateur decode les entites HTML avant d'executer le JavaScript :
+        l'echappement de Django ne suffit pas, type_app doit etre encode pour l'URL.
+        / The browser decodes HTML entities before running an onclick: type_app
+          must be URL-encoded, HTML escaping alone is not enough.
+        """
+        type_app_piege = "x';alert(1);//"
+
+        reponse = self.client_http.get(
+            "/laboutik/caisse/point_de_vente/",
+            {"uuid_pv": str(self.point_de_vente.uuid), "type_app": type_app_piege},
+        )
+        # Le html decode : ce que le navigateur execute.
+        # / The decoded html: what the browser runs.
+        html_decode = unescape(reponse.content.decode())
+        lignes_des_onclick = []
+        for ligne in html_decode.splitlines():
+            if "onclick=\"window.location = " in ligne and "type_app=" in ligne:
+                lignes_des_onclick.append(ligne)
+
+        self.assertGreaterEqual(len(lignes_des_onclick), 2)
+        for ligne in lignes_des_onclick:
+            self.assertNotIn(type_app_piege, ligne)
+            self.assertIn("type_app=x%27%3Balert%281%29%3B//", ligne)
 
     def test_la_grille_a_un_onglet_par_categorie_puis_autres(self):
         """

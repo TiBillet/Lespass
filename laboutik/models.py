@@ -7,7 +7,7 @@ LOCALISATION : laboutik/models.py
 """
 import uuid as uuid_module
 
-from django.core.validators import RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -329,11 +329,12 @@ class LaboutikConfiguration(SingletonModel):
 class Printer(models.Model):
     """
     Imprimante thermique pour tickets de vente ou commandes cuisine.
-    Trois types : Sunmi Cloud (SC, via HTTPS), Sunmi Inner (SI, via WebSocket),
-    Sunmi LAN (LN, via HTTP direct sur le reseau local).
+    Quatre types : Sunmi Cloud (SC, via HTTPS), Sunmi Inner (SI, via WebSocket), et
+    deux imprimantes du reseau local, Sunmi (LN) et ESC/POS (EP). Les tickets du reseau
+    local passent par la tablette qui a fait la vente (laboutik/printing/reseau_local.py).
     / Thermal printer for sale tickets or kitchen order tickets.
-    Three types: Sunmi Cloud (SC, via HTTPS), Sunmi Inner (SI, via WebSocket),
-    Sunmi LAN (LN, via direct HTTP on local network).
+    Four types: Sunmi Cloud, Sunmi Inner, and two local network printers (Sunmi LN,
+    ESC/POS EP), reached through the tablet that made the sale.
 
     LOCALISATION : laboutik/models.py
     """
@@ -349,46 +350,80 @@ class Printer(models.Model):
     # Type d'imprimante
     # SC = Sunmi Cloud (HTTPS HMAC, imprimante distante via le cloud Sunmi)
     # SI = Sunmi Inner (WebSocket, imprimante integree dans la tablette Sunmi)
-    # LN = Sunmi LAN (HTTP direct sur le reseau local, sans authentification)
+    # LN = Sunmi en reseau local (protocole HTTP de Sunmi, envoye par la tablette)
+    # EP = ESC/POS en reseau local (Epson et compatibles, port 9100, par la tablette)
     # MK = Mock (affichage ASCII dans la console Celery, pour le dev/test)
     # / Printer type
     # SC = Sunmi Cloud (HTTPS HMAC, remote printer via Sunmi cloud)
     # SI = Sunmi Inner (WebSocket, built-in printer on Sunmi tablet)
-    # LN = Sunmi LAN (direct HTTP on local network, no authentication)
+    # LN = Sunmi on the local network (Sunmi HTTP protocol, sent by the tablet)
+    # EP = ESC/POS on the local network (Epson and compatible, port 9100, by the tablet)
     # MK = Mock (ASCII pretty-print in Celery console, for dev/test)
     SUNMI_CLOUD = 'SC'
     SUNMI_INNER = 'SI'
     SUNMI_LAN = 'LN'
+    ESCPOS_RESEAU = 'EP'
     MOCK = 'MK'
+    TYPES_DU_RESEAU_LOCAL = (SUNMI_LAN, ESCPOS_RESEAU)
     PRINTER_TYPE_CHOICES = [
         (SUNMI_CLOUD, _('Sunmi Cloud')),
         (SUNMI_INNER, _('Sunmi Inner')),
-        (SUNMI_LAN, _('Sunmi LAN')),
+        (SUNMI_LAN, _("Réseau local : Sunmi")),
+        (ESCPOS_RESEAU, _("Réseau local : ESC/POS (Epson et compatibles)")),
         (MOCK, _('Mock (console)')),
     ]
     printer_type = models.CharField(
         max_length=2, choices=PRINTER_TYPE_CHOICES, default=SUNMI_CLOUD,
         verbose_name=_("Printer type"),
         help_text=_(
-            "Sunmi Cloud: remote printer via HTTPS. "
-            "Sunmi Inner: built-in printer on Sunmi tablet via WebSocket. "
-            "Sunmi LAN: direct printing on local network (same subnet)."
+            "Sunmi Cloud : imprimante reliée à internet. "
+            "Sunmi Inner : imprimante intégrée à la tablette. "
+            "Réseau local : la tablette qui fait la vente envoie le ticket à l'adresse IP. "
+            "Elle doit être sur le même réseau que l'imprimante."
         ),
     )
 
-    # Nombre de dots par ligne — depend du modele d'imprimante.
-    # NT31x (80mm kitchen cloud) = 576 dots
-    # NT21x (58mm cloud) = 384 dots
-    # 57mm = 240 dots
-    # / Dots per line — depends on the printer model.
+    # Largeur du papier, en points imprimables par ligne. Un rouleau de 57 ou 58 mm a 384
+    # points, un rouleau de 80 mm en a 576. C'est le seul reglage de taille : on ne note pas
+    # le modele de l'appareil.
+    # / Paper width, in printable dots per line. The only size setting: no device model.
+    PAPIER_57_MM = 384
+    PAPIER_80_MM = 576
+    PAPIER_CHOICES = [
+        (PAPIER_57_MM, _("57 ou 58 mm")),
+        (PAPIER_80_MM, _("80 mm")),
+    ]
     dots_per_line = models.SmallIntegerField(
-        default=576,
-        verbose_name=_("Dots per line"),
+        choices=PAPIER_CHOICES,
+        default=PAPIER_80_MM,
+        verbose_name=_("Largeur du papier"),
+        help_text=_("Mesurez le rouleau de papier, ou lisez l'étiquette de l'imprimante."),
+    )
+
+    # Vrai quand l'imprimante est nee de l'appairage d'une tablette : sa largeur de papier
+    # est une supposition (laboutik/printing/appairage.py). L'admin le signale. Enregistrer
+    # la fiche de l'imprimante remet a Faux.
+    # / True when created by a tablet pairing: the paper width is a guess, flagged in admin.
+    papier_a_verifier = models.BooleanField(
+        default=False, editable=False, verbose_name=_("Papier à vérifier"),
+    )
+
+    # La tablette dans laquelle l'imprimante est integree (type Sunmi Inner seulement).
+    # A NE PAS CONFONDRE avec Terminal.printer : celui-ci dit ou sortent les tickets d'une
+    # caisse, et plusieurs caisses peuvent designer la meme imprimante. `host` dit quelle
+    # tablette imprime pour de vrai. Elle seule ecoute le canal de l'imprimante
+    # (wsocket/consumers.py:imprimante_appartient_au_terminal).
+    # / The tablet this printer is built into. Terminal.printer says where a register's
+    # tickets go (shared); `host` says which tablet really prints.
+    host = models.OneToOneField(
+        "Terminal",
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name="imprimante_integree",
+        verbose_name=_("Tablette qui porte l'imprimante"),
         help_text=_(
-            "Number of dots per line. "
-            "576 for 80mm NT31x (kitchen cloud), "
-            "384 for 58mm NT21x, "
-            "240 for 57mm."
+            "La tablette dans laquelle cette imprimante est intégrée. "
+            "D'autres terminaux peuvent aussi y sortir leurs tickets."
         ),
     )
 
@@ -400,16 +435,28 @@ class Printer(models.Model):
         help_text=_("Serial number (SN) of the Sunmi Cloud printer. Not needed for Sunmi Inner."),
     )
 
-    # Adresse IP pour l'impression en reseau local (mode LAN uniquement).
-    # L'imprimante et le serveur doivent etre sur le meme sous-reseau.
-    # / IP address for local network printing (LAN mode only).
-    # The printer and server must be on the same subnet.
+    # Adresse IP d'une imprimante du reseau local (types LN et EP).
+    # C'est la TABLETTE qui s'y connecte, jamais le serveur.
+    # / IP address of a local network printer (LN and EP types).
+    # The TABLET connects to it, never the server.
     ip_address = models.GenericIPAddressField(
         blank=True, null=True,
         verbose_name=_("IP address"),
         help_text=_(
-            "IP address for LAN printing (same subnet). "
-            "Not needed for Cloud or Inner."
+            "Adresse de l'imprimante sur le réseau local, par exemple 192.168.1.50. "
+            "Inutile pour les autres types."
+        ),
+    )
+
+    # Nombre de tickets identiques pour une commande en preparation.
+    # / Number of identical tickets for a preparation order.
+    copies_des_commandes = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+        verbose_name=_("Copies des tickets de commande"),
+        help_text=_(
+            "Nombre de tickets imprimés pour chaque commande (1 à 5). "
+            "Les tickets des clients sortent toujours en un exemplaire."
         ),
     )
 
@@ -1008,7 +1055,7 @@ class ImprimanteDeCategorie(models.Model):
 
     Lu par / Read by : laboutik/services_table.py (preparation attendue ou non),
     laboutik/printing/tasks.py:imprimer_commande (decoupage des tickets).
-    Edite depuis / Edited from : l'admin d'une categorie (Administration/admin/products.py).
+    Edite depuis / Edited from : la fiche d'une imprimante (Administration/admin/laboutik.py).
     """
     uuid = models.UUIDField(
         primary_key=True, default=uuid_module.uuid4, editable=False, unique=True, db_index=True,
@@ -1049,6 +1096,49 @@ class ImprimanteDeCategorie(models.Model):
             models.UniqueConstraint(
                 fields=["categorie", "point_de_vente"],
                 name="une_imprimante_par_categorie_et_point_de_vente",
+            ),
+        ]
+
+
+# --- Envoi en preparation ---
+# / Order sent to preparation
+
+class EnvoiEnPreparation(models.Model):
+    """
+    Le numero du jour d'un envoi en preparation, et la personne qui l'a pris.
+    / The daily number of a preparation send, and who took it.
+
+    LOCALISATION : laboutik/models.py
+
+    Un envoi = les lignes de vente qui partagent un `uuid_transaction`. Le numero est le
+    meme sur tous les tickets de l'envoi (cuisine, bar...), et reste le meme quand on
+    reimprime. Il repart a 1 chaque jour de service.
+    Ecrit par / Written by : laboutik/services_table.py:enregistrer_l_envoi_en_preparation
+    Lu par / Read by : laboutik/printing/tasks.py:imprimer_commande
+    """
+    uuid_de_l_envoi = models.UUIDField(
+        primary_key=True, editable=False, verbose_name=_("Identifiant de l'envoi"),
+    )
+    jour_de_service = models.DateField(verbose_name=_("Jour de service"))
+    numero_du_jour = models.PositiveIntegerField(verbose_name=_("Numéro du jour"))
+    operateur = models.ForeignKey(
+        TibilletUser,
+        on_delete=models.SET_NULL,
+        blank=True, null=True,
+        related_name="envois_en_preparation",
+        verbose_name=_("Pris par"),
+    )
+
+    def __str__(self):
+        return f"{self.jour_de_service} n° {self.numero_du_jour}"
+
+    class Meta:
+        verbose_name = _("Envoi en préparation")
+        verbose_name_plural = _("Envois en préparation")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["jour_de_service", "numero_du_jour"],
+                name="un_numero_d_envoi_par_jour_de_service",
             ),
         ]
 

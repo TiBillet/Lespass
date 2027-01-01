@@ -80,6 +80,19 @@ def unicode_to_utf8(unicode_code_point: int) -> bytes:
     return b''
 
 
+# Au-dela, la tache d'impression s'arrete et reessaie : sans limite, un appel sans
+# reponse bloquerait un worker Celery.
+# / Without a limit, an unanswered call would block a Celery worker.
+SECONDES_D_ATTENTE_DE_L_API_SUNMI = 10
+
+# Voir TECH_DOC/SUNMI/sunmi_cloud_printer_python.md : {'code': 1, 'msg': 'success'}
+CODE_DE_SUCCES_DE_L_API_SUNMI = 1
+
+
+class ErreurDeLApiSunmi(Exception):
+    """Sunmi a repondu, mais refuse la demande. / Sunmi answered with a refusal."""
+
+
 class SunmiCloudPrinter:
     """
     Constructeur de donnees ESC/POS pour imprimantes Sunmi Cloud.
@@ -198,6 +211,8 @@ class SunmiCloudPrinter:
         :param path: Chemin de l'endpoint (ex: '/v2/printer/open/open/device/pushContent')
         :param body: Dictionnaire du corps de la requete
         :return: Texte de la reponse HTTP
+        :raises ErreurDeLApiSunmi: Sunmi refuse la demande
+        :raises requests.RequestException: reseau, delai depasse, ou erreur HTTP
         """
         url: str = 'https://openapi.sunmi.com' + path
         timestamp: str = str(int(time.time()))
@@ -213,8 +228,23 @@ class SunmiCloudPrinter:
             'Content-Type': 'application/json',
         }
 
-        response = requests.post(url=url, data=body_data.encode('utf-8'), headers=headers)
-        logger.info(f"[SUNMI] Reponse API : {response.text}")
+        response = requests.post(
+            url=url,
+            data=body_data.encode('utf-8'),
+            headers=headers,
+            timeout=SECONDES_D_ATTENTE_DE_L_API_SUNMI,
+        )
+        logger.info(f"[SUNMI] Reponse API : HTTP {response.status_code} {response.text}")
+        response.raise_for_status()
+
+        # Sunmi repond HTTP 200 meme quand il refuse la demande : c'est `code` qui le dit.
+        # / Sunmi answers HTTP 200 even on refusal: `code` tells.
+        try:
+            reponse = response.json()
+        except ValueError:
+            raise ErreurDeLApiSunmi("réponse illisible")
+        if not isinstance(reponse, dict) or reponse.get('code') != CODE_DE_SUCCES_DE_L_API_SUNMI:
+            raise ErreurDeLApiSunmi(response.text[:200])
         return response.text
 
     # --- Commandes de gestion de l'imprimante ---

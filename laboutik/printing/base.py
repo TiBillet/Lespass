@@ -12,6 +12,8 @@ C'est plus lisible et plus FALC.
 More readable and more FALC.
 """
 
+from django.utils.crypto import salted_hmac
+
 
 def nom_du_groupe_websocket(schema_name, printer_uuid):
     """
@@ -39,6 +41,50 @@ def nom_du_groupe_websocket(schema_name, printer_uuid):
     :return: le nom du canal Redis (str)
     """
     return f"printer-{schema_name}-{printer_uuid}"
+
+
+def nom_du_groupe_d_impression_du_terminal(schema_name, terminal_pk):
+    """
+    Le canal Redis des tickets qu'UN terminal doit envoyer sur son reseau local.
+    / The Redis channel of the tickets ONE terminal must send on its local network.
+
+    Ecoute / Listener : wsocket/consumers.py:ImpressionReseauConsumer
+    Envoi / Sender : laboutik/printing/reseau_local.py
+    """
+    return f"impression-reseau-{schema_name}-{terminal_pk}"
+
+
+def identifiant_de_l_ecran(session):
+    """
+    L'identifiant de l'ecran de caisse qui fait une demande, ou None.
+    / The identifier of the POS screen making a request, or None.
+
+    LOCALISATION : laboutik/printing/base.py
+
+    Un ecran = une session : une tablette ou un navigateur. Deux appareils ouverts avec le
+    meme compte sont donc deux ecrans differents. Deux onglets du meme navigateur sont le
+    meme ecran.
+
+    La cle de session ne sort JAMAIS d'ici : elle suffit pour se connecter a la place de la
+    personne. On en tire une empreinte, qui peut aller dans Redis et dans Celery.
+    / The session key never leaves: it grants access. Only its digest goes to Redis/Celery.
+
+    :param session: request.session, ou scope["session"] d'un WebSocket
+    """
+    if session is None or not session.session_key:
+        return None
+    return salted_hmac("laboutik.printing.ecran", session.session_key).hexdigest()
+
+
+def nom_du_groupe_d_alerte_de_l_ecran(schema_name, ecran):
+    """
+    Le canal Redis des messages affiches sur UN ecran de caisse.
+    / The Redis channel of messages shown on ONE POS screen.
+
+    Ecoute / Listener : wsocket/consumers.py:LaboutikConsumer
+    Envoi / Sender : laboutik/printing/alertes.py
+    """
+    return f"laboutik-ecran-{schema_name}-{ecran}"
 
 
 class PrinterBackend:

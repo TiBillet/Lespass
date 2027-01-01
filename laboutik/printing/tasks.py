@@ -25,10 +25,18 @@ from celery import shared_task
 from django.core.exceptions import ObjectDoesNotExist
 from django_tenants.utils import schema_context
 
+from laboutik.printing.alertes import alerter_l_ecran
+
 logger = logging.getLogger(__name__)
 
 
-@shared_task(bind=True, max_retries=10)
+# Nouveaux essais d'un ticket demande par une caisse : 5, 10 puis 20 secondes.
+# Au-dela, le client est parti : la caisse est alertee, et on relance a la main.
+# / Retries after 5, 10 then 20 seconds; then the terminal is alerted.
+NOMBRE_D_ESSAIS_D_UN_TICKET_DE_CAISSE = 3
+
+
+@shared_task(bind=True, max_retries=NOMBRE_D_ESSAIS_D_UN_TICKET_DE_CAISSE)
 def imprimer_async(self, printer_pk, ticket_data, schema_name):
     """
     Imprime un ticket de maniere asynchrone via Celery.
@@ -44,8 +52,10 @@ def imprimer_async(self, printer_pk, ticket_data, schema_name):
 
     :param printer_pk: UUID (str) de l'imprimante
     :param ticket_data: dict avec header, articles, total, qrcode, footer + impression_meta optionnel
+        + terminal_uuid et ecran (qui demande le ticket, voir views.py:demandeur_du_ticket)
     :param schema_name: nom du schema tenant (pour schema_context)
     """
+    nom_de_l_imprimante = ""
     try:
         with schema_context(schema_name):
             from laboutik.models import Printer, ImpressionLog
@@ -61,6 +71,7 @@ def imprimer_async(self, printer_pk, ticket_data, schema_name):
                     f"abandon (pas de retry)"
                 )
                 return
+            nom_de_l_imprimante = printer.name
 
             # --- Tracabilite : creer ImpressionLog (LNE exigence 9) ---
             # Le dict ticket_data peut contenir une cle "impression_meta"
@@ -151,10 +162,11 @@ def imprimer_async(self, printer_pk, ticket_data, schema_name):
                 # Erreur recoverable → retry exponentiel
                 # / Recoverable error → exponential retry
                 delai_retry = min(5 * (2 ** self.request.retries), 300)
-                raise self.retry(
-                    exc=Exception(error_message),
-                    countdown=delai_retry,
-                )
+                # Pas de `exc=` : avec lui, Celery leverait cette erreur apres le dernier
+                # essai, au lieu de MaxRetriesExceededError. L'alerte ne partirait jamais.
+                # / No `exc=`: Celery would raise it instead of MaxRetriesExceededError
+                # after the last try, and the alert would never be sent.
+                raise self.retry(countdown=delai_retry)
 
             logger.info(
                 f"[PRINT TASK] OK — printer={printer.name}"
@@ -165,48 +177,27 @@ def imprimer_async(self, printer_pk, ticket_data, schema_name):
             f"[PRINT TASK] Abandon apres {self.max_retries} retries — "
             f"printer_pk={printer_pk}"
         )
+        alerter_l_ecran(
+            schema_name, ticket_data.get("ecran"), [nom_de_l_imprimante]
+        )
 
 
 # Nouveaux essais d'un ticket de commande : le serveur attend son ticket en salle.
-# Apres le dernier essai, les caisses sont alertees (_alerter_les_caisses).
-# / Order ticket retries. After the last one, the POS terminals are alerted.
+# Apres le dernier essai, la caisse qui a envoye la commande est alertee (printing/alertes.py).
+# / Order ticket retries. After the last one, the sending terminal is alerted.
 NOMBRE_D_ESSAIS_D_UN_TICKET_DE_COMMANDE = 3
 SECONDES_ENTRE_DEUX_ESSAIS_D_UN_TICKET_DE_COMMANDE = 30
 
 
-def _alerter_les_caisses(schema_name, nom_de_la_table, noms_des_imprimantes):
-    """
-    Previent toutes les caisses du lieu qu'un ticket de commande n'est pas sorti.
-    / Tells every POS terminal of the venue that an order ticket did not print.
-
-    LOCALISATION : laboutik/printing/tasks.py
-
-    FLUX :
-    imprimer_commande (dernier essai rate) -> group laboutik-jauges-{schema}
-    -> LaboutikConsumer.notification -> swap hors bande dans #alerte-impression
-    (views/common_user_interface.html). Une caisse hors ligne ne recoit pas l'alerte.
-
-    Une alerte qui echoue ne doit pas masquer l'erreur d'impression : elle est
-    journalisee, sans plus.
-    """
-    from wsocket.broadcast import broadcast_html
-
-    try:
-        broadcast_html(
-            group_name=f"laboutik-jauges-{schema_name}",
-            template_name="laboutik/partial/hx_alerte_impression.html",
-            context={
-                "nom_de_la_table": nom_de_la_table,
-                "noms_des_imprimantes": ", ".join(noms_des_imprimantes),
-            },
-            message_type="notification",
-        )
-    except Exception as erreur_de_l_alerte:
-        logger.error(f"[PRINT COMMANDE] Alerte non envoyee : {erreur_de_l_alerte}")
-
-
 @shared_task(bind=True, max_retries=NOMBRE_D_ESSAIS_D_UN_TICKET_DE_COMMANDE)
-def imprimer_commande(self, uuid_de_l_envoi, schema_name, uuids_des_imprimantes=None):
+def imprimer_commande(
+    self,
+    uuid_de_l_envoi,
+    schema_name,
+    uuids_des_imprimantes=None,
+    terminal_uuid=None,
+    ecran=None,
+):
     """
     Imprime un envoi a la table en le decoupant par imprimante de categorie.
     Chaque categorie de produit peut avoir une imprimante differente
@@ -216,23 +207,26 @@ def imprimer_commande(self, uuid_de_l_envoi, schema_name, uuids_des_imprimantes=
     (views.py:_ecrire_les_lignes_dans_la_vente).
     Abandon immediat si l'envoi n'a plus aucune ligne en base.
     Si une imprimante echoue : nouvel essai sur cette imprimante seulement, pour ne
-    pas doubler le ticket des autres. Apres le dernier essai, alerte aux caisses.
+    pas doubler le ticket des autres. Apres le dernier essai, alerte a la caisse.
     / Prints one table send, split per category printer. A send = the lines sharing
     a `uuid_transaction`. Immediate abort if it has no line left.
-    A failing printer is retried alone. After the last try, the terminals are alerted.
+    A failing printer is retried alone. After the last try, the terminal is alerted.
 
     LOCALISATION : laboutik/printing/tasks.py
 
     :param uuid_de_l_envoi: UUID (str) de l'envoi (`uuid_transaction` des lignes)
     :param schema_name: nom du schema tenant (pour schema_context)
     :param uuids_des_imprimantes: uuids (str) a imprimer, None = toutes (1er essai)
+    :param terminal_uuid: le terminal (str) qui envoie la commande, None depuis un
+        navigateur. Il porte les tickets des imprimantes du reseau local.
+    :param ecran: l'ecran (str) a prevenir si un ticket ne sort pas, None sans session
     """
     nom_de_la_table = ""
     noms_des_imprimantes_en_echec = []
     try:
         with schema_context(schema_name):
             from BaseBillet.models import LigneArticle, SaleOrigin
-            from laboutik.models import ImprimanteDeCategorie
+            from laboutik.models import EnvoiEnPreparation, ImprimanteDeCategorie
             from laboutik.printing import imprimer
             from laboutik.printing.formatters import formatter_ticket_commande
 
@@ -314,6 +308,23 @@ def imprimer_commande(self, uuid_de_l_envoi, schema_name, uuids_des_imprimantes=
                     }
                 articles_par_imprimante[printer_pk_str]["articles"].append(ligne)
 
+            # Le numero du jour et la personne qui a pris la commande. Un envoi peut ne
+            # pas en avoir : le ticket sort alors sans ces deux lignes.
+            # / Daily number and who took the order; a send may have none.
+            numero_du_jour = None
+            nom_de_qui_a_pris_la_commande = ""
+            envoi = (
+                EnvoiEnPreparation.objects.filter(uuid_de_l_envoi=uuid_de_l_envoi)
+                .select_related("operateur")
+                .first()
+            )
+            if envoi is not None:
+                numero_du_jour = envoi.numero_du_jour
+                if envoi.operateur is not None:
+                    prenom = envoi.operateur.first_name or ""
+                    nom = envoi.operateur.last_name or ""
+                    nom_de_qui_a_pris_la_commande = f"{prenom} {nom}".strip()
+
             # Imprimer un ticket par imprimante.
             # Si une imprimante echoue, on continue avec les autres
             # (on ne bloque pas la cuisine parce que le bar est en panne).
@@ -325,9 +336,22 @@ def imprimer_commande(self, uuid_de_l_envoi, schema_name, uuids_des_imprimantes=
                 articles_groupe = groupe["articles"]
 
                 ticket_data = formatter_ticket_commande(
-                    nom_de_la_table, uuid_de_l_envoi, articles_groupe, printer
+                    nom_de_la_table,
+                    uuid_de_l_envoi,
+                    articles_groupe,
+                    printer,
+                    numero_du_jour=numero_du_jour,
+                    nom_de_qui_a_pris_la_commande=nom_de_qui_a_pris_la_commande,
                 )
-                result = imprimer(printer, ticket_data)
+                ticket_data["terminal_uuid"] = terminal_uuid
+                ticket_data["nom_de_la_table"] = nom_de_la_table
+
+                # Une copie ratee arrete les suivantes : le nouvel essai refait tout.
+                # / A failed copy stops the next ones: the retry prints them all.
+                for _numero_de_la_copie in range(printer.copies_des_commandes):
+                    result = imprimer(printer, ticket_data)
+                    if not result["ok"]:
+                        break
 
                 if not result["ok"]:
                     logger.warning(
@@ -343,7 +367,8 @@ def imprimer_commande(self, uuid_de_l_envoi, schema_name, uuids_des_imprimantes=
                 # Essais epuises : MaxRetriesExceededError, traitee plus bas.
                 # / self.retry() raises. Exhausted tries: MaxRetriesExceededError below.
                 raise self.retry(
-                    args=[uuid_de_l_envoi, schema_name, uuids_en_echec],
+                    args=[uuid_de_l_envoi, schema_name, uuids_en_echec, terminal_uuid, ecran],
+                    kwargs={},
                     countdown=SECONDES_ENTRE_DEUX_ESSAIS_D_UN_TICKET_DE_COMMANDE,
                 )
 
@@ -357,6 +382,9 @@ def imprimer_commande(self, uuid_de_l_envoi, schema_name, uuids_des_imprimantes=
             f"[PRINT COMMANDE] Abandon apres {self.max_retries} retries — "
             f"envoi={uuid_de_l_envoi}"
         )
-        _alerter_les_caisses(
-            schema_name, nom_de_la_table, noms_des_imprimantes_en_echec
+        alerter_l_ecran(
+            schema_name,
+            ecran,
+            noms_des_imprimantes_en_echec,
+            nom_de_la_table=nom_de_la_table,
         )

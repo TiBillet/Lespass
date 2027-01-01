@@ -442,7 +442,14 @@ def formatter_ticket_billet(ticket, reservation, event):
     }
 
 
-def formatter_ticket_commande(nom_de_la_table, uuid_de_l_envoi, lignes, printer):
+def formatter_ticket_commande(
+    nom_de_la_table,
+    uuid_de_l_envoi,
+    lignes,
+    printer,
+    numero_du_jour=None,
+    nom_de_qui_a_pris_la_commande="",
+):
     """
     Formate un ticket de commande cuisine/bar (pour l'imprimante de la categorie).
     / Formats a kitchen/bar order ticket (for the category's printer).
@@ -453,6 +460,8 @@ def formatter_ticket_commande(nom_de_la_table, uuid_de_l_envoi, lignes, printer)
     :param uuid_de_l_envoi: uuid de l'envoi (`uuid_transaction` des lignes)
     :param lignes: list de LigneArticle (meme imprimante)
     :param printer: laboutik.Printer
+    :param numero_du_jour: numero de l'envoi (`EnvoiEnPreparation`), None s'il n'en a pas
+    :param nom_de_qui_a_pris_la_commande: prenom et nom, ou ""
     :return: dict ticket_data
     """
     from BaseBillet.models import Configuration
@@ -481,16 +490,28 @@ def formatter_ticket_commande(nom_de_la_table, uuid_de_l_envoi, lignes, printer)
     # / Title = printer name (e.g. "KITCHEN", "BAR")
     title = printer.name if printer else _("Commande")
 
+    lignes_du_pied = []
+    if nom_de_qui_a_pris_la_commande:
+        lignes_du_pied.append(
+            str(_("Pris par %(nom)s") % {"nom": nom_de_qui_a_pris_la_commande})
+        )
+    lignes_du_pied.append(f"#{str(uuid_de_l_envoi)[:8]}")
+
+    numero_de_la_commande = ""
+    if numero_du_jour is not None:
+        numero_de_la_commande = str(_("Commande n° %(numero)s") % {"numero": numero_du_jour})
+
     return {
         "header": {
             "title": title,
+            "numero": numero_de_la_commande,
             "subtitle": f"Table: {nom_de_la_table}" if nom_de_la_table else "",
             "date": now.strftime("%H:%M"),
         },
         "articles": articles,
         "total": {},
         "qrcode": None,
-        "footer": [f"#{str(uuid_de_l_envoi)[:8]}"],
+        "footer": lignes_du_pied,
     }
 
 

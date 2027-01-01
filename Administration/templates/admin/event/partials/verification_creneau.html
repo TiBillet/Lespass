@@ -1,0 +1,54 @@
+{% load i18n %}{% comment %}
+CE QUI EST DÉJÀ PRÉVU SUR LE CRÉNEAU SAISI
+/ What is already planned in the typed time slot
+
+LOCALISATION : Administration/templates/admin/event/partials/verification_creneau.html
+
+Rendu par EventAdmin.verifier_le_creneau, inséré dans zone_verification_creneau.html.
+CONTEXTE :
+- fin_avant_le_debut : vrai si les dates sont inversées
+- titre : la phrase qui dit ce qui a été regardé (jour, période ou créneau)
+- evenements : liste de {nom, url, horaire}
+- ressources : liste de {nom, reservations: [{personne, url, horaire}], evenements: [...]}
+{% endcomment %}{% if fin_avant_le_debut %}<p style="margin: 0;" data-testid="event-creneau-fin-avant-debut">{% translate "La date de fin est avant la date de début." %}</p>
+{% elif evenements or ressources %}<div data-testid="event-creneau-occupe">
+    <p style="display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 600;">
+        <span class="material-symbols-outlined" aria-hidden="true" style="color: #b45309;">warning</span>
+        {{ titre }}
+    </p>
+    {% if evenements %}
+        <p style="margin: 8px 0 0;">{% translate "Événements" %}</p>
+        <ul style="margin: 2px 0 0 20px; list-style: disc;">
+            {% for evenement in evenements %}
+                <li>
+                    <a href="{{ evenement.url }}" target="_blank" rel="noopener" style="text-decoration: underline;" data-testid="event-creneau-evenement">« {{ evenement.nom }} »<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;"> {% translate "(nouvel onglet)" %}</span></a>
+                    ({{ evenement.horaire }})
+                </li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+    {% if ressources %}
+        <p style="margin: 8px 0 0;">{% translate "Ressources" %}</p>
+        <ul style="margin: 2px 0 0 20px; list-style: disc;">
+            {% for ressource in ressources %}
+                {% for reservation in ressource.reservations %}
+                    <li>
+                        {{ ressource.nom }} : {% translate "réservée par" %}
+                        <a href="{{ reservation.url }}" target="_blank" rel="noopener" style="text-decoration: underline;" data-testid="event-creneau-reservation">{{ reservation.personne }}<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;"> {% translate "(nouvel onglet)" %}</span></a>
+                        ({{ reservation.horaire }})
+                    </li>
+                {% endfor %}
+                {% for evenement in ressource.evenements %}
+                    <li>
+                        {{ ressource.nom }} : {% translate "bloquée par" %}
+                        <a href="{{ evenement.url }}" target="_blank" rel="noopener" style="text-decoration: underline;" data-testid="event-creneau-blocage">« {{ evenement.nom }} »<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;"> {% translate "(nouvel onglet)" %}</span></a>
+                        ({{ evenement.horaire }})
+                    </li>
+                {% endfor %}
+            {% endfor %}
+        </ul>
+    {% endif %}
+    <p style="margin: 8px 0 0;">{% translate "Vous pouvez quand même enregistrer." %}</p>
+</div>
+{% elif titre %}<p style="margin: 0;" data-testid="event-creneau-libre">{{ titre }}</p>
+{% endif %}

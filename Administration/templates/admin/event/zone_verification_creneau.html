@@ -1,0 +1,30 @@
+{% comment %}
+ZONE « DÉJÀ PRÉVU » DE LA FICHE ÉVÉNEMENT
+/ "Already planned" zone of the event page
+
+LOCALISATION : Administration/templates/admin/event/zone_verification_creneau.html
+
+Rendue par EventAdmin.display_verification_du_creneau (Administration/admin_tenant.py).
+HTMX appelle EventAdmin.verifier_le_creneau à l'ouverture de la fiche, puis à chaque
+changement de date, d'heure ou de ressource bloquée. La réponse remplace le contenu :
+partials/verification_creneau.html.
+
+LES DEUX DÉCLENCHEURS SONT INDISPENSABLES :
+- change  : saisie au clavier, menu « Ressource bloquée ».
+- focusin : le calendrier et la liste d'heures de Django (DateTimeShortcuts.js) écrivent
+  la valeur sans émettre « change », puis remettent le curseur dans le champ. Sans
+  focusin, un clic dans le calendrier ne déclencherait rien.
+#id_ressource_bloquee est absent quand le module réservation est éteint : HTMX l'ignore.
+/ BOTH TRIGGERS ARE REQUIRED: Django's calendar sets the value without a "change" event,
+then focuses the field.
+{% endcomment %}
+<div id="verification-creneau"
+     data-testid="event-verification-creneau"
+     aria-live="polite"
+     hx-get="{{ url_de_verification }}"
+     hx-vals='{"evenement": "{{ evenement_pk }}"}'
+     hx-include="#id_datetime_0, #id_datetime_1, #id_end_datetime_0, #id_end_datetime_1, #id_ressource_bloquee"
+     hx-trigger="load, change from:(#id_datetime_0, #id_datetime_1, #id_end_datetime_0, #id_end_datetime_1, #id_ressource_bloquee) delay:300ms, focusin changed from:(#id_datetime_0, #id_datetime_1, #id_end_datetime_0, #id_end_datetime_1) delay:300ms"
+     hx-target="this"
+     hx-swap="innerHTML"
+     hx-sync="this:replace"></div>

@@ -40,9 +40,40 @@ from django_tenants.utils import tenant_context
 
 from AuthBillet.models import TibilletUser
 from TiBillet.identifiants_pour_les_logs import uuid_court
-from laboutik.printing.base import nom_du_groupe_websocket
+from laboutik.models import Printer
+from laboutik.printing.alertes import alerter_l_ecran
+from laboutik.printing.base import (
+    identifiant_de_l_ecran,
+    nom_du_groupe_d_alerte_de_l_ecran,
+    nom_du_groupe_d_impression_du_terminal,
+    nom_du_groupe_websocket,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def uuid_du_terminal_connecte(tenant, user):
+    """
+    L'identifiant (str) du terminal qui ouvre la connexion, ou None.
+    / The connecting terminal's identifier (str), or None.
+
+    LOCALISATION : wsocket/consumers.py
+
+    LE getattr DOIT RESTER DANS LE tenant_context : c'est lui qui lance la requete. Le
+    terminal d'un AUTRE lieu reste ainsi introuvable
+    (voir imprimante_appartient_au_terminal).
+    / The getattr MUST stay inside the tenant_context: it triggers the query.
+
+    :param tenant: le lieu, resolu depuis le nom de domaine, ou None
+    :param user: l'utilisateur de la connexion WebSocket, ou None
+    """
+    if not tenant or not user or not user.is_authenticated:
+        return None
+    with tenant_context(tenant):
+        terminal = getattr(user, "terminal", None)
+    if terminal is None:
+        return None
+    return str(terminal.pk)
 
 
 class LaboutikConsumer(AsyncWebsocketConsumer):
@@ -77,6 +108,18 @@ class LaboutikConsumer(AsyncWebsocketConsumer):
         self.jauges_group_name = f"laboutik-jauges-{tenant_schema}"
         await self.channel_layer.group_add(self.jauges_group_name, self.channel_name)
 
+        # Le group de CET ecran, tablette ou navigateur : les alertes d'impression qui ne
+        # concernent que lui.
+        # / THIS screen's group, tablet or browser: printing alerts meant for it only.
+        ecran = identifiant_de_l_ecran(self.scope.get("session"))
+        if ecran:
+            self.ecran_group_name = nom_du_groupe_d_alerte_de_l_ecran(
+                tenant_schema, ecran
+            )
+            await self.channel_layer.group_add(
+                self.ecran_group_name, self.channel_name
+            )
+
         await self.accept()
         logger.info(
             f"[WS] Caisse connectee au PV {self.pv_uuid} (tenant: {tenant_schema})"
@@ -93,6 +136,10 @@ class LaboutikConsumer(AsyncWebsocketConsumer):
         if hasattr(self, "jauges_group_name"):
             await self.channel_layer.group_discard(
                 self.jauges_group_name, self.channel_name
+            )
+        if hasattr(self, "ecran_group_name"):
+            await self.channel_layer.group_discard(
+                self.ecran_group_name, self.channel_name
             )
         logger.info(f"[WS] Caisse deconnectee du PV {self.pv_uuid}")
 
@@ -166,8 +213,8 @@ class LaboutikConsumer(AsyncWebsocketConsumer):
 
 def imprimante_appartient_au_terminal(tenant, user, printer_uuid):
     """
-    Vrai si l'imprimante demandee est bien celle du terminal qui se connecte.
-    / True if the requested printer is the connecting terminal's own.
+    Vrai si l'imprimante demandee est integree a la tablette qui se connecte.
+    / True if the requested printer is built into the connecting tablet.
 
     LOCALISATION : wsocket/consumers.py
 
@@ -175,14 +222,18 @@ def imprimante_appartient_au_terminal(tenant, user, printer_uuid):
     facon synchrone, pour rester lisible et testable directement — PrinterConsumer.connect()
     ne fait que l'appeler.
 
+    ELLE LIT Printer.host, JAMAIS Terminal.printer. `Terminal.printer` dit ou sortent les
+    tickets d'une caisse : plusieurs caisses peuvent designer la meme imprimante. Si elles
+    ecoutaient toutes, le ticket sortirait aussi sur leurs propres imprimantes integrees.
+    / It reads Printer.host, NEVER Terminal.printer, which several terminals may share.
+
     On se place dans le schema du lieu pour lire le Terminal. C'est ce qui rend une
     imprimante d'un AUTRE lieu introuvable, et donc la connexion impossible : la table des
     terminaux n'existe que dans le schema de son lieu.
 
     Renvoie Faux quand :
     - l'utilisateur n'est pas un terminal (un humain en session admin, par exemple) ;
-    - son terminal n'a pas d'imprimante ;
-    - l'imprimante demandee n'est pas la sienne ;
+    - l'imprimante demandee n'est pas integree a ce terminal ;
     - l'identifiant demande n'est pas un UUID valide.
 
     :param tenant: le lieu (Customers.Client), resolu depuis le nom de domaine
@@ -210,9 +261,6 @@ def imprimante_appartient_au_terminal(tenant, user, printer_uuid):
         if terminal is None:
             return False
 
-        if terminal.printer_id is None:
-            return False
-
         try:
             identifiant_demande = UUID(str(printer_uuid))
         except (ValueError, AttributeError, TypeError):
@@ -220,7 +268,9 @@ def imprimante_appartient_au_terminal(tenant, user, printer_uuid):
             # / The URL identifier is not a UUID: malformed request.
             return False
 
-        return terminal.printer_id == identifiant_demande
+        return Printer.objects.filter(
+            pk=identifiant_demande, host=terminal
+        ).exists()
 
 
 class PrinterConsumer(AsyncWebsocketConsumer):
@@ -358,6 +408,85 @@ class PrinterConsumer(AsyncWebsocketConsumer):
                 }
             )
         )
+
+
+class ImpressionReseauConsumer(AsyncWebsocketConsumer):
+    """
+    Porte les tickets des imprimantes du reseau local jusqu'a la tablette.
+    / Carries local network printers' tickets to the tablet.
+
+    LOCALISATION : wsocket/consumers.py
+
+    FLUX :
+    1. La tablette ouvre ws/impression-reseau/
+       (laboutik/static/js/impressionReseauLocal.js).
+    2. Le consumer rejoint le group de CE terminal.
+    3. laboutik/printing/reseau_local.py y envoie les octets d'un ticket.
+    4. La tablette les envoie a l'imprimante. En cas d'echec, elle repond
+       {"type": "echec_d_impression", ...}, et cette caisse est alertee.
+
+    L'adresse ne contient aucun identifiant : le terminal est lu sur la session. Une
+    tablette ne peut donc pas demander les tickets d'une autre.
+    / The URL holds no identifier: the terminal comes from the session.
+    """
+
+    async def connect(self):
+        tenant = self.scope.get("tenant")
+        self.terminal_uuid = await database_sync_to_async(uuid_du_terminal_connecte)(
+            tenant, self.scope.get("user")
+        )
+        if not self.terminal_uuid:
+            logger.warning("[WS] Impression reseau refusee : pas un terminal du lieu")
+            await self.close()
+            return
+
+        self.schema_name = tenant.schema_name
+        self.group_name = nom_du_groupe_d_impression_du_terminal(
+            self.schema_name, self.terminal_uuid
+        )
+        await self.channel_layer.group_add(self.group_name, self.channel_name)
+        await self.accept()
+
+    async def disconnect(self, close_code):
+        # Une connexion refusee n'a pas de group. / A refused connection has no group.
+        if hasattr(self, "group_name"):
+            await self.channel_layer.group_discard(self.group_name, self.channel_name)
+
+    async def receive(self, text_data):
+        """
+        La tablette signale un ticket qui n'est pas sorti.
+        / The tablet reports a ticket that did not print.
+        """
+        try:
+            message = json.loads(text_data)
+        except (json.JSONDecodeError, TypeError):
+            return
+        if not isinstance(message, dict):
+            return
+        if message.get("type") != "echec_d_impression":
+            return
+
+        nom_de_l_imprimante = str(message.get("nom_de_l_imprimante", ""))[:100]
+        nom_de_la_table = str(message.get("nom_de_la_table", ""))[:100]
+        logger.error(
+            f"[PRINT] Reseau local, ticket non imprime — "
+            f"printer={nom_de_l_imprimante} terminal={self.terminal_uuid} "
+            f"erreur={str(message.get('erreur', ''))[:200]}"
+        )
+
+        await database_sync_to_async(alerter_l_ecran)(
+            self.schema_name,
+            identifiant_de_l_ecran(self.scope.get("session")),
+            [nom_de_l_imprimante],
+            nom_de_la_table=nom_de_la_table,
+        )
+
+    async def impression_reseau(self, event):
+        """
+        Le type "impression.reseau" du group devient cette methode.
+        / The group's "impression.reseau" type maps to this method.
+        """
+        await self.send(text_data=json.dumps(event["travail"]))
 
 
 # --- TerminalConsumer (kiosk, CHANTIER-02 Task 02B) ---

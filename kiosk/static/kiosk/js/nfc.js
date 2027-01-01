@@ -1,13 +1,9 @@
-// https://github.com/nerdy-harry/phonegap-nfc-api31?tab=readme-ov-file#nfcshowsettings
-
 let NfcReader = class {
   constructor() {
     this.modeNfc = ''
     this.uuidConnexion = null
     this.socket = null
     this.socketPort = 3000
-    this.intervalIDVerifApiCordova = null
-    this.cordovaLecture = false
     // Cartes du simulateur (mode DEMO), posees par kiosk/templates/kiosk/base.html.
     // Ce sont les memes que la caisse et la tireuse.
     // / Simulator cards (DEMO), set by base.html. Same as the POS and the tap.
@@ -45,18 +41,30 @@ let NfcReader = class {
     }
   }
 
-  listenCordovaNfc() {
-    console.log('-> listenCordovaNfc,', new Date())
-    try {
-      nfc.addTagDiscoveredListener((nfcEvent) => {
-        let tag = nfcEvent.tag
-        if (this.cordovaLecture === true) {
-          this.verificationTagId(nfc.bytesToHexString(tag.id), this.uuidConnexion)
-        }
-      })
-      clearInterval(this.intervalIDVerifApiCordova)
-    } catch (error) {
-      console.log('-> listenCordovaNfc :', error)
+  /**
+   * Lit les cartes avec le plugin Android, jusqu'a la fin de la lecture demandee.
+   * / Reads cards with the Android plugin, until the requested read ends.
+   *
+   * `nfcPlugin` vient de l'application LaBoutik (cordova-plugin-nfc-reader) : c'est le
+   * meme plugin que pour la caisse (laboutik/static/js/nfc.js).
+   * Un appel a startListening() rend UNE carte, puis le plugin arrete d'ecouter. Une carte
+   * refusee (numero trop long, par exemple) relance donc l'ecoute : la borne n'a personne
+   * pour le faire a la main.
+   * stopListening() fait echouer l'appel en attente : la boucle s'arrete.
+   * / One startListening() call returns ONE card. A rejected card restarts the read.
+   *
+   * @param {string} uuidDeLaLecture - la lecture demandee ; une nouvelle lecture ou un
+   *   arret change this.uuidConnexion, et cette boucle s'arrete
+   */
+  async lireLesCartesAvecLePluginAndroid(uuidDeLaLecture) {
+    while (this.uuidConnexion === uuidDeLaLecture) {
+      try {
+        const resultat = await nfcPlugin.startListening()
+        this.verificationTagId(resultat.tagId, uuidDeLaLecture)
+      } catch (erreur) {
+        console.log('-> lecture NFC Android arretee :', erreur)
+        return
+      }
     }
   }
 
@@ -246,10 +254,13 @@ let NfcReader = class {
 
     // cordova
     if (mode === 'NFCMC') {
-      this.cordovaLecture = true
-      this.intervalIDVerifApiCordova = setInterval(() => {
-        this.listenCordovaNfc()
-      }, 500)
+      // Les plugins n'existent qu'apres « deviceready ». Si l'evenement est deja passe,
+      // Cordova appelle la fonction tout de suite.
+      // / Plugins exist only after "deviceready"; Cordova replays it if already fired.
+      const uuidDeLaLecture = this.uuidConnexion
+      document.addEventListener('deviceready', () => {
+        this.lireLesCartesAvecLePluginAndroid(uuidDeLaLecture)
+      }, { once: true })
     }
   }
 
@@ -331,8 +342,11 @@ let NfcReader = class {
 
     // cordova
     if (modeNfc === 'NFCMC') {
-      this.cordovaLecture = false
-      clearInterval(this.intervalIDVerifApiCordova)
+      // Un arret demande avant « deviceready » : le plugin n'existe pas encore, et rien
+      // n'est a arreter. / Stopped before "deviceready": no plugin yet, nothing to stop.
+      if (typeof nfcPlugin !== 'undefined') {
+        nfcPlugin.stopListening()
+      }
     }
 
     this.uuidConnexion = null

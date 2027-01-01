@@ -15,7 +15,8 @@ FLUX :
 BACKENDS enregistres :
 - SC (Sunmi Cloud) : HTTPS HMAC vers l'API Sunmi Cloud
 - SI (Sunmi Inner) : JSON via WebSocket (channel layer Redis)
-- LN (Sunmi LAN) : HTTP POST direct sur l'IP de l'imprimante
+- LN (Sunmi, reseau local) : protocole HTTP de Sunmi, envoye par la tablette
+- EP (ESC/POS, reseau local) : Epson et compatibles, envoye par la tablette
 - MK (Mock) : ASCII pretty-print dans la console Celery (dev/test)
 """
 import logging
@@ -26,6 +27,7 @@ from laboutik.printing.mock import MockBackend
 from laboutik.printing.sunmi_cloud import SunmiCloudBackend
 from laboutik.printing.sunmi_inner import SunmiInnerBackend
 from laboutik.printing.sunmi_lan import SunmiLanBackend
+from laboutik.printing.escpos_reseau import EscposReseauBackend
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,7 @@ BACKENDS = {
     'SC': SunmiCloudBackend,
     'SI': SunmiInnerBackend,
     'LN': SunmiLanBackend,
+    'EP': EscposReseauBackend,
     'MK': MockBackend,
 }
 

@@ -174,6 +174,27 @@ def test_la_liste_produits_ne_propose_aucune_recharge(tenant):
         assert produits_proposes.exists()
 
 
+@pytest.mark.django_db
+def test_la_liste_produits_ne_propose_aucun_article_pour_tireuse(tenant):
+    """Un article pour tireuse connectée se vend à la tireuse : il n'est pas proposé
+    dans un point de vente. Un article de caisse, lui, est proposé (témoin).
+    / A connected-tap item is not offered in a POS; a POS item is (control)."""
+    from BaseBillet.models import Product
+
+    with tenant_context(tenant):
+        article_de_tireuse = Product.objects.create(
+            name="[test_admin_type] Blonde", categorie_article=Product.FUT
+        )
+        article_de_caisse = Product.objects.create(
+            name="[test_admin_type] Chips", methode_caisse=Product.VENTE
+        )
+
+        produits_proposes = PointDeVenteForm().fields["products"].queryset
+
+        assert not produits_proposes.filter(pk=article_de_tireuse.pk).exists()
+        assert produits_proposes.filter(pk=article_de_caisse.pk).exists()
+
+
 def test_choisir_restaurant_dans_l_admin_enregistre_le_type(admin_client, tenant):
     """Le gestionnaire choisit « Restaurant » dans l'admin : le type est enregistré.
     Les cases « Service direct » et « Accepte les commandes » ne sont pas affichées.

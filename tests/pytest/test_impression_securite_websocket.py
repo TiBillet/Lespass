@@ -8,13 +8,8 @@ CE QUE CES TESTS PROTEGENT :
 Le canal `ws/printer/<uuid>/` transporte le CONTENU des tickets clients — noms, montants,
 articles. Un abonne indesirable les lit en clair.
 
-Avant ce chantier, PrinterConsumer.connect() ne verifiait que « l'utilisateur est
-authentifie ». N'importe quel compte pouvait donc rejoindre le canal de n'importe quelle
-imprimante — y compris celle d'un AUTRE lieu, puisque le canal Redis ne portait pas le nom
-du lieu et que Redis est partage par tous.
-
-Desormais, deux verrous :
-1. seul le terminal PROPRIETAIRE de l'imprimante peut s'abonner
+Deux verrous :
+1. seule la tablette qui PORTE l'imprimante (Printer.host) peut s'abonner
    (imprimante_appartient_au_terminal) ;
 2. le canal Redis porte le nom du lieu (nom_du_groupe_websocket).
 
@@ -34,15 +29,18 @@ from laboutik.models import Printer, Terminal
 from laboutik.printing.base import nom_du_groupe_websocket
 from wsocket.consumers import imprimante_appartient_au_terminal
 
+pytestmark = pytest.mark.impression
+
 
 @pytest.fixture
 def tenant_lespass():
     return TenantClient.objects.get(schema_name='lespass')
 
 
-def _creer_terminal(nom_du_terminal, printer=None):
+def _creer_terminal(nom_du_terminal, imprimante_integree=None):
     """
-    Cree un TermUser et son Terminal. A appeler DANS un tenant_context.
+    Cree un TermUser et son Terminal, qui porte l'imprimante donnee (Printer.host).
+    A appeler DANS un tenant_context.
     / Creates a TermUser and its Terminal. Call INSIDE a tenant_context.
     """
     email_synthetique = f"{uuid.uuid4()}@terminals.local"
@@ -55,8 +53,10 @@ def _creer_terminal(nom_du_terminal, printer=None):
     terminal = Terminal.objects.create(
         name=nom_du_terminal,
         term_user=term_user,
-        printer=printer,
     )
+    if imprimante_integree is not None:
+        imprimante_integree.host = terminal
+        imprimante_integree.save()
     return term_user, terminal
 
 
@@ -87,7 +87,7 @@ def test_le_terminal_proprietaire_peut_ecouter_son_imprimante(tenant_lespass):
 def test_un_terminal_ne_peut_pas_ecouter_l_imprimante_d_un_autre(tenant_lespass):
     """
     Un terminal ne peut PAS ecouter le canal d'une imprimante qui n'est pas la sienne.
-    Sans ce verrou, la caisse du bar lisait les tickets de la caisse d'a cote.
+    Sans ce verrou, la caisse du bar lirait les tickets de la caisse d'a cote.
     / A terminal CANNOT listen to a printer that is not its own.
     """
     with tenant_context(tenant_lespass):
@@ -108,10 +108,33 @@ def test_un_terminal_ne_peut_pas_ecouter_l_imprimante_d_un_autre(tenant_lespass)
 
 
 @pytest.mark.django_db
+def test_y_sortir_ses_tickets_ne_donne_pas_le_droit_d_ecouter(tenant_lespass):
+    """
+    Une caisse qui envoie ses tickets sur l'imprimante d'une autre tablette
+    (Terminal.printer) n'ecoute pas son canal : sinon le ticket sortirait deux fois.
+    / Sending tickets to another tablet's printer does not allow listening to it.
+    """
+    with tenant_context(tenant_lespass):
+        imprimante = Printer.objects.create(
+            name="Imprimante de la borne", printer_type=Printer.SUNMI_INNER,
+        )
+        _creer_terminal("Borne", imprimante)
+        user_de_la_caisse, caisse = _creer_terminal("Caisse")
+        caisse.printer = imprimante
+        caisse.save()
+
+        autorise = imprimante_appartient_au_terminal(
+            tenant_lespass, user_de_la_caisse, imprimante.uuid,
+        )
+
+    assert autorise is False
+
+
+@pytest.mark.django_db
 def test_un_humain_authentifie_ne_peut_pas_ecouter_une_imprimante(tenant_lespass):
     """
     Un compte humain authentifie n'est pas un terminal : il n'a rien a faire sur ce canal.
-    C'est le trou principal que ce chantier referme — avant, « authentifie » suffisait.
+    Etre authentifie ne suffit pas.
     / An authenticated human account is not a terminal: it has no business on this channel.
     """
     with tenant_context(tenant_lespass):

@@ -3,6 +3,7 @@ clear \
 && cordova platform remove android \
 && cordova plugin add /cordova_local_plugins/cordova-plugin-connectivity \
 && cordova plugin add /cordova_local_plugins/cordova-plugin-sunmi-printer \
+&& cordova plugin add /cordova_local_plugins/cordova-plugin-imprimante-reseau \
 && cordova plugin add /cordova_local_plugins/cordova-plugin-nfc-reader \
 && cordova plugin add cordova-plugin-device \
 && cordova plugin add cordova-plugin-networkinterface \

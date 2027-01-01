@@ -456,7 +456,7 @@ msgstr "Tireuses"
 
 #: Administration/admin/dashboard.py:825 BaseBillet/models.py:1932
 msgid "Keg products"
-msgstr "Produits fûts"
+msgstr "Articles pour tireuses connectées"
 
 #: Administration/admin/dashboard.py:840
 msgid "Historique des tirages"
@@ -3396,7 +3396,7 @@ msgstr ""
 
 #: Administration/admin/products.py:2845 BaseBillet/models.py:1436
 msgid "Keg (connected tap)"
-msgstr "Fût (tireuse connectée)"
+msgstr "Article pour tireuse connectée"
 
 #: Administration/admin/products.py:2857
 msgid "— Aucune palette —"
@@ -10262,7 +10262,7 @@ msgstr "Produit de caisse"
 
 #: BaseBillet/models.py:1931
 msgid "Keg product"
-msgstr "Produit de fût"
+msgstr "Article pour tireuse connectée"
 
 #: BaseBillet/models.py:1938
 msgid "Coupon name"

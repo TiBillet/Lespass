@@ -33,8 +33,9 @@ def _modele_de_la_fiche_admin(objet):
     """
     Le modèle dont l'admin affiche la fiche de cet objet. INDISPENSABLE : l'admin
     range l'historique par type de fiche (le proxy, pas la table). Un article de
-    caisse s'ouvre dans « Articles de caisse » (POSProduct), un fût dans « Fûts »
-    (FutProduct) : écrire au nom de Product le rendrait invisible.
+    caisse s'ouvre dans « Articles de caisse » (POSProduct), un fût dans « Articles
+    pour tireuses connectées » (FutProduct) : écrire au nom de Product le rendrait
+    invisible.
     / The model whose admin page shows this object (history is per proxy).
     """
     if isinstance(objet, Product):
