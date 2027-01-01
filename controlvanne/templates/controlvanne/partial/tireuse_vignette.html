@@ -35,7 +35,7 @@ Variables attendues :
   <div class="vignette__tete">
     <div>
       <div class="vignette__nom-tireuse">{{ bec.nom_tireuse }}</div>
-      <h2 class="vignette__biere">{% if bec.fut_actif %}{{ bec.liquid_label }}{% else %}{% translate "Aucun fût branché" %}{% endif %}</h2>
+      <h2 class="vignette__biere">{% if bec.fut_actif %}{{ bec.liquid_label }}{% else %}{% translate "Aucun article sur cette tireuse" %}{% endif %}</h2>
     </div>
     <span class="vignette__etat" aria-live="polite" data-testid="kiosk-tap-state">
       <span class="vignette__etat-veille">{% translate "En attente" %}</span>
@@ -70,7 +70,7 @@ Variables attendues :
   {% if not bec.reservoir_illimite %}
     <div class="niveau-fut" data-testid="kiosk-tap-keg-level">
       <div class="niveau-fut__libelle">
-        <span>{% translate "Fût" %}</span>
+        <span>{% translate "Réservoir" %}</span>
         <span data-champ="niveau-fut">{% widthratio bec.reservoir_ml bec.reservoir_max_ml 100 %}&nbsp;%</span>
       </div>
       <div class="niveau-fut__piste" aria-hidden="true">

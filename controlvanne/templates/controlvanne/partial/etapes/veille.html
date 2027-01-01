@@ -16,7 +16,7 @@ Sources des données (fût actif = Product, admin : Fûts) :
 - étiquette   : fut_actif.img
 - brasserie   : fut_actif.short_description
 - prix        : 25 cl, 50 cl et 1 L (partial biere_liste_prix.html)
-Sans fût actif : écran « Aucun fût branché » à la place de la fiche.
+Sans fût actif : écran « Aucun article sur cette tireuse » à la place de la fiche.
 
 Variable attendue : {{ bec }} — instance de TireuseBec
 {% endcomment %}
@@ -27,7 +27,7 @@ Variable attendue : {{ bec }} — instance de TireuseBec
     {# / No keg on tap: no beer sheet, no invitation to badge #}
     <div class="screen screen--center" data-testid="tireuse-sans-fut">
       <div class="done">
-        <h1 class="screen__title">{% translate "Aucun fût branché" %}</h1>
+        <h1 class="screen__title">{% translate "Aucun article sur cette tireuse" %}</h1>
         <p class="done__balance">{% translate "Cette tireuse est indisponible pour le moment." %}</p>
       </div>
     </div>

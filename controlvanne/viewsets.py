@@ -919,11 +919,11 @@ class TireuseViewSet(viewsets.ViewSet):
 
         prix_litre = tireuse.prix_litre
         if prix_litre <= 0:
-            _push_refus(tireuse, gettext("Prix non configuré pour ce fût."))
+            _push_refus(tireuse, gettext("Prix non configuré pour cet article."))
             return Response(
                 {
                     "authorized": False,
-                    "message": "No price configured for the active keg.",
+                    "message": "No price configured for the active item.",
                 }
             )
 
@@ -939,11 +939,11 @@ class TireuseViewSet(viewsets.ViewSet):
             reservoir_disponible = float(tireuse.reservoir_ml)
 
         if not tireuse.reservoir_illimite and reservoir_disponible <= 0:
-            _push_refus(tireuse, gettext("Fût vide."))
+            _push_refus(tireuse, gettext("Réservoir vide."))
             return Response(
                 {
                     "authorized": False,
-                    "message": "Empty keg.",
+                    "message": "Empty reservoir.",
                 }
             )
 

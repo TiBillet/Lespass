@@ -326,7 +326,7 @@ class TireuseBec(models.Model):
                 # Jauge approximative plutôt qu'une erreur sur l'écran, mais tracée
                 # / Approximate gauge rather than a screen error, but logged
                 logger.warning(
-                    f"Volume max du fût illisible pour la tireuse {self.pk}",
+                    f"Volume max du réservoir illisible pour la tireuse {self.pk}",
                     exc_info=True,
                 )
         return float(self.reservoir_ml) if self.reservoir_ml else 1.0

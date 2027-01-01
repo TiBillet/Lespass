@@ -659,7 +659,7 @@ def decompter_les_consommations_des_tireuses(lieu):
         f"{nombres['sessions_de_tireuse']} sessions, "
         f"{ecrire_une_plage_de_dates(sessions, 'started_at')}",
         f"volume servi : {volume_total_en_ml / 1000:.2f} L, par {nombre_de_cartes} cartes",
-        "Les tireuses, leurs fûts et leur réglage restent.",
+        "Les tireuses, leurs articles et leur réglage restent.",
     ]
     return {
         "nombres": nombres,

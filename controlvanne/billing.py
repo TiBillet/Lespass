@@ -952,7 +952,7 @@ def enregistrer_tirage_offert(session, tireuse, volume_ml, ip="0.0.0.0"):
     if prix_obj is None or not prix_obj.prix:
         logger.warning(
             f"Tirage offert sans tarif au litre (tireuse={tireuse.nom_tireuse}, "
-            f"fût={produit.name}, volume={float(volume_ml):.0f} ml) : fût décrémenté, "
+            f"article={produit.name}, volume={float(volume_ml):.0f} ml) : réservoir décrémenté, "
             f"aucune vente enregistrée."
         )
         return None

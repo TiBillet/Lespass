@@ -164,7 +164,7 @@ def tireusebec_pre_save(sender, instance, **kwargs):
             # On ne bloque pas l'enregistrement de la tireuse, mais on garde une trace
             # / Do not block the tap save, but keep a trace
             logger.warning(
-                f"Réservoir non initialisé pour la tireuse {instance.pk} (fût changé)",
+                f"Réservoir non initialisé pour la tireuse {instance.pk} (article changé)",
                 exc_info=True,
             )
 
