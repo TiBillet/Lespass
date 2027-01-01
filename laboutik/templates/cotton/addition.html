@@ -151,6 +151,9 @@
 		{# / Announced bill total: filled out-of-band. Voir _refus_si_l_addition_a_change.      #}
 		<input type="hidden" id="addition-total-attendu" name="total_attendu_addition" value="" />
 		<input type="number" id="addition-given-sum" name="given_sum" value="" />
+		{# Commentaire de la vente : ecrit par commentaire.js, vide par additionReset().    #}
+		{# Lu par lire_le_commentaire_du_panier (views.py). / The sale's comment.          #}
+		<input type="hidden" id="addition-commentaire" name="commentaire" value="" />
 		<input type="text" id="addition-moyen-complement" name="moyen_complement" value="" />
 		{# Recharges ajoutees a l'ecran « client identifie » : lignes repid- posees par le  #}
 		{# serveur (swap hors bande, hx_display_type_payment.html), videes par le JS en     #}

@@ -136,7 +136,11 @@ from fedow_core.models import Asset  # noqa: E402
 from fedow_core.services import AssetService  # noqa: E402
 from fedow_public.models import AssetFedowPublic  # noqa: E402
 from inventaire.models import Stock, UniteStock  # noqa: E402
-from laboutik.models import LaboutikConfiguration, PointDeVente  # noqa: E402
+from laboutik.models import (  # noqa: E402
+    EnvoiEnPreparation,
+    LaboutikConfiguration,
+    PointDeVente,
+)
 
 # Adresses de la caisse (laboutik/urls.py). Le détail d'une vente s'ouvre par
 # l'uuid de la vente : DEBUT_DE_L_URL_DU_DETAIL_D_UNE_VENTE + uuid + "/".
@@ -1149,6 +1153,42 @@ class TestEcransVentesSurLesVentes(FastTenantTestCase):
         self.assertEqual(len(self._numeros_affiches(contenu)), 4)
         self.assertEqual(
             compteur_avec_quatre_ventes.nombre_de_requetes,
+            compteur_avec_une_vente.nombre_de_requetes,
+        )
+
+    def test_liste_des_ventes_nombre_de_requetes_constant_avec_des_commandes(self):
+        """
+        Une vente, puis cinq, chacune avec un envoi en préparation : la liste montre
+        chaque numéro de commande, avec le même nombre de requêtes SQL.
+        / One sale, then five, each with a preparation send: same query count.
+        """
+        jour_de_service = timezone.localdate()
+
+        def vendre_une_pinte_avec_un_envoi(numero_du_jour):
+            EnvoiEnPreparation.objects.create(
+                uuid_de_l_envoi=uuid_module.uuid4(),
+                jour_de_service=jour_de_service,
+                numero_du_jour=numero_du_jour,
+                vente=self._vendre_une_pinte_en_especes(),
+            )
+
+        vendre_une_pinte_avec_un_envoi(1)
+        compteur_avec_une_vente = CompteurDeRequetesSql()
+        with connection.execute_wrapper(compteur_avec_une_vente):
+            self._lire_la_liste_des_ventes()
+
+        for numero_du_jour in range(2, 6):
+            vendre_une_pinte_avec_un_envoi(numero_du_jour)
+        compteur_avec_cinq_ventes = CompteurDeRequetesSql()
+        with connection.execute_wrapper(compteur_avec_cinq_ventes):
+            contenu = self._lire_la_liste_des_ventes()
+
+        self.assertEqual(
+            textes_des_elements(contenu, "vente-commande"),
+            ["Commande 5", "Commande 4", "Commande 3", "Commande 2", "Commande 1"],
+        )
+        self.assertEqual(
+            compteur_avec_cinq_ventes.nombre_de_requetes,
             compteur_avec_une_vente.nombre_de_requetes,
         )
 

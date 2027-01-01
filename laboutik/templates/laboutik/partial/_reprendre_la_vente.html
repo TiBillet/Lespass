@@ -9,7 +9,7 @@ LU PAR : static/js/addition.js:additionReprendreLaVente(), au chargement.
 
 CONTEXTE : vente_a_reprendre (views.py:point_de_vente, quand l'URL porte
 ?reprendre=<uuid> : la vente en pause est lue, ses lignes preparees, puis elle est
-supprimee) : {lignes, noms_ecartes}. Absent sinon.
+supprimee) : {lignes, noms_ecartes, commentaire}. Absent sinon.
 Si la vente n'existe plus (reprise par une autre caisse, ou supprimee) :
 {deja_reprise: True}, et seul un bandeau le signale.
 Chaque ligne porte ce que le panier attend d'un clic sur une tuile (data-*).
@@ -30,7 +30,7 @@ Un article qui n'est plus vendable sur ce point de vente est signale, pas remis.
     </button>
   </div>
 {% elif vente_a_reprendre %}
-  <template id="vente-a-reprendre" data-devise="{{ currency_data.symbol }}" data-testid="vente-a-reprendre">
+  <template id="vente-a-reprendre" data-devise="{{ currency_data.symbol }}" data-commentaire="{{ vente_a_reprendre.commentaire }}" data-testid="vente-a-reprendre">
     {% for ligne in vente_a_reprendre.lignes %}
       <span data-line-id="{{ ligne.line_id }}"
             data-uuid="{{ ligne.uuid }}"

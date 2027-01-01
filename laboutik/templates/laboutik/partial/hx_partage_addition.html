@@ -71,7 +71,7 @@ Les data-testid sont lus par les tests : ne pas les renommer.
           hx-post="{% url 'laboutik-partage-payer_une_part' %}"
           hx-target="#messages"
           hx-swap="outerHTML"
-          {% if not id_table and not uuid_addition %}hx-include="#addition-form input[name^='repid-']"{% endif %}>
+          hx-include="#addition-form input[name='commentaire']{% if not id_table and not uuid_addition %}, #addition-form input[name^='repid-']{% endif %}">
       <input type="hidden" name="uuid_pv" value="{{ uuid_pv }}">
       <input type="hidden" name="type_app" value="{{ type_app }}">
       <input type="hidden" name="id_table" value="{{ id_table }}">
@@ -356,8 +356,8 @@ Les data-testid sont lus par les tests : ne pas les renommer.
       })
 
       {% if message.vider_le_panier %}
-      // Service direct : le panier de la caisse est devenu l'addition
-      // / Direct service: the POS cart has become the bill
+      // Après une part payée : la caisse oublie le panier et son commentaire
+      // / After a paid part: the POS forgets the cart and its comment
       if (typeof manageReset === 'function') {
         manageReset()
       }

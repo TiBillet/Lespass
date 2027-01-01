@@ -195,12 +195,20 @@ def test_le_ticket_de_commande_porte_son_numero_et_le_nom_de_qui_l_a_pris():
             SimpleNamespace(name="CUISINE"),
             numero_du_jour=12,
             nom_de_qui_a_pris_la_commande="Camille",
+            numero_de_vente=1873,
+            commentaire="bipper 7",
         )
 
     texte_escpos = build_escpos_from_ticket_data(576, ticket).decode("utf-8", "replace")
     textes_de_la_sunmi = [
         commande.get("value") for commande in ticket_data_to_json_commands(ticket)
     ]
-    for ligne_attendue in ("Commande n° 12", "Pris par Camille"):
+    lignes_attendues = (
+        "Commande n° 12",
+        "Commentaire : bipper 7",
+        "Vente n° 1873",
+        "Pris par Camille",
+    )
+    for ligne_attendue in lignes_attendues:
         assert ligne_attendue in texte_escpos
         assert ligne_attendue in textes_de_la_sunmi

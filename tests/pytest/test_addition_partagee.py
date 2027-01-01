@@ -12,6 +12,7 @@ CE QUI EST COUVERT / WHAT IS COVERED :
 - La derniere part : la vente est encaissee, la table liberee.
 - Le service direct : la 1re part cree l'addition sans table ; la caisse rouvre son
   partage seulement avec ?partage=<uuid> (bouton Reprendre de l'ecran Ventes).
+- Le bon de preparation : au comptoir, la 1re part l'envoie ; les suivantes, non.
 - Les gardes : payer() refuse une addition en cours de partage ; la cloture la liste dans son alerte.
 - La tuile « Partager » de l'ecran des moyens de paiement.
 
@@ -27,6 +28,7 @@ import django
 
 django.setup()
 
+import logging
 import uuid as uuid_module
 from decimal import Decimal
 from unittest import mock
@@ -48,9 +50,14 @@ from BaseBillet.models import (
 from BaseBillet.models_vente import PartDesArticles, Reglement, Vente
 from BaseBillet.services_vente import EgaliteDeVenteRompue
 from laboutik.models import (
+    EnvoiEnPreparation,
+    ImprimanteDeCategorie,
     PointDeVente,
+    Printer,
+    ResponsableCaisse,
     Table,
 )
+from laboutik.printing.tasks import imprimer_commande
 from laboutik.services_addition_partagee import (
     articles_du_partage_de_la_vente,
     cle_d_article,
@@ -59,6 +66,7 @@ from laboutik.services_table import (
     resume_de_l_addition,
     vente_de_l_addition_de_la_table,
 )
+from tests.pytest.test_impression_scenarios import TicketsSortis
 
 
 class TestAdditionPartagee(FastTenantTestCase):
@@ -685,6 +693,285 @@ class TestAdditionPartagee(FastTenantTestCase):
             LigneArticle.objects.filter(vente=vente).values_list("status", flat=True)
         )
         self.assertEqual(statuts_des_lignes, {LigneArticle.VALID})
+
+    # ------------------------------------------------------------------ #
+    #  Le bon de preparation / The preparation ticket
+    # ------------------------------------------------------------------ #
+
+    def _brancher_la_cuisine(self, point_de_vente):
+        """Les articles de ce point de vente partent en cuisine. Les tickets sortent tout
+        de suite de l'imprimante Mock ; le test les lit dans `self.tickets`.
+        / This point of sale's items go to the kitchen; tickets land in `self.tickets`."""
+        self.cuisine = Printer.objects.create(
+            name="CUISINE", printer_type=Printer.MOCK
+        )
+        ImprimanteDeCategorie.objects.create(
+            printer=self.cuisine,
+            categorie=self.categorie,
+            point_de_vente=point_de_vente,
+        )
+
+        self.tickets = TicketsSortis()
+        journal_du_mock = logging.getLogger("laboutik.printing.mock")
+        niveau_habituel = journal_du_mock.level
+        journal_du_mock.setLevel(logging.INFO)
+        journal_du_mock.addHandler(self.tickets)
+        self.addCleanup(journal_du_mock.setLevel, niveau_habituel)
+        self.addCleanup(journal_du_mock.removeHandler, self.tickets)
+
+        def imprimer_tout_de_suite(*args, **kwargs):
+            resultat = imprimer_commande.apply(args=args, kwargs=kwargs)
+            connection.set_tenant(self.tenant)
+            return resultat
+
+        remplacement = mock.patch.object(
+            imprimer_commande, "delay", side_effect=imprimer_tout_de_suite
+        )
+        remplacement.start()
+        self.addCleanup(remplacement.stop)
+
+    def _part_au_comptoir(self, facon, moyen, reste_annonce, **champs):
+        """Une part au comptoir, et ce qui part apres le commit.
+        / A counter part, and what runs after the commit."""
+        with self.captureOnCommitCallbacks(execute=True):
+            return self._payer_une_part(
+                facon, moyen, reste_annonce, avec_table=False, **champs
+            )
+
+    def test_le_bon_part_a_la_premiere_part_et_pas_aux_suivantes(self):
+        """2 burgers : 10 €, puis 5 €, puis le reste. Un seul bon, a la 1re part.
+        / 2 burgers: 10 €, then 5 €, then the rest. One ticket, at the 1st part."""
+        self._brancher_la_cuisine(self.comptoir)
+
+        premiere_reponse = self._part_au_comptoir(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        vente = Vente.objects.get(statut=Vente.Statut.EN_ATTENTE)
+        envoi = EnvoiEnPreparation.objects.get()
+        self.assertEqual(envoi.vente, vente)
+        self.assertEqual(
+            envoi.uuid_de_l_envoi, LigneArticle.objects.get().uuid_transaction
+        )
+        html_de_la_premiere_part = premiere_reponse.content.decode()
+        self.assertIn("Part payée : 10,00\u00a0€ en", html_de_la_premiere_part)
+        self.assertIn(". Commande n° 1.</span>", html_de_la_premiere_part)
+        (ticket,) = self.tickets.de(self.cuisine)
+        self.assertIn("2 x Burger test partage", ticket)
+
+        deuxieme_reponse = self._part_au_comptoir(
+            "montant", "espece", 1800, montant=500, uuid_addition=str(vente.uuid)
+        )
+        html_de_la_deuxieme_part = deuxieme_reponse.content.decode()
+        self.assertIn("Part payée : 5,00\u00a0€ en", html_de_la_deuxieme_part)
+        self.assertNotIn("Commande n°", html_de_la_deuxieme_part)
+
+        derniere_reponse = self._part_au_comptoir(
+            "reste", "carte_bancaire", 1300, uuid_addition=str(vente.uuid)
+        )
+        html_de_la_derniere_part = derniere_reponse.content.decode()
+        self.assertIn(
+            'data-testid="paiement-succes-commande"', html_de_la_derniere_part
+        )
+        self.assertIn("Commande n° 1", html_de_la_derniere_part)
+        self.assertIn("Envoyée : CUISINE", html_de_la_derniere_part)
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.REGLEE)
+        self.assertEqual(EnvoiEnPreparation.objects.get(), envoi)
+        self.assertEqual(len(self.tickets.textes), 1)
+
+    def test_offrir_le_reste_au_comptoir_montre_la_commande(self):
+        """Une part de 10 €, puis le mode gerant offre les 18 € restants : l'ecran de
+        fin montre la commande partie a la 1re part.
+        / A 10 € part, then a manager offers the rest: the order is shown."""
+        self._brancher_la_cuisine(self.comptoir)
+        ResponsableCaisse.objects.filter(user=self.caissier).update(edit_mode=True)
+        self._part_au_comptoir(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+        vente = Vente.objects.get()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            reponse = self.client_http.post(
+                "/laboutik/partage/offrir_le_reste/",
+                data={
+                    "uuid_pv": str(self.comptoir.uuid),
+                    "type_app": "unknown",
+                    "id_table": "",
+                    "uuid_addition": str(vente.uuid),
+                    "reste_annonce_centimes": "1800",
+                    "cle_idempotence_paiement": str(uuid_module.uuid4()),
+                },
+            )
+
+        html = reponse.content.decode()
+        self.assertEqual(reponse.status_code, 200, html[:500])
+        vente.refresh_from_db()
+        self.assertEqual(vente.statut, Vente.Statut.REGLEE)
+        self.assertIn('data-testid="paiement-succes-commande"', html)
+        self.assertIn("Commande n° 1", html)
+        self.assertEqual(len(self.tickets.textes), 1)
+
+    def test_la_premiere_part_signale_une_imprimante_desactivee(self):
+        """Le bon ne sort pas : le caissier le sait des la 1re part.
+        / The ticket does not print: the cashier knows at the 1st part."""
+        self._brancher_la_cuisine(self.comptoir)
+        self.cuisine.active = False
+        self.cuisine.save()
+
+        reponse = self._part_au_comptoir(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        self.assertIn(
+            "Commande n° 1. Aucun ticket pour : CUISINE (imprimante désactivée).",
+            reponse.content.decode(),
+        )
+        self.assertEqual(self.tickets.textes, [])
+
+    def test_le_bon_de_la_premiere_part_n_a_pas_de_numero_de_vente(self):
+        """La vente recoit son numero a la derniere part : le bon part avant.
+        / The sale gets its number at the last part, after the ticket."""
+        self._brancher_la_cuisine(self.comptoir)
+
+        self._part_au_comptoir(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        (ticket,) = self.tickets.de(self.cuisine)
+        self.assertIn("Commande n° 1", ticket)
+        self.assertNotIn("Vente n°", ticket)
+
+    def test_une_premiere_part_qui_solde_tout_envoie_un_seul_bon(self):
+        """La 1re part paie les 28 € : un bon, avec le numero de vente, et l'ecran de
+        succes a la place du message.
+        / The 1st part pays it all: one ticket, with the sale number, success screen."""
+        self._brancher_la_cuisine(self.comptoir)
+
+        reponse = self._part_au_comptoir(
+            "reste",
+            "espece",
+            2800,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        html = reponse.content.decode()
+        self.assertEqual(reponse.status_code, 200, html[:500])
+        self.assertIn('data-testid="paiement-succes"', html)
+        self.assertIn('data-testid="paiement-succes-commande"', html)
+        self.assertIn("Envoyée : CUISINE", html)
+        self.assertNotIn("Part payée", html)
+        vente = Vente.objects.get()
+        self.assertEqual(vente.statut, Vente.Statut.REGLEE)
+        self.assertEqual(EnvoiEnPreparation.objects.get().vente, vente)
+        (ticket,) = self.tickets.de(self.cuisine)
+        self.assertIn(f"Vente n° {vente.numero}", ticket)
+        self.assertIn("Commande n° 1", ticket)
+
+    def test_une_premiere_part_sans_article_a_preparer_n_envoie_rien(self):
+        """La cuisine sert la salle, pas le comptoir : le message garde son texte seul.
+        / The kitchen serves the room, not the counter: the message stays as is."""
+        self._brancher_la_cuisine(self.salle)
+
+        reponse = self._part_au_comptoir(
+            "montant",
+            "espece",
+            2800,
+            montant=1000,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        html = reponse.content.decode()
+        self.assertIn("Part payée : 10,00\u00a0€ en", html)
+        self.assertNotIn("Commande n°", html)
+        self.assertEqual(EnvoiEnPreparation.objects.count(), 0)
+        self.assertEqual(self.tickets.textes, [])
+
+    def test_une_premiere_part_refusee_n_envoie_rien(self):
+        """Le reste annonce est faux : refus, et rien n'est ecrit.
+        / The announced remainder is wrong: refused, nothing is written."""
+        self._brancher_la_cuisine(self.comptoir)
+
+        reponse = self._part_au_comptoir(
+            "montant",
+            "espece",
+            3000,
+            montant=1000,
+            panier=[(self.burger, self.prix_du_burger, 2)],
+        )
+
+        self.assertEqual(reponse.status_code, 400)
+        self.assertFalse(Vente.objects.exists())
+        self.assertEqual(EnvoiEnPreparation.objects.count(), 0)
+        self.assertEqual(self.tickets.textes, [])
+
+    def test_une_premiere_part_rejouee_n_envoie_qu_un_bon(self):
+        """Double appui : la meme cle deux fois. / Double tap: the same key twice."""
+        self._brancher_la_cuisine(self.comptoir)
+        cle_de_la_part = uuid_module.uuid4()
+
+        for _appui in range(2):
+            self._part_au_comptoir(
+                "montant",
+                "espece",
+                2800,
+                montant=1000,
+                cle=cle_de_la_part,
+                panier=[(self.burger, self.prix_du_burger, 2)],
+            )
+
+        self.assertEqual(Vente.objects.count(), 1)
+        self.assertEqual(Reglement.objects.count(), 1)
+        self.assertEqual(EnvoiEnPreparation.objects.count(), 1)
+        self.assertEqual(len(self.tickets.textes), 1)
+
+    def test_une_part_sur_une_table_n_envoie_rien_de_nouveau(self):
+        """Le bon de la table est parti avec la commande. Ses parts n'envoient rien.
+        / The table's ticket left with the order. Its parts send nothing."""
+        self._brancher_la_cuisine(self.salle)
+        with self.captureOnCommitCallbacks(execute=True):
+            commande = self.client_http.post(
+                "/laboutik/commande/envoyer_en_preparation/",
+                data={
+                    "uuid_pv": str(self.salle.uuid),
+                    "id_table": str(self.table.uuid),
+                    "type_app": "unknown",
+                    f"repid-{self.burger.uuid}--{self.prix_du_burger.uuid}": "2",
+                },
+            )
+        self.assertEqual(commande.status_code, 200, commande.content.decode()[:500])
+        envoi_de_la_table = EnvoiEnPreparation.objects.get()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            reponse = self._payer_une_part("montant", "espece", 2800, montant=1000)
+            derniere_reponse = self._payer_une_part("reste", "carte_bancaire", 1800)
+
+        html = reponse.content.decode()
+        self.assertIn("Part payée : 10,00\u00a0€ en", html)
+        self.assertNotIn("Commande n°", html)
+        html_de_la_derniere_part = derniere_reponse.content.decode()
+        self.assertIn('data-testid="paiement-succes"', html_de_la_derniere_part)
+        self.assertNotIn("paiement-succes-commande", html_de_la_derniere_part)
+        envoi_de_la_table.vente.refresh_from_db()
+        self.assertEqual(envoi_de_la_table.vente.statut, Vente.Statut.REGLEE)
+        self.assertEqual(EnvoiEnPreparation.objects.get(), envoi_de_la_table)
+        self.assertEqual(len(self.tickets.textes), 1)
 
     # ------------------------------------------------------------------ #
     #  Gardes / Guards

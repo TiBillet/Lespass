@@ -182,15 +182,15 @@ class TestSynchronisationTvaCategorie(FastTenantTestCase):
         self.soda_a_vingt.refresh_from_db()
         assert self.soda_a_vingt.tva == self.tva_normale
 
-    def test_l_aide_de_la_tva_d_un_article_ne_promet_plus_l_heritage(self):
-        """Fiche d'un article de caisse : l'aide dit que la vente prend la TVA de
-        l'article, sinon celle du lieu (jamais celle de la categorie).
-        / POS item page: help text no longer promises category inheritance."""
+    def test_l_aide_de_la_tva_d_un_article_explique_la_reprise(self):
+        """Fiche d'un article de caisse : l'aide dit d'où vient la TVA d'un article
+        enregistré sans TVA (sa catégorie, sinon le lieu), et cite le bouton.
+        / POS item page: the help text says where an empty VAT comes from."""
         from Administration.admin.products import POSProductForm
 
         formulaire = POSProductForm(instance=self.jus_sans_tva)
 
         aide = str(formulaire.fields["tva"].help_text)
-        assert "Même TVA que la catégorie" not in aide
+        assert "prend la TVA de sa catégorie" in aide
         assert "TVA par défaut du lieu" in aide
         assert "Synchroniser la TVA" in aide

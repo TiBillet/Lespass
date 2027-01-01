@@ -82,7 +82,7 @@ def ventes_en_pause_du_lieu():
     )
 
 
-def ouvrir_la_vente_en_pause(point_de_vente, operateur):
+def ouvrir_la_vente_en_pause(point_de_vente, operateur, commentaire=""):
     """
     Ouvre la vente d'une pause : une Vente EN_ATTENTE, sans table.
     / Opens a pause's sale: a pending sale without a table.
@@ -95,6 +95,7 @@ def ouvrir_la_vente_en_pause(point_de_vente, operateur):
 
     :param point_de_vente: `PointDeVente` de la caisse
     :param operateur: l'utilisateur de la caisse, ou None
+    :param commentaire: commentaire du panier (prénom, bipper, consigne), ou ""
     :return: la `Vente` ouverte
     """
     return ouvrir_vente(
@@ -102,6 +103,7 @@ def ouvrir_la_vente_en_pause(point_de_vente, operateur):
         nature=Vente.Nature.VENTE,
         point_de_vente=point_de_vente,
         operateur=operateur,
+        commentaire=commentaire,
     )
 
 
@@ -126,7 +128,7 @@ def ventes_en_pause():
     reprise, la caisse recalcule les prix du moment.
     / The total is the one at pause time; prices are recomputed on resume.
 
-    :return: liste de dicts (vente, heure, point_de_vente, nombre_d_articles,
+    :return: liste de dicts (vente, heure, point_de_vente, commentaire, nombre_d_articles,
              total_centimes, articles : liste de dicts nom, quantite, total_centimes)
     """
     ventes = []
@@ -152,6 +154,7 @@ def ventes_en_pause():
                 "vente": vente,
                 "heure": vente.datetime_creation,
                 "point_de_vente": vente.point_de_vente,
+                "commentaire": vente.commentaire,
                 "nombre_d_articles": nombre_d_articles,
                 "total_centimes": total_en_centimes,
                 "articles": articles,
@@ -240,8 +243,9 @@ def lignes_pour_reprendre(vente, tarifs_vendables):
 
 def reprendre_la_vente_en_pause(uuid_de_la_vente, point_de_vente, tarifs_vendables):
     """
-    Reprend une vente en pause : lit ses lignes, puis l'efface. Une seule fois.
-    / Resumes a paused sale: reads its lines, then deletes it. Only once.
+    Reprend une vente en pause : lit ses lignes et son commentaire, puis l'efface. Une
+    seule fois.
+    / Resumes a paused sale: reads its lines and comment, then deletes it. Only once.
 
     LOCALISATION : laboutik/services_ventes_en_pause.py
 
@@ -260,7 +264,7 @@ def reprendre_la_vente_en_pause(uuid_de_la_vente, point_de_vente, tarifs_vendabl
     :param uuid_de_la_vente: uuid de la `Vente` en pause (str)
     :param point_de_vente: `PointDeVente` de la caisse
     :param tarifs_vendables: QuerySet des tarifs que la caisse vend
-    :return: tuple (lignes, noms_ecartes), ou None si la vente n'est plus en pause
+    :return: tuple (lignes, noms_ecartes, commentaire), ou None si la vente n'est plus en pause
     """
     with transaction.atomic():
         vente_a_reprendre = _vente_en_pause_verrouillee(
@@ -271,8 +275,9 @@ def reprendre_la_vente_en_pause(uuid_de_la_vente, point_de_vente, tarifs_vendabl
         lignes_reprises, noms_ecartes = lignes_pour_reprendre(
             vente_a_reprendre, tarifs_vendables
         )
+        commentaire = vente_a_reprendre.commentaire
         _effacer_la_vente_en_pause(vente_a_reprendre)
-    return lignes_reprises, noms_ecartes
+    return lignes_reprises, noms_ecartes, commentaire
 
 
 def _vente_en_pause_verrouillee(uuid_de_la_vente, point_de_vente=None):

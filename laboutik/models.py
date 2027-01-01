@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from solo.models import SingletonModel
 
 from AuthBillet.models import TibilletUser
-from BaseBillet.models import CategorieProduct, Price, Product
+from BaseBillet.models import CategorieProduct, Price, Product, Vente
 from QrcodeCashless.models import CarteCashless
 from root_billet.utils import fernet_encrypt, fernet_decrypt
 
@@ -983,6 +983,18 @@ class PointDeVente(models.Model):
         help_text=_("Hide this point of sale from the selection screen."),
     )
 
+    # Le double du bon sort sur l'imprimante du terminal qui a pris la commande, en plus
+    # des bons de preparation. Vaut pour une commande de table et pour une vente directe.
+    # / A copy of the ticket, on the printer of the terminal that took the order.
+    imprimer_le_bon_sur_le_terminal = models.BooleanField(
+        default=False,
+        verbose_name=_("Imprimer aussi le bon sur le terminal"),
+        help_text=_(
+            "Quand une commande part en préparation, le terminal qui l'a prise imprime "
+            "un double avec tous les articles."
+        ),
+    )
+
     # Code du journal comptable des ventes de ce point de vente (colonne `JournalCode`
     # du FEC). Lettres majuscules seules : un code de journal reste simple pour tout
     # logiciel comptable qui importe le FEC. Le code est de toute façon nettoyé à
@@ -1043,18 +1055,18 @@ class ImprimanteDeCategorie(models.Model):
 
     LOCALISATION : laboutik/models.py
 
-    Regle du mode restaurant :
+    Regle, la meme pour les tables et pour les ventes directes :
     - Une ligne existe pour (categorie, point de vente) : les articles de cette categorie,
-      commandes depuis ce point de vente, partent en preparation. Leur ticket sort sur
-      cette imprimante.
+      pris depuis ce point de vente, partent en preparation. Leur ticket sort sur cette
+      imprimante : a l'envoi pour une table, au paiement pour une vente directe.
     - Aucune ligne : les articles ne partent pas en preparation (ex : boissons servies au bar).
 
     Deux points de vente peuvent donc envoyer la meme categorie sur deux imprimantes
     differentes. Le point de vente d'un article est celui de sa ligne de vente
     (`LigneArticle.point_de_vente`).
 
-    Lu par / Read by : laboutik/services_table.py (preparation attendue ou non),
-    laboutik/printing/tasks.py:imprimer_commande (decoupage des tickets).
+    Lu par / Read by : laboutik/services_table.py (preparation attendue ou non, et
+    decoupage des tickets : articles_par_imprimante_de_preparation).
     Edite depuis / Edited from : la fiche d'une imprimante (Administration/admin/laboutik.py).
     """
     uuid = models.UUIDField(
@@ -1071,7 +1083,9 @@ class ImprimanteDeCategorie(models.Model):
         on_delete=models.CASCADE,
         related_name="imprimantes_de_categorie",
         verbose_name=_("Point de vente"),
-        help_text=_("Les commandes de table saisies depuis ce point de vente."),
+        help_text=_(
+            "Les commandes prises depuis ce point de vente : tables et ventes directes."
+        ),
     )
     printer = models.ForeignKey(
         Printer,
@@ -1103,6 +1117,12 @@ class ImprimanteDeCategorie(models.Model):
 # --- Envoi en preparation ---
 # / Order sent to preparation
 
+# Un commentaire tient sur une ou deux lignes du bon. Le champ de la caisse a la meme
+# limite (partial/_fenetre_commentaire.html).
+# / A comment fits on one or two lines of the ticket. The register field has the same limit.
+LONGUEUR_MAXIMALE_DU_COMMENTAIRE = 60
+
+
 class EnvoiEnPreparation(models.Model):
     """
     Le numero du jour d'un envoi en preparation, et la personne qui l'a pris.
@@ -1114,7 +1134,13 @@ class EnvoiEnPreparation(models.Model):
     meme sur tous les tickets de l'envoi (cuisine, bar...), et reste le meme quand on
     reimprime. Il repart a 1 chaque jour de service.
     Ecrit par / Written by : laboutik/services_table.py:enregistrer_l_envoi_en_preparation
-    Lu par / Read by : laboutik/printing/tasks.py:imprimer_commande
+    Lu par / Read by :
+    - laboutik/printing/tasks.py:imprimer_commande (numero et personne, sur le bon) ;
+    - laboutik/printing/formatters.py:formatter_double_du_terminal (le double) ;
+    - laboutik/views.py : _commande_de_l_ecran_de_fin (ecran « Paiement réussi »),
+      PaiementViewSet.reimprimer_bon et CommandeViewSet.reimprimer ;
+    - laboutik/affichage_des_ventes.py:numeros_de_commande_en_clair (listes et fiches
+      des ventes, a la caisse et dans l'admin).
     """
     uuid_de_l_envoi = models.UUIDField(
         primary_key=True, editable=False, verbose_name=_("Identifiant de l'envoi"),
@@ -1127,6 +1153,28 @@ class EnvoiEnPreparation(models.Model):
         blank=True, null=True,
         related_name="envois_en_preparation",
         verbose_name=_("Pris par"),
+    )
+    # La vente qui contient les lignes de l'envoi. Une table envoyee en plusieurs fois a
+    # donc plusieurs envois pour une seule vente. Vide : envoi enregistre sans vente
+    # connue, avant l'existence de ce champ.
+    # / The sale holding the send's lines. One sale may have several sends. Empty: send
+    # recorded without a known sale, before this field existed.
+    vente = models.ForeignKey(
+        Vente,
+        on_delete=models.CASCADE,
+        blank=True, null=True,
+        related_name="envois_en_preparation",
+        verbose_name=_("Vente"),
+    )
+    # Le commentaire de CET envoi. La vente d'une table porte ceux de tous ses envois
+    # (`Vente.commentaire`) : sans ce champ, le bon des desserts porterait aussi la
+    # consigne du plat.
+    # / THIS send's comment. A table's sale holds the comments of all its sends.
+    commentaire = models.CharField(
+        max_length=LONGUEUR_MAXIMALE_DU_COMMENTAIRE,
+        blank=True,
+        default="",
+        verbose_name=_("Commentaire"),
     )
 
     def __str__(self):

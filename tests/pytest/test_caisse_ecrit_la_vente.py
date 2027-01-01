@@ -767,6 +767,7 @@ def test_recharge_cadeau_offerte_en_totalite(lieu):
             "uuid_pv": str(point_de_vente.uuid),
             "tag_id": carte_du_client.tag_id,
             f"repid-{cle_de_panier(recharge_cadeau)}": "1",
+            "commentaire": "Sophie",
         },
     )
 
@@ -779,6 +780,9 @@ def test_recharge_cadeau_offerte_en_totalite(lieu):
     )
     vente = Vente.objects.get(pk=ligne_de_la_recharge.vente_id)
     assert vente.statut == Vente.Statut.REGLEE
+    assert vente.commentaire == "Sophie"
+    assert 'data-testid="paiement-succes-commentaire"' in reponse.content.decode()
+    assert "Sophie" in reponse.content.decode()
     article = seul_article_de_la_vente(vente)
     assert article.hors_chiffre_affaires is True
     assert article.total_catalogue == 1000
@@ -1084,6 +1088,7 @@ def test_retour_consigne_reprend_prix_et_tva_du_gobelet(lieu):
         autres_champs={
             "tag_id": carte_du_client.tag_id,
             "cle_idempotence_paiement": cle_d_idempotence,
+            "commentaire": "Sophie",
         },
     )
 
@@ -1102,6 +1107,9 @@ def test_retour_consigne_reprend_prix_et_tva_du_gobelet(lieu):
     assert vente.nature == Vente.Nature.AVOIR
     assert vente.vente_liee_id is None
     assert vente.statut == Vente.Statut.REGLEE
+    assert vente.commentaire == "Sophie"
+    assert 'data-testid="paiement-succes-commentaire"' in reponse.content.decode()
+    assert "Sophie" in reponse.content.decode()
 
     # L'article garde le tarif vendu du produit de retour (décision de l'orchestrateur,
     # SUIVI §4), avec le prix et le taux du gobelet.

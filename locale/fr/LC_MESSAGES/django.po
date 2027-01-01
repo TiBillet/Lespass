@@ -3126,8 +3126,8 @@ msgid "Subscription or membership"
 msgstr "Adhésion ou abonnement"
 
 #: Administration/admin/products.py:1208
-msgid "Un fut"
-msgstr "Un fût"
+msgid "Article pour tireuse connectée"
+msgstr "Article pour tireuse connectée"
 
 #: Administration/admin/products.py:1211 Administration/admin/products.py:1969
 #: Administration/admin/products.py:2067 Administration/admin/products.py:2124
@@ -3454,8 +3454,8 @@ msgid "Image affichée sur l'écran de la tireuse et en caisse."
 msgstr ""
 
 #: Administration/admin/products.py:2930
-msgid "Couleur principale lié au fût"
-msgstr ""
+msgid "Couleur principale de l'article"
+msgstr "Couleur principale de l'article"
 
 #: Administration/admin/products.py:2931
 msgid "Couleur principale sur l'écran kiosk de la tireuse."
@@ -7271,7 +7271,7 @@ msgstr "optionnel"
 msgid ""
 "Désactiver le suivi du stock ? Les ventes ne seront plus décomptées et la "
 "caisse n’affichera plus le stock. Le journal est conservé. Sur la tireuse, "
-"le tirage continue sur la réserve en cours ; au prochain changement de fût, "
+"le tirage continue sur la réserve en cours ; au prochain changement d’article, "
 "le réservoir repartira à 0."
 msgstr ""
 
@@ -18882,11 +18882,11 @@ msgstr ""
 
 #: controlvanne/models.py:151
 msgid "Active keg"
-msgstr "Fût actif"
+msgstr "Article branché"
 
 #: controlvanne/models.py:153
 msgid "Product of type FUT currently on this tap."
-msgstr "Produit de type FUT actuellement sur cette tireuse."
+msgstr "Article pour tireuse connectée branché sur cette tireuse."
 
 #: controlvanne/models.py:165
 msgid "Flow meter"
@@ -18942,7 +18942,7 @@ msgstr "Réservoir illimité"
 
 #: controlvanne/models.py:232
 msgid "If checked, the empty-keg check is bypassed (no volume tracking)."
-msgstr "Si coché, le contrôle de fût vide est ignoré (pas de suivi de volume)."
+msgstr "Si coché, le contrôle de réservoir vide est ignoré (pas de suivi de volume)."
 
 #: controlvanne/models.py:238
 msgid "Remaining volume"
@@ -18960,10 +18960,14 @@ msgstr ""
 msgid "Étalonnage demandé le"
 msgstr "Étalonnage demandé le"
 
+#: controlvanne/templates/controlvanne/partial/tireuse_vignette.html:73
+msgid "Réservoir"
+msgstr "Réservoir"
+
 #: controlvanne/models.py:369
 #: controlvanne/templates/controlvanne/partial/tireuse_vignette.html:73
 msgid "Fût"
-msgstr ""
+msgstr "Article pour tireuse connectée"
 
 #: controlvanne/models.py:373
 msgid "Texte affiché"
@@ -19298,8 +19302,8 @@ msgstr "Une vente sera comptabilisée avec un moyen de paiement offert."
 
 #: controlvanne/templates/controlvanne/partial/etapes/veille.html:30
 #: controlvanne/templates/controlvanne/partial/tireuse_vignette.html:38
-msgid "Aucun fût branché"
-msgstr ""
+msgid "Aucun article sur cette tireuse"
+msgstr "Aucun article sur cette tireuse"
 
 #: controlvanne/templates/controlvanne/partial/etapes/veille.html:31
 msgid "Cette tireuse est indisponible pour le moment."
@@ -19507,12 +19511,12 @@ msgid "Cashless non configuré pour ce lieu."
 msgstr ""
 
 #: controlvanne/viewsets.py:922
-msgid "Prix non configuré pour ce fût."
-msgstr ""
+msgid "Prix non configuré pour cet article."
+msgstr "Prix non configuré pour cet article."
 
 #: controlvanne/viewsets.py:942
-msgid "Fût vide."
-msgstr ""
+msgid "Réservoir vide."
+msgstr "Réservoir vide."
 
 #: controlvanne/viewsets.py:955
 msgid "Solde insuffisant."

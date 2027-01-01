@@ -226,6 +226,24 @@ class Vente(models.Model):
         ),
     )
 
+    # Le commentaire écrit par le caissier dans le panier : un prénom, un numéro de
+    # bipper, une consigne. Une table a une ligne par envoi en préparation. Posé avant
+    # l'encaissement : une vente réglée ne se modifie plus.
+    # Un prénom est une donnée personnelle. Le commentaire n'entre donc ni dans
+    # l'empreinte, ni dans l'archive, ni dans les exports : on peut l'effacer en base
+    # sans casser la chaîne des ventes.
+    # / The cashier's comment: a first name, a pager number, an instruction. One line
+    # per send for a table. Personal data: kept out of the fingerprint, the archive and
+    # the exports, so that it can be erased without breaking the sales chain.
+    commentaire = models.TextField(
+        blank=True,
+        default="",
+        verbose_name=_("Commentaire"),
+        help_text=_(
+            "Écrit par le caissier : un prénom, un numéro de bipper, une consigne."
+        ),
+    )
+
     # Clé anti double clic : une même clé = une seule vente.
     # / Anti double-click key: one key = one sale.
     idempotency_key = models.CharField(

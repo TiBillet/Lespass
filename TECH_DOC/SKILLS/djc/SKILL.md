@@ -1235,7 +1235,12 @@ Ce qui a change dans la page de doc, en une ou deux phrases, pour un lieu qui la
      relecture). Une image = `{"_type": "image", "alt": ..., "asset": {"url": <url du media>,
      "_ref": <id du media>}}` apres `media upload`.
    - Ne jamais changer le **slug** d'une page (les liens de l'admin et des CHANGELOG y pointent).
-   - Ecrire avec les **mots de l'ecran** (libelles reels de l'interface, en gras).
+   - Ecrire avec les **mots de l'ecran** (libelles reels de l'interface, entre guillemets « »).
+   - **Pas de gras dans les textes de la doc, et jamais de tiret cadratin (—).** Les deux font
+     « ecrit par une IA » : la doc doit sonner humaine. A la place du gras : un titre, une liste
+     ou une phrase plus claire. A la place du tiret : une virgule, deux-points, des parentheses
+     ou un point. Sur une page existante, ne nettoyer que les passages qu'on modifie, sauf si le
+     mainteneur demande toute la page.
    - Verifier la page publiee dans le navigateur (titres, images en 200).
    - Le CHANGELOG dit ce qui a change dans la doc, et ce qui reste a refaire (captures perimees).
 

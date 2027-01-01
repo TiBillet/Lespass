@@ -8,9 +8,10 @@ Vues : CaisseViewSet.detail_vente, et PaiementViewSet.corriger_moyen_paiement qu
 re-rend apres une correction (avec le message `correction_faite`). Contexte ecrit par
 `_contexte_du_detail_d_une_vente` (laboutik/views.py) ; les montants arrivent deja
 ecrits a la francaise : aucun calcul ici.
-Contenu : en-tete (numero, nature, statut, date, point de vente), articles
+Contenu : en-tete (numero, commandes, nature, statut, date, point de vente, commentaire), articles
 (quantite reelle, prix unitaire, part offerte, total), reglements (moyen, monnaie,
-montant), vente liee et ventes derivees, puis les actions (re-imprimer, un bouton
+montant), vente liee et ventes derivees, puis les actions (re-imprimer le ticket,
+reimprimer le bon de preparation si la vente en a un, un bouton
 « Corriger » par moyen corrigeable qui a encore de l'argent dans les reglements nets
 de la vente). Chaque bouton transmet une ligne de la vente (pour retrouver la vente)
 et le moyen corrige ; son formulaire se charge dans la zone de ce moyen
@@ -27,6 +28,9 @@ et le moyen corrige ; son formulaire se charge dans la zone de ce moyen
         <div class="ventes-detail-info-item" data-testid="detail-numero">
             {% if vente.nature == "AVOIR" %}{% translate "Avoir n°" %}{% else %}{% translate "Vente n°" %}{% endif %} {{ vente.numero|default:"—" }}
         </div>
+        {% if commande %}
+        <div class="ventes-detail-info-item" data-testid="vente-commande">{{ commande }}</div>
+        {% endif %}
         <div class="ventes-detail-info-item">
             <span class="ventes-badge-nature ventes-badge-nature-{{ vente.nature }}" data-testid="detail-nature">{{ badge_de_la_nature }}</span>
         </div>
@@ -42,6 +46,13 @@ et le moyen corrige ; son formulaire se charge dans la zone de ce moyen
         <div class="ventes-detail-info-item">
             <span class="material-symbols-outlined" aria-hidden="true">storefront</span>
             {{ nom_pv }}
+        </div>
+        {% endif %}
+        {# Une table a une ligne par envoi en preparation / One line per send for a table #}
+        {% if vente.commentaire %}
+        <div class="ventes-detail-info-item" data-testid="detail-commentaire">
+            <span>{% translate "Commentaire :" %}</span>
+            <span>{{ vente.commentaire|linebreaksbr }}</span>
         </div>
         {% endif %}
     </div>
@@ -144,6 +155,20 @@ et le moyen corrige ; son formulaire se charge dans la zone de ce moyen
                 data-testid="btn-reimprimer">
             <span class="material-symbols-outlined" aria-hidden="true">print</span>
             {% translate "Ré-imprimer" %}
+        </button>
+        {% endif %}
+        {% if commande %}
+        {# Relance les bons de preparation. Meme zone de message que « Ré-imprimer ». #}
+        {# / Prints the preparation tickets again, same feedback zone. #}
+        <button class="ventes-btn-action"
+                hx-post="{% url 'laboutik-paiement-reimprimer_bon' %}"
+                hx-target="#reimpression-{{ vente.uuid }}"
+                hx-swap="innerHTML"
+                hx-vals='{"uuid_vente": "{{ vente.uuid }}"}'
+                data-loading-disable
+                data-testid="btn-reimprimer-bon">
+            <span class="material-symbols-outlined" aria-hidden="true">receipt_long</span>
+            {% translate "Réimprimer le bon" %}
         </button>
         {% endif %}
         {% for bouton in boutons_de_correction %}

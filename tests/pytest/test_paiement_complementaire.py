@@ -44,8 +44,10 @@ from BaseBillet.models import (
 from QrcodeCashless.models import CarteCashless
 from fedow_core.models import Asset, Token
 from fedow_core.services import AssetService, WalletService
-from BaseBillet.models_vente import Reglement
-from laboutik.models import PointDeVente
+from BaseBillet.models_vente import Reglement, Vente
+from laboutik.models import (
+    EnvoiEnPreparation, ImprimanteDeCategorie, PointDeVente, Printer,
+)
 from fabriques_responsable_caisse import (
     creer_un_responsable_de_caisse,
     ouvrir_la_caisse_en_session,
@@ -197,6 +199,7 @@ class TestPaiementComplementaire(FastTenantTestCase):
         prix_centimes = int(round(self.prix.prix * 100))
         data = {
             'uuid_pv': str(self.pv.uuid),
+            'commentaire': 'bipper 7',
             'moyen_paiement': 'nfc',
             'total': str(prix_centimes * quantite),
             'given_sum': '0',
@@ -211,6 +214,7 @@ class TestPaiementComplementaire(FastTenantTestCase):
         / POST payer_complementaire moyen_complement=nfc (2nd card)."""
         data = {
             'uuid_pv': str(self.pv.uuid),
+            'commentaire': 'bipper 7',
             'moyen_complement': 'nfc',
             'tag_id': tag_id_carte2,
             'tag_id_carte1': tag_id_carte1,
@@ -320,6 +324,7 @@ class TestPaiementComplementaire(FastTenantTestCase):
         / POST payer_complementaire moyen_complement=espece (given_sum in cents)."""
         data = {
             'uuid_pv': str(self.pv.uuid),
+            'commentaire': 'bipper 7',
             'moyen_complement': 'espece',
             'tag_id_carte1': tag_id_carte1,
             'cascade_carte1': cascade_carte1,
@@ -896,3 +901,115 @@ class TestPaiementComplementaire(FastTenantTestCase):
         ).count() == 0
         assert WalletService.obtenir_solde(self.wallet1, self.asset_tlf) == 600
         assert WalletService.obtenir_solde(self.wallet2, self.asset_tlf) == 800
+
+    # ------------------------------------------------------------------ #
+    #  Le bon de preparation part quand la vente est encaissee
+    #  The preparation ticket leaves when the sale is settled
+    # ------------------------------------------------------------------ #
+
+    def _brancher_une_imprimante_de_preparation(self):
+        """Les vins de ce point de vente partent en preparation.
+        / This point of sale's wines go to preparation."""
+        imprimante = Printer.objects.create(name='CAVE', printer_type=Printer.MOCK)
+        ImprimanteDeCategorie.objects.create(
+            printer=imprimante, categorie=self.categorie, point_de_vente=self.pv,
+        )
+
+    def _verifier_un_seul_envoi(self, tache_d_impression, reponse):
+        """Un envoi, relie a la vente encaissee, et une seule demande d'impression.
+        L'ecran de fin dit le numero de la commande et l'imprimante.
+        / One send, linked to the settled sale, and one print request. The success
+        screen shows the order number and the printer."""
+        envoi = EnvoiEnPreparation.objects.get()
+        assert envoi.vente == Reglement.objects.first().vente
+        assert envoi.vente.statut == Vente.Statut.REGLEE
+        assert envoi.vente.commentaire == 'bipper 7'
+        assert envoi.commentaire == 'bipper 7'
+        tache_d_impression.delay.assert_called_once()
+        assert tache_d_impression.delay.call_args.args == (
+            str(envoi.uuid_de_l_envoi), self.tenant.schema_name,
+        )
+        contenu = reponse.content.decode()
+        assert 'data-testid="paiement-succes-commande"' in contenu
+        assert f'Commande n° {envoi.numero_du_jour}' in contenu
+        assert 'Envoyée : CAVE' in contenu
+        assert 'data-testid="paiement-succes-commentaire"' in contenu
+        assert 'bipper 7' in contenu
+
+    def test_carte_suffisante_envoie_un_bon(self):
+        """1 vin (5 €), la carte a 6 €. / 1 wine (5 €), the card holds 6 €."""
+        self._brancher_une_imprimante_de_preparation()
+
+        with (
+            mock.patch('laboutik.views.FedowConfig') as MockConfig,
+            mock.patch('laboutik.views.FedowAPI'),
+            mock.patch('laboutik.views.imprimer_commande') as tache_d_impression,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            MockConfig.get_solo.return_value.can_fedow.return_value = False
+            reponse = self._post_payer_nfc(tag_id=self.carte1.tag_id, quantite=1)
+
+        assert reponse.status_code == 200
+        self._verifier_un_seul_envoi(tache_d_impression, reponse)
+
+    def test_carte_insuffisante_envoie_le_bon_apres_les_especes(self):
+        """Rien ne part sur l'ecran « reste a payer ». Un bon part apres les especes.
+        / Nothing leaves on the remainder screen; one ticket after the cash."""
+        self._brancher_une_imprimante_de_preparation()
+
+        with (
+            mock.patch('laboutik.views.FedowConfig') as MockConfig,
+            mock.patch('laboutik.views.FedowAPI'),
+            mock.patch('laboutik.views.imprimer_commande') as tache_d_impression,
+        ):
+            MockConfig.get_solo.return_value.can_fedow.return_value = False
+
+            with self.captureOnCommitCallbacks(execute=True):
+                reponse1 = self._post_payer_nfc(tag_id=self.carte1.tag_id, quantite=3)
+            contenu1 = reponse1.content.decode()
+            assert 'data-testid="complement-paiement"' in contenu1
+            assert EnvoiEnPreparation.objects.count() == 0
+            tache_d_impression.delay.assert_not_called()
+
+            with self.captureOnCommitCallbacks(execute=True):
+                reponse2 = self._post_complementaire_espece(
+                    tag_id_carte1=self.carte1.tag_id,
+                    cascade_carte1=_extraire_hidden(contenu1, 'cascade_carte1'),
+                    total_nfc_carte1=_extraire_hidden(contenu1, 'total_nfc_carte1'),
+                    quantite=3,
+                )
+
+        assert reponse2.status_code == 200
+        self._verifier_un_seul_envoi(tache_d_impression, reponse2)
+
+    def test_carte_insuffisante_envoie_le_bon_apres_la_2e_carte(self):
+        """Rien ne part avant la 2e carte. Un seul bon part apres son debit.
+        / Nothing leaves before the 2nd card; one ticket after its debit."""
+        self._brancher_une_imprimante_de_preparation()
+        Token.objects.filter(wallet=self.wallet2, asset=self.asset_tlf).update(value=900)
+
+        with (
+            mock.patch('laboutik.views.FedowConfig') as MockConfig,
+            mock.patch('laboutik.views.FedowAPI'),
+            mock.patch('laboutik.views.imprimer_commande') as tache_d_impression,
+        ):
+            MockConfig.get_solo.return_value.can_fedow.return_value = False
+
+            with self.captureOnCommitCallbacks(execute=True):
+                reponse1 = self._post_payer_nfc(tag_id=self.carte1.tag_id, quantite=3)
+            contenu1 = reponse1.content.decode()
+            assert 'data-testid="complement-paiement"' in contenu1
+            assert EnvoiEnPreparation.objects.count() == 0
+            tache_d_impression.delay.assert_not_called()
+
+            with self.captureOnCommitCallbacks(execute=True):
+                reponse2 = self._post_complementaire_nfc(
+                    tag_id_carte2=self.carte2.tag_id,
+                    tag_id_carte1=self.carte1.tag_id,
+                    cascade_carte1=_extraire_hidden(contenu1, 'cascade_carte1'),
+                    total_nfc_carte1=_extraire_hidden(contenu1, 'total_nfc_carte1'),
+                    quantite=3,
+                )
+
+        assert reponse2.status_code == 200
+        self._verifier_un_seul_envoi(tache_d_impression, reponse2)

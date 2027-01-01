@@ -68,7 +68,7 @@ Lancer / Run : make test ARGS="tests/pytest/test_admin_vente.py"
 """
 
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -119,7 +119,7 @@ from fabriques_panier import (
     taches_celery_enregistrees,
 )
 from fabriques_vente import creer_tarif_vendu, verifier_egalites
-from laboutik.models import LaboutikConfiguration, PointDeVente
+from laboutik.models import EnvoiEnPreparation, LaboutikConfiguration, PointDeVente
 from QrcodeCashless.models import CarteCashless
 from test_caracterisation_annulations import (
     acheter_des_billets_payes_par_stripe,
@@ -581,6 +581,86 @@ def test_liste_des_ventes_nombre_de_requetes_constant(lieu):
     assert requetes_pour_trois == requetes_pour_une
 
 
+def envoyer_en_preparation(vente, numero_du_jour):
+    """
+    Un envoi en préparation de cette vente. Le jour de service est ancien : les
+    numéros du jour de la base de dev ne gênent pas.
+    / A preparation send of this sale, on an old service day (shared dev database).
+    """
+    return EnvoiEnPreparation.objects.create(
+        uuid_de_l_envoi=uuid.uuid4(),
+        jour_de_service=date(2001, 1, 1),
+        numero_du_jour=numero_du_jour,
+        vente=vente,
+    )
+
+
+def test_la_commande_est_dans_la_liste_et_dans_la_fiche(lieu):
+    """
+    Une vente avec deux envois montre « Commandes 41, 42 » dans la liste et dans sa
+    fiche. Une vente sans envoi montre un tiret.
+    / A sale with two sends shows both numbers in the list and on its page.
+    """
+    client_de_l_admin = client_de_l_admin_du_lieu(lieu)
+    acheteur = creer_utilisateur()
+    vente_avec_commandes = vendre_une_biere(acheteur, PaymentMethod.CASH)
+    envoyer_en_preparation(vente_avec_commandes, 42)
+    envoyer_en_preparation(vente_avec_commandes, 41)
+    vente_sans_commande = vendre_une_biere(acheteur, PaymentMethod.CASH)
+
+    liste, ventes_affichees = ventes_de_la_liste(client_de_l_admin, q=acheteur.email)
+    fiche = client_de_l_admin.get(adresse_de_la_fiche(vente_avec_commandes))
+
+    with translation.override(liste.wsgi_request.LANGUAGE_CODE):
+        texte_attendu = gettext("Commandes %(numeros)s") % {"numeros": "41, 42"}
+        admin_des_ventes = staff_admin_site._registry[Vente]
+        textes_par_vente = {}
+        for vente in ventes_affichees:
+            textes_par_vente[vente.pk] = admin_des_ventes.commande_affichee(vente)
+    assert "commande_affichee" in liste.context["cl"].list_display
+    assert textes_par_vente == {
+        vente_avec_commandes.pk: texte_attendu,
+        vente_sans_commande.pk: "—",
+    }
+    assert texte_attendu in texte_de_la_page(liste)
+    assert fiche.status_code == 200
+    assert texte_attendu in texte_de_la_page(fiche)
+
+
+def test_liste_des_ventes_nombre_de_requetes_constant_avec_des_commandes(lieu):
+    """
+    La liste coûte le même nombre de requêtes pour 1 vente et pour 5, quand chacune a
+    un envoi en préparation.
+    / Same number of queries for 1 and 5 sales, each with a preparation send.
+    """
+    client_de_l_admin = client_de_l_admin_du_lieu(lieu)
+    client_d_une_vente = creer_utilisateur()
+    client_de_cinq_ventes = creer_utilisateur()
+    point_de_vente = creer_un_point_de_vente()
+    envoyer_en_preparation(
+        vendre_trois_jus_en_deux_parts(client_d_une_vente, point_de_vente), 1
+    )
+    for numero_du_jour in range(2, 7):
+        envoyer_en_preparation(
+            vendre_trois_jus_en_deux_parts(client_de_cinq_ventes, point_de_vente),
+            numero_du_jour,
+        )
+    # Un premier passage remplit les caches : il ne compte pas.
+    # / A first pass fills the caches: it does not count.
+    requetes_de_la_liste_des_ventes(client_de_l_admin, client_d_une_vente.email)
+
+    requetes_pour_une, ventes_une = requetes_de_la_liste_des_ventes(
+        client_de_l_admin, client_d_une_vente.email
+    )
+    requetes_pour_cinq, ventes_cinq = requetes_de_la_liste_des_ventes(
+        client_de_l_admin, client_de_cinq_ventes.email
+    )
+
+    assert ventes_une == 1
+    assert ventes_cinq == 5
+    assert requetes_pour_cinq == requetes_pour_une
+
+
 # --------------------------------------------------------------------------
 # La fiche
 # / The detail page
@@ -616,6 +696,27 @@ def test_admin_fiche_vente_articles_et_reglements(lieu):
         assert texte_attendu in page, texte_attendu
     assert 'data-testid="vente-integrite"' in page
     assert texte_integrite_ok in page
+
+
+def test_admin_fiche_vente_montre_le_commentaire_s_il_existe(lieu):
+    """
+    Le commentaire d'une table a une ligne par envoi : la fiche garde les retours à la
+    ligne. Une vente sans commentaire n'a pas ce champ.
+    / A table's comment has one line per send. No field without a comment.
+    """
+    client_de_l_admin = client_de_l_admin_du_lieu(lieu)
+    vente = vendre_une_biere(creer_utilisateur(), PaymentMethod.CASH)
+
+    fiche_sans_commentaire = client_de_l_admin.get(adresse_de_la_fiche(vente))
+    Vente.objects.filter(pk=vente.pk).update(commentaire="sans oignons\nbien cuit")
+    fiche_avec_commentaire = client_de_l_admin.get(adresse_de_la_fiche(vente))
+
+    assert fiche_sans_commentaire.status_code == 200
+    _titre, bloc_sans = fiche_sans_commentaire.context["adminform"].fieldsets[0]
+    _titre, bloc_avec = fiche_avec_commentaire.context["adminform"].fieldsets[0]
+    assert "commentaire_affiche" not in bloc_sans["fields"]
+    assert "commentaire_affiche" in bloc_avec["fields"]
+    assert "sans oignons<br>bien cuit" in fiche_avec_commentaire.content.decode()
 
 
 def test_admin_fiche_vente_integrite_ko_si_la_vente_est_alteree(lieu):

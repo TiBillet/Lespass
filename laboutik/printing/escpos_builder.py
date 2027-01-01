@@ -88,6 +88,23 @@ def build_escpos_from_ticket_data(dots_per_line, ticket_data):
         builder.appendText(numero_du_justificatif + "\n")
         builder.setPrintModes(bold=False, double_h=False, double_w=False)
 
+    # Le commentaire de la commande (bon de preparation) : un prenom, un bipper, une
+    # consigne. En gros, pour etre lu de loin en cuisine.
+    # / The order's comment (preparation ticket), in large type for the kitchen.
+    commentaire = header.get("commentaire", "")
+    if commentaire:
+        builder.setAlignment(ALIGN_CENTER)
+        builder.setPrintModes(bold=True, double_h=True, double_w=False)
+        builder.appendText(commentaire + "\n")
+        builder.setPrintModes(bold=False, double_h=False, double_w=False)
+
+    # Le numero de la vente, sous le numero de commande (bon de preparation).
+    # / The sale number, under the order number (preparation ticket).
+    numero_de_vente = header.get("numero_de_vente", "")
+    if numero_de_vente:
+        builder.setAlignment(ALIGN_CENTER)
+        builder.appendText(numero_de_vente + "\n")
+
     if subtitle:
         builder.setAlignment(ALIGN_CENTER)
         builder.appendText(subtitle + "\n")

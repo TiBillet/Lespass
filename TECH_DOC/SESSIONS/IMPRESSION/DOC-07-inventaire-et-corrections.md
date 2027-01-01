@@ -156,7 +156,7 @@ Pour une imprimante du réseau local, le ticket passe par une caisse appairée. 
 Pour un point de vente de type **Restaurant** :
 
 1. Ouvrez la fiche de l'imprimante.
-2. Dans **Commandes à préparer (mode restaurant)**, ajoutez une **Catégorie** et un **Point de vente**. Recommencez pour chaque catégorie.
+2. Dans **Commandes à préparer**, ajoutez une **Catégorie** et un **Point de vente**. Recommencez pour chaque catégorie.
 3. Si besoin, changez **Copies des tickets de commande** (de 1 à 5).
 4. Cliquez sur **Enregistrer**.
 

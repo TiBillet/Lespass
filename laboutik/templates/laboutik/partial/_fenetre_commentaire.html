@@ -1,0 +1,47 @@
+{% load i18n %}
+{% comment %}
+FENÊTRE DE SAISIE DU COMMENTAIRE DE VENTE
+/ Sale comment typing window
+
+LOCALISATION : laboutik/templates/laboutik/partial/_fenetre_commentaire.html
+INCLUS PAR : views/common_user_interface.html, une seule fois dans la page
+STYLE : laboutik/static/css/commentaire.css et overlay.css (.card-modal)
+JAVASCRIPT : laboutik/static/js/commentaire.js
+
+Elle est HORS de #addition-form : la touche Entrée valide le commentaire, elle n'envoie
+jamais le panier. Elle s'ouvre au-dessus du panier comme de l'écran de paiement.
+/ OUTSIDE #addition-form: Enter confirms the comment and never submits the cart.
+
+maxlength="60" : même longueur que LONGUEUR_MAXIMALE_DU_COMMENTAIRE (laboutik/models.py).
+{% endcomment %}
+<div id="fenetre-commentaire" class="fenetre-commentaire" hidden>
+  <div class="card-modal card-modal-haut" role="dialog" aria-modal="true" aria-labelledby="fenetre-commentaire-titre">
+    <div class="card-modal-backdrop" onclick="commentaireFermer()"></div>
+    <div class="card-modal-box">
+      <button type="button" class="card-modal-close" aria-label="{% translate 'Fermer' %}"
+              onclick="commentaireFermer()" data-testid="commentaire-fermer">
+        <span class="material-symbols-outlined" aria-hidden="true">close</span>
+      </button>
+      <div class="payment-total">
+        <span class="payment-total-lbl" id="fenetre-commentaire-titre">{% translate "Commentaire de la vente" %}</span>
+      </div>
+      <div class="adhesion-field">
+        <input type="text"
+               id="commentaire-champ"
+               class="adhesion-input"
+               placeholder=" "
+               maxlength="60"
+               autocomplete="off"
+               enterkeyhint="done"
+               data-testid="commentaire-champ" />
+        <label for="commentaire-champ" class="adhesion-label">{% translate "Prénom, bipper, consigne…" %}</label>
+      </div>
+      <div class="card-confirm-acts">
+        <button type="button" class="card-confirm-cancel"
+                onclick="commentaireEffacer()" data-testid="commentaire-effacer">{% translate "Effacer" %}</button>
+        <button type="button" class="card-valider"
+                onclick="commentaireValider()" data-testid="commentaire-valider">{% translate "Valider" %}</button>
+      </div>
+    </div>
+  </div>
+</div>

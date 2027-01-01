@@ -269,6 +269,34 @@ def test_reprendre_remet_le_meme_panier(
     expect(page.locator('[data-testid="addition-mettre-en-pause"]')).to_be_enabled()
 
 
+def test_le_commentaire_suit_la_vente_en_pause(
+    page, pos_page, caisse_pause, sans_vente_en_pause, erreurs_de_la_page
+):
+    """« Sophie » : oubliée par le panier après la pause, lue dans l'écran Ventes, remise
+    dans le panier à la reprise, puis au choix du paiement.
+    / The comment leaves the cart on pause, and comes back on resume."""
+    bouton_du_panier = page.locator('[data-testid="bouton-commentaire-panier"]')
+    _ouvrir_la_caisse(page, pos_page)
+    _remplir_le_panier(page, caisse_pause)
+    bouton_du_panier.click()
+    page.locator('[data-testid="commentaire-champ"]').fill("Sophie")
+    page.locator('[data-testid="commentaire-valider"]').click()
+    _mettre_en_pause(page)
+    expect(bouton_du_panier).to_contain_text("aucun")
+
+    _ouvrir_l_ecran_ventes(page, caisse_pause)
+    ligne_de_la_vente = _deplier_la_vente_de_ce_point_de_vente(page)
+    expect(ligne_de_la_vente).to_contain_text("Sophie")
+    ligne_de_la_vente.locator(".pause-bt-reprendre").click()
+    page.wait_for_url("**/laboutik/caisse/point_de_vente/**reprendre=**")
+
+    expect(bouton_du_panier).to_contain_text("Sophie")
+    page.locator('[data-testid="addition-valider"]').click()
+    expect(
+        page.locator('[data-testid="bouton-commentaire-paiement"]')
+    ).to_contain_text("Sophie")
+
+
 def test_recharger_la_caisse_ne_remet_pas_les_articles(
     page, pos_page, caisse_pause, sans_vente_en_pause, erreurs_de_la_page
 ):

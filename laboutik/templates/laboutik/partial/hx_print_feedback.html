@@ -1,17 +1,19 @@
 {% load i18n %}
 {% comment %}
-RETOUR D'IMPRESSION — message court sous le bouton Imprimer
+RETOUR D'IMPRESSION — message court sous le bouton d'impression
 / Print feedback — short message below the Print button
 
 LOCALISATION : laboutik/templates/laboutik/partial/hx_print_feedback.html
 STYLE : laboutik/static/css/overlay.css (bloc RETOUR D'IMPRESSION)
 
 UTILISE PAR :
-- hx_return_payment_success.html : bouton Imprimer de la popup de succes (#print-feedback)
+- hx_return_payment_success.html : bouton « Ticket caisse » de la popup de succes (#print-feedback)
 - hx_vider_carte_success.html    : bouton d'impression du recu (#print-feedback)
-- hx_detail_vente.html           : bouton Ré-imprimer de l'ecran Ventes (#reimpression-<uuid>)
+- hx_detail_vente.html           : boutons « Ré-imprimer » et « Réimprimer le bon » de
+                                   l'ecran Ventes (#reimpression-<uuid>)
 
-RENDU PAR : PaiementViewSet.imprimer_ticket() et vider_carte_imprimer_recu() (views.py)
+RENDU PAR : PaiementViewSet.imprimer_ticket(), reimprimer_bon() et
+vider_carte_imprimer_recu() (views.py)
 
 Style de la maquette : un bandeau teinte de la couleur du message (valid, nfc,
 warn, danger), une pastille pleine avec le pictogramme, le texte en clair.

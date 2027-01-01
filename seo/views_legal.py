@@ -39,9 +39,9 @@ from django.utils.translation import gettext as _
 # Date de derniere mise a jour, affichee en tete de chaque document.
 # A changer A LA MAIN a chaque modification du texte correspondant.
 # / Last-updated date shown at the top of each document. Update BY HAND.
-DATE_MISE_A_JOUR_MENTIONS_LEGALES = "20 juillet 2026"
-DATE_MISE_A_JOUR_CGU = "20 juillet 2026"
-DATE_MISE_A_JOUR_CONFIDENTIALITE = "20 juillet 2026"
+DATE_MISE_A_JOUR_MENTIONS_LEGALES = "1er janvier 2027"
+DATE_MISE_A_JOUR_CGU = "1er janvier 2027"
+DATE_MISE_A_JOUR_CONFIDENTIALITE = "1er janvier 2027"
 
 
 def mentions_legales(request):
@@ -69,7 +69,7 @@ def mentions_legales(request):
         "page_title": _("Mentions légales — TiBillet"),
         "page_description": _(
             "Mentions légales de TiBillet : éditeur, hébergeur et coordonnées "
-            "de la coopérative SCIC TiBillet COOP."
+            "de la Coopérative Code Commun."
         ),
         "canonical_url": url_de_la_page,
     }

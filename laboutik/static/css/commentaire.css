@@ -1,0 +1,103 @@
+/* ============================================================
+   COMMENTAIRE.CSS — le commentaire d'une vente : bouton et fenetre
+   / A sale's comment: button and window
+
+   LOCALISATION : laboutik/static/css/commentaire.css
+   SOURCES : cotton/bouton_commentaire.html, partial/_fenetre_commentaire.html,
+   partial/hx_return_payment_success.html (.succes-commentaire)
+   ============================================================ */
+
+/* Au-dessus de #messages (800) et de #confirm (999) : la fenetre s'ouvre aussi depuis
+   l'ecran de paiement. / Above the payment screen layers. */
+.fenetre-commentaire {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	font-family: var(--font-ui);
+}
+.fenetre-commentaire[hidden] { display: none; }
+
+/* Le bouton : le libelle, puis le texte, coupe par « … » s'il est long.
+   / The button: label, then the text, cut by an ellipsis. */
+.bouton-commentaire {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 44px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 10px;
+	background-color: var(--surface-2);
+	box-shadow: inset 0 0 0 1px var(--line);
+	color: var(--text);
+	font-family: var(--font-ui);
+	font-size: var(--fs-min);
+	text-align: left;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+.bouton-commentaire:active { background-color: var(--surface-3); }
+.bouton-commentaire:focus-visible { outline: 2px solid var(--nfc); outline-offset: 2px; }
+.bouton-commentaire-libelle { flex: none; color: var(--text-dim); }
+.bouton-commentaire-texte {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 700;
+}
+.bouton-commentaire .material-symbols-outlined {
+	flex: none;
+	font-size: 20px;
+	color: var(--text-faint);
+}
+
+/* Dans le bas du ticket, panier en colonne : sa propre ligne, au-dessus du total.
+   / In the ticket bottom, column cart: its own row, above the total. */
+.addition-total { flex-wrap: wrap; }
+.addition-total .bouton-commentaire { order: -1; flex: 1 0 100%; }
+
+/* Panier replie des petits ecrans : sur la ligne du total, entre le libelle et le
+   montant. Une ligne de plus pousserait les boutons hors du panier replie
+   (--addition-collapsed-height, sizes.css). Le libelle passe au-dessus du texte.
+   / Folded cart of small screens: on the total's line. An extra row would push the
+   buttons out of the folded cart. */
+@media only screen and (max-width: 1022px) {
+	#addition .addition-total { flex-wrap: nowrap; padding-top: 6px; padding-bottom: 6px; }
+	.addition-total .bouton-commentaire {
+		order: 0;
+		flex: 1 1 0;
+		align-self: center;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 0 6px;
+		padding: 4px 10px;
+	}
+	.addition-total .bouton-commentaire-libelle {
+		grid-column: 1;
+		font-size: 12px;
+		line-height: 1.2;
+	}
+	.addition-total .bouton-commentaire-texte { grid-column: 1; line-height: 1.2; }
+	.addition-total .bouton-commentaire .material-symbols-outlined {
+		grid-column: 2;
+		grid-row: 1 / span 2;
+		align-self: center;
+	}
+}
+@media only screen and (max-width: 1022px) and (max-height: 500px) {
+	#addition .addition-total { padding-top: 2px; padding-bottom: 2px; }
+	.addition-total .bouton-commentaire { min-height: 40px; }
+}
+
+/* L'ecran de fin : un commentaire long, ou de plusieurs envois, passe a la ligne.
+   / Success screen: a long or multi-line comment wraps. */
+.succes-commentaire b {
+	flex: 1;
+	min-width: 0;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	text-align: right;
+}

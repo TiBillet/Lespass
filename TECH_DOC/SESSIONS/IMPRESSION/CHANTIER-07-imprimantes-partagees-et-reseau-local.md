@@ -1,7 +1,7 @@
 # CHANTIER 07 — Imprimantes partagées et réseau local
 
 > **Statut au 2027-01-01 :** lots A, B, C, D et F codés, non commités, **non essayés sur du
-> vrai matériel**. Lot E à faire.
+> vrai matériel**. Lot E : chantiers 08 et 09.
 
 ## Le besoin
 
@@ -135,18 +135,10 @@ le ticket est juste mais n'occupe pas toute la largeur.
 **À vérifier sur le matériel :** le `User-Agent` d'un V2s, d'un V3 Mix et d'un D3 mini. Le modèle
 reçu est écrit dans le journal de Django à chaque appairage.
 
-## Lot E — Numéro de commande en vente directe (ne pas coder maintenant)
+## Lot E — Numéro de commande en vente directe (découpé)
 
-Le client paie, et reçoit un ticket avec son numéro de commande. Avant l'impression, la caisse
-demande un texte libre et/ou un numéro de bipper.
-
-Questions à trancher avant la spec :
-
-- Quels points de vente demandent ces informations ? Une case par point de vente ?
-- Le ticket client porte-t-il le numéro, le bipper, ou les deux ?
-- Un ticket part-il aussi en préparation ? `EnvoiEnPreparation` peut porter le numéro, le bipper
-  et le texte libre.
-- Le même texte libre sert-il aux commandes de table (le commentaire du lot A) ?
+Devenu deux chantiers : [08, le bon en vente directe](./CHANTIER-08-bon-de-preparation-en-vente-directe.md)
+et [09, le commentaire](./CHANTIER-09-commentaire-de-vente.md). Les questions y sont tranchées.
 
 ## Lot F — Les commandes se règlent sur la fiche de l'imprimante (codé)
 

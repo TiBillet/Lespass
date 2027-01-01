@@ -133,6 +133,7 @@ Structure en 3 colonnes sur desktop :
 		- hostname_client : Nom de l'appareil client
 		- uuid_transaction : UUID de la transaction (pour traçabilité)
 		- given_sum : Somme donnée (pour calcul de monnaie en espèces)
+		- commentaire : Commentaire de la vente (static/js/commentaire.js)
 		-->
         <c-addition />
       </div>
@@ -221,6 +222,10 @@ Affiché lorsque l'utilisateur clique sur VALIDER sans avoir ajouté d'articles.
 Contient un message d'erreur et un bouton de retour pour fermer l'overlay.
 -->
     {% include "laboutik/partial/no_articles.html" %}
+    {# Commentaire de la vente : la fenetre de saisie et son JavaScript #}
+    {# / The sale's comment: typing window and its JavaScript #}
+    {% include "laboutik/partial/_fenetre_commentaire.html" %}
+    <script src="{% static 'js/commentaire.js' %}"></script>
     {# Grille des tables, en mode restaurant seulement : ni table choisie, ni     #}
     {# vente en pause reprise au comptoir. Calcul : afficher_la_grille_des_tables, #}
     {# CaisseViewSet.point_de_vente.                                               #}

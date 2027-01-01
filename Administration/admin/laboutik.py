@@ -400,6 +400,7 @@ class PointDeVenteAdmin(ModelAdmin):
                 'accepte_especes',
                 'accepte_carte_bancaire',
                 'accepte_cheque',
+                'imprimer_le_bon_sur_le_terminal',
             ),
         }),
         (_('Products'), {
@@ -510,10 +511,11 @@ class ImprimanteDeCategorieInline(TabularInline):
 
     LOCALISATION : Administration/admin/laboutik.py
 
-    Mode restaurant : quand une table commande un article de cette categorie depuis ce
-    point de vente, quel que soit le terminal, l'article part en preparation et son ticket
-    sort ici. Une categorie sans imprimante pour un point de vente ne part pas en
-    preparation.
+    Un article de cette categorie, pris depuis ce point de vente, part en preparation et
+    son ticket sort ici, quel que soit le terminal. Pour une table, le ticket part a
+    l'envoi en preparation. Pour une vente directe, il part au paiement. Une categorie
+    sans imprimante pour un point de vente ne part pas en preparation.
+    / Applies to tables (on sending) and to direct sales (on payment).
 
     Lu par / Read by : laboutik/services_table.py, laboutik/printing/tasks.py
     """
@@ -524,8 +526,8 @@ class ImprimanteDeCategorieInline(TabularInline):
     extra = 0
     fields = ("categorie", "point_de_vente")
 
-    verbose_name = _("Commandes à préparer (mode restaurant)")
-    verbose_name_plural = _("Commandes à préparer (mode restaurant)")
+    verbose_name = _("Commandes à préparer")
+    verbose_name_plural = _("Commandes à préparer")
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         """

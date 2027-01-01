@@ -788,7 +788,7 @@ class TestTicketClientImprime(FastTenantTestCase):
     def test_paiement_puis_imprimer_compte_le_duplicata_sur_la_vente(self):
         """
         Le vrai chemin : 2 vins payes en especes par la route de paiement, puis le
-        bouton « Imprimer » de l'ecran de fin de paiement, deux fois. Le bouton
+        bouton « Ticket caisse » de l'ecran de fin de paiement, deux fois. Le bouton
         envoie l'uuid de la VENTE ; le journal a deux impressions de cette vente, la
         deuxieme est un DUPLICATA.
         / Real path: payment, then the success screen's Print button twice: it sends
@@ -1201,6 +1201,10 @@ class TestTicketClientImprime(FastTenantTestCase):
         }
         ticket["is_duplicata"] = True
         ticket["is_simulation"] = True
+        # Ces lignes n'existent que sur un bon de préparation.
+        # / These lines only exist on a preparation ticket.
+        ticket["header"]["numero_de_vente"] = "Vente n° 1873"
+        ticket["header"]["commentaire"] = "Commentaire : bipper 7"
 
         # Le ticket doit vraiment porter une ventilation TVA, sinon le test ne
         # compare rien sur ce bloc.
@@ -1229,6 +1233,8 @@ class TestTicketClientImprime(FastTenantTestCase):
                 continue
             lignes_sunmi.append(ligne_nettoyee)
 
+        assert "Vente n° 1873" in lignes_escpos
+        assert "Commentaire : bipper 7" in lignes_escpos
         assert lignes_sunmi == lignes_escpos
 
     def test_la_sunmi_interne_envoie_le_qr_code_au_format_de_l_application(self):

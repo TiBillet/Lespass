@@ -225,6 +225,7 @@ from laboutik.affichage_des_ventes import (
     badge_de_la_nature_d_une_vente,
     nom_de_l_unite_de_la_vente,
     noms_des_monnaies_des_ventes,
+    numeros_de_commande_en_clair,
     reglements_pour_l_affichage,
 )
 from laboutik.integrity import calculer_hmac_vente
@@ -3290,11 +3291,13 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFilt
 
     LOCALISATION : Administration/admin_tenant.py
 
-    LISTE : numéro, date (heure du lieu), origine, point de vente, client (e-mail, ou
-    numéro de carte), total, moyens (badges), nature, statut. Filtres : à vérifier,
-    moyen, origine, point de vente, nature, statut, date d'encaissement. Recherche :
-    numéro (exact), e-mail du client, carte. Nombre de requêtes constant (point de
-    vente, client, carte et règlements préchargés).
+    LISTE : numéro, commandes parties en préparation, date (heure du lieu), origine,
+    point de vente, client (e-mail, ou numéro de carte), total, moyens (badges), nature,
+    statut. Filtres : à vérifier, moyen, origine, point de vente, nature, statut, date
+    d'encaissement. Recherche : numéro (exact), e-mail du client, carte. Pas de
+    recherche par commande : ce numéro repart à 1 chaque jour. Nombre de requêtes
+    constant (point de vente, client, carte, règlements et envois en préparation
+    préchargés).
     FICHE : en-tête, articles et règlements (inlines), vente liée et ventes dérivées
     (liens), badge d'intégrité (empreinte recalculée par `calculer_hmac_vente`).
     ACTIONS DE LA FICHE (montrées seulement quand elles ont un sens,
@@ -3336,6 +3339,7 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFilt
 
     list_display = [
         "numero_affiche",
+        "commande_affichee",
         "date_locale",
         "origine_affichee",
         "point_de_vente_affiche",
@@ -3367,6 +3371,7 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFilt
             {
                 "fields": (
                     "numero_affiche",
+                    "commande_affichee",
                     "nature_affichee",
                     "statut_affiche",
                     "origine_affichee",
@@ -3389,6 +3394,7 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFilt
     )
     readonly_fields = (
         "numero_affiche",
+        "commande_affichee",
         "nature_affichee",
         "statut_affiche",
         "origine_affichee",
@@ -3406,30 +3412,40 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFilt
         "ventes_derivees_affichees",
         "integrite",
         "raison",
+        "commentaire_affiche",
     )
 
     def get_fieldsets(self, request, obj=None):
         """
-        Les blocs de champs de la fiche : ceux de `fieldsets`, plus la raison d'une
-        correction (écrite par le caissier, `Vente.raison`) quand elle n'est pas
-        vide. La plupart des ventes n'en ont pas : le champ n'apparaît pas.
-        / The page's fieldsets, plus the correction reason when it is not empty.
+        Les blocs de champs de la fiche : ceux de `fieldsets`, plus deux textes écrits
+        par le caissier, quand ils ne sont pas vides :
+        - la raison d'une correction (`Vente.raison`) ;
+        - le commentaire de la vente (`Vente.commentaire`), une ligne par envoi en
+          préparation pour une table.
+        La plupart des ventes n'en ont pas : le champ n'apparaît pas.
+        / The page's fieldsets, plus the correction reason and the sale's comment, each
+        only when it is not empty.
 
         LOCALISATION : Administration/admin_tenant.py
         """
         fieldsets_de_la_fiche = super().get_fieldsets(request, obj)
-        la_vente_a_une_raison = obj is not None and obj.raison != ""
-        if not la_vente_a_une_raison:
+        textes_du_caissier = []
+        if obj is not None and obj.raison != "":
+            textes_du_caissier.append("raison")
+        if obj is not None and obj.commentaire != "":
+            textes_du_caissier.append("commentaire_affiche")
+        if not textes_du_caissier:
             return fieldsets_de_la_fiche
         titre_du_bloc, options_du_bloc = fieldsets_de_la_fiche[0]
         # Une copie du dictionnaire : `fieldsets` est un attribut de la classe, il
         # ne doit pas grandir à chaque affichage.
         # / A copy: `fieldsets` is a class attribute, it must not grow on each page.
-        options_du_bloc_avec_la_raison = dict(options_du_bloc)
-        champs_avec_la_raison = list(options_du_bloc["fields"]) + ["raison"]
-        options_du_bloc_avec_la_raison["fields"] = champs_avec_la_raison
-        bloc_avec_la_raison = (titre_du_bloc, options_du_bloc_avec_la_raison)
-        return (bloc_avec_la_raison,) + tuple(fieldsets_de_la_fiche[1:])
+        options_du_bloc_complet = dict(options_du_bloc)
+        options_du_bloc_complet["fields"] = (
+            list(options_du_bloc["fields"]) + textes_du_caissier
+        )
+        bloc_complet = (titre_du_bloc, options_du_bloc_complet)
+        return (bloc_complet,) + tuple(fieldsets_de_la_fiche[1:])
 
     def get_queryset(self, request):
         # Les objets lus par chaque ligne de la liste sont préchargés : le nombre de
@@ -3450,7 +3466,7 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFilt
             queryset.select_related(
                 "point_de_vente", "client", "carte", "operateur", "vente_liee", "table"
             )
-            .prefetch_related("reglements")
+            .prefetch_related("reglements", "envois_en_preparation")
             .annotate(total_des_articles=Subquery(total_des_articles_de_la_vente))
         )
 
@@ -3497,6 +3513,19 @@ class VenteAdmin(ExportCsvLisibleParExcelMixin, ExportToutSelectionnerParLesFilt
         if vente.numero is None:
             return "—"
         return vente.numero
+
+    @display(description=_("Commande"))
+    def commande_affichee(self, vente):
+        # Les commandes parties en préparation (bon de cuisine, du bar…), ou un tiret.
+        # / The orders sent to preparation, or a dash.
+        return numeros_de_commande_en_clair(vente) or "—"
+
+    @display(description=_("Commentaire"))
+    def commentaire_affiche(self, vente):
+        # Une methode, et pas le champ lui-meme : Unfold garde alors les retours a la
+        # ligne (un commentaire par envoi d'une table).
+        # / A method, not the field itself: Unfold then keeps the line breaks.
+        return vente.commentaire
 
     @display(description=_("Date"), ordering="datetime_creation")
     def date_locale(self, vente):

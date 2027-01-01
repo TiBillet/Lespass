@@ -57,6 +57,7 @@ from laboutik.services_ventes_en_pause import (
     ventes_en_pause_du_lieu,
 )
 from laboutik.views import _tarifs_vendables_a_la_caisse
+from tests.pytest.fabriques_ecran import textes_des_elements
 
 
 class TestVentesEnPause(FastTenantTestCase):
@@ -553,6 +554,49 @@ class TestVentesEnPause(FastTenantTestCase):
         self.assertNotIn(f'data-line-id="{self.burger.uuid}--', html)
         self.assertIn(f'data-line-id="{self.biere.uuid}"', html)
 
+    def test_le_commentaire_suit_la_vente_de_la_pause_a_la_reprise(self):
+        """Sur la vente, dans l'encadré de l'écran Ventes, puis dans la caisse reprise.
+        / On the sale, in the Sales screen box, then in the resumed register."""
+        self.client_http.post(
+            "/laboutik/pause/mettre_en_pause/",
+            data={
+                "uuid_pv": str(self.comptoir.uuid),
+                "id_table": "",
+                "type_app": "unknown",
+                "commentaire": ' Sophie "S" <3 ',
+                f"repid-{self.biere.uuid}": "1",
+            },
+        )
+        vente = ventes_en_pause_du_lieu().get()
+        self.assertEqual(vente.commentaire, 'Sophie "S" <3')
+
+        ecran_ventes = self.client_http.get(
+            "/laboutik/caisse/recap-en-cours/"
+        ).content.decode()
+        (commentaire_affiche,) = textes_des_elements(
+            ecran_ventes, "vente-en-pause-1-commentaire"
+        )
+        self.assertEqual(commentaire_affiche.strip(), 'Sophie "S" <3')
+
+        reponse = self.client_http.post(
+            "/laboutik/pause/reprendre/", {"uuid_vente": str(vente.uuid)}
+        )
+        html = self.client_http.get(reponse["HX-Redirect"]).content.decode()
+        self.assertIn(
+            'data-commentaire="Sophie &quot;S&quot; &lt;3"',
+            html,
+        )
+
+    def test_une_pause_sans_commentaire_n_affiche_pas_de_ligne_vide(self):
+        self._une_vente_en_pause()
+
+        ecran_ventes = self.client_http.get(
+            "/laboutik/caisse/recap-en-cours/"
+        ).content.decode()
+
+        self.assertIn('data-testid="vente-en-pause-1"', ecran_ventes)
+        self.assertNotIn('data-testid="vente-en-pause-1-commentaire"', ecran_ventes)
+
     def test_une_vente_en_pause_ne_se_reprend_qu_une_fois(self):
         """
         Deux reprises de la meme vente (deux caisses) : la 1re recoit les lignes,
@@ -568,7 +612,7 @@ class TestVentesEnPause(FastTenantTestCase):
             str(commande.uuid), self.comptoir, _tarifs_vendables_a_la_caisse()
         )
 
-        lignes_reprises, _noms_ecartes = premiere_reprise
+        lignes_reprises, _noms_ecartes, _commentaire = premiere_reprise
         self.assertEqual(len(lignes_reprises), 2)
         self.assertIsNone(deuxieme_reprise)
         self.assertFalse(Vente.objects.exists())

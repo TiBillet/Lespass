@@ -324,17 +324,49 @@ def noms_des_moyens_nets_de_la_vente(vente, nom_par_uuid_de_monnaie):
     return noms_des_moyens
 
 
+def numeros_de_commande_en_clair(vente):
+    """
+    Les commandes d'une vente parties en preparation : « Commande 42 », ou
+    « Commandes 12, 15 » pour une table envoyee en plusieurs fois.
+    / A sale's orders sent to preparation: "Commande 42" or "Commandes 12, 15".
+
+    LOCALISATION : laboutik/affichage_des_ventes.py
+
+    Le tri (jour de service, puis numero) se fait en Python : un `order_by` ignorerait
+    les envois precharges, et ferait une requete par vente.
+    / Sorted in Python: an `order_by` would ignore the prefetch.
+
+    Lu par / Read by : `lignes_de_la_liste_des_ventes` (ce module),
+    laboutik/views.py (`_contexte_du_detail_d_une_vente`),
+    Administration/admin_tenant.py (`VenteAdmin.commande_affichee`)
+
+    :param vente: la `Vente`, avec `envois_en_preparation` precharge
+    :return: texte, "" si rien n'est parti en preparation
+    """
+    envois_dans_l_ordre = sorted(
+        vente.envois_en_preparation.all(),
+        key=lambda envoi: (envoi.jour_de_service, envoi.numero_du_jour),
+    )
+    numeros = [str(envoi.numero_du_jour) for envoi in envois_dans_l_ordre]
+    if not numeros:
+        return ""
+    if len(numeros) == 1:
+        return _("Commande %(numero)s") % {"numero": numeros[0]}
+    return _("Commandes %(numeros)s") % {"numeros": ", ".join(numeros)}
+
+
 def lignes_de_la_liste_des_ventes(ventes):
     """
-    Une ligne de la liste par vente : numero, heure locale, badge de nature, point
-    de vente, total, moyens en clair, nombre d'articles.
+    Une ligne de la liste par vente : numero, commandes, heure locale, badge de
+    nature, point de vente, total, moyens en clair, nombre d'articles.
     / One list row per sale.
 
-    Aucune requete par vente : les reglements et le point de vente sont precharges,
-    le nombre d'articles est annote (`quantite_d_articles`, somme des quantites, une
-    pesee comptant pour un article), les noms des monnaies sont lus par lot.
-    / No query per sale: prefetched payments and point of sale, annotated quantity,
-    currency names in one batch.
+    Aucune requete par vente : les reglements, les envois en preparation et le point
+    de vente sont precharges, le nombre d'articles est annote (`quantite_d_articles`,
+    somme des quantites, une pesee comptant pour un article), les noms des monnaies
+    sont lus par lot.
+    / No query per sale: prefetched payments, preparation sends and point of sale,
+    annotated quantity, currency names in one batch.
 
     :param ventes: liste de `Vente` (annotees `quantite_d_articles`)
     :return: liste de dict pour `_ligne_vente.html`
@@ -359,6 +391,7 @@ def lignes_de_la_liste_des_ventes(ventes):
             {
                 "uuid": vente.uuid,
                 "numero": vente.numero,
+                "commande": numeros_de_commande_en_clair(vente),
                 "heure": heure_locale.strftime("%H:%M"),
                 "nature": vente.nature,
                 "badge_de_la_nature": badge_de_la_nature_d_une_vente(vente.nature),

@@ -87,6 +87,27 @@ def ticket_data_to_json_commands(ticket_data):
             "bold": True,
             "align": "center",
         })
+    # Le commentaire de la commande, en gros. Meme regle que escpos_builder.
+    # / The order's comment, in large type. Same rule as escpos_builder.
+    commentaire = header.get("commentaire", "")
+    if commentaire:
+        commands.append({
+            "type": "text",
+            "value": commentaire,
+            "bold": True,
+            "size": 2,
+            "align": "center",
+        })
+    # Le numero de la vente, sous le numero de commande (bon de preparation). Meme
+    # regle que escpos_builder.
+    # / The sale number, under the order number. Same rule as escpos_builder.
+    numero_de_vente = header.get("numero_de_vente", "")
+    if numero_de_vente:
+        commands.append({
+            "type": "text",
+            "value": numero_de_vente,
+            "align": "center",
+        })
     if subtitle:
         commands.append({
             "type": "text",

@@ -231,7 +231,7 @@ def montant_des_unites_choisies(articles_du_partage, quantites_par_cle):
     return montant_en_centimes
 
 
-def ouvrir_l_addition_du_panier(point_de_vente, operateur):
+def ouvrir_l_addition_du_panier(point_de_vente, operateur, commentaire=""):
     """
     Service direct : le panier devient une addition, le temps du partage.
     / Direct service: the cart becomes a bill while it is being shared.
@@ -247,6 +247,7 @@ def ouvrir_l_addition_du_panier(point_de_vente, operateur):
 
     :param point_de_vente: `PointDeVente` de la caisse
     :param operateur: l'utilisateur de la caisse, ou None
+    :param commentaire: le commentaire du panier, ou ""
     :return: la `Vente` EN_ATTENTE ouverte
     """
     return ouvrir_vente(
@@ -254,6 +255,7 @@ def ouvrir_l_addition_du_panier(point_de_vente, operateur):
         nature=Vente.Nature.VENTE,
         point_de_vente=point_de_vente,
         operateur=operateur,
+        commentaire=commentaire,
     )
 
 

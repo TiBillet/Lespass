@@ -12,6 +12,7 @@
 - La catégorie est obligatoire sur un article de tireuse. Le compte comptable ne l'est jamais.
 - Fiche d'une catégorie : la TVA est mieux expliquée, et le bouton « Synchroniser la TVA » est sous le champ.
 - **Articles de caisse aussi :** un article sans TVA utilisait le taux du lieu. Il prend maintenant la TVA de sa catégorie au prochain enregistrement de sa fiche, et un message le dit.
+- Le mot « fût » disparaît des écrans : « article » pour le produit, « réservoir » pour la jauge et le contrôle de vide (admin, écran de la tireuse, messages de refus).
 - Liste des articles de tireuse : nouvelle colonne et nouveau filtre « Catégorie ».
 - Correction : un point de vente ne propose plus les recharges ni les articles de tireuse dans ses produits. Ceux qui étaient déjà cochés sont retirés au prochain enregistrement de sa fiche. Les recharges restent disponibles en caisse.
 
@@ -22,10 +23,13 @@
 | `Administration/admin/products.py` | Fiches et listes : article de tireuse, article de caisse, catégorie |
 | `Administration/admin/laboutik.py` | Produits proposés dans un point de vente |
 | `Administration/templates/admin/categorie_product/synchroniser_tva_bouton.html` | Bouton affiché dans le formulaire |
-| `controlvanne/admin.py`, `laboutik/historique_admin.py` | Commentaires : nouveau nom |
-| `locale/fr/LC_MESSAGES/django.po` | Nouveau nom (3 traductions) |
+| `controlvanne/` | Textes de l'écran, messages de refus, journaux, README |
+| `Administration/templates/admin/inventaire/stock_actions_partial.html` | Texte de confirmation |
+| `laboutik/historique_admin.py`, `remettre_a_zero_les_ventes.py` | Nouveau nom |
+| `locale/fr/`, `locale/en/` | Nouveau nom, en français et en anglais |
 | `TECH_DOC/SESSIONS/CONTROLVANNE/` | Fiche `CHANTIER-10` et index |
-| `tests/pytest/` | `test_admin_articles_pour_tireuses.py` (neuf), `test_admin_point_de_vente_type.py`, `test_controlvanne_ecran_calibration.py` |
+| `tests/pytest/` | `test_admin_articles_pour_tireuses.py` (neuf), `test_admin_point_de_vente_type.py`, `test_controlvanne_ecran_calibration.py`, `test_synchronisation_tva_categorie.py` |
+| `tests/e2e/test_admin_synchroniser_tva_categorie.py` | Neuf : clic réel sur « Synchroniser la TVA », jusqu'au changement de l'article |
 
 ### Captures / Screenshots
 ![Les articles pour tireuses dans le module Caisse](images/2027-01-01-articles-pour-tireuses-connectees/01-menu-caisse.jpg)
@@ -37,7 +41,7 @@
 Nouvelle section « Articles pour tireuses connectées » dans « Créer des articles ». La reprise de la TVA de la catégorie et le bouton « Synchroniser la TVA » sont expliqués dans « Créer des catégories d'articles » et « Un plan comptable ».
 / New "connected-tap items" section in the items page. The category VAT shortcut and its sync button are explained in the categories and chart-of-accounts pages.
 
-Pages modifiées : `creer-des-articles`, `creer-des-categories-darticles`, `un-plan-comptable` (slugs inchangés). Captures refaites : formulaire d'un produit de caisse, formulaire d'une catégorie.
+Pages modifiées : `creer-des-articles`, `creer-des-categories-darticles`, `un-plan-comptable`, `modifier-la-caisse-depuis-la-caisse` (un mot) (slugs inchangés). Captures refaites : formulaire d'un produit de caisse, formulaire d'une catégorie.
 
 ---
 

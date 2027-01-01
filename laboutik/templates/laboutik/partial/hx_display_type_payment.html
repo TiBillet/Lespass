@@ -411,6 +411,11 @@ lecteur d'ecran annonce les changements (total mis a jour apres « +5 », etc.).
         {% endif %}
         {# fin deposit / panier_necessite_client / normal #}
 
+        {# Commentaire de la vente, pour tous les cas ci-dessus : derniere chance de     #}
+        {# noter le prenom ou le bipper. Recu du panier par les deux vues.               #}
+        {# / The sale's comment, for every case above, as received from the cart.        #}
+        <c-bouton-commentaire testid="bouton-commentaire-paiement" :commentaire="commentaire" />
+
         {% if moyens_paiement|length == 0 %}
           <p class="payment-empty" role="alert">{% translate "Aucun moyen de paiement" %}</p>
         {% endif %}

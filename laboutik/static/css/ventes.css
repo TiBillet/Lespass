@@ -247,6 +247,9 @@ table.ventes-table, .mini-table table { width: 100%; border-collapse: collapse; 
 	cursor: pointer;
 }
 .ventes-ligne-bouton:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; border-radius: 4px; }
+/* Le numero de commande, en petit sous le numero de vente.
+   / The order number, small, below the sale number. */
+.ventes-numero-commande { display: block; font-size: 11.5px; color: var(--text-faint); }
 /* Le message de correction recoit le focus : il se voit aussi.
    / The correction message gets the focus: visible too. */
 .correction-succes-box:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
@@ -474,6 +477,10 @@ a.kpi-action:focus-visible { outline: 2px solid var(--nfc); outline-offset: 2px;
 	.detail-head { flex-direction: column; align-items: stretch; }
 	.detail-filters { flex-direction: column; }
 	.ventes-detail-collapse { padding: 10px 12px 14px; }
+	/* Le detail est aussi large que la liste, qui defile de cote. Les boutons, eux,
+	   passent a la ligne dans l'ecran. 46px = la place perdue a gauche (36px) et a droite.
+	   / The detail is as wide as the scrolling list: buttons wrap inside the screen. */
+	.ventes-detail-actions { max-width: calc(100vw - 46px); }
 	.cloture-fermer { flex: 1; }
 	.correction-box { padding: 12px; }
 }

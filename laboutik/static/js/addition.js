@@ -735,6 +735,9 @@ function additionReset() {
 	document.querySelector('#addition-moyen-paiement').value = ''
 	document.querySelector('#addition-uuid-transaction').value = ''
 	document.querySelector('#addition-given-sum').value = ''
+	// Le client suivant n'herite pas du prenom ou du bipper (commentaire.js)
+	// / The next customer does not inherit the comment
+	commentaireEcrire('')
 	// Vente terminee : on oublie sa cle d'idempotence. La vente suivante
 	// recevra une nouvelle cle en passant par moyens_paiement.
 	// / Sale finished: forget its idempotency key (next sale gets a new one).
@@ -981,6 +984,10 @@ function additionReprendreLaVente() {
 			}
 		}
 	})
+
+	// Le commentaire saisi avant la pause (commentaire.js)
+	// / The comment typed before the pause
+	commentaireEcrire(modele.dataset.commentaire)
 
 	// Le total, recalcule avec les vraies quantites
 	// / The total, recomputed with the real quantities

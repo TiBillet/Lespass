@@ -9,9 +9,11 @@ LOCALISATION : laboutik/printing/formatters.py
 Chaque formatter retourne un dict avec la structure suivante :
 {
     "header": {"title": str, "subtitle": str, "date": str,
-               "numero": str (facultatif, « Vente n° 12 »),
+               "numero": str (facultatif, « Vente n° 12 », « Commande n° 42 »),
+               "numero_de_vente": str (facultatif, « Vente n° 1873 » sur un bon de
+                                  preparation, sous le numero de commande),
                "date_d_impression": str (facultatif, imprimee sur un DUPLICATA)},
-    "articles": [{"name": str, "qty": int, "price": int, "total": int,
+    "articles": [{"name": str, "qty": int ou str (« 0,350 kg »), "price": int, "total": int,
                   "weight_detail": str (facultatif), "detail_offert": str (facultatif)}],
     "total": {"amount": int, "label": str},
     "qrcode": str or None,
@@ -100,6 +102,25 @@ def _ajouter_a_la_ligne_de_tva(tva_par_taux, cle_du_taux, ht, tva, ttc):
     tva_par_taux[cle_du_taux]["ht"] += ht
     tva_par_taux[cle_du_taux]["tva"] += tva
     tva_par_taux[cle_du_taux]["ttc"] += ttc
+
+
+def nom_du_produit_et_du_tarif(article_affiche):
+    """
+    Le nom d'un article sur le papier : le produit, puis son tarif (« Biere Demi »).
+    Un tarif qui porte exactement le nom du produit n'est pas repete.
+    / An item's printed name: the product, then its price name unless identical.
+
+    LOCALISATION : laboutik/printing/formatters.py
+    APPELEE PAR : `formatter_ticket_vente` et `articles_du_bon` (ce module)
+
+    :param article_affiche: un dict de `articles_de_la_vente_pour_l_affichage`
+    :return: str
+    """
+    nom_du_produit = article_affiche["nom"]
+    nom_du_tarif = article_affiche["tarif"]
+    if nom_du_tarif and nom_du_tarif != nom_du_produit:
+        return f"{nom_du_produit} {nom_du_tarif}"
+    return nom_du_produit
 
 
 def formatter_ticket_vente(vente, operateur):
@@ -237,9 +258,7 @@ def formatter_ticket_vente(vente, operateur):
         # Demi »), puis l'evenement et sa date (« - Concert 12/10 »).
         # / Printed name: product, then the price name if different, then the event
         #   and its date.
-        nom_imprime = article_affiche["nom"]
-        if article_affiche["tarif"] and article_affiche["tarif"] != article_affiche["nom"]:
-            nom_imprime = f"{nom_imprime} {article_affiche['tarif']}"
+        nom_imprime = nom_du_produit_et_du_tarif(article_affiche)
         if article_affiche["evenement"]:
             nom_imprime = f"{nom_imprime} - {article_affiche['evenement']}"
             if article_affiche["date_de_l_evenement"] is not None:
@@ -442,6 +461,45 @@ def formatter_ticket_billet(ticket, reservation, event):
     }
 
 
+def articles_du_bon(lignes):
+    """
+    Les articles d'un bon de preparation : quantite, produit et tarif, sans aucun prix.
+    / A preparation ticket's items: quantity, product and price name, no amount.
+
+    LOCALISATION : laboutik/printing/formatters.py
+
+    Les memes articles que le ticket de caisse (`articles_de_la_vente_pour_l_affichage`) :
+    les lignes d'un meme tarif forment un article. Une pesee garde son poids
+    (« 0,350 kg »), les autres quantites sont entieres.
+    / Same items as the sale receipt. A weighing keeps its weight, others are whole.
+
+    Appele par / Called by : `formatter_ticket_commande` et
+    `formatter_double_du_terminal` (ce module)
+
+    :param lignes: list de LigneArticle, lues par
+        services_table.py:articles_par_imprimante_de_preparation
+    :return: liste de {"name", "qty", "price": 0, "total": 0}
+    """
+    articles = []
+    for article_affiche in articles_de_la_vente_pour_l_affichage(lignes, ""):
+        if article_affiche["est_vrac"]:
+            quantite_imprimee = article_affiche["quantite_lisible"]
+        else:
+            quantite_imprimee = int(article_affiche["quantite"])
+
+        # Prix a 0 : les imprimantes n'ecrivent alors que la quantite et le nom.
+        # / Zero price: printers then only write the quantity and the name.
+        articles.append(
+            {
+                "name": nom_du_produit_et_du_tarif(article_affiche),
+                "qty": quantite_imprimee,
+                "price": 0,
+                "total": 0,
+            }
+        )
+    return articles
+
+
 def formatter_ticket_commande(
     nom_de_la_table,
     uuid_de_l_envoi,
@@ -449,6 +507,8 @@ def formatter_ticket_commande(
     printer,
     numero_du_jour=None,
     nom_de_qui_a_pris_la_commande="",
+    numero_de_vente=None,
+    commentaire="",
 ):
     """
     Formate un ticket de commande cuisine/bar (pour l'imprimante de la categorie).
@@ -462,6 +522,9 @@ def formatter_ticket_commande(
     :param printer: laboutik.Printer
     :param numero_du_jour: numero de l'envoi (`EnvoiEnPreparation`), None s'il n'en a pas
     :param nom_de_qui_a_pris_la_commande: prenom et nom, ou ""
+    :param numero_de_vente: numero de la vente (`Vente.numero`), None si elle n'est pas
+        encore encaissee (une table)
+    :param commentaire: commentaire de l'envoi (`EnvoiEnPreparation.commentaire`), ou ""
     :return: dict ticket_data
     """
     from BaseBillet.models import Configuration
@@ -471,20 +534,6 @@ def formatter_ticket_commande(
     # / Ticket time in the venue's time zone. Otherwise localtime() uses UTC in Celery.
     fuseau_du_lieu = Configuration.get_solo().get_tzinfo()
     now = timezone.localtime(timezone.now(), fuseau_du_lieu)
-
-    # Construire la liste des articles (pas de prix pour la cuisine).
-    # Une addition refuse les tarifs au poids : la quantite est entiere.
-    # / Build articles list (no price for kitchen). Whole quantities only.
-    articles = []
-    for ligne in lignes:
-        articles.append(
-            {
-                "name": ligne.pricesold.productsold.product.name,
-                "qty": int(ligne.qty),
-                "price": 0,
-                "total": 0,
-            }
-        )
 
     # Titre = nom de l'imprimante (ex: "CUISINE", "BAR")
     # / Title = printer name (e.g. "KITCHEN", "BAR")
@@ -501,18 +550,90 @@ def formatter_ticket_commande(
     if numero_du_jour is not None:
         numero_de_la_commande = str(_("Commande n° %(numero)s") % {"numero": numero_du_jour})
 
+    texte_du_numero_de_vente = ""
+    if numero_de_vente is not None:
+        texte_du_numero_de_vente = f"{_('Vente n°')} {numero_de_vente}"
+
+    texte_du_commentaire = ""
+    if commentaire:
+        texte_du_commentaire = str(
+            _("Commentaire : %(commentaire)s") % {"commentaire": commentaire}
+        )
+
     return {
         "header": {
             "title": title,
             "numero": numero_de_la_commande,
+            "commentaire": texte_du_commentaire,
+            "numero_de_vente": texte_du_numero_de_vente,
             "subtitle": f"Table: {nom_de_la_table}" if nom_de_la_table else "",
             "date": now.strftime("%H:%M"),
         },
-        "articles": articles,
+        "articles": articles_du_bon(lignes),
         "total": {},
         "qrcode": None,
         "footer": lignes_du_pied,
     }
+
+
+def formatter_double_du_terminal(envoi, groupes):
+    """
+    Formate le double d'un envoi : un seul ticket, avec tous les articles a preparer,
+    ranges par imprimante. Il sort sur le terminal qui a pris la commande.
+    / Formats a send's copy: one ticket with every item to prepare, grouped by printer.
+
+    LOCALISATION : laboutik/printing/formatters.py
+
+    Le numero de commande est le titre, imprime en gros : le client ou le caissier le
+    lit de loin. Le reste est le meme que sur le bon de preparation.
+    / The order number is the title, in large type. The rest matches the preparation
+    ticket.
+
+    Appele par / Called by : views.py:demander_le_double_du_terminal
+
+    :param envoi: `EnvoiEnPreparation`
+    :param groupes: liste non vide de {"printer", "lignes"}, lue par
+        services_table.py:articles_par_imprimante_de_preparation
+    :return: dict ticket_data
+    """
+    nom_de_qui_a_pris_la_commande = ""
+    if envoi.operateur is not None:
+        prenom = envoi.operateur.first_name or ""
+        nom = envoi.operateur.last_name or ""
+        nom_de_qui_a_pris_la_commande = f"{prenom} {nom}".strip()
+
+    # La vente est lue sur une ligne : elle vient d'etre relue en base, avec son numero.
+    # / The sale is read on a line: just read from the database, with its number.
+    numero_de_vente = None
+    nom_de_la_table = ""
+    vente = groupes[0]["lignes"][0].vente
+    if vente is not None:
+        numero_de_vente = vente.numero
+        if vente.table is not None:
+            nom_de_la_table = vente.table.name
+
+    articles = []
+    for groupe in groupes:
+        articles.append({"name": groupe["printer"].name, "texte_seul": True})
+        articles.extend(articles_du_bon(groupe["lignes"]))
+
+    ticket_data = formatter_ticket_commande(
+        nom_de_la_table,
+        envoi.uuid_de_l_envoi,
+        [],
+        None,
+        nom_de_qui_a_pris_la_commande=nom_de_qui_a_pris_la_commande,
+        numero_de_vente=numero_de_vente,
+        commentaire=envoi.commentaire,
+    )
+    ticket_data["header"]["title"] = str(
+        _("Commande n° %(numero)s") % {"numero": envoi.numero_du_jour}
+    )
+    ticket_data["articles"] = articles
+    # Lu par l'alerte de la caisse si le ticket ne sort pas.
+    # / Read by the register's alert if the ticket does not print.
+    ticket_data["nom_de_la_table"] = nom_de_la_table
+    return ticket_data
 
 
 # La largeur d'une ligne de ticket (papier 58 mm, police normale).

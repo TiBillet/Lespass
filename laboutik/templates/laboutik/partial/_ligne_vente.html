@@ -12,7 +12,7 @@ d'ecran, la cellule du numero porte un vrai bouton (`aria-expanded`,
 clic, qui remonte jusqu'a la ligne.
 
 Parametres : vente (un dict de `lignes_de_la_liste_des_ventes`,
-laboutik/affichage_des_ventes.py : uuid, numero, heure, nature, badge_de_la_nature,
+laboutik/affichage_des_ventes.py : uuid, numero, commande, heure, nature, badge_de_la_nature,
 nom_pv, total_a_la_francaise, moyens_en_clair, nombre_d_articles), params_ventes,
 numero_ligne (premiere page seulement ; absent en scroll infini → testid
 "vente-ligne-scroll").
@@ -31,6 +31,7 @@ Les montants arrivent deja ecrits a la francaise : aucun calcul ici.
                 aria-controls="detail-vente-{{ vente.uuid }}"
                 aria-label="{% blocktrans with numero=vente.numero %}Détail de la vente n° {{ numero }}{% endblocktrans %}"
                 data-testid="vente-bouton-detail">{{ vente.numero }}</button>
+        {% if vente.commande %}<span class="ventes-numero-commande" data-testid="vente-commande">{{ vente.commande }}</span>{% endif %}
     </td>
     <td data-testid="vente-heure">{{ vente.heure }}</td>
     <td><span class="ventes-badge-nature ventes-badge-nature-{{ vente.nature }}" data-testid="vente-nature">{{ vente.badge_de_la_nature }}</span></td>

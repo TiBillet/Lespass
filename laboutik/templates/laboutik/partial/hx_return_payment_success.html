@@ -14,10 +14,12 @@ ORDRE DE LECTURE, de haut en bas :
 1. Coche + « Paiement réussi » (petit, vert)
 2. Montant a rendre ou a rembourser, en tres gros — seulement s'il y en a un
 3. Total et moyen de paiement (lignes .card-confirm-row)
+   puis la commande : son numero et ses imprimantes, si ce paiement a envoye un bon
 4. Carte(s) cashless : montant paye par monnaie et solde total, un cadre par carte
    puis les adhesions actives du titulaire (si le reglage laboutik l'active)
-5. Alertes (stock negatif, carte non rattachee), teinte warn
-6. Imprimer (secondaire) + Nouvelle vente (principal)
+5. Commentaire de la vente, toujours affiche : « aucun » rappelle un oubli
+6. Alertes (stock negatif, carte non rattachee), teinte warn
+7. Ticket caisse (secondaire) + Nouvelle vente (principal)
 
 FLUX :
 1. Le serveur traite le paiement (laboutik-paiement-payer, payer_complementaire...)
@@ -105,6 +107,30 @@ cliquent '[data-testid="paiement-succes"] #bt-retour-layer1'.
           </div>
 
           {% comment %}
+          COMMANDE ENVOYEE EN PREPARATION par ce paiement : son numero, a dire au client,
+          et les imprimantes ou elle est partie. Une imprimante desactivee n'a rien sorti.
+          commande_envoyee vient de views.py:_commande_de_l_ecran_de_fin(). Elle vaut None
+          si rien n'est parti, et pour une table (ses bons sont partis avant).
+          / Order sent to preparation by this payment: number and printers. None if nothing
+          was sent, and for a table.
+          {% endcomment %}
+          {% if commande_envoyee %}
+            <div class="succes-lignes" data-testid="paiement-succes-commande">
+              <div class="card-confirm-row">
+                <b>{% blocktrans with numero=commande_envoyee.numero_du_jour %}Commande n° {{ numero }}{% endblocktrans %}</b>
+                {% if commande_envoyee.noms_des_imprimantes %}
+                  <span>{% blocktrans with imprimantes=commande_envoyee.noms_des_imprimantes|join:", " %}Envoyée : {{ imprimantes }}{% endblocktrans %}</span>
+                {% endif %}
+              </div>
+              {% if commande_envoyee.noms_des_imprimantes_desactivees %}
+                <div class="card-confirm-row">
+                  <span>{% blocktrans with imprimantes=commande_envoyee.noms_des_imprimantes_desactivees|join:", " %}Aucun ticket pour : {{ imprimantes }} (imprimante désactivée){% endblocktrans %}</span>
+                </div>
+              {% endif %}
+            </div>
+          {% endif %}
+
+          {% comment %}
           CARTES CASHLESS : un cadre par carte debitee (1 ou 2 cartes).
           Chaque cadre montre le montant paye par monnaie et le solde total de la carte.
           Le cadre est dans _succes_carte.html.
@@ -146,6 +172,23 @@ cliquent '[data-testid="paiement-succes"] #bt-retour-layer1'.
         {% endif %}
 
         {% comment %}
+        COMMENTAIRE de la vente, relu en base par views.py:_commentaire_de_l_ecran_de_fin().
+        Affiche meme vide : le caissier voit qu'il a oublie le prenom ou le bipper. Une
+        table a une ligne par envoi en preparation.
+        / The sale's comment, shown even when empty, as a reminder. One line per send.
+        {% endcomment %}
+        <div class="succes-lignes">
+          <div class="card-confirm-row succes-commentaire" data-testid="paiement-succes-commentaire">
+            <span>{% translate "Commentaire :" %}</span>
+            {% if commentaire_de_la_vente %}
+              <b>{{ commentaire_de_la_vente|linebreaksbr }}</b>
+            {% else %}
+              <span>{% translate "aucun" %}</span>
+            {% endif %}
+          </div>
+        </div>
+
+        {% comment %}
         Alerte stock négatif : un ou plusieurs produits ont un stock < 0 après cette vente.
         N'apparaît QUE si autoriser_vente_hors_stock=True. Sinon la vente aurait
         été bloquée en amont (cf. _valider_stock_panier dans laboutik/views.py).
@@ -181,7 +224,7 @@ cliquent '[data-testid="paiement-succes"] #bt-retour-layer1'.
           </div>
         {% endif %}
 
-        {# --- Actions : Imprimer (secondaire) + Nouvelle vente (principal) --- #}
+        {# --- Actions : Ticket caisse (secondaire) + Nouvelle vente (principal) --- #}
         <div class="card-confirm-acts">
           {# Le ticket de la vente du paiement (route imprimer_ticket, par vente). #}
           {# / The receipt of the payment's sale (print route, by sale). #}
@@ -195,7 +238,7 @@ cliquent '[data-testid="paiement-succes"] #bt-retour-layer1'.
                     data-loading-disable
                     data-testid="btn-imprimer-ticket">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.6 2.6h10.8v5.2H6.6z"/><path d="M4.2 7.4h15.6a2.6 2.6 0 0 1 2.6 2.6v5.6a2.2 2.2 0 0 1-2.2 2.2h-2.2v-2.2H6v2.2H3.8a2.2 2.2 0 0 1-2.2-2.2v-5.6a2.6 2.6 0 0 1 2.6-2.6z"/><rect x="6" y="13.2" width="12" height="8.2" rx="1"/></svg>
-              {% translate "Imprimer" %}
+              {% translate "Ticket caisse" %}
             </button>
           {% endif %}
           <button type="button"

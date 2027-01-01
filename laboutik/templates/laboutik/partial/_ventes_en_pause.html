@@ -12,8 +12,8 @@ REGLES : laboutik/services_ventes_en_pause.py
 
 Replie par defaut : une seule ligne « N ventes en attente ». N compte les ventes en
 pause ET les partages commences au comptoir. Deplie :
-- chaque vente en pause (heure, point de vente, nombre d'articles, total au moment de
-  la pause), depliable pour ses articles, avec « Reprendre » et « Supprimer » :
+- chaque vente en pause (heure, point de vente, commentaire s'il y en a un, nombre
+  d'articles, total au moment de la pause), depliable pour ses articles, avec « Reprendre » et « Supprimer » :
   - Reprendre : POST, puis HX-Redirect vers la caisse de la vente, panier rempli ;
   - Supprimer : confirmation en deux temps (ventesEnPauseArmerSuppression, en bas),
     puis l'evenement « confirme » declenche le POST ;
@@ -51,6 +51,9 @@ La racine existe toujours, meme vide : c'est la cible du re-rendu apres suppress
                 <span class="pause-vente-heure">{{ vente.heure|time:"H:i" }}</span>
                 <span class="pause-vente-texte">
                   <b>{{ vente.point_de_vente.name|default:"" }}</b>
+                  {% if vente.commentaire %}
+                    <b data-testid="vente-en-pause-{{ forloop.counter }}-commentaire">{{ vente.commentaire }}</b>
+                  {% endif %}
                   <span>{% blocktrans count nombre=vente.nombre_d_articles %}{{ nombre }} article{% plural %}{{ nombre }} articles{% endblocktrans %}</span>
                 </span>
                 <span class="pause-vente-total" data-testid="vente-en-pause-{{ forloop.counter }}-total">{{ vente.total_centimes|euros }}</span>

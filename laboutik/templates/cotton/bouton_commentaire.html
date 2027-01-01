@@ -1,0 +1,34 @@
+{% load i18n %}
+{% comment %}
+BOUTON DU COMMENTAIRE DE VENTE — composant Cotton
+/ Sale comment button — Cotton component
+
+LOCALISATION : laboutik/templates/cotton/bouton_commentaire.html
+STYLE : laboutik/static/css/commentaire.css
+INCLUS PAR : cotton/addition_footer.html (bas du ticket) et
+partial/hx_display_type_payment.html (choix du paiement).
+
+Il montre le commentaire de la vente en cours (un prénom, un bipper, une consigne), et
+ouvre la fenêtre de saisie (partial/_fenetre_commentaire.html). Il ne fait aucune requête.
+/ Shows the current sale's comment and opens the typing window. No request.
+
+data-commentaire-affiche : commentaire.js:commentaireEcrire() y récrit le texte, dans tous
+les boutons de la page. data-texte-vide : le mot affiché sans commentaire.
+
+PARAMÈTRES :
+- testid      : data-testid du bouton.
+- commentaire : texte affiché au rendu. Le passer avec deux-points devant le nom
+  (:commentaire) : le texte du caissier peut contenir des guillemets.
+{% endcomment %}
+<c-vars testid="bouton-commentaire" commentaire="" />
+<button type="button"
+        class="bouton-commentaire"
+        aria-haspopup="dialog"
+        onclick="commentaireOuvrir()"
+        data-testid="{{ testid }}">
+  <span class="bouton-commentaire-libelle">{% translate "Commentaire" %}</span>
+  <span class="bouton-commentaire-texte"
+        data-commentaire-affiche
+        data-texte-vide="{% translate 'aucun' %}">{% if commentaire %}{{ commentaire }}{% else %}{% translate "aucun" %}{% endif %}</span>
+  <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+</button>

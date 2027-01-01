@@ -160,17 +160,19 @@ compte pour qu'il se reconnecte.
 - Un asset TLF (monnaie locale) est actif sur le tenant
 - Le materiel est pret et cablé (Pi, lecteur RFID, electrovanne, debitmetre)
 
-### Etape 1 : creer un produit fut
+### Etape 1 : creer un article pour tireuse connectee
 
-**Admin → Tireuses → Keg products → Ajouter**
+**Admin → Caisse & Restaurant → Articles pour tireuses connectées → Ajouter**
+
+(Si le module de caisse est eteint, la page est dans le module Tireuses.)
 
 (La categorie FUT n'est pas selectionnable depuis le formulaire produit generique :
-passer obligatoirement par le proxy « Keg products ».)
+passer obligatoirement par cette page, proxy `FutProduct`.)
 
 | Champ | Valeur |
 |-------|--------|
 | Nom | `Blonde Pression` (nom affiche sur le kiosk) |
-| Categorie | `Keg (connected tap)` (FUT) |
+| Catégorie de produit | obligatoire, par exemple `Tireuse` (a creer avant) |
 | Description longue | Brasseur, type, degre — affiches dans l'admin |
 
 Puis ajouter un **Price** sur ce produit :
@@ -188,11 +190,11 @@ Puis ajouter un **Price** sur ce produit :
 | Champ | Valeur |
 |-------|--------|
 | Nom tireuse (Tap name) | `Biere` (affiche sur le kiosk) |
-| Fut actif (Active keg) | `Blonde Pression` (le produit FUT cree a l'etape 1) |
+| Article branché (Active item) | `Blonde Pression` (l'article cree a l'etape 1) |
 | Debitmetre (Flow meter) | `YF-S201` (le modele du capteur de cette tireuse) |
 | Facteur de calibration (Calibration factor) | `6.5` par defaut, a affiner avec la calibration (chaque capteur a son propre ecart) |
 | En service | cocher |
-| Reservoir illimite (Unlimited reservoir) | cocher (aucun suivi de volume) — ou decocher pour suivre le niveau du fut (`reservoir_ml`, rempli a l'activation) |
+| Reservoir illimite (Unlimited reservoir) | cocher (aucun suivi de volume) — ou decocher pour suivre le niveau du reservoir (`reservoir_ml`, rempli a l'activation) |
 
 A la sauvegarde, un code PIN d'appairage et un `PointDeVente` de type TIREUSE sont crees automatiquement par signal.
 

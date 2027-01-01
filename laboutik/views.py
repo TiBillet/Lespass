@@ -133,7 +133,9 @@ from comptabilite.tasks import (
     existe_une_avance_non_cloturee,
 )
 from laboutik.models import (
+    LONGUEUR_MAXIMALE_DU_COMMENTAIRE,
     CartePrimaire,
+    EnvoiEnPreparation,
     LaboutikConfiguration,
     PointDeVente,
     Printer,
@@ -149,10 +151,12 @@ from laboutik.models import (
 )
 from laboutik.services_table import (
     AdditionDejaReglee,
+    ajouter_un_commentaire,
     AdditionModifiee,
     TableAvecUnSoldeDu,
     TableDefinitive,
     articles_panier_de_l_addition,
+    articles_par_imprimante_de_preparation,
     cloturer_l_addition,
     enregistrer_l_envoi_en_preparation,
     envois_a_reimprimer_de_la_table,
@@ -164,6 +168,7 @@ from laboutik.services_table import (
     raison_du_refus_d_un_article_de_table,
     reprendre_la_vente_de_l_addition,
     resume_de_l_addition,
+    resume_de_l_envoi,
     supprimer_la_table,
     vente_de_l_addition_de_la_table,
     montants_du_partage_de_la_vente,
@@ -211,12 +216,17 @@ from laboutik.affichage_des_ventes import (
     nom_d_une_monnaie_de_points_introuvable,
     nom_de_l_unite_de_la_vente,
     noms_des_monnaies_des_ventes,
+    numeros_de_commande_en_clair,
     phrase_d_une_vente_derivee,
     reglements_nets_de_la_vente,
     reglements_pour_l_affichage,
 )
 from laboutik.printing.base import identifiant_de_l_ecran
-from laboutik.printing.formatters import formatter_ticket_cloture, formatter_ticket_x
+from laboutik.printing.formatters import (
+    formatter_double_du_terminal,
+    formatter_ticket_cloture,
+    formatter_ticket_x,
+)
 from laboutik.historique_admin import (
     AJOUT,
     noter_dans_l_historique_de_l_admin,
@@ -4351,10 +4361,11 @@ class CaisseViewSet(viewsets.ViewSet):
             if resultat_de_la_reprise is None:
                 vente_a_reprendre = {"deja_reprise": True}
             else:
-                lignes_reprises, noms_ecartes = resultat_de_la_reprise
+                lignes_reprises, noms_ecartes, commentaire = resultat_de_la_reprise
                 vente_a_reprendre = {
                     "lignes": lignes_reprises,
                     "noms_ecartes": noms_ecartes,
+                    "commentaire": commentaire,
                 }
 
         # --- Grille des tables (mode restaurant) ---
@@ -6016,8 +6027,8 @@ class CaisseViewSet(viewsets.ViewSet):
             )
 
         # La plus recente d'abord : le numero suit l'ordre des encaissements.
-        # Reglements et point de vente precharges, nombre d'articles annote : le
-        # nombre de requetes ne depend pas du nombre de ventes.
+        # Reglements, envois en preparation et point de vente precharges, nombre
+        # d'articles annote : le nombre de requetes ne depend pas du nombre de ventes.
         # Le nombre d'articles : la somme des quantites, une pesee ou un tirage comptant
         # pour UN article, un article d'ecart d'encaissement pour zero
         # (`quantite_en_nombre_d_articles`, la regle du rapport, lue depuis la vente par
@@ -6027,7 +6038,7 @@ class CaisseViewSet(viewsets.ViewSet):
         nombre_d_articles_d_une_ligne = quantite_en_nombre_d_articles("articles__")
         ventes_triees = (
             ventes_du_service.select_related("point_de_vente")
-            .prefetch_related("reglements")
+            .prefetch_related("reglements", "envois_en_preparation")
             .annotate(quantite_d_articles=Sum(nombre_d_articles_d_une_ligne))
             .order_by("-numero")
         )
@@ -6139,7 +6150,10 @@ class CaisseViewSet(viewsets.ViewSet):
         vente = (
             Vente.objects.select_related("point_de_vente", "vente_liee")
             .prefetch_related(
-                "ventes_derivees", "ventes_derivees__reglements", "reglements"
+                "ventes_derivees",
+                "ventes_derivees__reglements",
+                "reglements",
+                "envois_en_preparation",
             )
             .filter(uuid=uuid_de_la_vente)
             .first()
@@ -6447,7 +6461,7 @@ def _libelle_du_paiement_par_carte_et_complement(uuid_de_la_vente):
 def _uuid_de_la_vente_du_paiement(uuid_transaction):
     """
     L'uuid (texte) de la vente reglee d'un paiement de caisse, pour le bouton
-    « Imprimer » de l'ecran de fin de paiement ; "" si elle n'existe pas (rien a
+    « Ticket caisse » de l'ecran de fin de paiement ; "" si elle n'existe pas (rien a
     imprimer).
     / The settled sale's uuid of a register payment, for the success screen's print
     button; "" if none.
@@ -6476,6 +6490,61 @@ def _uuid_de_la_vente_du_paiement(uuid_transaction):
     if vente_du_paiement is None:
         return ""
     return str(vente_du_paiement.uuid)
+
+
+def _commande_de_l_ecran_de_fin(uuid_transaction, vente_du_partage=None):
+    """
+    La commande envoyee en preparation par ce paiement, pour l'ecran « Paiement réussi ».
+    / The order this payment sent to preparation, for the "Payment successful" screen.
+
+    LOCALISATION : laboutik/views.py
+
+    - Paiement direct : l'envoi porte l'identifiant du paiement.
+    - Addition partagee au comptoir : l'envoi est parti a la 1re part, avec un autre
+      identifiant. On le retrouve par sa vente.
+    - Table : ses bons sont partis avant le paiement, avec leurs propres identifiants.
+      Rien n'est trouve, et rien n'est affiche.
+    / Direct payment: found by the payment id. Shared counter bill: found by its sale.
+    Table: its tickets left before the payment, so nothing is shown.
+
+    Appele par / Called by : les six rendus de hx_return_payment_success.html qui
+    peuvent envoyer un bon (cle de contexte `commande_envoyee`)
+
+    :param uuid_transaction: l'identifiant du paiement
+    :param vente_du_partage: la `Vente` d'une addition partagee au comptoir, ou None
+    :return: dict de `resume_de_l_envoi`, ou None si aucun bon n'est parti
+    """
+    if vente_du_partage is not None:
+        envoi = EnvoiEnPreparation.objects.filter(vente=vente_du_partage).first()
+    else:
+        envoi = EnvoiEnPreparation.objects.filter(
+            uuid_de_l_envoi=uuid_transaction
+        ).first()
+    if envoi is None:
+        return None
+    return resume_de_l_envoi(envoi)
+
+
+def _commentaire_de_l_ecran_de_fin(uuid_vente):
+    """
+    Le commentaire de la vente, relu en base, pour l'ecran « Paiement reussi ».
+    / The sale's comment, read from the database, for the success screen.
+
+    LOCALISATION : laboutik/views.py
+
+    L'ecran montre ce qui est vraiment garde, pas ce que le navigateur a poste. Pour une
+    table, ce sont les commentaires de tous ses envois.
+    / The screen shows what is really stored, not what the browser posted.
+
+    Appele par / Called by : les rendus de hx_return_payment_success.html (cle de
+    contexte `commentaire_de_la_vente`)
+
+    :param uuid_vente: uuid de la `Vente`, ou vide si le paiement n'a rien vendu
+    :return: str, "" sans commentaire
+    """
+    if not uuid_vente:
+        return ""
+    return Vente.objects.values_list("commentaire", flat=True).get(uuid=uuid_vente)
 
 
 def _identifiant_de_la_zone_de_correction(vente, code_du_moyen):
@@ -6552,10 +6621,13 @@ def _contexte_du_detail_d_une_vente(vente):
        erronee. Une vente sans article (une correction) n'a pas de bouton.
     4. La vente liee (origine d'un avoir ou d'une correction) et les ventes qui en
        derivent (« Corrigée par la vente n° X »), avec leur lien.
+    5. Les commandes parties en preparation (`numeros_de_commande_en_clair`). Le bouton
+       « Réimprimer le bon » n'existe que s'il y en a.
     APPELE PAR : `CaisseViewSet.detail_vente` et `PaiementViewSet.corriger_moyen_paiement`
     (le detail est re-rendu apres une correction).
     / Items, payments, one Correct button per current correctable method, linked and
-    derived sales. Called by the detail screen and after a correction.
+    derived sales, orders sent to preparation. Called by the detail screen and after a
+    correction.
 
     :param vente: la `Vente` (lue avec `point_de_vente`, `vente_liee` et
         `ventes_derivees`)
@@ -6654,6 +6726,7 @@ def _contexte_du_detail_d_une_vente(vente):
     return {
         "vente": vente,
         "vente_imprimable": vente_imprimable_a_la_caisse(vente),
+        "commande": numeros_de_commande_en_clair(vente),
         "statut_de_la_vente": vente.get_statut_display(),
         "badge_de_la_nature": badge_de_la_nature_d_une_vente(vente.nature),
         "date_et_heure": heure_locale_de_la_vente.strftime("%d/%m/%Y %H:%M"),
@@ -7600,6 +7673,25 @@ def _lire_cle_idempotence_envoi(donnees_post):
         return uuid_module.UUID(str(valeur_recue))
     except ValueError:
         return None
+
+
+def lire_le_commentaire_du_panier(donnees_post):
+    """
+    Lit le commentaire du panier : un prenom, un numero de bipper, une consigne.
+    / Reads the cart's comment: a first name, a pager number, an instruction.
+
+    LOCALISATION : laboutik/views.py
+
+    Seule lecture du champ `commentaire` du POST (champ cache de #addition-form,
+    cotton/addition.html). Un texte trop long est coupe, jamais refuse : un commentaire
+    ne doit pas bloquer un paiement.
+    / The only reader of the posted `commentaire`. Too long: cut, never refused.
+
+    :param donnees_post: QueryDict du POST
+    :return: str, "" s'il n'y a pas de commentaire
+    """
+    commentaire_recu = donnees_post.get("commentaire", "")
+    return commentaire_recu.strip()[:LONGUEUR_MAXIMALE_DU_COMMENTAIRE]
 
 
 def _ajouter_la_cle_d_envoi_suivante(request, reponse):
@@ -8612,6 +8704,8 @@ def _rendre_popup_paiement_client_identifie(
         # recharges deja ajoutees, renvoyes hors bande dans #addition-form.
         # / "Add a top-up" zone (None = hidden) and its out-of-band hidden fields.
         "zone_de_recharge_du_client": zone_de_recharge_du_client,
+        # Le commentaire deja saisi, reaffiche / The comment already typed
+        "commentaire": lire_le_commentaire_du_panier(request.POST),
     }
     return render(request, "laboutik/partial/hx_display_type_payment.html", context)
 
@@ -10382,6 +10476,150 @@ def demandeur_du_ticket(request):
     }
 
 
+def demander_les_tickets_de_l_envoi(request, envoi):
+    """
+    Demande les tickets d'un envoi : un bon par imprimante de preparation, puis le
+    double du terminal.
+    / Asks for a send's tickets: one per preparation printer, then the terminal's copy.
+
+    LOCALISATION : laboutik/views.py
+
+    A appeler APRES le commit : la tache Celery relit l'envoi et ses lignes en base.
+    Un broker injoignable leve une erreur. C'est l'appelant qui decide quoi en faire.
+    / Call AFTER the commit. An unreachable broker raises: the caller decides.
+
+    Appele par / Called by : lancer_l_envoi_en_preparation,
+    PaiementViewSet.reimprimer_bon, CommandeViewSet.reimprimer
+    Suite / Next : printing/tasks.py:imprimer_commande, demander_le_double_du_terminal
+
+    :param request: la requete de la caisse qui demande les tickets
+    :param envoi: `EnvoiEnPreparation`
+    """
+    imprimer_commande.delay(
+        str(envoi.uuid_de_l_envoi),
+        connection.schema_name,
+        **demandeur_du_ticket(request),
+    )
+    demander_le_double_du_terminal(request, envoi)
+
+
+def demander_le_double_du_terminal(request, envoi):
+    """
+    Demande le double d'un envoi, sur l'imprimante du terminal qui a pris la commande.
+    / Asks for a send's copy, on the printer of the terminal that took the order.
+
+    LOCALISATION : laboutik/views.py
+
+    Rien ne sort dans trois cas :
+    - le terminal n'a pas d'imprimante active, ou la demande vient d'un navigateur ;
+    - la case `imprimer_le_bon_sur_le_terminal` du point de vente est decochee ;
+    - tous les articles sortent deja sur l'imprimante du terminal.
+
+    Le double est un seul exemplaire : `Printer.copies_des_commandes` ne vaut que pour
+    les bons de preparation. Il part sans `impression_meta` : ce n'est pas un
+    justificatif, il ne compte pas comme duplicata.
+    / Always a single copy. No `impression_meta`: it is not a receipt.
+
+    Appele par / Called by : demander_les_tickets_de_l_envoi
+    Suite / Next : printing/tasks.py:imprimer_async
+
+    :param request: la requete de la caisse qui demande les tickets
+    :param envoi: `EnvoiEnPreparation`
+    """
+    imprimante = imprimante_du_terminal(request.user)
+    if imprimante is None:
+        return
+
+    # Le point de vente est celui des lignes de l'envoi, pas celui de l'ecran.
+    # / The point of sale is the one of the send's lines, not the screen's.
+    double_demande = LigneArticle.objects.filter(
+        uuid_transaction=envoi.uuid_de_l_envoi,
+        point_de_vente__imprimer_le_bon_sur_le_terminal=True,
+    ).exists()
+    if not double_demande:
+        return
+
+    groupes = articles_par_imprimante_de_preparation(envoi.uuid_de_l_envoi)
+    des_articles_sortent_ailleurs = False
+    for groupe in groupes:
+        if groupe["printer"].pk != imprimante.pk:
+            des_articles_sortent_ailleurs = True
+    if not des_articles_sortent_ailleurs:
+        return
+
+    ticket_data = formatter_double_du_terminal(envoi, groupes)
+    ticket_data.update(demandeur_du_ticket(request))
+    imprimer_async.delay(str(imprimante.pk), ticket_data, connection.schema_name)
+
+
+def lancer_l_envoi_en_preparation(request, vente, uuid_de_l_envoi):
+    """
+    Envoie en preparation les lignes d'un envoi, s'il y en a a preparer.
+    / Sends a send's lines to preparation, if any needs it.
+
+    LOCALISATION : laboutik/views.py
+
+    Une ligne part en preparation si sa categorie a une imprimante pour son point de
+    vente (`ImprimanteDeCategorie`). Sinon, rien n'est ecrit et rien n'est imprime.
+
+    FLUX :
+    1. Aucune ligne a preparer : on s'arrete la.
+    2. L'envoi est enregistre, avec son numero du jour et sa vente.
+    3. Apres le commit, les tickets sont demandes.
+
+    A appeler DANS la transaction, EN DERNIER, juste apres l'encaissement de la vente.
+    L'encaissement prend le verrou des numeros de vente, puis l'envoi prend celui des
+    numeros de commande. Dans l'ordre inverse, deux caisses pourraient se bloquer.
+    / Call INSIDE the transaction, LAST, right after the sale is settled: the sale
+    number lock comes first, then the order number lock, or two registers may deadlock.
+
+    Paiement d'une table : la fonction ne trouve rien a envoyer.
+    - Les lignes deja sur l'addition portent l'uuid de leur envoi, pas celui du
+      paiement : leurs bons sont deja partis.
+    - Un article du panier a preparer, mais pas encore envoye, bloque le paiement
+      (_refus_si_des_articles_restent_a_envoyer). Seuls des articles sans preparation
+      peuvent donc etre payes avec l'addition.
+    / Paying a table: nothing to send. Its lines carry their own send's uuid, and a
+    cart item that still needs preparation makes the payment refused.
+
+    Appele par / Called by : PaiementViewSet._payer_par_carte_ou_cheque,
+    _payer_en_especes, _payer_par_nfc et _executer_paiement_complementaire ;
+    PartageViewSet._payer_une_part (1re part d'une addition du comptoir) ;
+    CommandeViewSet._ajouter_le_panier_et_envoyer
+
+    :param request: la requete de la caisse
+    :param vente: la `Vente` qui contient les lignes de l'envoi
+    :param uuid_de_l_envoi: `uuid_transaction` des lignes de l'envoi
+    :return: `EnvoiEnPreparation`, ou None si rien ne part en preparation
+    """
+    if not l_envoi_demande_une_preparation(uuid_de_l_envoi):
+        return None
+
+    envoi = enregistrer_l_envoi_en_preparation(
+        uuid_de_l_envoi,
+        _operateur_de_la_caisse(request),
+        vente=vente,
+        commentaire=lire_le_commentaire_du_panier(request.POST),
+    )
+
+    # L'impression part apres le commit : la tache relit les lignes.
+    # robust=True : si le broker ne repond pas, Django journalise l'erreur et la reponse
+    # reste un succes. Sans lui, l'erreur remonterait APRES le commit : une erreur 500
+    # alors que la vente est encaissee, ou que les articles sont deja sur la table. Le
+    # caissier, voyant une erreur, appuierait une deuxieme fois : sur une table, les
+    # lignes et la sortie de stock seraient en double.
+    # Un ticket qui n'est pas parti se rattrape avec « Réimprimer le bon » (detail d'une
+    # vente) ou « Réimprimer » (bandeau d'une table).
+    # / Printing starts after commit. robust=True: a broker failure is logged and the
+    # response stays a success. An error would make the cashier press again: duplicate
+    # lines and stock on a table. The reprint buttons recover a ticket that never left.
+    db_transaction.on_commit(
+        lambda: demander_les_tickets_de_l_envoi(request, envoi),
+        robust=True,
+    )
+    return envoi
+
+
 def imprimer_billet(ticket, reservation, event, printer, demandeur):
     """
     Lance l'impression asynchrone d'un billet via Celery.
@@ -11405,6 +11643,7 @@ def _ouvrir_la_vente_de_caisse(
             idempotency_key=str(uuid_transaction),
             client=client_de_la_vente,
             carte=carte_client,
+            commentaire=lire_le_commentaire_du_panier(request.POST),
         )
 
     return ouvrir_vente(
@@ -11416,6 +11655,7 @@ def _ouvrir_la_vente_de_caisse(
         carte=carte_client,
         idempotency_key=str(uuid_transaction),
         table=table_de_l_addition,
+        commentaire=lire_le_commentaire_du_panier(request.POST),
     )
 
 
@@ -11879,6 +12119,8 @@ class PaiementViewSet(viewsets.ViewSet):
             # envoi de payer() arrive avec la meme cle (_executer_avec_cle_idempotence).
             # / New key each time payment methods are shown.
             "cle_idempotence_paiement": uuid_module.uuid4(),
+            # Le commentaire deja saisi, reaffiche / The comment already typed
+            "commentaire": lire_le_commentaire_du_panier(request.POST),
         }
         return render(request, "laboutik/partial/hx_display_type_payment.html", context)
 
@@ -12586,6 +12828,10 @@ class PaiementViewSet(viewsets.ViewSet):
                         moyen_paiement_code,
                     )
                 )
+                # Un retour de consigne ne se prepare pas.
+                # / A deposit return needs no preparation.
+                if not consigne_dans_panier:
+                    lancer_l_envoi_en_preparation(request, vente, uuid_transaction)
 
         # Apres le bloc atomic : envoyer les billets par email via Celery.
         # Ne pas appeler dans le bloc atomic (si rollback, le mail partirait quand meme).
@@ -12631,6 +12877,10 @@ class PaiementViewSet(viewsets.ViewSet):
             "original_payment": transaction_precedente,
             "uuid_transaction": str(uuid_transaction),
             "uuid_vente": _uuid_de_la_vente_du_paiement(uuid_transaction),
+            "commentaire_de_la_vente": _commentaire_de_l_ecran_de_fin(
+                _uuid_de_la_vente_du_paiement(uuid_transaction)
+            ),
+            "commande_envoyee": _commande_de_l_ecran_de_fin(uuid_transaction),
             "uuid_pv": str(point_de_vente.uuid),
             "produits_stock_negatif": produits_stock_negatif,
             # Avertissements du rattachement de carte (adhesion) : le caissier
@@ -12875,6 +13125,10 @@ class PaiementViewSet(viewsets.ViewSet):
                             vente, articles_panier, moyen_paiement_code
                         )
                     )
+                    # Un retour de consigne ne se prepare pas.
+                    # / A deposit return needs no preparation.
+                    if not consigne_dans_panier:
+                        lancer_l_envoi_en_preparation(request, vente, uuid_transaction)
 
             # Apres le bloc atomic : envoyer les billets par email via Celery
             # / After the atomic block: send tickets by email via Celery
@@ -12921,6 +13175,10 @@ class PaiementViewSet(viewsets.ViewSet):
                 "original_payment": transaction_precedente,
                 "uuid_transaction": str(uuid_transaction),
                 "uuid_vente": _uuid_de_la_vente_du_paiement(uuid_transaction),
+                "commentaire_de_la_vente": _commentaire_de_l_ecran_de_fin(
+                    _uuid_de_la_vente_du_paiement(uuid_transaction)
+                ),
+                "commande_envoyee": _commande_de_l_ecran_de_fin(uuid_transaction),
                 "uuid_pv": str(point_de_vente.uuid),
                 "produits_stock_negatif": produits_stock_negatif,
                 # Avertissements du rattachement de carte (adhesion) : le caissier
@@ -13048,6 +13306,7 @@ class PaiementViewSet(viewsets.ViewSet):
                 client=carte_client.user,
                 carte=carte_client,
                 idempotency_key=str(uuid_transaction),
+                commentaire=lire_le_commentaire_du_panier(request.POST),
             )
 
             transaction_de_recredit = TransactionService.creer_recharge(
@@ -13099,6 +13358,9 @@ class PaiementViewSet(viewsets.ViewSet):
             "original_payment": None,
             "uuid_transaction": str(uuid_transaction),
             "uuid_vente": _uuid_de_la_vente_du_paiement(uuid_transaction),
+            "commentaire_de_la_vente": _commentaire_de_l_ecran_de_fin(
+                _uuid_de_la_vente_du_paiement(uuid_transaction)
+            ),
             "uuid_pv": str(point_de_vente.uuid),
             "produits_stock_negatif": [],
             "avertissements_adhesion": [],
@@ -13767,6 +14029,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         idempotency_key=str(uuid_transaction),
                         client=client_de_la_vente,
                         carte=carte_client,
+                        commentaire=lire_le_commentaire_du_panier(request.POST),
                     )
                 elif not panier_vide:
                     vente = ouvrir_vente(
@@ -13779,6 +14042,7 @@ class PaiementViewSet(viewsets.ViewSet):
                         carte=carte_client,
                         idempotency_key=str(uuid_transaction),
                         table=table_de_l_addition,
+                        commentaire=lire_le_commentaire_du_panier(request.POST),
                     )
 
                 # ----- 7a) Crédits recharges gratuites AVANT les débits -----
@@ -13992,6 +14256,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     _vente_encaissee, produits_stock_negatif = encaisser_et_valider(
                         vente
                     )
+                    lancer_l_envoi_en_preparation(request, vente, uuid_transaction)
 
         except SoldeInsuffisant:
             # Race condition : solde a changé entre le check et le débit
@@ -14149,6 +14414,10 @@ class PaiementViewSet(viewsets.ViewSet):
             "card_name": carte_client.tag_id,
             "uuid_transaction": str(uuid_transaction),
             "uuid_vente": _uuid_de_la_vente_du_paiement(uuid_transaction),
+            "commentaire_de_la_vente": _commentaire_de_l_ecran_de_fin(
+                _uuid_de_la_vente_du_paiement(uuid_transaction)
+            ),
+            "commande_envoyee": _commande_de_l_ecran_de_fin(uuid_transaction),
             "uuid_pv": str(point_de_vente.uuid),
             # Multi-asset : liste des soldes après paiement
             # / Multi-asset: list of balances after payment
@@ -14469,6 +14738,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     operateur=_operateur_de_la_caisse(request),
                     client=carte.user,
                     carte=carte,
+                    commentaire=lire_le_commentaire_du_panier(request.POST),
                 )
                 _executer_recharges(
                     articles_panier,
@@ -14510,6 +14780,9 @@ class PaiementViewSet(viewsets.ViewSet):
                 "original_payment": None,
                 "uuid_transaction": "",
                 "uuid_pv": uuid_pv or "",
+                "commentaire_de_la_vente": _commentaire_de_l_ecran_de_fin(
+                    vente_de_la_recharge_cadeau.uuid
+                ),
                 "articles_pour_recapitulatif": articles_pour_recapitulatif,
             }
             return render(
@@ -15260,6 +15533,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             idempotency_key=str(uuid_transaction),
                             client=client_de_la_vente,
                             carte=carte1,
+                            commentaire=lire_le_commentaire_du_panier(request.POST),
                         )
                     else:
                         vente = ouvrir_vente(
@@ -15271,6 +15545,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             carte=carte1,
                             idempotency_key=str(uuid_transaction),
                             table=table_de_l_addition,
+                            commentaire=lire_le_commentaire_du_panier(request.POST),
                         )
 
                     # 6a) Recharges gratuites
@@ -15486,6 +15761,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     _vente_encaissee, produits_stock_negatif = encaisser_et_valider(
                         vente
                     )
+                    lancer_l_envoi_en_preparation(request, vente, uuid_transaction)
 
             except SoldeInsuffisant:
                 # INCIDENT rarissime : si le legacy a déjà été débité (hors atomic) et que l'atomic
@@ -15618,6 +15894,10 @@ class PaiementViewSet(viewsets.ViewSet):
                 "card_name": carte1.tag_id,
                 "uuid_transaction": str(uuid_transaction),
                 "uuid_vente": _uuid_de_la_vente_du_paiement(uuid_transaction),
+                "commentaire_de_la_vente": _commentaire_de_l_ecran_de_fin(
+                    _uuid_de_la_vente_du_paiement(uuid_transaction)
+                ),
+                "commande_envoyee": _commande_de_l_ecran_de_fin(uuid_transaction),
                 "uuid_pv": str(point_de_vente.uuid),
                 "soldes_apres_paiement": soldes_apres_paiement,
                 "cartes_apres_paiement": cartes_apres_paiement,
@@ -16116,6 +16396,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             idempotency_key=str(uuid_transaction),
                             client=client_de_la_vente,
                             carte=carte1,
+                            commentaire=lire_le_commentaire_du_panier(request.POST),
                         )
                     else:
                         vente = ouvrir_vente(
@@ -16127,6 +16408,7 @@ class PaiementViewSet(viewsets.ViewSet):
                             carte=carte1,
                             idempotency_key=str(uuid_transaction),
                             table=table_de_l_addition,
+                            commentaire=lire_le_commentaire_du_panier(request.POST),
                         )
 
                     # Recharges gratuites
@@ -16400,6 +16682,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     _vente_encaissee, produits_stock_negatif = encaisser_et_valider(
                         vente
                     )
+                    lancer_l_envoi_en_preparation(request, vente, uuid_transaction)
 
             except SoldeInsuffisant:
                 # INCIDENT rarissime : le legacy d'une carte (ou des deux) a été débité
@@ -16541,6 +16824,10 @@ class PaiementViewSet(viewsets.ViewSet):
                 "card_name": carte1.tag_id,
                 "uuid_transaction": str(uuid_transaction),
                 "uuid_vente": _uuid_de_la_vente_du_paiement(uuid_transaction),
+                "commentaire_de_la_vente": _commentaire_de_l_ecran_de_fin(
+                    _uuid_de_la_vente_du_paiement(uuid_transaction)
+                ),
+                "commande_envoyee": _commande_de_l_ecran_de_fin(uuid_transaction),
                 "uuid_pv": str(point_de_vente.uuid),
                 "soldes_apres_paiement": soldes_apres_paiement,
                 "cartes_apres_paiement": cartes_apres_paiement,
@@ -17383,7 +17670,7 @@ class PaiementViewSet(viewsets.ViewSet):
 
         FLUX :
         1. La vente : `uuid_vente` (bouton « Ré-imprimer » du detail d'une vente,
-           bouton « Imprimer » de l'ecran de fin de paiement). Seule une vente ou un
+           bouton « Ticket caisse » de l'ecran de fin de paiement). Seule une vente ou un
            avoir regle, fait sur un point de vente, s'imprime
            (`vente_imprimable_a_la_caisse`).
         2. L'imprimante du terminal qui demande (`imprimante_du_terminal`).
@@ -17471,6 +17758,89 @@ class PaiementViewSet(viewsets.ViewSet):
                     "msg_content": _("Impression lancée"),
                 },
             )
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="reimprimer_bon",
+        url_name="reimprimer_bon",
+    )
+    def reimprimer_bon(self, request):
+        """
+        POST /laboutik/paiement/reimprimer_bon/
+        Relance les bons de preparation d'une VENTE, et le double du terminal.
+        / Prints a SALE's preparation tickets again, and the terminal's copy.
+
+        LOCALISATION : laboutik/views.py
+
+        Envoye par le bouton « Réimprimer le bon » du detail d'une vente
+        (partial/hx_detail_vente.html). Le message s'affiche sous les boutons.
+
+        FLUX :
+        1. La vente : `uuid_vente`. Un uuid illisible ou inconnu donne un message.
+        2. Ses envois en preparation. Une table envoyee en plusieurs fois en a plusieurs.
+        3. Pour chacun : `demander_les_tickets_de_l_envoi`. Les numeros de commande ne
+           changent pas.
+        4. Le message nomme les imprimantes desactivees : leur bon ne sort pas.
+
+        L'imprimante du terminal n'est pas obligatoire : les bons sortent sur les
+        imprimantes de preparation. Sans elle, seul le double ne sort pas.
+        / The terminal's printer is optional: without it, only the copy is skipped.
+        """
+
+        def _rendre_le_message(msg_type, msg_content):
+            return render(
+                request,
+                "laboutik/partial/hx_print_feedback.html",
+                {"msg_type": msg_type, "msg_content": msg_content},
+            )
+
+        try:
+            uuid_de_la_vente = uuid_module.UUID(request.POST.get("uuid_vente", ""))
+        except ValueError:
+            uuid_de_la_vente = None
+        vente = Vente.objects.filter(uuid=uuid_de_la_vente).first()
+        if vente is None:
+            return _rendre_le_message(
+                "warning", _("Donnees manquantes pour l'impression")
+            )
+
+        envois_de_la_vente = list(
+            vente.envois_en_preparation.order_by("jour_de_service", "numero_du_jour")
+        )
+        if not envois_de_la_vente:
+            return _rendre_le_message(
+                "warning", _("Cette vente n'a pas de bon de préparation")
+            )
+
+        # Broker injoignable : rien n'est ecrit en base, on le dit au caissier.
+        # / Unreachable broker: nothing is written, the cashier is told.
+        try:
+            for envoi in envois_de_la_vente:
+                demander_les_tickets_de_l_envoi(request, envoi)
+        except Exception:
+            logger.exception(
+                f"[{connection.schema_name}] Échec de la demande de réimpression "
+                f"du bon de la vente {vente.uuid}."
+            )
+            return _rendre_le_message(
+                "warning",
+                _(
+                    "Les tickets n'ont pas pu être envoyés aux imprimantes. "
+                    "Réessayez dans un instant."
+                ),
+            )
+
+        texte_du_message = _("Bon relancé")
+        noms_desactivees = noms_des_imprimantes_desactivees(
+            [envoi.uuid_de_l_envoi for envoi in envois_de_la_vente]
+        )
+        if noms_desactivees:
+            texte_sans_ticket = _(
+                "Aucun ticket pour : %(imprimantes)s (imprimante désactivée)"
+            ) % {"imprimantes": ", ".join(noms_desactivees)}
+            texte_du_message = f"{texte_du_message}. {texte_sans_ticket}."
+        return _rendre_le_message("success", texte_du_message)
 
     # ----------------------------------------------------------------------- #
     #  Correction de moyen de paiement (conformite LNE exigence 4)             #
@@ -17788,7 +18158,10 @@ class PaiementViewSet(viewsets.ViewSet):
         vente_d_origine_relue = (
             Vente.objects.select_related("point_de_vente", "vente_liee")
             .prefetch_related(
-                "ventes_derivees", "ventes_derivees__reglements", "reglements"
+                "ventes_derivees",
+                "ventes_derivees__reglements",
+                "reglements",
+                "envois_en_preparation",
             )
             .get(pk=vente_d_origine.pk)
         )
@@ -18249,7 +18622,9 @@ class PartageViewSet(viewsets.ViewSet):
            d. montant de la part, entre 1 centime et le reste ;
            e. le reglement (uuid = cle de la part) ;
            f. part « articles » : les unites payees sont notees (PartDesArticles) ;
-           g. derniere part : encaisser la vente, cloturer l'addition.
+           g. derniere part : encaisser la vente, cloturer l'addition ;
+           h. service direct, 1re part : le panier part en preparation. Les parts
+              suivantes, et celles d'une table, n'envoient rien.
         5. Reponse : la page a jour, ou l'ecran de succes (derniere part).
         """
         point_de_vente = self._point_de_vente_du_post(request)
@@ -18300,6 +18675,10 @@ class PartageViewSet(viewsets.ViewSet):
         produits_stock_negatif = []
         est_la_derniere_part = False
         montant_de_la_part = 0
+        # Rempli seulement si cette part ecrit les lignes du panier (etape a).
+        # / Set only when this part writes the cart's lines (step a).
+        uuid_des_lignes_du_panier = None
+        envoi_en_preparation = None
 
         try:
             with db_transaction.atomic():
@@ -18309,12 +18688,17 @@ class PartageViewSet(viewsets.ViewSet):
                 # / Its lines are written right away, like "Add and send".
                 vente = addition["vente"]
                 if vente is None:
-                    vente = ouvrir_l_addition_du_panier(point_de_vente, operateur)
+                    vente = ouvrir_l_addition_du_panier(
+                        point_de_vente,
+                        operateur,
+                        commentaire=lire_le_commentaire_du_panier(request.POST),
+                    )
+                    uuid_des_lignes_du_panier = uuid_module.uuid4()
                     _ecrire_les_lignes_dans_la_vente(
                         vente,
                         addition["articles_du_panier"],
                         point_de_vente,
-                        uuid_module.uuid4(),
+                        uuid_des_lignes_du_panier,
                     )
 
                 # b. Verrous : la table, puis la vente. Meme ordre que les paiements
@@ -18340,6 +18724,20 @@ class PartageViewSet(viewsets.ViewSet):
                         )
                         % {"reste": euros_a_la_francaise(reste_en_centimes)}
                     )
+
+                # Table, 1re part : un commentaire encore dans le panier s'ajoute a ceux
+                # des envois. Chaque part poste le champ : sans cette condition, il
+                # serait ajoute a chaque part. Au comptoir, il est pose a l'etape a.
+                # / Table, 1st part only: the cart's comment joins those of the sends.
+                # Every part posts the field. At the counter, step a already set it.
+                premiere_part_d_une_table = (
+                    addition["table"] is not None
+                    and montants["deja_paye_centimes"] == 0
+                )
+                if premiere_part_d_une_table and ajouter_un_commentaire(
+                    vente, lire_le_commentaire_du_panier(request.POST)
+                ):
+                    vente.save(update_fields=["commentaire"])
 
                 # d. Le montant de la part / The part's amount
                 if facon == FACON_ARTICLES:
@@ -18392,6 +18790,14 @@ class PartageViewSet(viewsets.ViewSet):
                     if addition["table"] is not None:
                         cloturer_l_addition(addition["table"])
 
+                # h. Le panier part en preparation, en dernier (ordre des verrous :
+                # voir lancer_l_envoi_en_preparation).
+                # / The cart goes to preparation, last (lock order).
+                if uuid_des_lignes_du_panier is not None:
+                    envoi_en_preparation = lancer_l_envoi_en_preparation(
+                        request, vente, uuid_des_lignes_du_panier
+                    )
+
                 addition["vente"] = vente
         except PartRefusee as refus:
             # Rien n'a ete ecrit. La page relue montre l'addition telle qu'elle est.
@@ -18427,17 +18833,37 @@ class PartageViewSet(viewsets.ViewSet):
                 produits_stock_negatif,
             )
 
+        texte_du_message = _("Part payée : %(montant)s en %(moyen)s.") % {
+            "montant": euros_a_la_francaise(montant_de_la_part),
+            "moyen": PAYMENT_METHOD_TRANSLATIONS[code_du_moyen],
+        }
+        if envoi_en_preparation is not None:
+            # Le numero imprime sur le bon, a dire au client.
+            # / The number printed on the ticket, to tell the customer.
+            texte_de_la_commande = _("Commande n° %(numero)s.") % {
+                "numero": envoi_en_preparation.numero_du_jour
+            }
+            texte_du_message = f"{texte_du_message} {texte_de_la_commande}"
+
+            noms_desactivees = noms_des_imprimantes_desactivees(
+                [uuid_des_lignes_du_panier]
+            )
+            if noms_desactivees:
+                texte_sans_ticket = _(
+                    "Aucun ticket pour : %(imprimantes)s (imprimante désactivée)"
+                ) % {"imprimantes": ", ".join(noms_desactivees)}
+                texte_du_message = f"{texte_du_message} {texte_sans_ticket}."
+
         message = {
             "type": "succes",
-            "texte": _("Part payée : %(montant)s en %(moyen)s.")
-            % {
-                "montant": euros_a_la_francaise(montant_de_la_part),
-                "moyen": PAYMENT_METHOD_TRANSLATIONS[code_du_moyen],
-            },
+            "texte": texte_du_message,
             "ouvrir_le_tiroir": code_du_moyen == "espece",
-            # Service direct : le panier de la caisse est devenu l'addition.
-            # / Direct service: the POS cart has become the bill.
-            "vider_le_panier": addition["table"] is None,
+            # Au comptoir, le panier de la caisse est devenu l'addition. Pour une table,
+            # il ne contient pas d'article, mais il peut garder un commentaire, qui
+            # partirait avec le prochain envoi.
+            # / At the counter, the POS cart has become the bill. For a table, it has no
+            # item but may still hold a comment, which would leave with the next send.
+            "vider_le_panier": True,
         }
         return self._rendre_la_page(request, point_de_vente, addition, message=message)
 
@@ -18645,6 +19071,12 @@ class PartageViewSet(viewsets.ViewSet):
         L'ecran de succes habituel, apres la derniere part.
         / The usual success screen, after the last part.
         """
+        # Les bons d'une table sont partis avec ses commandes : rien a annoncer ici.
+        # / A table's tickets left with its orders: nothing to announce here.
+        vente_du_partage_au_comptoir = None
+        if addition["table"] is None:
+            vente_du_partage_au_comptoir = addition["vente"]
+
         state = _construire_state(point_de_vente, user=request.user)
         donnees_paiement = {
             "moyen_paiement": code_du_moyen,
@@ -18663,6 +19095,12 @@ class PartageViewSet(viewsets.ViewSet):
             "original_payment": None,
             "uuid_transaction": str(cle_de_la_part),
             "uuid_vente": str(addition["vente"].uuid),
+            "commentaire_de_la_vente": _commentaire_de_l_ecran_de_fin(
+                addition["vente"].uuid
+            ),
+            "commande_envoyee": _commande_de_l_ecran_de_fin(
+                cle_de_la_part, vente_du_partage=vente_du_partage_au_comptoir
+            ),
             "uuid_pv": str(point_de_vente.uuid),
             "produits_stock_negatif": produits_stock_negatif,
             "avertissements_adhesion": [],
@@ -18845,6 +19283,7 @@ class VentesEnPauseViewSet(viewsets.ViewSet):
             vente_en_pause = ouvrir_la_vente_en_pause(
                 point_de_vente,
                 _operateur_de_la_caisse(request),
+                commentaire=lire_le_commentaire_du_panier(request.POST),
             )
             _ecrire_les_lignes_dans_la_vente(
                 vente_en_pause, articles_du_panier, point_de_vente, uuid_des_lignes
@@ -19207,8 +19646,8 @@ class CommandeViewSet(viewsets.ViewSet):
            1er envoi, avec sa table ; table OCCUPEE), puis les lignes de l'envoi dans
            la vente (_ecrire_les_lignes_dans_la_vente), au statut O, avec un nouvel
            uuid d'envoi : leur stock est reserve, il sortira a l'encaissement.
-        4. Apres le commit : les tickets de l'envoi, decoupes par imprimante de
-           categorie du point de vente (printing/tasks.py:imprimer_commande).
+        4. lancer_l_envoi_en_preparation : l'envoi et son numero, puis, apres le
+           commit, ses tickets, un par imprimante de categorie du point de vente.
            Une categorie sans imprimante pour ce point de vente ne produit pas de
            ticket : c'est normal (boissons au bar).
         5. Message de succes + bandeau de table a jour (hors bande). Le panier est
@@ -19246,6 +19685,7 @@ class CommandeViewSet(viewsets.ViewSet):
                 table,
                 point_de_vente,
                 _operateur_de_la_caisse(request),
+                commentaire=lire_le_commentaire_du_panier(request.POST),
             )
             # Les lignes d'un envoi partagent son uuid (uuid_transaction) : la cle de
             # l'envoi, ou un nouvel uuid si la page n'a pas de cle.
@@ -19257,30 +19697,10 @@ class CommandeViewSet(viewsets.ViewSet):
             _ecrire_les_lignes_dans_la_vente(
                 vente_de_l_addition, articles_du_panier, point_de_vente, uuid_de_l_envoi
             )
-            l_envoi_part_en_preparation = l_envoi_demande_une_preparation(
-                uuid_de_l_envoi
+            envoi = lancer_l_envoi_en_preparation(
+                request, vente_de_l_addition, uuid_de_l_envoi
             )
-
-            # L'impression part apres le commit : la tache relit les lignes.
-            # robust=True : si le broker ne repond pas, Django journalise l'erreur et
-            # la reponse reste un succes. Sans lui, l'erreur remonterait APRES le
-            # commit : 500 alors que l'envoi est enregistre, panier non vide, et un
-            # 2e appui ecrirait les lignes (et reserverait le stock) en double.
-            # Le bouton « Réimprimer » sert de rattrapage.
-            # / Printing starts after commit. robust=True: a broker failure is logged
-            # and the response stays a success, never a 500 after the commit.
-            if l_envoi_part_en_preparation:
-                enregistrer_l_envoi_en_preparation(
-                    uuid_de_l_envoi, _operateur_de_la_caisse(request)
-                )
-                nom_du_schema = connection.schema_name
-                demandeur = demandeur_du_ticket(request)
-                db_transaction.on_commit(
-                    lambda: imprimer_commande.delay(
-                        uuid_de_l_envoi, nom_du_schema, **demandeur
-                    ),
-                    robust=True,
-                )
+            l_envoi_part_en_preparation = envoi is not None
 
         if not l_envoi_part_en_preparation:
             return self._reponse_de_succes_de_table(
@@ -19315,14 +19735,17 @@ class CommandeViewSet(viewsets.ViewSet):
     def reimprimer(self, request):
         """
         POST /laboutik/commande/reimprimer/
-        Relance les tickets des articles de la table en preparation.
-        / Prints again the tickets of the table's articles in preparation.
+        Relance les tickets des articles de la table en preparation, et le double du
+        terminal si la case du point de vente est cochee.
+        / Prints again the tickets of the table's articles in preparation, and the
+        terminal's copy if the point of sale asks for it.
 
         LOCALISATION : laboutik/views.py
 
         Envoye par le bouton « Réimprimer » du bandeau de table
         (partial/_addition_de_table.html), avec tout #addition-form (hx-include).
-        Le panier en cours n'est pas touche.
+        Le panier en cours n'est pas touche. Le message nomme les imprimantes
+        desactivees : leurs tickets ne sortent pas.
         """
         table, reponse_d_erreur = self._lire_la_table_postee(request)
         if reponse_d_erreur is not None:
@@ -19342,11 +19765,22 @@ class CommandeViewSet(viewsets.ViewSet):
                 status=400,
             )
 
+        # Les envois enregistres, lus en une requete : {uuid de l'envoi: envoi}.
+        # / The recorded sends, read in one query.
+        envoi_par_uuid = EnvoiEnPreparation.objects.in_bulk(envois_a_reimprimer)
+
         # Broker injoignable : rien n'est ecrit en base, on le dit au serveur.
         # / Unreachable broker: nothing is written, the waiter is told.
         nom_du_schema = connection.schema_name
         try:
             for uuid_de_l_envoi in envois_a_reimprimer:
+                envoi = envoi_par_uuid.get(uuid_de_l_envoi)
+                if envoi is not None:
+                    demander_les_tickets_de_l_envoi(request, envoi)
+                    continue
+                # Un envoi sans fiche `EnvoiEnPreparation` n'a pas de numero du jour :
+                # ses bons sortent, sans double.
+                # / A send without a record has no daily number: tickets, no copy.
                 imprimer_commande.delay(
                     str(uuid_de_l_envoi),
                     nom_du_schema,
@@ -19374,9 +19808,17 @@ class CommandeViewSet(viewsets.ViewSet):
                 status=400,
             )
 
+        texte_du_message = _("Tickets relancés pour %(nom)s") % {"nom": table.name}
+        noms_desactivees = noms_des_imprimantes_desactivees(envois_a_reimprimer)
+        if noms_desactivees:
+            texte_sans_ticket = _(
+                "Aucun ticket pour : %(imprimantes)s (imprimante désactivée)"
+            ) % {"imprimantes": ", ".join(noms_desactivees)}
+            texte_du_message = f"{texte_du_message}. {texte_sans_ticket}."
+
         context_du_succes = {
             "msg_type": "success",
-            "msg_content": _("Tickets relancés pour %(nom)s") % {"nom": table.name},
+            "msg_content": texte_du_message,
             "selector_bt_retour": "#messages",
         }
         return render(request, "laboutik/partial/hx_messages.html", context_du_succes)

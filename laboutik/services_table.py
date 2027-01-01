@@ -194,7 +194,7 @@ def _imprimante_de_preparation_prevue():
     point de vente de la ligne. A utiliser sur un queryset de `LigneArticle`, en
     filtre ou en annotation.
 
-    Meme regle que l'impression (printing/tasks.py:imprimer_commande).
+    Meme regle que le decoupage des tickets (articles_par_imprimante_de_preparation).
     Une imprimante desactivee compte : la preparation est attendue, mais son
     ticket ne sort pas. La vue le signale (`noms_des_imprimantes_desactivees`).
 
@@ -318,7 +318,35 @@ def vente_de_l_addition_de_la_table(table):
     )
 
 
-def ouvrir_l_addition_de_la_table(table, point_de_vente, operateur):
+def ajouter_un_commentaire(vente, commentaire):
+    """
+    Ajoute une ligne au commentaire de la vente, en memoire. N'enregistre rien.
+    / Adds a line to the sale's comment, in memory. Saves nothing.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Une table recoit un commentaire a chaque envoi : la vente les garde tous, un par
+    ligne. L'appelant tient le verrou de la table, puis enregistre : deux terminaux qui
+    envoient en meme temps ne s'effacent pas leurs commentaires.
+    / The caller holds the table's lock, then saves.
+
+    Appele par / Called by : ouvrir_l_addition_de_la_table,
+    reprendre_la_vente_de_l_addition, views.py:PartageViewSet._payer_une_part
+
+    :param vente: `Vente` EN_ATTENTE, relue sous le verrou
+    :param commentaire: str, deja nettoye (views.py:lire_le_commentaire_du_panier)
+    :return: True si la vente a change, False si le commentaire est vide
+    """
+    if commentaire == "":
+        return False
+    if vente.commentaire == "":
+        vente.commentaire = commentaire
+    else:
+        vente.commentaire = f"{vente.commentaire}\n{commentaire}"
+    return True
+
+
+def ouvrir_l_addition_de_la_table(table, point_de_vente, operateur, commentaire=""):
     """
     La vente de l'addition de la table, ouverte si besoin, pour un nouvel envoi.
     / The table bill's sale, opened if needed, for a new send.
@@ -330,7 +358,8 @@ def ouvrir_l_addition_de_la_table(table, point_de_vente, operateur):
     1. Verrou de la table : deux terminaux qui envoient la 1re commande en meme
        temps trouvent une seule vente.
     2. La vente EN_ATTENTE de la table, sinon une Vente EN_ATTENTE ouverte ici (avec
-       sa table, sans cle d'idempotence).
+       sa table, sans cle d'idempotence). Le commentaire de l'envoi est pose a
+       l'ouverture, ou ajoute a ceux des envois precedents.
     3. La table passe OCCUPEE.
 
     L'appelant a deja verifie chaque article (raison_du_refus_d_un_article_de_table).
@@ -338,6 +367,7 @@ def ouvrir_l_addition_de_la_table(table, point_de_vente, operateur):
     :param table: `Table`
     :param point_de_vente: `PointDeVente` de la caisse
     :param operateur: l'utilisateur qui prend la commande, ou None
+    :param commentaire: le commentaire de cet envoi, ou ""
     :return: la `Vente` EN_ATTENTE de l'addition
     """
     with transaction.atomic():
@@ -351,7 +381,10 @@ def ouvrir_l_addition_de_la_table(table, point_de_vente, operateur):
                 point_de_vente=point_de_vente,
                 operateur=operateur,
                 table=table,
+                commentaire=commentaire,
             )
+        elif ajouter_un_commentaire(vente_de_l_addition, commentaire):
+            vente_de_l_addition.save(update_fields=["commentaire"])
 
         table.statut = Table.OCCUPEE
         table.save(update_fields=["statut"])
@@ -554,6 +587,10 @@ def l_envoi_demande_une_preparation(uuid_de_l_envoi):
     Une ligne de cet envoi part-elle en preparation ?
     / Does a line of this send go to preparation?
 
+    LOCALISATION : laboutik/services_table.py
+
+    Appele par / Called by : views.py:lancer_l_envoi_en_preparation
+
     :param uuid_de_l_envoi: `uuid_transaction` des lignes de l'envoi
     :return: bool
     """
@@ -564,10 +601,12 @@ def l_envoi_demande_une_preparation(uuid_de_l_envoi):
     )
 
 
-def enregistrer_l_envoi_en_preparation(uuid_de_l_envoi, operateur):
+def enregistrer_l_envoi_en_preparation(
+    uuid_de_l_envoi, operateur, vente=None, commentaire=""
+):
     """
-    Donne a un envoi son numero du jour, et note qui l'a pris.
-    / Gives a send its daily number, and records who took it.
+    Donne a un envoi son numero du jour, et note qui l'a pris et pour quelle vente.
+    / Gives a send its daily number, and records who took it and for which sale.
 
     LOCALISATION : laboutik/services_table.py
 
@@ -579,10 +618,12 @@ def enregistrer_l_envoi_en_preparation(uuid_de_l_envoi, operateur):
     deux caisses qui envoient en meme temps prendraient le meme numero.
     / Call INSIDE a transaction: the venue lock lasts until it ends.
 
-    Appele par / Called by : views.py:CommandeViewSet._ajouter_le_panier_et_envoyer
+    Appele par / Called by : views.py:lancer_l_envoi_en_preparation
 
     :param uuid_de_l_envoi: `uuid_transaction` des lignes de l'envoi
     :param operateur: TibilletUser, ou None
+    :param vente: Vente qui contient les lignes de l'envoi, ou None
+    :param commentaire: le commentaire de cet envoi, imprime sur son bon, ou ""
     :return: `EnvoiEnPreparation`
     """
     # Import ici : comptabilite/tasks.py importe des modules de laboutik.
@@ -611,7 +652,110 @@ def enregistrer_l_envoi_en_preparation(uuid_de_l_envoi, operateur):
         jour_de_service=jour_de_service,
         numero_du_jour=(plus_grand_numero or 0) + 1,
         operateur=operateur,
+        vente=vente,
+        commentaire=commentaire,
     )
+
+
+def articles_par_imprimante_de_preparation(uuid_de_l_envoi):
+    """
+    Les lignes d'un envoi, rangees par imprimante de preparation.
+    / A send's lines, grouped by preparation printer.
+
+    LOCALISATION : laboutik/services_table.py
+
+    L'imprimante depend de la categorie du produit ET du point de vente de la ligne
+    (`ImprimanteDeCategorie`). Une ligne sans categorie, sans point de vente, ou dont la
+    categorie n'a pas d'imprimante ici n'entre dans aucun groupe : c'est normal.
+    Les imprimantes DESACTIVEES ont leur groupe : c'est l'appelant qui decide de ne pas
+    les imprimer.
+    / Lines without a printer are left out. Disabled printers keep their group: the
+    caller decides not to print them.
+
+    Les relations lues par `articles_de_la_vente_pour_l_affichage`
+    (laboutik/affichage_des_ventes.py) sont chargees ici, en une requete.
+    / The relations read to display the items are loaded here, in one query.
+
+    Appele par / Called by : printing/tasks.py:imprimer_commande,
+    views.py:demander_le_double_du_terminal, resume_de_l_envoi (ce module)
+
+    :param uuid_de_l_envoi: `uuid_transaction` des lignes de l'envoi
+    :return: liste de {"printer": Printer, "lignes": [LigneArticle]}, dans l'ordre des
+        lignes de l'envoi
+    """
+    lignes_de_l_envoi = (
+        LigneArticle.objects.filter(
+            uuid_transaction=uuid_de_l_envoi,
+            sale_origin=SaleOrigin.LABOUTIK,
+        )
+        .select_related(
+            "vente__table",
+            "point_de_vente",
+            "pricesold__price",
+            "pricesold__productsold__event",
+            "pricesold__productsold__product__categorie_pos",
+            "pricesold__productsold__product__stock_inventaire",
+        )
+        .order_by("datetime", "uuid")
+    )
+
+    # Les imprimantes des points de vente de l'envoi, lues une seule fois.
+    # / The printers of the send's points of sale, read once.
+    uuids_des_points_de_vente = {ligne.point_de_vente_id for ligne in lignes_de_l_envoi}
+    imprimante_par_categorie_et_point_de_vente = {}
+    imprimantes_de_categorie = ImprimanteDeCategorie.objects.filter(
+        point_de_vente__in=uuids_des_points_de_vente
+    ).select_related("printer")
+    for imprimante_de_categorie in imprimantes_de_categorie:
+        cle = (
+            imprimante_de_categorie.categorie_id,
+            imprimante_de_categorie.point_de_vente_id,
+        )
+        imprimante_par_categorie_et_point_de_vente[cle] = imprimante_de_categorie.printer
+
+    groupe_par_imprimante = {}
+    for ligne in lignes_de_l_envoi:
+        produit = ligne.pricesold.productsold.product
+        printer = imprimante_par_categorie_et_point_de_vente.get(
+            (produit.categorie_pos_id, ligne.point_de_vente_id)
+        )
+        if printer is None:
+            continue
+        if printer.pk not in groupe_par_imprimante:
+            groupe_par_imprimante[printer.pk] = {"printer": printer, "lignes": []}
+        groupe_par_imprimante[printer.pk]["lignes"].append(ligne)
+    return list(groupe_par_imprimante.values())
+
+
+def resume_de_l_envoi(envoi):
+    """
+    Ce que l'ecran de fin de paiement dit d'un envoi : son numero, et les imprimantes.
+    / What the payment success screen says about a send: its number and its printers.
+
+    LOCALISATION : laboutik/services_table.py
+
+    Une imprimante desactivee est a part : son ticket ne sort pas.
+    / A disabled printer is listed apart: its ticket does not print.
+
+    Appele par / Called by : views.py:_commande_de_l_ecran_de_fin
+
+    :param envoi: `EnvoiEnPreparation`
+    :return: dict (numero_du_jour, noms_des_imprimantes,
+        noms_des_imprimantes_desactivees), les noms dans l'ordre des lignes de l'envoi
+    """
+    noms_des_imprimantes = []
+    noms_des_imprimantes_sans_ticket = []
+    for groupe in articles_par_imprimante_de_preparation(envoi.uuid_de_l_envoi):
+        printer = groupe["printer"]
+        if printer.active:
+            noms_des_imprimantes.append(printer.name)
+        else:
+            noms_des_imprimantes_sans_ticket.append(printer.name)
+    return {
+        "numero_du_jour": envoi.numero_du_jour,
+        "noms_des_imprimantes": noms_des_imprimantes,
+        "noms_des_imprimantes_desactivees": noms_des_imprimantes_sans_ticket,
+    }
 
 
 def envois_a_reimprimer_de_la_table(table):
@@ -710,6 +854,7 @@ def reprendre_la_vente_de_l_addition(
     idempotency_key,
     client=None,
     carte=None,
+    commentaire="",
 ):
     """
     Prepare la vente de l'addition pour son paiement.
@@ -731,7 +876,8 @@ def reprendre_la_vente_de_l_addition(
     d'encaisser deux fois une part.
     On pose ce que l'ouverture n'a pas pu connaitre : la cle d'idempotence du
     paiement (un rejeu retrouve cette vente, comme avec `ouvrir_vente`), le client
-    et la carte du client.
+    et la carte du client. Un commentaire encore dans le panier s'ajoute a ceux des
+    envois.
 
     :param table: la `Table` de l'addition
     :param vente: la `Vente` EN_ATTENTE de l'addition
@@ -739,6 +885,7 @@ def reprendre_la_vente_de_l_addition(
     :param idempotency_key: l'identifiant du paiement (str)
     :param client: l'acheteur, ou None
     :param carte: la `CarteCashless` du client, ou None
+    :param commentaire: le commentaire encore dans le panier, ou ""
     :return: la `Vente` relue en base
     """
     with transaction.atomic():
@@ -783,6 +930,8 @@ def reprendre_la_vente_de_l_addition(
         if carte is not None:
             vente_verrouillee.carte = carte
             champs_modifies.append("carte")
+        if ajouter_un_commentaire(vente_verrouillee, commentaire):
+            champs_modifies.append("commentaire")
         if champs_modifies:
             vente_verrouillee.save(update_fields=champs_modifies)
 

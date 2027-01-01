@@ -36,6 +36,7 @@ import os
 import pytest
 from django.conf import settings
 from django.template import engines
+from django.template.loader import render_to_string
 from django_cotton.compiler_regex import CottonCompiler
 
 
@@ -80,6 +81,10 @@ def caisse(page):
         "<html><body>"
         '<div id="event-organizer"></div>'
         + _rendre_le_panier()
+        # commentaire.js lit cette fenetre des son chargement : elle vient avant lui.
+        # / commentaire.js reads this window as soon as it loads.
+        + render_to_string("laboutik/partial/_fenetre_commentaire.html")
+        + "<script>" + _lire_script("commentaire.js") + "</script>"
         + "<script>" + _lire_script("htmx@2.0.6.min.js") + "</script>"
         + "<script>" + _lire_script("tibilletUtils.js") + "</script>"
         + "<script>" + _lire_script("addition.js") + "</script>"
