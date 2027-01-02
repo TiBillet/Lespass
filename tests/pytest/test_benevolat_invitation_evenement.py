@@ -50,7 +50,10 @@ def lieu(tenant):
     Le lieu `lespass`, module bénévolat allumé, avec :
     - un événement publié dans 10 jours, de 20 h à 23 h ;
     - un planning actif et une tâche, sans besoin (chaque test pose les siens).
+    Les autres plannings du lieu de dev sont désactivés le temps du test : leurs besoins
+    peuvent tomber le même jour que l'événement.
     / The `lespass` venue, volunteering module on, an event in 10 days, an active planning.
+    The dev venue's other plannings are deactivated during the test.
     """
     from BaseBillet.models import Configuration, Event
     from booking.models import PlanningBenevole, TacheBenevole
@@ -82,6 +85,7 @@ def lieu(tenant):
                 sticker_img="",
             )
 
+            PlanningBenevole.objects.update(published=False)
             planning = PlanningBenevole.objects.create(
                 name=f"TEST_benevolat invitation {identifiant}",
                 slug=f"test-benevolat-invitation-{identifiant}",

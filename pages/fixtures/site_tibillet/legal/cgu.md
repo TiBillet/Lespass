@@ -3,7 +3,7 @@ slug: cgu
 titre: "Conditions générales d'utilisation"
 meta_title: "Conditions générales d'utilisation"
 meta_description: "Conditions générales d'utilisation de la plateforme TiBillet : rôle de la coopérative, engagements, logiciel libre, litiges."
-mise_a_jour: "20 juillet 2026"
+mise_a_jour: "1er janvier 2027"
 ---
 
 ## 1. De quoi parle ce document ? {: #cgu-objet}
@@ -14,7 +14,7 @@ Nous avons écrit ce texte pour qu'il soit lisible. Si un passage vous semble ob
 
 ## 2. Qui sommes-nous ? {: #cgu-editeur}
 
-TiBillet est édité par la **SCIC TiBillet COOP**, une coopérative dont le siège est à Villeurbanne. L'identité complète, le numéro SIRET et les coordonnées de l'hébergeur sont sur la page [mentions légales](/mentions-legales/).
+TiBillet est édité par la **Coopérative Code Commun**, une société coopérative d'intérêt collectif (SCIC) dont le siège est à Villeurbanne. L'identité complète, le numéro SIRET et les coordonnées de l'hébergeur sont sur la page [mentions légales](/mentions-legales/).
 
 Pour nous joindre : [contact@tibillet.re](mailto:contact@tibillet.re)
 
@@ -39,7 +39,7 @@ Si vous rencontrez un problème avec un événement, contactez d'abord l'organis
 
 La consultation de TiBillet est **gratuite** : parcourir les événements, découvrir les lieux, chercher une date ne coûte rien et ne demande pas de compte.
 
-Certaines actions demandent de vous identifier : réserver une place, prendre une adhésion, gérer un portefeuille. Dans ce cas, un compte est créé à partir de votre adresse e-mail. Vous n'avez pas de mot de passe à retenir : nous vous envoyons un lien de connexion par e-mail.
+Certaines actions demandent de vous identifier : réserver une place, prendre une adhésion, gérer un portefeuille. Dans ce cas, un compte est créé à partir de votre adresse e-mail. Vous n'avez pas de mot de passe à retenir : nous vous envoyons un code de connexion par e-mail.
 
 Les billets, adhésions et services proposés par les organisateurs peuvent être payants. Les prix sont toujours affichés avant le paiement.
 
@@ -90,16 +90,16 @@ TiBillet permet de charger de l'argent sur un portefeuille, parfois associé à 
 
 Cet argent vous appartient. Vous pouvez le dépenser à tout moment dans les lieux qui acceptent ce portefeuille.
 
-Si un portefeuille reste inutilisé pendant plus d'un an, un prélèvement mensuel s'applique.
+Si un portefeuille reste inutilisé pendant 14 mois, un prélèvement mensuel s'applique.
 
 Voici précisément comment ça se passe :
 
-- Votre portefeuille contient encore de l'argent et n'a enregistré **aucune opération depuis douze mois**.
+- Votre portefeuille contient encore de l'argent et n'a enregistré **aucune opération depuis 14 mois**.
 - Nous vous **écrivons par e-mail**, à l'adresse associée à votre compte. Nous vous signalons le solde restant et nous vous proposons des événements pour l'utiliser.
 - Si aucune opération n'intervient dans le mois qui suit cet e-mail, nous prélevons **1 € par mois** sur le solde, jusqu'à épuisement.
 - Le prélèvement **s'arrête dès que vous réutilisez le portefeuille**. Le solde restant redevient dépensable normalement.
 
-Les sommes ainsi récupérées sont réinvesties dans le réseau coopératif : un tiers pour les lieux partenaires, un tiers pour financer de nouveaux projets, un tiers pour les salaires de l'équipe.
+Les sommes ainsi récupérées sont partagées avec le lieu d'origine. Tout est décidé en assemblée générale.
 
 Vous pouvez demander à tout moment le remboursement du solde de votre portefeuille en nous écrivant. Nous vous demanderons de justifier votre identité, pour éviter qu'un tiers ne récupère votre argent.
 

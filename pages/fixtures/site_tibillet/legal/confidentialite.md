@@ -3,7 +3,7 @@ slug: confidentialite
 titre: "Politique de confidentialité"
 meta_title: "Politique de confidentialité"
 meta_description: "Comment TiBillet protège vos données : aucune revente, aucun traceur publicitaire, hébergement en France, vos droits RGPD."
-mise_a_jour: "20 juillet 2026"
+mise_a_jour: "1er janvier 2027"
 ---
 
 ## En résumé
@@ -18,7 +18,7 @@ Le reste de cette page détaille tout ça, parce que la loi nous demande d'être
 
 ## Qui est responsable de vos données ?
 
-La **SCIC TiBillet COOP** est responsable des données liées à votre compte et au fonctionnement de la plateforme. Coordonnées complètes sur la page [mentions légales](/mentions-legales/).
+La **Coopérative Code Commun** est responsable des données liées à votre compte et au fonctionnement de la plateforme. Coordonnées complètes sur la page [mentions légales](/mentions-legales/).
 
 **Chaque lieu organisateur est responsable des données de ses propres ventes.** Quand vous réservez une place, l'organisateur voit votre nom et votre e-mail : il en a besoin pour vous accueillir et pour gérer sa billetterie. Il décide de ce qu'il en fait dans le cadre de la loi.
 

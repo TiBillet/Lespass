@@ -14,6 +14,7 @@
 | `seo/templates/seo/legal/cgu.html` | « 14 mois » aux deux endroits, « code de connexion », nom de la coopérative, partage des soldes récupérés |
 | `seo/templates/seo/legal/mentions_legales.html` | Nom de la coopérative (phrase d'introduction et raison sociale) |
 | `seo/templates/seo/legal/confidentialite.html` | Nom de la coopérative |
+| `pages/fixtures/site_tibillet/legal/` | Les trois mêmes textes, pour le site TiBillet dans le CMS |
 | `seo/views_legal.py` | Date de mise à jour des trois pages : 1er janvier 2027. Nom de la coopérative dans la description des mentions légales (texte traduisible modifié) |
 
 ### Documentation

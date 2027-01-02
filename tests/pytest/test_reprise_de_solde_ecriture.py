@@ -96,17 +96,23 @@ def compte_de_la_reprise(lieu):
     """
     La correspondance « Reprise de solde » → 471000, créée à la main dans l'admin
     en vrai (le plan par défaut n'est pas rechargé pour un lieu existant).
-    / The RS → 471000 mapping, hand-made in the admin in real life.
+    `update_or_create` : le moyen de paiement est unique, et le lieu de dev peut déjà
+    avoir cette correspondance.
+    / The RS → 471000 mapping, hand-made in the admin in real life. The dev venue may
+    already have it, and the payment method is unique.
     """
     with tenant_context(lieu):
         compte_d_attente = CompteComptable.objects.filter(
             numero_de_compte="471000"
         ).first()
-        return MappingMoyenDePaiement.objects.create(
+        correspondance, _creee = MappingMoyenDePaiement.objects.update_or_create(
             moyen_de_paiement=PaymentMethod.REPRISE_SOLDE,
-            libelle_moyen="Reprise de solde",
-            compte_de_tresorerie=compte_d_attente,
+            defaults={
+                "libelle_moyen": "Reprise de solde",
+                "compte_de_tresorerie": compte_d_attente,
+            },
         )
+        return correspondance
 
 
 def fabriquer_une_carte(tag_id, lieu_d_origine):

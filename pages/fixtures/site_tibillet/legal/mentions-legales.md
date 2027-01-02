@@ -2,16 +2,16 @@
 slug: mentions-legales
 titre: "Mentions légales"
 meta_title: "Mentions légales"
-meta_description: "Mentions légales de TiBillet : éditeur, hébergeur et coordonnées de la coopérative SCIC TiBillet COOP."
-mise_a_jour: "20 juillet 2026"
+meta_description: "Mentions légales de TiBillet : éditeur, hébergeur et coordonnées de la Coopérative Code Commun."
+mise_a_jour: "1er janvier 2027"
 ---
 
 ## Qui édite ce site ?
 
-Ce site est édité par **SCIC TiBillet COOP**, une Société Coopérative d'Intérêt Collectif. Une coopérative, c'est une entreprise qui appartient à celles et ceux qui y travaillent et qui l'utilisent. Les décisions s'y prennent collectivement.
+Ce site est édité par la **Coopérative Code Commun**, une Société Coopérative d'Intérêt Collectif. Une coopérative, c'est une entreprise qui appartient à celles et ceux qui y travaillent et qui l'utilisent. Les décisions s'y prennent collectivement.
 
 Raison sociale
-:   SCIC TiBillet COOP
+:   Coopérative Code Commun
 
 Forme juridique
 :   Société Coopérative d'Intérêt Collectif (SCIC)
